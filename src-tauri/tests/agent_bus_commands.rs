@@ -193,7 +193,7 @@ fn run_services(scope: Arc<RepositoryScope>, store: Arc<store::SqlStore>) -> Arc
         RunServices::new(
             scope,
             store,
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::default(),

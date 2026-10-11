@@ -34,7 +34,7 @@ async fn complete_history_reports_activity_building_until_cache_is_ready() {
     let service = HistoryIndexService::new(
         Arc::clone(&database),
         scope,
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     );
@@ -210,7 +210,7 @@ async fn admission_checkpoint_failure_does_not_cancel_an_active_index_worker() {
     let service = HistoryIndexService::new(
         Arc::clone(&database),
         Arc::clone(&scope),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     );
@@ -815,7 +815,7 @@ async fn owner_stop_does_not_wait_for_a_prefix_related_retirement() {
     let service = HistoryIndexService::new(
         Arc::new(store::open_in_memory().expect("store")),
         Arc::new(RepositoryScope::default()),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     );
@@ -1905,7 +1905,7 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
     let service = Arc::new(HistoryIndexService::new(
         db.clone(),
         scope.clone(),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(move |progress| {
             assert_eq!(progress.total_count, Some(3));
@@ -1985,7 +1985,7 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
     let service = HistoryIndexService::new(
         db,
         scope.clone(),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     );

@@ -187,7 +187,7 @@ async fn run_fixture() -> RunFixture {
     let services = RunServices::new(
         local.scope(),
         Arc::clone(&store),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         DEFAULT_RUN_CAPACITY,
         launch,
@@ -1637,7 +1637,7 @@ async fn headless_cancel_maps_foreign_claim_conflicts_to_host_unavailable() {
     let headless = RunServices::new_isolated_no_accounts(
         fixture.local.scope(),
         Arc::clone(&fixture.store),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         Arc::new(
             agents::LeaseService::new(
                 DEFAULT_RUN_CAPACITY,

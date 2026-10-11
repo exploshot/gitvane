@@ -83,7 +83,7 @@ async fn fixture_with_mapping_error(mapping_error: Option<shared_errors::Error>)
         )
         .unwrap();
     let admission = Arc::new(scope.admit(&repository.path).unwrap());
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let leases = Arc::new(
         LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap(),
     );
@@ -407,7 +407,7 @@ async fn daemon_refuses_to_control_gui_owned_run() {
     let gui = RunServices::new(
         scope,
         Arc::clone(&fixture.store),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         Arc::clone(&leases),
         DEFAULT_RUN_CAPACITY,
         launch(),

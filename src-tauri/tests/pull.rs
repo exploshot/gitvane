@@ -31,7 +31,7 @@ fn pull_is_registered_with_explicit_policy_job_and_typed_outcome() {
 #[tokio::test]
 async fn transport_cancellation_is_cooperative_and_never_relabels_completed_integration() {
     for before_integration in [true, false] {
-        let scheduler = GitScheduler::default();
+        let scheduler = GitScheduler::new(Default::default()).unwrap();
         let worker = scheduler.clone();
         let job = JobId { query_key: "pull".into(), sequence: 1 };
         let submitted = job.clone();

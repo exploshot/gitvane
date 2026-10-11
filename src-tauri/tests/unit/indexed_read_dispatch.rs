@@ -56,7 +56,7 @@ fn fixture() -> (tempfile::TempDir, String, String, Arc<store::StoreHandle>) {
 #[tokio::test]
 async fn indexed_wrapper_admission_and_populated_reads_bypass_two_held_ordinary_workers() {
     let (_root, path, identity, db) = fixture();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let mut held = Vec::new();
     let mut releases = Vec::new();
     let mut started = Vec::new();
@@ -123,7 +123,7 @@ async fn indexed_wrapper_admission_and_populated_reads_bypass_two_held_ordinary_
 #[tokio::test]
 async fn indexed_wrapper_refuses_revoked_repository_before_executing() {
     let (_root, path, identity, _db) = fixture();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     assert_eq!(
         repository_operation_on(&scheduler, path.clone(), GitOperationKind::IndexedRead, |_| Ok(
             23_u32

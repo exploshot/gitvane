@@ -16,7 +16,7 @@ use shared_types::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::watch;
 
@@ -851,6 +851,7 @@ struct InflightEntry {
     receiver: InflightRead,
     cancel: watch::Sender<bool>,
     waiters: AtomicUsize,
+    joinable: AtomicBool,
 }
 
 static INFLIGHT_READS: OnceLock<Mutex<HashMap<InflightKey, Arc<InflightEntry>>>> = OnceLock::new();
@@ -907,7 +908,7 @@ pub async fn execute_read_in_lane(
                 | ReadOperation::ChangeToken {}
         )
     {
-        return execute_read_in_lane_inner(scope, scheduler, services, path, request).await;
+        return execute_read_in_lane_inner(scope, scheduler, services, path, request, None).await;
     }
     let operation = serde_json::to_string(&request.operation).map_err(|error| Error::Ipc {
         detail: format!("read query serialization failed: {error}"),
@@ -926,7 +927,9 @@ pub async fn execute_read_in_lane(
         let mut flights = flights.lock().map_err(|_| Error::Ipc {
             detail: "in-flight read registry is unavailable".to_owned(),
         })?;
-        if let Some(entry) = flights.get(&key) {
+        if let Some(entry) =
+            flights.get(&key).filter(|entry| entry.joinable.load(Ordering::Acquire))
+        {
             entry.waiters.fetch_add(1, Ordering::AcqRel);
             (Arc::clone(entry), None)
         } else {
@@ -945,7 +948,12 @@ pub async fn execute_read_in_lane(
             }
             let (sender, receiver) = watch::channel(None);
             let (cancel, cancelled) = watch::channel(false);
-            let entry = Arc::new(InflightEntry { receiver, cancel, waiters: AtomicUsize::new(1) });
+            let entry = Arc::new(InflightEntry {
+                receiver,
+                cancel,
+                waiters: AtomicUsize::new(1),
+                joinable: AtomicBool::new(true),
+            });
             flights.insert(key.clone(), Arc::clone(&entry));
             (entry, Some((sender, cancelled)))
         }
@@ -968,7 +976,7 @@ pub async fn execute_read_in_lane(
                         }),
                     }
                 }
-                result = execute_read_in_lane_inner(scope, &scheduler, services, path, request) => result,
+                result = execute_read_in_lane_inner(scope, &scheduler, services, path, request, Some(worker_entry.clone())) => result,
             };
             sender.send_replace(Some(result));
             if let Some(flights) = INFLIGHT_READS.get() {
@@ -1001,12 +1009,16 @@ async fn execute_read_in_lane_inner(
     services: ReadServices,
     path: PathBuf,
     request: LaneReadRequest,
+    flight: Option<Arc<InflightEntry>>,
 ) -> Result<ReadResult, Error> {
     let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
     let admission_scope = Arc::clone(&scope);
     let admitted = scheduler
         .run_read_in_lane(admission_kind(operation.kind()), lane, None, None, move |_| {
+            if let Some(flight) = &flight {
+                flight.joinable.store(false, Ordering::Release);
+            }
             let admission = admission_scope.admit(&path)?;
             Ok(AdmittedRepository {
                 canonical: admission.canonical().to_path_buf(),

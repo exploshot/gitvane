@@ -12,7 +12,7 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { commands } from '@/api/ipcCommands'
 import type { RemoteRef } from '@/types/generated/bindings'
 import type { HistorySizeOutcome, IpcError } from '@/types/generated/bindings'
-import { toIpcError } from '@/utils/ipcError'
+import { isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 
 const purge = useHistoryPurgeStore()
@@ -165,7 +165,7 @@ function addSelectedAuditPaths(): void {
         {{ copy.rotation }}
         <a :href="copy.providerGuidanceUrl" target="_blank" rel="noopener noreferrer" class="text-ac underline">{{ copy.providerGuidance }}</a>
       </p>
-      <p v-if="error" role="alert" class="text-gc-12 text-red">{{ error.message }}</p>
+      <p v-if="error && !isSchedulerSaturated(error)" role="alert" class="text-gc-12 text-red">{{ error.message }}</p>
       <p v-if="purgeJob" role="status" data-ui="history-purge.progress" class="text-gc-12 text-tx2">
         {{ progress === null ? copy.working : copy.processing(progress.completedUnits, progress.totalUnits) }}
       </p>
@@ -184,7 +184,7 @@ function addSelectedAuditPaths(): void {
         <p class="text-gc-11 text-tx3">{{ copy.pathHelp }}</p>
         <button type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="loadSizeAudit">{{ copy.sizeAudit }}</button>
         <p v-if="sizeAudit?.status === 'unavailable'" data-ui="history-purge.size-unavailable" class="text-gc-12 text-tx2">{{ copy.sizeAuditUnavailable }}</p>
-        <p v-if="sizeAuditError !== null" data-ui="history-purge.size-error" role="alert" class="text-gc-12 text-red">{{ sizeAuditError.message }}</p>
+        <p v-if="sizeAuditError !== null && !isSchedulerSaturated(sizeAuditError)" data-ui="history-purge.size-error" role="alert" class="text-gc-12 text-red">{{ sizeAuditError.message }}</p>
         <section v-if="readySizeAudit" data-ui="history-purge.size-results" class="flex max-h-gc-320 flex-col gap-gc-6 overflow-y-auto text-gc-12">
           <h3>{{ copy.sizeAuditTitle }}</h3>
           <p v-if="readySizeAudit.blobs.length === 0">{{ copy.sizeAuditEmpty }}</p>

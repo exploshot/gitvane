@@ -104,7 +104,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const tasks = ref<BackgroundTask[]>([])
   const failures = ref<BackgroundTaskFailure[]>([])
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
-  const owners = new Map<BackgroundTaskId, number>()
+  const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
   const failedRows = new Set<BackgroundTaskId>()
   let nextId = 0
 
@@ -112,14 +112,17 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const queued = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'queued'))
 
   function find(id: BackgroundTaskId): BackgroundTask | undefined {
-    return tasks.value.find(task => task.id === id)
+    const rowId = owners.get(id)?.rowId ?? id
+    return tasks.value.find(task => task.id === rowId)
   }
 
   function remove(id: BackgroundTaskId): BackgroundTask | undefined {
     const timer = revealTimers.get(id)
     if (timer !== undefined) clearTimeout(timer)
     revealTimers.delete(id)
-    owners.delete(id)
+    for (const [owner, value] of owners) {
+      if (value.rowId === id) owners.delete(owner)
+    }
     const task = find(id)
     if (task !== undefined) tasks.value = tasks.value.filter(candidate => candidate.id !== id)
     return task
@@ -128,11 +131,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
     const existing = tasks.value.find(task => sameTask(task, start))
     if (existing !== undefined) {
-      owners.set(existing.id, (owners.get(existing.id) ?? 0) + 1)
-      return existing.id
+      const id = ++nextId
+      owners.set(id, { rowId: existing.id, cancel: start.cancel ?? null })
+      if (existing.cancel === null) existing.cancel = start.cancel ?? null
+      return id
     }
     const id = ++nextId
-    owners.set(id, 1)
+    owners.set(id, { rowId: id, cancel: start.cancel ?? null })
     const queuedAt = Date.now()
     tasks.value = [...tasks.value, {
       id, phase: start.phase ?? 'running', kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
@@ -159,13 +164,16 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function release(id: BackgroundTaskId): BackgroundTask | undefined {
-    const count = owners.get(id)
-    if (count === undefined) return undefined
-    if (count > 1) {
-      owners.set(id, count - 1)
+    const owner = owners.get(id)
+    if (owner === undefined) return undefined
+    owners.delete(id)
+    const remaining = [...owners.values()].filter(value => value.rowId === owner.rowId)
+    if (remaining.length > 0) {
+      const task = find(owner.rowId)
+      if (task !== undefined) task.cancel = remaining.find(value => value.cancel !== null)?.cancel ?? null
       return undefined
     }
-    return remove(id)
+    return remove(owner.rowId)
   }
 
   function report(id: BackgroundTaskId, completed: number, total: number | null): void {
@@ -186,11 +194,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function settle(id: BackgroundTaskId): void {
     const task = release(id)
-    if (task !== undefined && !failedRows.delete(id)) clearFailures(task)
+    if (task !== undefined && !failedRows.delete(task.id)) clearFailures(task)
   }
 
   function abandon(id: BackgroundTaskId): void {
-    if (release(id) !== undefined) failedRows.delete(id)
+    const task = release(id)
+    if (task !== undefined) failedRows.delete(task.id)
   }
 
   function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[], clearFailures = true): void {
@@ -218,8 +227,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {
     const task = find(id)
     if (task === undefined) return null
-    failedRows.add(id)
-    if (release(id) !== undefined) failedRows.delete(id)
+    failedRows.add(task.id)
+    if (release(id) !== undefined) failedRows.delete(task.id)
     const failureId = recordFailure(task, message, retry)
     useToastStore().show({ key: `${BACKGROUND_TASK_FAILURE_TOAST_KEY_PREFIX}${failureId}`, kind: 'error', message })
     return failureId
@@ -229,7 +238,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined || task.cancel === null || task.cancelling) return
     task.cancelling = true
-    task.cancel()
+    const callbacks = [...owners.values()].filter(owner => owner.rowId === task.id).flatMap(owner => owner.cancel === null ? [] : [owner.cancel])
+    for (const callback of callbacks) callback()
   }
 
   function dismiss(id: BackgroundFailureId): void {

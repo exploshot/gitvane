@@ -18,6 +18,7 @@ import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffFile, DiffHunk, DiffTarget, HunkSelection, IpcError, WorkingFileVersion } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; hydrationStatus?: { state: boolean; error: string | null }; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; target?: DiffTarget | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
 const dependencyContext = computed<DependencyDiffContext | null>(() => {
@@ -190,7 +191,7 @@ function onInput(event: Event): void {
       </label>
       <div v-if="loading" />
       <p
-        v-else-if="error"
+        v-else-if="error && !isSchedulerSaturated(error)"
         role="alert"
         data-ui="repo.diff.error"
         class="editor-error"
@@ -265,7 +266,7 @@ function onInput(event: Event): void {
     >
       <div v-if="loading" />
       <p
-        v-else-if="error"
+        v-else-if="error && !isSchedulerSaturated(error)"
         role="alert"
         data-ui="repo.diff.error"
         class="p-gc-12 text-red"

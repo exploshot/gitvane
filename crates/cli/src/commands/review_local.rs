@@ -212,7 +212,7 @@ pub(crate) fn services(
 ) -> Result<Arc<RunServices>, Error> {
     let root = data_dir::app_data_dir()?;
     let scope = local.scope();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default())?;
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
     let tooling = AgentToolingService::new(Arc::clone(&scope), Arc::clone(&store), source);

@@ -52,7 +52,7 @@ impl Fixture {
             scope,
             leases,
             gate,
-            scheduler: GitScheduler::default(),
+            scheduler: GitScheduler::new(Default::default()).unwrap(),
             calls: Arc::new(AtomicUsize::new(0)),
         }
     }

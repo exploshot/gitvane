@@ -7,6 +7,7 @@ import { SUBMODULE_COPY as copy, SUBTREE_DEFAULT_REF } from '@/constants/submodu
 import { validateSubtreeRemoteUrl } from '@/composables/useSubmodules'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = defineProps<{
   namespace: string
@@ -71,11 +72,11 @@ function pull(subtree: SubtreeEntry): void {
 
 <template>
   <template v-if="subtreeState !== 'loading' && subtreeState !== 'idle'">
-    <p v-if="subtreeError" role="alert" :data-ui="`${namespace}.subtree-error`" class="break-words text-red">{{ subtreeError.message }}</p>
+    <p v-if="subtreeError && !isSchedulerSaturated(subtreeError)" role="alert" :data-ui="`${namespace}.subtree-error`" class="break-words text-red">{{ subtreeError.message }}</p>
     <p v-else-if="subtrees.length === 0 && subtreeComplete !== false" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
     <template v-else>
       <p v-if="subtreeComplete === false" role="status" :data-ui="`${namespace}.subtrees-incomplete`" class="text-tx3">{{ copy.subtreesIncomplete }}</p>
-      <p v-if="actionError" role="alert" :data-ui="`${namespace}.subtree-action-error`" class="break-words text-red">{{ actionError.message }}</p>
+      <p v-if="actionError && !isSchedulerSaturated(actionError)" role="alert" :data-ui="`${namespace}.subtree-action-error`" class="break-words text-red">{{ actionError.message }}</p>
       <ul>
         <li v-for="subtree in subtrees" :key="subtree.prefix" :data-ui="`${namespace}.subtree`" class="flex flex-col gap-gc-2 py-gc-2">
           <span :data-ui="`${namespace}.subtree-prefix`" class="overflow-wrap-anywhere text-tx">{{ subtree.prefix }}</span>

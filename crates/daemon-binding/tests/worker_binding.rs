@@ -403,7 +403,7 @@ fn binding_with_observers(
     };
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&repository.scope),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::clone(&leases),
         repositories,
@@ -2569,7 +2569,7 @@ fn fixture(backend: Arc<dyn ContainedWorkerBackend>) -> TestResult<Fixture> {
     }
     let leases =
         Arc::new(LeaseService::new(GUEST_LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&scope),
         scheduler.clone(),

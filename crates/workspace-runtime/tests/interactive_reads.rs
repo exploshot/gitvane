@@ -4,6 +4,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use shared_types::DiffTarget;
+use shared_types::{JobId, JobPhase};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
@@ -15,6 +16,8 @@ const BRANCH_COUNT: usize = 64;
 const FIXTURE_FILE: &str = "dirty.txt";
 const REMOTE_URL: &str = "https://example.test/fixture";
 const READ_DEADLINE: Duration = Duration::from_secs(10);
+const EXECUTING_DIFF_BYTES: usize = 64 * 1024 * 1024;
+const ANONYMOUS_JOB_KEY: &str = "gitvane:anonymous";
 
 fn fixture(path: &Path) {
     let repo = git2::Repository::init(path).unwrap();
@@ -68,7 +71,7 @@ async fn identical_interactive_refreshes_share_one_execution() {
     let path = root.path().join("repository");
     fixture(&path);
     let scope = scope(&path);
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, second) = tokio::join!(
         read(Arc::clone(&scope), &scheduler, path.clone(), ReadOperation::Status {}),
         read(scope, &scheduler, path, ReadOperation::Status {}),
@@ -84,7 +87,7 @@ async fn aborting_first_deduplicated_waiter_preserves_second_result() {
     let path = root.path().join("repository");
     fixture(&path);
     let scope = scope(&path);
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let mut holders = Vec::new();
     let mut releases = Vec::new();
     for _ in 0..scheduler.interactive_read_capacity() {
@@ -140,7 +143,7 @@ async fn cancelling_every_deduplicated_waiter_allows_a_new_read() {
     let path = root.path().join("repository");
     fixture(&path);
     let scope = scope(&path);
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let mut holders = Vec::new();
     let mut releases = Vec::new();
     for _ in 0..scheduler.interactive_read_capacity() {
@@ -210,7 +213,7 @@ async fn completed_status_and_diff_reads_observe_edits_before_watch_notification
     let path = root.path().join("repository");
     fixture(&path);
     let scope = scope(&path);
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let status = read(Arc::clone(&scope), &scheduler, path.clone(), ReadOperation::Status {})
         .await
         .into_status()
@@ -254,13 +257,61 @@ async fn completed_status_and_diff_reads_observe_edits_before_watch_notification
 }
 
 #[tokio::test]
+async fn a_read_issued_after_an_edit_does_not_join_an_executing_diff() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    std::fs::write(path.join(FIXTURE_FILE), vec![b'x'; EXECUTING_DIFF_BYTES]).unwrap();
+    let scope = scope(&path);
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let first_scope = Arc::clone(&scope);
+    let first_path = path.clone();
+    let first_scheduler = scheduler.clone();
+    let first = tokio::spawn(async move {
+        read(
+            first_scope,
+            &first_scheduler,
+            first_path,
+            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+        )
+        .await
+    });
+    let running = JobId { query_key: ANONYMOUS_JOB_KEY.to_owned(), sequence: 2 };
+    tokio::time::timeout(READ_DEADLINE, async {
+        loop {
+            if matches!(scheduler.poll(&running), Ok(progress) if progress.phase == JobPhase::Running)
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!first.is_finished());
+    std::fs::write(path.join(FIXTURE_FILE), "original\n").unwrap();
+    let current = read(
+        scope,
+        &scheduler,
+        path,
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+    )
+    .await
+    .into_diff_files()
+    .unwrap();
+    assert!(current.is_empty());
+    assert_eq!(scheduler.submitted_job_count(), 4);
+    first.await.unwrap();
+}
+
+#[tokio::test]
 async fn newer_refresh_supersedes_queued_work_for_the_same_query() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use shared_errors::Error;
     use shared_types::{JobId, JobPhase};
 
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let mut holders = Vec::new();
     let mut releases = Vec::new();
     let capacity = scheduler.interactive_read_capacity();

@@ -206,10 +206,10 @@ function requestBreakLease(leaseId: string): void {
         <div v-if="worktreeError && !isSchedulerSaturated(worktreeError)" role="alert" class="text-red">
           <p>{{ worktreeError.message }}</p>
         </div>
-        <div v-if="actionError" role="alert" data-ui="worktree-action.error" class="text-red">
+        <div v-if="actionError && !isSchedulerSaturated(actionError)" role="alert" data-ui="worktree-action.error" class="text-red">
           <p>{{ actionError.message }}</p>
         </div>
-        <div v-if="worktreeOpenError" role="alert" data-ui="worktree-open.error" class="text-red">
+        <div v-if="worktreeOpenError && !isSchedulerSaturated(worktreeOpenError)" role="alert" data-ui="worktree-open.error" class="text-red">
           <p>{{ worktreeOpenError.message }}</p>
         </div>
         <div v-if="partialRemoval" role="alert" data-ui="worktree-action.partial" class="text-amber">
@@ -284,7 +284,7 @@ function requestBreakLease(leaseId: string): void {
                 >
                   {{ WORKTREE_COPY.remove }}
                 </GcButton>
-                <div v-if="entry.row.error" role="alert" class="text-red">
+                <div v-if="entry.row.error && !isSchedulerSaturated(entry.row.error)" role="alert" class="text-red">
                   <p>{{ WORKTREE_COPY.unavailable }}</p>
                   <p>{{ entry.row.error.message }}</p>
                 </div>

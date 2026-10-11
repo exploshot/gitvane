@@ -96,7 +96,7 @@ impl Fixture {
             leases,
             gate,
             credentials: Arc::new(Credentials::default()),
-            scheduler: GitScheduler::default(),
+            scheduler: GitScheduler::new(Default::default()).unwrap(),
         }
     }
     fn fetch() -> TransportOperation {

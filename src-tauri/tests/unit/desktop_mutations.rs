@@ -89,12 +89,16 @@ fn hold(path: &Path) -> Held {
     let common = repository_scope().admit(path).unwrap().common().to_owned();
     let (started, entered) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
-    let task =
-        tokio::spawn(scheduler().run(GitOperationKind::Mutation, Some(common), None, move |_| {
+    let task = tokio::spawn(scheduler().unwrap().run(
+        GitOperationKind::Mutation,
+        Some(common),
+        None,
+        move |_| {
             started.send(()).unwrap();
             wait.recv_timeout(WORKER_DEADLINE).unwrap();
             Ok(())
-        }));
+        },
+    ));
     Held { task, entered, release }
 }
 async fn queued(job: &JobId) {
@@ -159,11 +163,12 @@ async fn background_review_fetch_identity_bypasses_held_interactive_admission() 
 async fn invalid_checkout_returns_a_typed_refusal_without_waiting_for_an_unrelated_mutation() {
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = mpsc::channel();
-    let active = tokio::spawn(scheduler().run(GitOperationKind::Mutation, None, None, move |_| {
-        started_tx.send(()).expect("mutation starts");
-        release_rx.recv_timeout(WORKER_DEADLINE).expect("release mutation");
-        Ok(())
-    }));
+    let active =
+        tokio::spawn(scheduler().unwrap().run(GitOperationKind::Mutation, None, None, move |_| {
+            started_tx.send(()).expect("mutation starts");
+            release_rx.recv_timeout(WORKER_DEADLINE).expect("release mutation");
+            Ok(())
+        }));
     tokio::time::timeout(TEST_DEADLINE, started_rx)
         .await
         .expect("mutation worker starts")
@@ -184,20 +189,22 @@ async fn invalid_checkout_returns_a_typed_refusal_without_waiting_for_an_unrelat
 async fn mutations_are_serialized_without_excluding_ordinary_reads() {
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = mpsc::channel();
-    let first = tokio::spawn(scheduler().run(GitOperationKind::Mutation, None, None, move |_| {
-        started_tx.send(()).expect("report first mutation start");
-        release_rx.recv_timeout(WORKER_DEADLINE).expect("release first mutation");
-        Ok(())
-    }));
+    let first =
+        tokio::spawn(scheduler().unwrap().run(GitOperationKind::Mutation, None, None, move |_| {
+            started_tx.send(()).expect("report first mutation start");
+            release_rx.recv_timeout(WORKER_DEADLINE).expect("release first mutation");
+            Ok(())
+        }));
     tokio::time::timeout(TEST_DEADLINE, started_rx)
         .await
         .expect("first mutation starts")
         .expect("first mutation reports start");
     let (second_tx, second_rx) = mpsc::channel();
-    let mut second = Box::pin(scheduler().run(GitOperationKind::Mutation, None, None, move |_| {
-        second_tx.send(()).expect("report second mutation start");
-        Ok(())
-    }));
+    let mut second =
+        Box::pin(scheduler().unwrap().run(GitOperationKind::Mutation, None, None, move |_| {
+            second_tx.send(()).expect("report second mutation start");
+            Ok(())
+        }));
     poll_fn(|context| {
         assert!(second.as_mut().poll(context).is_pending());
         Poll::Ready(())
@@ -308,7 +315,7 @@ async fn custom_mutation_rechecks_a_revoked_grant_after_admission() {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let invoked = std::sync::Arc::clone(&calls);
     let task = tokio::spawn(custom_repository_mutation_on(
-        scheduler(),
+        scheduler().unwrap(),
         repo.to_str().unwrap().to_owned(),
         GitOperationKind::Mutation,
         move || {

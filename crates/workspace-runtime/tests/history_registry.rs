@@ -30,7 +30,7 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, Gi
             GrantSource::UserDialog,
         )
         .unwrap();
-    (root, path, scope, GitScheduler::default())
+    (root, path, scope, GitScheduler::new(Default::default()).unwrap())
 }
 
 #[tokio::test]

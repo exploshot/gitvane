@@ -9,6 +9,7 @@ import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteConsentPre
 import { UI_LOCALE } from '@/constants/locale'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }>()
 const emit = defineEmits<{ approve: []; decline: [] }>()
@@ -70,7 +71,7 @@ async function onApprove(): Promise<void> {
 
       <p v-if="preparing" role="status" data-ui="remote-consent.preparing" class="text-gc-12 text-tx2">{{ copy.preparing }}</p>
 
-      <div v-else-if="prepareError !== null" role="alert" data-ui="remote-consent.prepare-error" class="flex flex-col gap-gc-6 text-gc-12 text-red">
+      <div v-else-if="prepareError !== null && !isSchedulerSaturated(prepareError)" role="alert" data-ui="remote-consent.prepare-error" class="flex flex-col gap-gc-6 text-gc-12 text-red">
         <p>{{ copy.prepareFailedPrefix }}{{ remoteConsentPrepareErrorMessage(prepareError) }}</p>
         <GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton>
       </div>
@@ -138,7 +139,7 @@ async function onApprove(): Promise<void> {
         </section>
       </template>
 
-      <p v-if="grantError !== null" role="alert" data-ui="remote-consent.grant-error" class="text-gc-12 text-red">{{ copy.grantFailedPrefix }}{{ grantError.message }}</p>
+      <p v-if="grantError !== null && !isSchedulerSaturated(grantError)" role="alert" data-ui="remote-consent.grant-error" class="text-gc-12 text-red">{{ copy.grantFailedPrefix }}{{ grantError.message }}</p>
 
       <div class="flex gap-gc-8">
         <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :disabled="granting" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>

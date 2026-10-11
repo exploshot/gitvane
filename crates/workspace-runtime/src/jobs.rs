@@ -147,12 +147,6 @@ pub struct GitScheduler {
     inner: Arc<Inner>,
 }
 
-impl Default for GitScheduler {
-    fn default() -> Self {
-        Self::with_limits(SchedulerLimits::default())
-    }
-}
-
 type SlotAcquisition =
     Pin<Box<dyn Future<Output = Result<OwnedSemaphorePermit, tokio::sync::AcquireError>> + Send>>;
 
@@ -327,18 +321,17 @@ impl GitScheduler {
         {
             return Err(invalid("invalid job scheduler limits"));
         }
-        Ok(Self::with_limits(limits))
+        Self::with_limits(limits)
     }
 
-    fn with_limits(limits: SchedulerLimits) -> Self {
-        let parallelism = match std::thread::available_parallelism() {
-            Ok(count) => count.get(),
-            Err(_) => INTERACTIVE_SLOT_FLOOR,
-        };
+    fn with_limits(limits: SchedulerLimits) -> Result<Self, Error> {
+        let parallelism = std::thread::available_parallelism()
+            .map_err(|error| Error::SchedulerParallelismUnavailable { detail: error.to_string() })?
+            .get();
         let interactive = parallelism.clamp(INTERACTIVE_SLOT_FLOOR, INTERACTIVE_SLOT_CAP);
         let background = (parallelism / BACKGROUND_SLOT_DIVISOR)
             .clamp(BACKGROUND_SLOT_FLOOR, BACKGROUND_SLOT_CAP);
-        Self {
+        Ok(Self {
             inner: Arc::new(Inner {
                 active_mutations: AtomicUsize::new(0),
                 submitted_jobs: AtomicUsize::new(0),
@@ -372,7 +365,7 @@ impl GitScheduler {
                 }),
                 limits,
             }),
-        }
+        })
     }
 
     pub fn poll(&self, job: &JobId) -> Result<JobProgress, Error> {

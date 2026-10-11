@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcHistoryCodeSearch from '@/components/molecules/GcHistoryCodeSearch.vue'
-import { HISTORY_SEARCH_COPY } from '@/constants/historySearch'
+import { HISTORY_SEARCH_COPY, HISTORY_SEARCH_POLL_MS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const commands = vi.hoisted(() => ({ issueJobSequence: vi.fn(), getJobProgress: vi.fn(), cancelJob: vi.fn() }))
@@ -16,7 +16,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
-  commands.getJobProgress.mockResolvedValue({ status: 'ok', data: { completedUnits: 1, totalUnits: null } })
+  commands.getJobProgress.mockResolvedValue({ status: 'ok', data: { job: { queryKey: 'history-search', sequence: 1 }, phase: { kind: 'running' }, completedUnits: 1, totalUnits: null } })
 })
 
 it('searches code history and opens a hit in the graph', async () => {
@@ -97,4 +97,34 @@ it('cancels a running job and ignores its late result', async () => {
   await flushPromises()
   expect(wrapper.find('[data-history-hit]').exists()).toBe(false)
   expect(tasks.tasks.length).toBe(0)
+})
+
+it('moves a production history search from queued to running from its job snapshot', async () => {
+  vi.useFakeTimers()
+  try {
+    let resolveResult: (value: unknown) => void = () => undefined
+    api.searchHistory.mockReturnValue(new Promise(resolve => { resolveResult = resolve }))
+    commands.getJobProgress
+      .mockResolvedValueOnce({ status: 'ok', data: { job: { queryKey: 'history-search', sequence: 1 }, phase: { kind: 'queued' }, completedUnits: 0, totalUnits: null } })
+      .mockResolvedValueOnce({ status: 'ok', data: { job: { queryKey: 'history-search', sequence: 1 }, phase: { kind: 'running' }, completedUnits: 1, totalUnits: null } })
+    const pinia = createPinia()
+    const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [pinia] } })
+    await wrapper.get('[data-ui="history-search.pattern"]').setValue('code')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(HISTORY_SEARCH_POLL_MS)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(HISTORY_SEARCH_POLL_MS)
+    expect(tasks.tasks[0]?.phase).toBe('running')
+    expect(tasks.tasks[0]?.queuedWaitMs).toBe(2 * HISTORY_SEARCH_POLL_MS)
+    resolveResult({ status: 'ok', data: { hits: [], examined: 1, truncated: false } })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+    wrapper.unmount()
+  } finally {
+    vi.useRealTimers()
+  }
 })

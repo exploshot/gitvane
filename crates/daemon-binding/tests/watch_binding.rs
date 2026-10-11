@@ -37,7 +37,7 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
     }
     let binding = DaemonReadBinding::with_repositories_and_watches(
         Arc::clone(&scope),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::new(agents::LeaseService::new(
             LEASE_CAPACITY,
@@ -117,7 +117,7 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
         root.path(),
         GrantSource::UserDialog,
     )?;
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&scope),
         scheduler.clone(),

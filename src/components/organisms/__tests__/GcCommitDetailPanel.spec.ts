@@ -54,6 +54,20 @@ function mountPanel() {
 }
 
 describe('GcCommitDetailPanel', () => {
+  it('does not render scheduler saturation in commit diff errors', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({
+      commitGraph: [childCommit], selectedSha: childCommit.sha,
+      commitDiffLoadState: 'error',
+      commitDiffError: { code: 'scheduler_saturated', message: 'scheduler saturated' },
+    })
+    await nextTick()
+    expect(wrapper.text()).not.toContain('scheduler saturated')
+    store.commitDiffFileSummaries = summaries([diffFile])
+    await nextTick()
+    expect(wrapper.text()).not.toContain('scheduler saturated')
+  })
+
   it('asks for a selection before a commit is chosen', () => {
     const { wrapper } = mountPanel()
     const empty = wrapper.findComponent(GcEmptyState)

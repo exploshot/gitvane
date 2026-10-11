@@ -2,7 +2,7 @@
 import { computed, onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
@@ -222,7 +222,7 @@ onScopeDispose(() => { generation += 1 })
       <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
       <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
     </div>
-    <p v-if="workdirFileError" role="alert" class="changes-error">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
+    <p v-if="workdirFileError && !isSchedulerSaturated(workdirFileError)" role="alert" class="changes-error">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <section v-for="group in groups" :key="group.comparison" class="changes-group" :class="{ collapsed: !expanded[group.comparison] }" :data-comparison="group.comparison">
       <div class="changes-heading">
         <button type="button" class="changes-disclosure" :aria-expanded="expanded[group.comparison]" :aria-controls="`${groupId}-${group.comparison}`" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]">

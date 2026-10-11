@@ -34,7 +34,7 @@ const OPEN_REPOSITORY_REMOTE_URL: &str = "https://example.test/repository";
 
 #[tokio::test]
 async fn job_registry_restricts_progress_and_cancellation_to_the_owning_repository() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let owner = PathBuf::from("/repository/owner");
     let other = PathBuf::from("/repository/other");
     let job = JobId { query_key: SCOPED_QUERY.to_owned(), sequence: 1 };
@@ -83,7 +83,7 @@ async fn opening_repository_with_many_remotes_and_branches_waits_and_releases_ad
     drop(tree);
     drop(repository);
 
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let capacity = SchedulerLimits::default().admitted;
     assert!(OPEN_REPOSITORY_POPULATION > capacity);
     let (held, started, release) = hold_read(
@@ -401,7 +401,7 @@ async fn evicted_mutation_sequence_cannot_run_again() {
 
 #[tokio::test]
 async fn background_read_keeps_foreground_lanes_available_and_observes_shutdown() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
     let held_scheduler = scheduler.clone();
@@ -439,7 +439,7 @@ fn job(name: &str) -> JobId {
 
 #[test]
 fn missing_runtime_returns_a_typed_error_before_executing() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let called = Arc::new(AtomicBool::new(false));
     let operation_called = Arc::clone(&called);
     let mut operation = Box::pin(scheduler.run(GitOperationKind::Read, None, None, move |_| {
@@ -459,7 +459,7 @@ async fn queued_headless_job_cancellation_keeps_the_closure_unexecuted() {
 }
 
 async fn assert_queued_cancellation(kind: GitOperationKind) {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
     let held_scheduler = scheduler.clone();
@@ -513,7 +513,7 @@ async fn assert_queued_cancellation(kind: GitOperationKind) {
 
 #[tokio::test]
 async fn shutdown_drains_a_running_headless_mutation_without_blocking_tokio() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
     let active_scheduler = scheduler.clone();
@@ -553,7 +553,7 @@ async fn shutdown_drains_a_running_headless_mutation_without_blocking_tokio() {
 
 #[tokio::test]
 async fn worker_failure_is_typed_and_retains_a_terminal_job_record() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = job("worker-failure");
     let result = scheduler
         .run::<(), _>(GitOperationKind::Read, None, Some(id.clone()), |_| {
@@ -566,7 +566,7 @@ async fn worker_failure_is_typed_and_retains_a_terminal_job_record() {
 
 #[tokio::test]
 async fn indexed_read_keeps_ordinary_reads_available_and_observes_shutdown() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
     let held_scheduler = scheduler.clone();
@@ -906,7 +906,7 @@ fn hold_read_as(
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn failed_ledger_write_does_not_cancel_incumbent_read() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let first = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: 1 };
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
@@ -948,7 +948,7 @@ async fn assert_pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) 
 #[tokio::test]
 async fn one_repository_cannot_reserve_both_read_or_heavy_lanes_with_queued_work() {
     for kind in [GitOperationKind::Read, GitOperationKind::HeavyRead] {
-        let scheduler = GitScheduler::default();
+        let scheduler = GitScheduler::new(Default::default()).unwrap();
         let (held, started, release) = hold_read(scheduler.clone(), kind, "a", "held-a");
         tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
         let mut queued = Vec::new();
@@ -987,7 +987,7 @@ async fn one_repository_cannot_reserve_both_read_or_heavy_lanes_with_queued_work
 
 #[tokio::test]
 async fn heavy_global_limit_and_repository_limit_survive_running_future_abort() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, started, release_first) =
         hold_read(scheduler.clone(), GitOperationKind::HeavyRead, "a", "running-a");
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -1043,7 +1043,7 @@ async fn heavy_global_limit_and_repository_limit_survive_running_future_abort() 
 
 #[tokio::test]
 async fn refresh_keeps_mutation_exclusion_without_reserving_global_reads_while_queued() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (mutation, started, release) =
         hold_read(scheduler.clone(), GitOperationKind::Mutation, "a", "mutation-a");
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -1075,7 +1075,7 @@ async fn refresh_keeps_mutation_exclusion_without_reserving_global_reads_while_q
 
 #[tokio::test]
 async fn shutdown_cancels_both_repository_and_global_read_waiters() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, started, release_first) =
         hold_read(scheduler.clone(), GitOperationKind::HeavyRead, "a", "shutdown-a");
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -1107,7 +1107,7 @@ async fn shutdown_cancels_both_repository_and_global_read_waiters() {
 
 #[tokio::test]
 async fn a_running_mutation_without_a_safe_point_still_refuses_cancellation() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = job("running-opaque-mutation");
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
@@ -1148,7 +1148,7 @@ async fn a_running_mutation_without_a_safe_point_still_refuses_cancellation() {
 
 #[tokio::test]
 async fn a_running_mutation_resumable_at_a_safe_point_is_flagged_for_its_own_worker() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = job("running-resumable-mutation");
     let (entered, started) = tokio::sync::oneshot::channel();
     let observed = Arc::new(AtomicBool::new(false));
@@ -1193,7 +1193,7 @@ async fn a_running_mutation_resumable_at_a_safe_point_is_flagged_for_its_own_wor
 
 #[tokio::test]
 async fn queued_mutations_cancel_before_execution_whatever_their_interruption() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (occupant, started, release) =
         hold_read(scheduler.clone(), GitOperationKind::Mutation, "queued", "queued-occupant");
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -1267,7 +1267,7 @@ fn hold_resumable_mutation(
 
 #[tokio::test]
 async fn superseding_a_query_key_leaves_a_running_resumable_mutation_alone() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: 1 };
     let (held, started) = hold_resumable_mutation(scheduler.clone(), "supersede", id.clone());
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -1288,7 +1288,7 @@ async fn superseding_a_query_key_leaves_a_running_resumable_mutation_alone() {
 
 #[tokio::test]
 async fn scheduler_shutdown_leaves_a_running_resumable_mutation_alone() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = JobId { query_key: SHUTDOWN_QUERY.to_owned(), sequence: 1 };
     let (held, started) = hold_resumable_mutation(scheduler.clone(), "shutdown", id.clone());
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -1303,7 +1303,7 @@ async fn scheduler_shutdown_leaves_a_running_resumable_mutation_alone() {
 
 #[tokio::test]
 async fn a_safe_point_cancellation_is_the_terminal_phase_of_a_resumable_mutation() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = job("safe-point-mutation");
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
@@ -1347,7 +1347,7 @@ async fn a_safe_point_cancellation_is_the_terminal_phase_of_a_resumable_mutation
 
 #[tokio::test]
 async fn history_purge_progress_checkpoint_marks_cancellation() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = job("history-purge-progress");
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
@@ -1393,7 +1393,7 @@ async fn history_purge_progress_checkpoint_marks_cancellation() {
 
 #[tokio::test]
 async fn history_purge_publication_barrier_refuses_late_cancellation() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = job("history-purge-publication");
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
@@ -1428,7 +1428,7 @@ async fn history_purge_publication_barrier_refuses_late_cancellation() {
 
 #[tokio::test]
 async fn a_mutation_without_a_safe_point_cannot_declare_one() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (report, refusals) = mpsc::channel();
     scheduler
         .run(GitOperationKind::Mutation, Some(PathBuf::from("opaque")), None, move |context| {
@@ -1443,7 +1443,7 @@ async fn a_mutation_without_a_safe_point_cannot_declare_one() {
 
 #[tokio::test]
 async fn superseded_review_diff_burst_reclaims_admission_and_slot_waiters() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let capacity = SchedulerLimits::default().admitted;
     let population = capacity * 2 + 1;
     assert!(population > capacity);
@@ -1599,7 +1599,7 @@ async fn superseding_reads_reclaims_queued_capacity_before_replacement_registrat
 
 #[tokio::test]
 async fn superseding_reads_cancels_running_async_read_but_keeps_equal_or_newer_requests() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let old_id = job(SUPERSEDED_QUERY);
     let mut old = Box::pin(scheduler.run_read_async(old_id.clone(), |_| async {
         std::future::pending::<Result<(), Error>>().await
@@ -1631,7 +1631,7 @@ async fn superseding_reads_preserves_queued_and_running_mutations() {
     ];
     assert_eq!(kinds.len(), 3);
     for kind in kinds {
-        let scheduler = GitScheduler::default();
+        let scheduler = GitScheduler::new(Default::default()).unwrap();
         let id = job(SUPERSEDED_QUERY);
         let (held, started, release) =
             hold_read_as(scheduler.clone(), kind, "mutation-repository", id.clone());
@@ -1662,7 +1662,7 @@ async fn superseding_reads_preserves_queued_and_running_mutations() {
 
 #[test]
 fn superseding_reads_rejects_invalid_identity_and_shutdown() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     assert!(matches!(
         scheduler.supersede_reads(&JobId { query_key: String::new(), sequence: NEWER_SEQUENCE }),
         Err(Error::Validation { .. })

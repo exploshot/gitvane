@@ -17,6 +17,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 
 defineProps<{ fixedTarget?: boolean }>()
@@ -124,14 +125,14 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <p v-if="repoPath === null" role="status" data-ui="diff.unavailable" class="text-gc-13 text-tx3">{{ DIFF_COPY.noRepository }}</p>
         <p v-else-if="diffLoadState === 'idle'" class="text-gc-13 text-tx3">{{ DIFF_COPY.idle }}</p>
-        <div v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0" role="alert" class="text-gc-13 text-red">
+        <div v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0 && !isSchedulerSaturated(diffError)" role="alert" class="text-gc-13 text-red">
           <p>{{ DIFF_COPY.error }}</p>
           <p v-if="diffError">{{ diffError.code }}: {{ diffError.message }}</p>
         </div>
         <div v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" />
         <p v-else-if="diffFileSummaries.length === 0" data-diff-empty class="text-gc-13 text-tx3">{{ DIFF_COPY.empty }}</p>
         <div v-else class="flex min-w-0 flex-col gap-gc-12">
-          <p v-if="diffLoadState === 'error' && diffError" role="alert" class="text-gc-13 text-red">{{ diffError.code }}: {{ diffError.message }}</p>
+          <p v-if="diffLoadState === 'error' && diffError && !isSchedulerSaturated(diffError)" role="alert" class="text-gc-13 text-red">{{ diffError.code }}: {{ diffError.message }}</p>
           <label class="flex min-w-0 items-center gap-gc-8 text-gc-12">
             {{ DIFF_VIEWPORT_COPY.file }}
             <select data-diff-file-select :value="selectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @change="selectFile">

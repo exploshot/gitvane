@@ -135,7 +135,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
         <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
         <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
       </div>
-      <p v-if="workdirFileError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
+      <p v-if="workdirFileError && !isSchedulerSaturated(workdirFileError)" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <template v-if="loadState === 'ready' && valid">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
       <GcFileSearch v-if="!knownClean" v-model="fileQuery" :matched="filtered.length" :total="rows.length" />

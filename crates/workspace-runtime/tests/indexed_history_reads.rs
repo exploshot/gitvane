@@ -118,7 +118,7 @@ impl Fixture {
                 GrantSource::UserDialog,
             )
             .unwrap();
-        let scheduler = GitScheduler::default();
+        let scheduler = GitScheduler::new(Default::default()).unwrap();
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
         let pause_requested = Arc::new(AtomicBool::new(false));

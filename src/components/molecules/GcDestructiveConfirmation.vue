@@ -16,6 +16,7 @@ import {
 } from '@/constants/destructiveConfirmation'
 import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { IpcError, OperationConsequence } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = defineProps<{
   operation: ConfirmationOperation
@@ -86,7 +87,7 @@ const confirmDisabled = computed(() => props.pending || (!['deleteRemoteBranch',
         </ul>
       </section>
 
-      <p v-if="error !== null" role="alert" data-ui="destructive-confirmation.error" class="text-gc-13 text-red">{{ error.message }}</p>
+      <p v-if="error !== null && !isSchedulerSaturated(error)" role="alert" data-ui="destructive-confirmation.error" class="text-gc-13 text-red">{{ error.message }}</p>
 
       <div class="flex gap-gc-8">
         <GcButton autofocus variant="primary" data-ui="destructive-confirmation.cancel" @click="emit('cancel')">{{ DESTRUCTIVE_CONFIRMATION_COPY.cancel }}</GcButton>

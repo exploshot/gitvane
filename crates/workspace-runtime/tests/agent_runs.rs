@@ -1411,7 +1411,7 @@ async fn fixture_with_launch(launch: RunLaunchConfig) -> Fixture {
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("lease service"),
     );
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let services = RunServices::new(
         Arc::clone(&scope),
         Arc::clone(&store),
@@ -7929,7 +7929,7 @@ async fn killed_runner_host_settles_after_restart() {
         let services = RunServices::new(
             scope,
             store,
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             DEFAULT_RUN_CAPACITY,
             process_config(CRASH_PROCESS_ARGUMENT),
@@ -8008,7 +8008,7 @@ async fn queued_same_repository_run_dispatches_after_host_kill() {
         let services = RunServices::new(
             scope,
             store,
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             DEFAULT_RUN_CAPACITY,
             process_config(CONCURRENT_CRASH_PROCESS_ARGUMENT),

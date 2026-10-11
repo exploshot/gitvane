@@ -49,7 +49,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
     let owner = leases.open_session("worker").unwrap();
     let worker = leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
     let permit = worker.begin_mutation().unwrap();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     for broken in [false, true] {
         if broken {
             leases.break_lease(worker.id()).unwrap();

@@ -116,7 +116,7 @@ async fn queued_cancellation_releases_admission_for_waiting_ipc_job() {
 
 #[tokio::test]
 async fn running_read_cancellation_is_observed_at_a_safe_checkpoint() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let id = job("read", 1);
     let (handle, started, release) =
         hold(scheduler.clone(), GitOperationKind::HeavyRead, None, id.clone());
@@ -139,7 +139,7 @@ async fn running_read_cancellation_is_observed_at_a_safe_checkpoint() {
 
 #[tokio::test]
 async fn newer_sequence_suppresses_old_read_and_mutations_finish_during_shutdown() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let old = job("graph", 1);
     let (first, started, release) = hold(
         scheduler.clone(),
@@ -223,7 +223,7 @@ async fn linked_worktrees_serialize_while_an_unrelated_repository_runs_in_parall
     let other_key = git_engine::repository_identity(unrelated.path().to_str().unwrap()).unwrap();
     assert_eq!(main_key, linked_key);
     assert_ne!(main_key, other_key);
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, started, release) =
         hold(scheduler.clone(), GitOperationKind::Mutation, Some(main_key), job("main", 1));
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -318,7 +318,7 @@ async fn abandoning_a_queued_future_records_cancellation_and_releases_admission(
 async fn shutdown_drain_waits_for_running_mutations_without_blocking_the_runtime() {
     use std::future::{Future, poll_fn};
     use std::task::Poll;
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let mutation = job("drained-mutation", 1);
     let (handle, started, release) = hold(
         scheduler.clone(),

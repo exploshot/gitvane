@@ -20,6 +20,7 @@ import type { ConflictChoiceKind } from '@/constants/conflict'
 import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = withDefaults(defineProps<{
   repoPath: string | null
@@ -40,7 +41,7 @@ const {
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => loadState.value === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => CONFLICT_COPY.loading,
-  failure: () => error.value?.message ?? null,
+  failure: () => isSchedulerSaturated(error.value) ? null : error.value?.message ?? null,
 })
 
 const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT
@@ -126,7 +127,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
       </aside>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <p v-if="loadState === 'idle'" data-conflict-idle class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.idle }}</p>
-        <div v-else-if="loadState === 'error'" role="alert" data-conflict-error class="p-gc-12 text-gc-13 text-red">
+        <div v-else-if="loadState === 'error' && !isSchedulerSaturated(error)" role="alert" data-conflict-error class="p-gc-12 text-gc-13 text-red">
           <p>{{ CONFLICT_COPY.errorHeading }}</p>
           <p v-if="error">{{ error.code }}: {{ error.message }}</p>
         </div>
@@ -167,7 +168,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
               @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'theirs')"
             />
           </div>
-          <p v-if="submitError" role="alert" data-submit-error class="shrink-0 border-t border-bd px-gc-12 py-gc-8 text-gc-12 text-red">
+          <p v-if="submitError && !isSchedulerSaturated(submitError)" role="alert" data-submit-error class="shrink-0 border-t border-bd px-gc-12 py-gc-8 text-gc-12 text-red">
             {{ CONFLICT_COPY.submitFailed }} {{ submitError.code }}: {{ submitError.message }}
           </p>
           <footer :class="CONFLICT_LAYOUT.bar" class="flex shrink-0 items-center gap-gc-8 border-t border-bd bg-panel px-gc-16">

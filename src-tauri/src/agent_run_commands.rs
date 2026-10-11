@@ -88,7 +88,7 @@ pub fn initialize(
     bus: BusService,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let scope = dispatch::repository_scope_handle();
-    let scheduler = dispatch::scheduler().runtime_clone();
+    let scheduler = dispatch::scheduler()?.runtime_clone();
     let leases = desktop_workers::current()?.leases();
     gitvane_core::agent_run_setup::initialize_run_services(
         store,

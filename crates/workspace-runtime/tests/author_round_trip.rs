@@ -760,7 +760,7 @@ async fn reviewed_round_trip() -> RoundTrip {
     let services = RunServices::new(
         scope,
         Arc::clone(&store),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         DEFAULT_RUN_CAPACITY,
         launch,
@@ -1436,7 +1436,7 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
         RunServices::new(
             scope,
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             DEFAULT_RUN_CAPACITY,
             launch,
@@ -1587,7 +1587,7 @@ async fn deliver_three_independent_author_pull_requests() {
         RunServices::new(
             scope,
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             DEFAULT_RUN_CAPACITY,
             launch,

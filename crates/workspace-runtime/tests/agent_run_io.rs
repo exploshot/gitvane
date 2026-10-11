@@ -298,7 +298,7 @@ async fn fixture_with_argument(argument: &str) -> Fixture {
     let services = RunServices::new(
         Arc::clone(&scope),
         Arc::clone(&store),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         Arc::clone(&leases),
         DEFAULT_RUN_CAPACITY,
         launch.clone(),
@@ -671,7 +671,7 @@ async fn unread_prior_attempt_output_refuses_resume_after_restart() {
         let restarted = RunServices::new(
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&fixture.leases),
             DEFAULT_RUN_CAPACITY,
             fixture.launch.clone(),
@@ -816,7 +816,7 @@ async fn unconfirmed_start_retains_output_capacity_without_safe_recovery() {
         let restarted = RunServices::new(
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&fixture.leases),
             DEFAULT_RUN_CAPACITY,
             fixture.launch.clone(),
@@ -873,7 +873,7 @@ async fn cancelled_resume_before_transition_leaves_paused_capacity_free() {
         let restarted = RunServices::new(
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&fixture.leases),
             DEFAULT_RUN_CAPACITY,
             fixture.launch.clone(),
@@ -917,7 +917,7 @@ async fn cancelled_resume_after_transition_recovers_queued_reservation() {
         let restarted = RunServices::new(
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&fixture.leases),
             DEFAULT_RUN_CAPACITY,
             fixture.launch.clone(),
@@ -977,7 +977,7 @@ async fn cancelled_resume_requeues_when_runner_has_no_recovery_record() {
         let restarted = RunServices::new(
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&fixture.leases),
             DEFAULT_RUN_CAPACITY,
             fixture.launch.clone(),
@@ -1179,7 +1179,7 @@ async fn restart_without_verified_artifact_reference_refuses_replay() {
         let restarted = RunServices::new(
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&fixture.leases),
             DEFAULT_RUN_CAPACITY,
             fixture.launch.clone(),

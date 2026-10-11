@@ -131,7 +131,7 @@ async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repos
         RunServices::new(
             ngg::ipc::dispatch::repository_scope_handle(),
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::default(),

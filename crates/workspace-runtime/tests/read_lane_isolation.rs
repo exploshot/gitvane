@@ -598,7 +598,7 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
 
 #[tokio::test]
 async fn refresh_lane_shutdown_cancels_queued_waiters_and_rejects_new_refreshes() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, release_first) =
         hold_started(&scheduler, GitOperationKind::Refresh, Some("a")).await;
     let (second, release_second) =
@@ -642,7 +642,7 @@ async fn refresh_lane_shutdown_cancels_queued_waiters_and_rejects_new_refreshes(
 
 #[tokio::test]
 async fn refresh_without_repository_never_enters_the_legacy_mutation_slot() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (legacy, release) = hold_started(&scheduler, GitOperationKind::Mutation, None).await;
     let queued = job("legacy-queued");
     let mut fenced = Box::pin(scheduler.run(
@@ -673,7 +673,7 @@ async fn refresh_without_repository_never_enters_the_legacy_mutation_slot() {
 
 #[tokio::test]
 async fn refresh_lane_is_bounded_per_repository_and_globally_with_queued_cancellation() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, release_first) =
         hold_started(&scheduler, GitOperationKind::Refresh, Some("a")).await;
     let same = job("refresh-a-queued");

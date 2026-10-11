@@ -28,14 +28,14 @@ pub fn initialize_mcp_host(
     service: &DesktopToolingService,
     store: Arc<store::SqlStore>,
     bus: BusService,
-) -> SharedMcpHost {
-    SharedMcpHost::new(
+) -> shared_errors::Result<SharedMcpHost> {
+    Ok(SharedMcpHost::new(
         service,
         dispatch::repository_scope_handle(),
-        dispatch::scheduler().runtime_clone(),
+        dispatch::scheduler()?.runtime_clone(),
         store,
         bus,
-    )
+    ))
 }
 
 fn safe_error(error: Error) -> IpcError {

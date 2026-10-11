@@ -3,9 +3,9 @@ import { computed, ref, watch } from 'vue'
 
 import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { BranchHygieneEntry, BranchHygieneReport } from '@/types/generated/bindings'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null; active: boolean }>()
 const emit = defineEmits<{ openGraph: [sha: string] }>()
@@ -78,7 +78,8 @@ async function load(): Promise<void> {
     const result = await commands.classifyBranchHygiene(path, base, days)
     if (id !== requestId) return
     if (result.status === 'error' || result.data.health === null || result.data.health === undefined) {
-      failure.value = result.status === 'error' ? result.error.message : copy.unavailable
+      failure.value = result.status === 'error' && isSchedulerSaturated(result.error) ? null
+        : result.status === 'error' ? result.error.message : copy.unavailable
       state.value = 'unavailable'
       return
     }
@@ -86,7 +87,7 @@ async function load(): Promise<void> {
     state.value = 'ready'
   } catch (reason) {
     if (id !== requestId) return
-    failure.value = errorMessage(reason, copy.unavailable)
+    failure.value = isSchedulerSaturated(reason) ? null : errorMessage(reason, copy.unavailable)
     state.value = 'unavailable'
   }
 }
@@ -116,7 +117,7 @@ async function deleteSelected(): Promise<void> {
         branchName: entry.branchName, observedTipOid: entry.tipOid, observedVerdict: entry.verdict,
       })
       if (result.status === 'error') {
-        mutationFailure = result.error.message
+        mutationFailure = isSchedulerSaturated(result.error) ? null : result.error.message
         break
       }
     }
@@ -124,7 +125,7 @@ async function deleteSelected(): Promise<void> {
     await load()
     failure.value = mutationFailure
   } catch (reason) {
-    failure.value = errorMessage(reason, copy.mutationFailed)
+    failure.value = isSchedulerSaturated(reason) ? null : errorMessage(reason, copy.mutationFailed)
   } finally {
     deleting.value = false
   }

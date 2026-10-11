@@ -25,6 +25,7 @@ import {
   SUBMODULE_URL_SCHEME_LABELS,
 } from '@/constants/submodules'
 import type { IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubtreeEntry } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = defineProps<{
   path: string
@@ -86,7 +87,7 @@ function confirmRemove(): void {
       <button type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" class="shrink-0 rounded-gc-3 px-gc-4 text-tx3 hover:bg-elev hover:text-tx" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></button>
     </header>
 
-    <p v-if="error" role="alert" data-ui="submodule-inspector.error" class="break-words text-red">
+    <p v-if="error && !isSchedulerSaturated(error)" role="alert" data-ui="submodule-inspector.error" class="break-words text-red">
       {{ error.message }}
       <button type="button" data-ui="submodule-inspector.retry" class="underline" @click="emit('retry')">{{ copy.retry }}</button>
     </p>
@@ -195,7 +196,7 @@ function confirmRemove(): void {
     </section>
 
     <section v-if="entry" data-ui="submodule-inspector.actions" class="flex flex-col gap-gc-4">
-      <p v-if="actionError" role="alert" data-ui="submodule-inspector.action-error" class="break-words text-red">{{ actionError.message }}</p>
+      <p v-if="actionError && !isSchedulerSaturated(actionError)" role="alert" data-ui="submodule-inspector.action-error" class="break-words text-red">{{ actionError.message }}</p>
       <div class="flex flex-wrap gap-gc-4">
         <GcButton v-if="isUninitialized" data-ui="submodule-inspector.action-init" :disabled="actionPending" @click="emit('init')">{{ copy.initSubmodule }}</GcButton>
         <GcButton data-ui="submodule-inspector.action-sync-url" :disabled="actionPending" @click="emit('syncUrl')">{{ copy.syncUrlSubmodule }}</GcButton>

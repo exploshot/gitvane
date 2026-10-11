@@ -596,7 +596,7 @@ fn reviewer_capability_is_false_without_microvm_or_mcp() {
     let services = RunServices::new_isolated_no_accounts(
         Arc::new(RepositoryScope::default()),
         store,
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         RUN_CAPACITY,
         RunLaunchConfig::default(),

@@ -10,7 +10,7 @@ use workspace_runtime::jobs::JobLane;
 
 pub use workspace_runtime::jobs::{JobContext, MutationInterruption, SchedulerLimits};
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct GitScheduler(workspace_runtime::jobs::GitScheduler);
 
 impl GitScheduler {

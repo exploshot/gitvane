@@ -765,7 +765,7 @@ impl Local {
             git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
         let cache = Arc::new(store::open_in_memory()?);
         let graph_cache = GraphCacheService::new(Arc::clone(&cache))?;
-        let scheduler = GitScheduler::default();
+        let scheduler = GitScheduler::new(Default::default())?;
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| Error::Ipc { detail: error.to_string() })?;
         let history_index = HistoryIndexService::new(

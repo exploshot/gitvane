@@ -72,7 +72,7 @@ fn populated_status(
 #[tokio::test]
 async fn history_status_reuses_admission_and_returns_populated_metadata() {
     let (_root, path, identity, db) = fixture();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let admitted = admission(&scheduler, path.clone()).await;
     let expected_path = admitted.runtime_admission().unwrap().repository_key().to_path_buf();
     let result = admitted_history_status_on(&scheduler, admitted, move |owned| {
@@ -92,7 +92,7 @@ async fn history_status_reuses_admission_and_returns_populated_metadata() {
 #[tokio::test]
 async fn history_status_refuses_replaced_grant_before_running_operation() {
     let (_root, path, identity, db) = fixture();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let admitted = admission(&scheduler, path.clone()).await;
     assert!(remove_repository_grant(&identity).unwrap());
     let directory = Path::new(&path);
@@ -113,7 +113,7 @@ async fn history_status_refuses_replaced_grant_before_running_operation() {
 #[tokio::test]
 async fn history_status_refuses_success_after_grant_is_revoked_during_operation() {
     let (_root, path, identity, db) = fixture();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let admitted = admission(&scheduler, path).await;
     let called = Arc::new(AtomicBool::new(false));
     let observed = Arc::clone(&called);

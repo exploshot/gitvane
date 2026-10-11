@@ -102,9 +102,12 @@ fn log_scope_result<T>(path: &Path, result: shared_errors::Result<T>) -> shared_
 
 pub use workspace_runtime::jobs::GitOperationKind;
 
-pub(crate) fn scheduler() -> &'static GitScheduler {
-    static SCHEDULER: OnceLock<GitScheduler> = OnceLock::new();
-    SCHEDULER.get_or_init(GitScheduler::default)
+pub(crate) fn scheduler() -> Result<&'static GitScheduler, shared_errors::Error> {
+    static SCHEDULER: OnceLock<Result<GitScheduler, shared_errors::Error>> = OnceLock::new();
+    SCHEDULER
+        .get_or_init(|| GitScheduler::new(SchedulerLimits::default()))
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 pub async fn run_git_operation<T, F>(kind: GitOperationKind, operation: F) -> Result<T, IpcError>
@@ -113,7 +116,7 @@ where
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
     require_read_kind(kind)?;
-    scheduler().run(kind, None, None, move |_| operation()).await
+    scheduler()?.run(kind, None, None, move |_| operation()).await
 }
 
 pub async fn run_persistence_write<T>(
@@ -132,7 +135,7 @@ struct AdmissionIdentity {
 }
 
 async fn identity(repo_path: String) -> Result<AdmissionIdentity, IpcError> {
-    identity_on(scheduler(), repo_path, GitOperationKind::Read).await
+    identity_on(scheduler()?, repo_path, GitOperationKind::Read).await
 }
 
 pub async fn admit_conflict_agent_repository(
@@ -177,7 +180,7 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
-    repository_operation_on(scheduler(), repo_path, kind, move |_| operation()).await
+    repository_operation_on(scheduler()?, repo_path, kind, move |_| operation()).await
 }
 
 // see NGG-344: the admitted common dir is the repository identity a caller
@@ -191,7 +194,7 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
 {
-    repository_operation_on(scheduler(), repo_path, kind, operation).await
+    repository_operation_on(scheduler()?, repo_path, kind, operation).await
 }
 
 pub async fn run_repository_workdir_operation<T, F>(
@@ -210,8 +213,8 @@ where
         GitOperationKind::Read
     };
     let AdmissionIdentity { common, admission, .. } =
-        identity_on(scheduler(), repo_path, admission_kind).await?;
-    scheduler()
+        identity_on(scheduler()?, repo_path, admission_kind).await?;
+    scheduler()?
         .run(kind, Some(common), None, move |_| {
             log_scope_result(
                 admission.local(),
@@ -264,7 +267,7 @@ where
 {
     require_read_kind(kind)?;
     let AdmissionIdentity { common: identity, admission, .. } = identity(repo_path).await?;
-    scheduler()
+    scheduler()?
         .run(kind, Some(identity.clone()), Some(job), move |context| {
             log_scope_result(
                 admission.local(),
@@ -276,17 +279,17 @@ where
 }
 
 pub fn poll_job(job: &JobId) -> Result<JobProgress, IpcError> {
-    scheduler().poll(job).map_err(IpcError::from)
+    scheduler()?.poll(job).map_err(IpcError::from)
 }
 pub fn cancel_job(request: &JobCancelRequest) -> Result<JobProgress, IpcError> {
-    scheduler().cancel(request).map_err(IpcError::from)
+    scheduler()?.cancel(request).map_err(IpcError::from)
 }
 pub fn shutdown_jobs() -> Result<(), IpcError> {
-    scheduler().shutdown().map_err(IpcError::from)
+    scheduler()?.shutdown().map_err(IpcError::from)
 }
 
 pub async fn shutdown_jobs_and_drain() -> Result<(), IpcError> {
-    scheduler().shutdown_and_drain().await.map_err(IpcError::from)
+    scheduler()?.shutdown_and_drain().await.map_err(IpcError::from)
 }
 
 pub(crate) struct HistoryAdmission(Arc<AdmissionIdentity>);
@@ -321,7 +324,7 @@ where
         + Send
         + 'static,
 {
-    admitted_history_status_on(scheduler(), admission, operation).await
+    admitted_history_status_on(scheduler()?, admission, operation).await
 }
 
 async fn admitted_history_status_on<F>(
@@ -357,9 +360,9 @@ where
     F: FnOnce(HistoryAdmission) -> shared_errors::Result<T> + Send + 'static,
 {
     require_read_kind(kind)?;
-    let admitted = HistoryAdmission(Arc::new(identity_on(scheduler(), repo_path, kind).await?));
+    let admitted = HistoryAdmission(Arc::new(identity_on(scheduler()?, repo_path, kind).await?));
     let retained = HistoryAdmission(Arc::clone(&admitted.0));
-    scheduler()
+    scheduler()?
         .run(kind, Some(admitted.0.common.clone()), None, move |context| {
             context.checkpoint()?;
             retained.checkpoint()?;
@@ -404,7 +407,7 @@ pub async fn run_repository_read_in_lane(
         }
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
-    scheduler()
+    scheduler()?
         .run_read_in_lane(repository_scope_handle(), path, operation, services, job, lane)
         .await
 }
@@ -423,7 +426,7 @@ pub async fn run_repository_mutation(
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     let owner = crate::desktop_workers::current()?;
-    scheduler().run_mutation(repository_scope_handle(), path, operation, job, owner.gate()).await
+    scheduler()?.run_mutation(repository_scope_handle(), path, operation, job, owner.gate()).await
 }
 
 pub async fn run_custom_repository_mutation<T, F>(
@@ -437,7 +440,7 @@ where
         + 'static,
 {
     custom_repository_mutation_on(
-        scheduler(),
+        scheduler()?,
         repo_path,
         GitOperationKind::Mutation,
         || {},
@@ -457,7 +460,7 @@ where
         + 'static,
 {
     custom_repository_mutation_on(
-        scheduler(),
+        scheduler()?,
         repo_path,
         GitOperationKind::Mutation,
         || {},
@@ -472,7 +475,7 @@ pub async fn run_repository_review_commit_fetch(
     credentials: Arc<dyn RepositoryCredentials>,
 ) -> Result<Vec<String>, IpcError> {
     custom_repository_mutation_on(
-        scheduler(),
+        scheduler()?,
         repo_path,
         GitOperationKind::BackgroundTransportMutation,
         || {},
@@ -600,12 +603,12 @@ where
     F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
 {
     let AdmissionIdentity { admission, .. } =
-        identity_on(scheduler(), repo_path, GitOperationKind::Read).await?;
+        identity_on(scheduler()?, repo_path, GitOperationKind::Read).await?;
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     let owner = crate::desktop_workers::current()?;
     let local = admission.local().to_path_buf();
     let outcome = workspace_runtime::stack_mutation::execute_guarded_stack_mutation(
-        &scheduler().runtime_clone(),
+        &scheduler()?.runtime_clone(),
         repository_scope_handle(),
         Arc::new(admission),
         owner.gate(),
@@ -618,7 +621,7 @@ where
 }
 
 pub(crate) fn local_job_known(job: &JobId) -> shared_errors::Result<bool> {
-    match scheduler().poll(job) {
+    match scheduler()?.poll(job) {
         Ok(_) => Ok(true),
         Err(shared_errors::Error::JobNotFound { .. }) => Ok(false),
         Err(error) => Err(error),
@@ -641,7 +644,7 @@ pub async fn run_repository_transport(
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     let owner = crate::desktop_workers::current()?;
     let source = credentials.for_repository(&path);
-    let result = scheduler()
+    let result = scheduler()?
         .run_transport(
             repository_scope_handle(),
             path,
@@ -719,6 +722,6 @@ fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
 #[path = "../../tests/unit/desktop_mutations.rs"]
 mod desktop_mutation_tests;
 
-pub(crate) fn history_scheduler() -> workspace_runtime::jobs::GitScheduler {
-    scheduler().runtime_clone()
+pub(crate) fn history_scheduler() -> shared_errors::Result<workspace_runtime::jobs::GitScheduler> {
+    Ok(scheduler()?.runtime_clone())
 }

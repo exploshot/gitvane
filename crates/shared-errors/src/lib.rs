@@ -427,6 +427,9 @@ pub enum Error {
     #[error("IPC boundary error: {detail}")]
     Ipc { detail: String },
 
+    #[error("job scheduler parallelism is unavailable: {detail}")]
+    SchedulerParallelismUnavailable { detail: String },
+
     #[error("transport to '{host}' failed: {cause}")]
     Transport { host: String, username: Option<String>, cause: TransportCause },
 

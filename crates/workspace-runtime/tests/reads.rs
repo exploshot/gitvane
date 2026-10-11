@@ -38,7 +38,7 @@ async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
     let cache = Arc::new(GraphCacheService::new(database).unwrap());
     let services =
         ReadServices { graph_cache: Some(cache.clone()), graph_pages: None, history_index: None };
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let initial = execute_read(
         Arc::clone(&scope),
         &scheduler,
@@ -94,7 +94,7 @@ async fn status_snapshot_bounds_paths_and_hash_bytes_and_checkpoints_during_hash
     let observed = Arc::clone(&checkpoints);
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
-        &GitScheduler::default(),
+        &GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         ReadOperation::StatusSnapshot { paths: vec![SNAPSHOT_FILE.to_owned()] },
         None,

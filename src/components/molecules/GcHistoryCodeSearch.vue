@@ -54,7 +54,14 @@ async function poll(job: JobId, task: number, run: number): Promise<void> {
   try {
     const result = await commands.getJobProgress(job)
     if (generation !== run) return
-    if (result.status === 'error') { if (timer !== null) clearInterval(timer); timer = null; return }
+    if (result.status === 'error') {
+      if (result.error.code !== 'job_not_found') { if (timer !== null) clearInterval(timer); timer = null }
+      return
+    }
+    if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
+    if (result.data.phase.kind === 'queued' || result.data.phase.kind === 'running') {
+      tasks.setPhase(task, result.data.phase.kind)
+    }
     tasks.report(task, result.data.completedUnits, result.data.totalUnits)
   } catch {
     if (generation === run && timer !== null) { clearInterval(timer); timer = null }
@@ -82,7 +89,7 @@ async function submit(): Promise<void> {
     const job = await issueJobId(HISTORY_SEARCH_JOB_KEY)
     if (generation !== run) { void commands.cancelJob({ job, reason: 'requestedByUser' }).catch(() => undefined); return }
     activeJob = job
-    const task = tasks.begin({ kind: 'history-search', repoPath, cancel: () => { generation += 1; clear(); state.value = 'idle' } })
+    const task = tasks.begin({ kind: 'history-search', repoPath, phase: 'queued', cancel: () => { generation += 1; clear(); state.value = 'idle' } })
     taskId = task
     timer = setInterval(() => { void poll(job, task, run) }, HISTORY_SEARCH_POLL_MS)
     const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job)

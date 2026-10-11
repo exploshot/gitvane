@@ -15,6 +15,7 @@ import { useRebaseStore } from '@/stores/rebase'
 import { useConflictStore } from '@/stores/conflict'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const repository = useRepositoryStore()
 const { repoPath, loadState, commitGraph } = storeToRefs(repository)
@@ -25,7 +26,7 @@ const session = computed(() => repoPath.value === null ? null : rebase.sessionFo
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => session.value?.busy === true,
   repoPath: () => repoPath.value, subject: () => REBASE_COPY.busy,
-  failure: () => session.value?.error?.message ?? null,
+  failure: () => isSchedulerSaturated(session.value?.error) ? null : session.value?.error?.message ?? null,
 })
 const sequencerPath = computed(() => session.value?.recovery?.phase === 'conflict' ? session.value.execution?.pause?.sequencerPath ?? null : null)
 const conflictPending = computed(() => sequencerPath.value !== null && (conflict.repoPath !== sequencerPath.value
@@ -39,7 +40,7 @@ watch(() => session.value?.busy, (busy, previous) => {
 const recoveriesLoading = computed(() => session.value?.recoveryState === 'loading')
 useBackgroundStatusTask({ kind: 'component-progress', active: () => recoveriesLoading.value,
   repoPath: () => repoPath.value, subject: () => REBASE_COPY.discovering,
-  failure: () => session.value?.recoveryError?.message ?? null })
+  failure: () => isSchedulerSaturated(session.value?.recoveryError) ? null : session.value?.recoveryError?.message ?? null })
 const stepPage = ref(0)
 const locked = computed(() => session.value === null || session.value.busy ||
   session.value.execution !== null || session.value.executionFailed || loadState.value !== 'ready')
@@ -70,7 +71,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
       <template v-else>
         <p v-if="loadState !== 'ready'" class="text-gc-13 text-tx2">{{ REBASE_COPY.unavailableRepository }}</p>
         <GcRebaseRecoveryList :recoveries="session.recoveries" :unavailable-recoveries="session.unavailableRecoveries" :loading="session.recoveryState === 'loading'" :ready="session.recoveryState === 'ready'" :busy="session.busy" :error="session.recoveryError" :selected-path="session.recovery?.execution.pause?.sequencerPath ?? null" @refresh="rebase.loadRecoveries(repoPath)" @select="rebase.selectRecovery(repoPath, $event)" />
-        <div v-if="session.error" role="alert" class="break-words text-gc-13 text-red">
+        <div v-if="session.error && !isSchedulerSaturated(session.error)" role="alert" class="break-words text-gc-13 text-red">
           <template v-if="session.error.code === REBASE_RANGE_CONTAINS_MERGE_CODE">
             <p>{{ REBASE_COPY.rangeContainsMerge }}</p>
             <p class="text-gc-12 text-tx2">{{ session.error.message }}</p>

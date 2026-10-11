@@ -26,7 +26,7 @@ import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useToastStore } from '@/stores/toasts'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = withDefaults(defineProps<{ now: number; inlineDiff?: boolean; scrollContainer?: HTMLElement | null }>(), { inlineDiff: true })
 
@@ -215,7 +215,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
       <h3 class="mt-gc-12 border-t border-bd px-gc-16 pt-gc-12 text-gc-13 font-semibold text-tx">{{ REPOSITORY_INSPECTOR_COPY.changedFiles }}</h3>
       <div v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0" />
       <p
-        v-else-if="commitDiffError !== null && pathedFiles.length === 0"
+        v-else-if="commitDiffError !== null && !isSchedulerSaturated(commitDiffError) && pathedFiles.length === 0"
         role="alert"
         class="px-gc-16 py-gc-12 text-gc-12 text-red"
       >
@@ -240,7 +240,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           {{ REPOSITORY_COPY.files(pathedFiles.length) }}
         </p>
         <p
-          v-if="commitDiffError !== null"
+          v-if="commitDiffError !== null && !isSchedulerSaturated(commitDiffError)"
           role="alert"
           class="px-gc-16 text-gc-12 text-red"
         >
@@ -248,7 +248,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           <button type="button" data-commit-diff-retry class="ml-gc-8 underline" :disabled="commitDiffLoadState === 'loading'" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</button>
         </p>
         <p
-          v-if="workdirFileError"
+          v-if="workdirFileError && !isSchedulerSaturated(workdirFileError)"
           role="alert"
           class="px-gc-16 text-gc-12 text-red"
         >

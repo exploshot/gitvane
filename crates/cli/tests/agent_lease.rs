@@ -68,7 +68,7 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
         RunServices::new_isolated_no_accounts(
             Arc::clone(&scope),
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&leases),
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::default(),
@@ -78,7 +78,7 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
     let history = Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
         Arc::new(store::open_in_memory().unwrap()),
         Arc::clone(&scope),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     ));

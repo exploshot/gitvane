@@ -1025,7 +1025,8 @@ export const useRepositoryStore = defineStore('repository', {
         const slice = this.resolveTab(scope)
         const failure = slice !== null && generation === slice.handles.refreshGeneration
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
-        if (failure !== null) tasks.fail(task, failure.message, slice?.state.loadState === 'ready'
+        if (isSchedulerSaturated(failure)) tasks.abandon(task)
+        else if (failure !== null) tasks.fail(task, failure.message, slice?.state.loadState === 'ready'
           ? retryAlways(() => { void this.refreshRepository(scope) }) : null)
         else if (refreshed) tasks.settle(task)
         else tasks.abandon(task)
@@ -1109,7 +1110,8 @@ export const useRepositoryStore = defineStore('repository', {
             live.state.error = result.error
             live.state.loadState = 'error'
           }
-          tasks.fail(task, result.error.message, null)
+          if (isSchedulerSaturated(result.error)) tasks.abandon(task)
+          else tasks.fail(task, result.error.message, null)
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
           tasks.fail(task, SHELL_COPY.invalidDto, null)
@@ -1127,7 +1129,8 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.error = error
           live.state.loadState = 'error'
         }
-        tasks.fail(task, error.message, null)
+        if (isSchedulerSaturated(error)) tasks.abandon(task)
+        else tasks.fail(task, error.message, null)
       } finally {
         const entries = statusTaskEntries(toRaw(this))
         if (entries.get(taskKey) === task) entries.delete(taskKey)
@@ -1881,6 +1884,7 @@ export const useRepositoryStore = defineStore('repository', {
       } finally {
         const settled = current()
         if (settled === null) tasks.abandon(task)
+        else if (isSchedulerSaturated(settled.state.commitDiffError)) tasks.abandon(task)
         else if (settled.state.commitDiffError !== null) tasks.fail(task, settled.state.commitDiffError.message, null)
         else tasks.settle(task)
       }
@@ -1986,6 +1990,7 @@ export const useRepositoryStore = defineStore('repository', {
       } finally {
         const settled = current()
         if (settled === null) tasks.abandon(task)
+        else if (isSchedulerSaturated(settled.state.diffError)) tasks.abandon(task)
         else if (settled.state.diffLoadState === 'error' && settled.state.diffError !== null) {
           tasks.fail(task, settled.state.diffError.message, retryAlways(() => { void this.loadDiff(true, scope) }))
         } else tasks.settle(task)

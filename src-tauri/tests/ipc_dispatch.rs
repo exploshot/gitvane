@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     future::{Future, poll_fn},
     path::Path,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     task::Poll,
     time::Duration,
 };
@@ -15,19 +15,28 @@ use proc_macro2::TokenTree;
 use shared_types::BranchRef;
 use shared_types::DiffTarget;
 use syn::visit::Visit;
+use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::jobs::INTERACTIVE_READ_BUDGET;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
-async fn read(repo_path: String, operation: ReadOperation) -> Result<ReadResult, IpcError> {
-    run_repository_read(None, repo_path, operation, ReadServices::default(), None).await
+async fn read(
+    repo_path: String,
+    operation: ReadOperation,
+    services: ReadServices,
+) -> Result<ReadResult, IpcError> {
+    run_repository_read(None, repo_path, operation, services, None).await
 }
 
 async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
-    Ok(read(repo_path, ReadOperation::Branches {}).await?.into_branches()?)
+    Ok(read(repo_path, ReadOperation::Branches {}, ReadServices::default())
+        .await?
+        .into_branches()?)
 }
 
 async fn get_repository_change_token(repo_path: String) -> Result<String, IpcError> {
-    Ok(read(repo_path, ReadOperation::ChangeToken {}).await?.into_change_token()?)
+    Ok(read(repo_path, ReadOperation::ChangeToken {}, ReadServices::default())
+        .await?
+        .into_change_token()?)
 }
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
@@ -75,6 +84,11 @@ async fn cold_ipc_reads_finish_under_budget_while_background_analysis_runs() {
     }));
     started.await.unwrap();
     let operations = [
+        ReadOperation::ChangeToken {},
+        ReadOperation::Branches {},
+        ReadOperation::Remotes {},
+        ReadOperation::Worktrees {},
+        ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Status {},
         ReadOperation::Diff { target: DiffTarget::WorkdirToIndex },
         ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
@@ -83,13 +97,29 @@ async fn cold_ipc_reads_finish_under_budget_while_background_analysis_runs() {
             path: READ_FIXTURE_FILE.to_owned(),
         },
     ];
-    assert_eq!(operations.len(), 4);
+    assert_eq!(operations.len(), 9);
+    let expected = operations.len();
     let repo_path = path.to_str().unwrap().to_owned();
+    let cache = Arc::new(store::open_in_memory().unwrap());
+    let services = ReadServices {
+        graph_cache: Some(Arc::new(GraphCacheService::new(cache).unwrap())),
+        ..ReadServices::default()
+    };
+    let mut reads = tokio::task::JoinSet::new();
     for operation in operations {
         let label = format!("{operation:?}");
         let started = std::time::Instant::now();
-        read(repo_path.clone(), operation).await.unwrap();
-        let elapsed = started.elapsed();
+        let path = repo_path.clone();
+        let services = services.clone();
+        reads.spawn(async move {
+            let result = read(path, operation, services).await;
+            (label, started.elapsed(), result)
+        });
+    }
+    assert_eq!(reads.len(), expected);
+    while let Some(completed) = reads.join_next().await {
+        let (label, elapsed, result) = completed.unwrap();
+        result.unwrap();
         assert!(elapsed < INTERACTIVE_READ_BUDGET, "{label}: {elapsed:?}");
     }
     release.send(()).unwrap();

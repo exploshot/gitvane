@@ -8,10 +8,11 @@ import { formatGrantedAt, REPOSITORY_GRANTS_COPY as copy } from '@/constants/rep
 import { useRepositoryGrants } from '@/composables/useRepositoryGrants'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { RepositoryGrantView } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const { grants, unreadableCount, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
-  subject: () => copy.loading, failure: () => error.value?.message ?? null })
+  subject: () => copy.loading, failure: () => isSchedulerSaturated(error.value) ? null : error.value?.message ?? null })
 const pendingRevoke = ref<RepositoryGrantView | null>(null)
 
 onMounted(load)
@@ -44,7 +45,7 @@ async function confirmRevoke(): Promise<void> {
     <GcButton data-ui="repo.grants.authorize" :disabled="authorizing || revokingIdentity !== null" @click="authorize">{{ authorizing ? copy.authorizing : copy.authorize }}</GcButton>
 
 
-    <div v-if="error !== null" data-ui="repo.grants.error" role="alert" class="flex items-center gap-gc-8 text-red">
+    <div v-if="error !== null && !isSchedulerSaturated(error)" data-ui="repo.grants.error" role="alert" class="flex items-center gap-gc-8 text-red">
       <span>{{ copy.loadErrorPrefix }}{{ error.message }}</span>
       <GcButton data-ui="repo.grants.retry" size="default" variant="secondary" @click="load">{{ copy.retry }}</GcButton>
     </div>

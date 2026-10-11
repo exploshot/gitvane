@@ -41,7 +41,7 @@ beforeEach(() => {
   commands.getRepositoryActivity.mockImplementation((_repo: string, _snapshot: string, query: { selection: unknown }) =>
     Promise.resolve({ status: 'ok', data: activity(query.selection) }))
 })
-afterEach(() => { vi.useRealTimers() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 function mountInsights(repoPath: string | null = '/repo') {
   return mount(GcRepositoryInsights, { props: { repoPath }, global: { plugins: [createPinia()] } })
@@ -280,7 +280,7 @@ describe('repository insights', () => {
     await flushPromises()
     expect(wrapper.find('.insights-stats').text()).toContain('Total commits1')
     expect(wrapper.find('.insights-stats').text()).toContain('Active days1')
-    expect(wrapper.find('.insights-stats [title]').attributes('title')).toContain('not included')
+    expect(wrapper.findAll('.insights-stats > div')).toHaveLength(4)
     expect(wrapper.findAll('.insights-legend-square')).toHaveLength(5)
     expect(wrapper.findAll('.insights-legend-dot')).toHaveLength(5)
     expect(wrapper.findAll('.insights-y-axis')).toHaveLength(2)
@@ -351,10 +351,28 @@ describe('repository insights', () => {
     await flushPromises()
     await wrapper.get('section[aria-label="Commit volume"] [role="group"] button:first-child').trigger('click')
     await flushPromises()
-    const path = wrapper.get('.insights-volume-line').attributes('d') ?? ''
-    expect(path.split('L')).toHaveLength(365)
+    expect(wrapper.findAll('.insights-volume-bar')).toHaveLength(365)
     await wrapper.get('section[aria-label="Commit volume"] svg').trigger('mousemove')
     expect(wrapper.get('section[aria-label="Commit volume"] .insights-tooltip').text()).toContain('1 commits')
+  })
+
+  it('recomputes calendar cells and bar geometry from observed card widths', async () => {
+    const observers = new Map<Element, ResizeObserverCallback>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element): void { observers.set(element, this.callback) }
+      disconnect(): void {}
+    })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(observers.size).toBe(4)
+    const calendar = wrapper.get('.insights-calendar-host').element
+    const volume = wrapper.get('section[aria-label="Commit volume"] .insights-plot').element
+    observers.get(calendar)?.([{ target: calendar, contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver)
+    observers.get(volume)?.([{ target: volume, contentRect: { width: 900 } } as ResizeObserverEntry], {} as ResizeObserver)
+    await flushPromises()
+    expect(Number(wrapper.get('.insights-calendar').attributes('style')?.match(/--calendar-cell-size:\s*([\d.]+)px/)?.[1])).toBeGreaterThan(0)
+    expect(wrapper.get('section[aria-label="Commit volume"] svg').attributes('viewBox')).toBe('0 0 900 240')
   })
 
   it('shows a real empty state without chart paths when the selected range has no activity', async () => {
@@ -365,6 +383,6 @@ describe('repository insights', () => {
     await flushPromises()
     expect(wrapper.findAll('.insights-chart-empty')).toHaveLength(2)
     expect(wrapper.find('.insights-stats').text()).toContain('Total commits0')
-    expect(wrapper.findAll('.insights-volume-line')).toHaveLength(0)
+    expect(wrapper.findAll('.insights-volume-bar')).toHaveLength(0)
   })
 })

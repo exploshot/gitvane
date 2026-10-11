@@ -65,7 +65,8 @@ fn signed_commit_and_tag_use_fixed_argv_and_record_signature() {
     assert_eq!(repo.head().expect("head").target().expect("oid").to_string(), outcome.commit_oid);
     let commit =
         repo.find_commit(repo.head().expect("head").target().expect("oid")).expect("commit");
-    let raw = repo.odb().expect("odb").read(commit.id()).expect("object");
+    let odb = repo.odb().expect("odb");
+    let raw = odb.read(commit.id()).expect("object");
     assert!(String::from_utf8_lossy(raw.data()).contains(SIGNATURE));
     let tag = create_tag(
         path,
@@ -78,11 +79,8 @@ fn signed_commit_and_tag_use_fixed_argv_and_record_signature() {
         GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("signed tag");
-    let raw = repo
-        .odb()
-        .expect("odb")
-        .read(git2::Oid::from_str(&tag.tag_oid).expect("tag oid"))
-        .expect("tag object");
+    let odb = repo.odb().expect("odb");
+    let raw = odb.read(git2::Oid::from_str(&tag.tag_oid).expect("tag oid")).expect("tag object");
     assert!(String::from_utf8_lossy(raw.data()).contains(SIGNATURE));
 }
 
@@ -134,7 +132,8 @@ fn signed_commit_runs_pre_commit_hook_and_honours_author_date() {
     let commit =
         repo.find_commit(git2::Oid::from_str(&outcome.commit_oid).expect("oid")).expect("commit");
     assert_eq!(commit.author().when().seconds(), AUTHOR_TIMESTAMP);
-    let raw = repo.odb().expect("odb").read(commit.id()).expect("object");
+    let odb = repo.odb().expect("odb");
+    let raw = odb.read(commit.id()).expect("object");
     assert!(String::from_utf8_lossy(raw.data()).contains(SIGNATURE));
 }
 
@@ -210,11 +209,8 @@ fn ssh_signed_commit_uses_fixed_argv() {
         GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("signed commit");
-    let raw = repo
-        .odb()
-        .expect("odb")
-        .read(git2::Oid::from_str(&outcome.commit_oid).expect("oid"))
-        .expect("object");
+    let odb = repo.odb().expect("odb");
+    let raw = odb.read(git2::Oid::from_str(&outcome.commit_oid).expect("oid")).expect("object");
     assert!(String::from_utf8_lossy(raw.data()).contains("-----BEGIN SSH SIGNATURE-----"));
 }
 

@@ -432,8 +432,10 @@ async fn cleanup_branches(
         &report,
         dry_run,
         include_ignored,
-        fresh_grace,
-        leased_paths.as_ref(),
+        workspace_runtime::branch_hygiene::CleanupGuard {
+            fresh_grace,
+            leased_paths: leased_paths.as_ref(),
+        },
         workspace_runtime::branch_hygiene::worktree_logical_bytes,
         |operation| async move {
             let result = target.mutate(operation.clone()).await?;

@@ -1693,16 +1693,20 @@ impl HistoryIndexService {
             });
         }
         crate::repository_insights::summarize(
-            status.snapshot,
-            coverage.indexed_count,
-            status.is_complete
-                && coverage.counts_complete
-                && coverage.lines_complete
-                && coverage.indexed_count == status.indexed_count
-                && coverage.line_indexed_count == coverage.indexed_count,
-            coverage.counts_complete && coverage.indexed_count == status.indexed_count,
-            coverage.line_indexed_count,
-            coverage.lines_complete && coverage.line_indexed_count == coverage.indexed_count,
+            crate::repository_insights::ActivityCoverage {
+                snapshot: status.snapshot,
+                indexed_count: coverage.indexed_count,
+                is_complete: status.is_complete
+                    && coverage.counts_complete
+                    && coverage.lines_complete
+                    && coverage.indexed_count == status.indexed_count
+                    && coverage.line_indexed_count == coverage.indexed_count,
+                counts_complete: coverage.counts_complete
+                    && coverage.indexed_count == status.indexed_count,
+                line_indexed_count: coverage.line_indexed_count,
+                lines_complete: coverage.lines_complete
+                    && coverage.line_indexed_count == coverage.indexed_count,
+            },
             query,
             &days,
             matches,

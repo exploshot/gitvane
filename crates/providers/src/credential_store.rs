@@ -174,20 +174,15 @@ where
                         return;
                     }
                     gate.pending = false;
-                    if let Err(unsent) = sender.send(result) {
-                        if kind == AccessKind::Read {
-                            if let Ok(bytes) = unsent.0 {
-                                gate.cached = Some(bytes);
-                            }
-                        }
+                    if let Err(unsent) = sender.send(result)
+                        && kind == AccessKind::Read
+                        && let Ok(bytes) = unsent.0
+                    {
+                        gate.cached = Some(bytes);
                     }
                 }
             }
-            Err(error) => {
-                if sender.send(Err(error)).is_err() {
-                    return;
-                }
-            }
+            Err(error) => drop(sender.send(Err(error))),
         }
     });
     if worker.is_err() {

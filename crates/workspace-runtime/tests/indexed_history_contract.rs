@@ -477,12 +477,14 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
         selection: None,
     };
     let result = workspace_runtime::repository_insights::summarize(
-        "snapshot".into(),
-        2,
-        true,
-        true,
-        2,
-        true,
+        workspace_runtime::repository_insights::ActivityCoverage {
+            snapshot: "snapshot".into(),
+            indexed_count: 2,
+            is_complete: true,
+            counts_complete: true,
+            line_indexed_count: 2,
+            lines_complete: true,
+        },
         &query,
         &days,
         None,
@@ -504,12 +506,14 @@ fn repository_activity_groups_calendar_punch_volume_and_largest_without_contribu
     assert!(!wire.contains("author"));
     let week = ActivityQuery { grouping: ActivityGrouping::Week, ..query };
     let grouped = workspace_runtime::repository_insights::summarize(
-        "snapshot".into(),
-        2,
-        true,
-        true,
-        2,
-        true,
+        workspace_runtime::repository_insights::ActivityCoverage {
+            snapshot: "snapshot".into(),
+            indexed_count: 2,
+            is_complete: true,
+            counts_complete: true,
+            line_indexed_count: 2,
+            lines_complete: true,
+        },
         &week,
         &days,
         None,

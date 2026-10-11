@@ -85,7 +85,7 @@ fn missing_credential_source_reports_challenge_after_anonymous_attempt() {
         RemoteIntent::Fetch,
     )
     .unwrap();
-    let source = git_engine::MissingCredentialSource;
+    let source = credentials::MissingCredentialSource;
     let error = source.credential(&request).err().unwrap();
     assert!(
         matches!(error, Error::MissingCredential { host, username: None } if host == "example.test")

@@ -447,8 +447,7 @@ where
         report,
         dry_run,
         include_ignored,
-        Duration::ZERO,
-        Some(&no_leases),
+        CleanupGuard { fresh_grace: Duration::ZERO, leased_paths: Some(&no_leases) },
         measure,
         mutate,
         refusal_reason,
@@ -456,12 +455,17 @@ where
     .await
 }
 
+#[derive(Clone, Copy)]
+pub struct CleanupGuard<'a> {
+    pub fresh_grace: Duration,
+    pub leased_paths: Option<&'a HashSet<String>>,
+}
+
 pub async fn execute_cleanup_guarded<F, Fut, E, R, M>(
     report: &BranchHygieneReport,
     dry_run: bool,
     include_ignored: bool,
-    fresh_grace: Duration,
-    leased_paths: Option<&HashSet<String>>,
+    guard: CleanupGuard<'_>,
     mut measure: M,
     mut mutate: F,
     refusal_reason: R,
@@ -474,7 +478,9 @@ where
 {
     let mut actions = Vec::new();
     let mut worktree_logical_bytes = HashMap::new();
-    for decision in cleanup_plan_guarded(report, include_ignored, fresh_grace, leased_paths) {
+    for decision in
+        cleanup_plan_guarded(report, include_ignored, guard.fresh_grace, guard.leased_paths)
+    {
         match decision {
             BranchCleanupDecision::Skip { branch_name, reason } => {
                 actions.push(BranchCleanupAction::Skip { branch_name, reason });

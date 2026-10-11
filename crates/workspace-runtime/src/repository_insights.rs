@@ -113,13 +113,17 @@ fn checked_sum(left: u64, right: u64) -> Result<u64> {
         .ok_or_else(|| Error::Validation { reason: "activity total overflow".to_owned() })
 }
 
+pub struct ActivityCoverage {
+    pub snapshot: String,
+    pub indexed_count: u64,
+    pub is_complete: bool,
+    pub counts_complete: bool,
+    pub line_indexed_count: u64,
+    pub lines_complete: bool,
+}
+
 pub fn summarize(
-    snapshot: String,
-    indexed_count: u64,
-    is_complete: bool,
-    counts_complete: bool,
-    line_indexed_count: u64,
-    lines_complete: bool,
+    coverage: ActivityCoverage,
     query: &ActivityQuery,
     days: &[ActivityCachedDay],
     matches: Option<ActivityMatches>,
@@ -174,6 +178,14 @@ pub fn summarize(
             })
         })
         .collect();
+    let ActivityCoverage {
+        snapshot,
+        indexed_count,
+        is_complete,
+        counts_complete,
+        line_indexed_count,
+        lines_complete,
+    } = coverage;
     Ok(RepositoryActivity::Ready {
         snapshot,
         indexed_count,

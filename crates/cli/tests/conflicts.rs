@@ -21,6 +21,7 @@ const UNRELATED_FILE: &str = "unrelated.txt";
 const LARGE_LINE_COUNT: usize = 600;
 const MAX_JSON_EXPANSION_FACTOR: usize = 3;
 const AGGREGATE_CONFLICT_SIDE_BYTES: usize = 1024 * 1024;
+const AGGREGATE_CONFLICT_THEIRS_BYTE: u8 = 1;
 const CONFLICT_LIST_CONTENT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 const DIFF3_CONFLICT: &str =
     "<<<<<<< ours\nour-change\n||||||| base\nbase\n=======\ntheir-change\n>>>>>>> theirs\n";
@@ -197,7 +198,7 @@ fn conflicts_list_json_size_tracks_source_text() {
 #[test]
 fn conflicts_list_refuses_aggregate_conflict_content_above_limit() {
     let ours = vec![u8::MIN; AGGREGATE_CONFLICT_SIDE_BYTES];
-    let theirs = vec![u8::MAX; AGGREGATE_CONFLICT_SIDE_BYTES];
+    let theirs = vec![AGGREGATE_CONFLICT_THEIRS_BYTE; AGGREGATE_CONFLICT_SIDE_BYTES];
     let fixture = build_with_conflicts(&[
         (SHARED_FILE, &ours, &theirs),
         (SECOND_CONFLICT_FILE, &ours, &theirs),

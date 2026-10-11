@@ -3495,34 +3495,48 @@ impl GraphPageStore {
         if end == start && end < session.nodes.len() {
             return Err(invalid("a graph node exceeds the response budget"));
         }
-        let has_more = end < session.nodes.len();
-        let next_cursor = if has_more {
-            Some(GraphCursor {
+        loop {
+            if end == start && end < session.nodes.len() {
+                return Err(invalid("a graph node exceeds the response budget"));
+            }
+            let has_more = end < session.nodes.len();
+            let next_cursor = if has_more {
+                Some(GraphCursor {
+                    snapshot_id: id.to_string(),
+                    position: self.position_token(id, retained, end)?,
+                })
+            } else {
+                None
+            };
+            let truncation = if end < desired_end {
+                Some(GraphTruncation::ResponseSizeBudgetExhausted)
+            } else {
+                session.truncation
+            };
+            let page = GraphPage {
                 snapshot_id: id.to_string(),
-                position: self.position_token(id, retained, end)?,
-            })
-        } else {
-            None
-        };
-        let truncation = if end < desired_end {
-            Some(GraphTruncation::ResponseSizeBudgetExhausted)
-        } else {
-            session.truncation
-        };
-        let page = GraphPage {
-            snapshot_id: id.to_string(),
-            refs: session.snapshot.graph_refs(),
-            nodes: session.nodes[start..end].to_vec(),
-            layout: session.layout[start..end].to_vec(),
-            opening_rails,
-            next_cursor,
-            has_more,
-            truncation,
-        };
-        if encoded_size(&page)? > self.limits.max_response_bytes {
-            return Err(invalid("graph response exceeds its byte budget"));
+                refs: session.snapshot.graph_refs(),
+                nodes: session.nodes[start..end].to_vec(),
+                layout: session.layout[start..end].to_vec(),
+                opening_rails: opening_rails.clone(),
+                next_cursor,
+                has_more,
+                truncation,
+            };
+            let size = encoded_size(&page)?;
+            if size <= self.limits.max_response_bytes {
+                return Ok(page);
+            }
+            if end == start {
+                return Err(invalid("graph response exceeds its byte budget"));
+            }
+            let mut excess = size - self.limits.max_response_bytes;
+            while excess > 0 && end > start {
+                end -= 1;
+                let removed = session.node_bytes[end] + session.layout_bytes[end] + 2;
+                excess = excess.saturating_sub(removed);
+            }
         }
-        Ok(page)
     }
 
     fn position_token(

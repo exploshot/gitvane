@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use providers::credential_store::{CREDENTIAL_STORE_DEADLINE, read_with, retry_all};
@@ -11,6 +11,7 @@ const LATE_ACCOUNT: &str = "late-account";
 const STALE_ACCOUNT: &str = "stale-account";
 const WAIT_MARGIN: Duration = Duration::from_millis(500);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+static RETRY_TESTS: Mutex<()> = Mutex::new(());
 
 fn prompt_pending(result: shared_errors::Result<Option<Vec<u8>>>) {
     assert!(matches!(
@@ -44,6 +45,7 @@ fn wait_for_cached(account: &str, expected: Vec<u8>, calls: Arc<AtomicUsize>) {
 
 #[test]
 fn retry_replaces_a_timed_out_pending_call() {
+    let _serial = RETRY_TESTS.lock().unwrap();
     let (release, held) = mpsc::channel::<()>();
     let started = Instant::now();
     prompt_pending(read_with(SERVICE, RETRY_ACCOUNT, move || {
@@ -60,6 +62,7 @@ fn retry_replaces_a_timed_out_pending_call() {
 
 #[test]
 fn late_success_is_cached_and_served_once() {
+    let _serial = RETRY_TESTS.lock().unwrap();
     let (release, held) = mpsc::channel::<()>();
     prompt_pending(read_with(SERVICE, LATE_ACCOUNT, move || {
         held.recv().expect("release late read");
@@ -81,6 +84,7 @@ fn late_success_is_cached_and_served_once() {
 
 #[test]
 fn stale_generation_cannot_clear_or_cache_over_the_new_gate() {
+    let _serial = RETRY_TESTS.lock().unwrap();
     let (release_old, held_old) = mpsc::channel::<()>();
     prompt_pending(read_with(SERVICE, STALE_ACCOUNT, move || {
         held_old.recv().expect("release old read");
@@ -113,6 +117,7 @@ fn stale_generation_cannot_clear_or_cache_over_the_new_gate() {
 
 #[test]
 fn explicit_retry_clears_cooldown_after_a_finished_error() {
+    let _serial = RETRY_TESTS.lock().unwrap();
     const ERROR_ACCOUNT: &str = "error-account";
     let first = read_with(SERVICE, ERROR_ACCOUNT, || Err(keyring::Error::NoEntry));
     assert!(matches!(first, Err(Error::CredentialStoreUnavailable { .. })));
@@ -126,6 +131,7 @@ fn explicit_retry_clears_cooldown_after_a_finished_error() {
 
 #[test]
 fn repeated_retry_does_not_spawn_unbounded_keyring_workers() {
+    let _serial = RETRY_TESTS.lock().unwrap();
     const BOUNDED_ACCOUNT: &str = "bounded-account";
     let (release_old, held_old) = mpsc::channel::<()>();
     prompt_pending(read_with(SERVICE, BOUNDED_ACCOUNT, move || {

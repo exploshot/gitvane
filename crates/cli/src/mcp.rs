@@ -77,7 +77,6 @@ const RESOURCE_DIR_TOOLS: [&str; 3] =
     ["review.local.check.run", "review.local.agent.capability", "review.local.agent.start"];
 const TOOL_PATH_SEPARATOR: char = '.';
 const EXCLUDED_TOOL: &str = "mcp";
-const SETTINGS_TOOL: &str = "settings";
 const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
     "agent.model.add",
     "agent.model.remove",
@@ -495,7 +494,6 @@ fn collect_tools(
         path.push(child.get_name().to_owned());
         let name = path.join(".");
         let excluded = name == EXCLUDED_TOOL
-            || name == SETTINGS_TOOL
             || EXCLUDED_REPOSITORY_TOOLS.contains(&name.as_str())
             || EXCLUDED_OPERATOR_TOOLS.contains(&name.as_str());
         if !excluded {

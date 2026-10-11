@@ -1492,6 +1492,7 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
 
 fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
     match code {
+        "scheduler_parallelism_unavailable" => Ok(IpcErrorCode::Ipc),
         "flow_version" => Ok(IpcErrorCode::FlowVersion),
         "flow_identity" => Ok(IpcErrorCode::FlowIdentity),
         "flow_limits" => Ok(IpcErrorCode::FlowLimits),
@@ -1613,6 +1614,9 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         }
         "branch_integration" => Ok(IpcErrorCode::BranchIntegration),
         "signing" => Ok(IpcErrorCode::Signing),
+        "model_provider_login_unavailable" => Ok(IpcErrorCode::ModelProviderLoginUnavailable),
+        "model_provider_login_failed" => Ok(IpcErrorCode::ModelProviderLoginFailed),
+        "model_provider_login_busy" => Ok(IpcErrorCode::ModelProviderLoginBusy),
         "authentication" => Ok(IpcErrorCode::Credential),
         "transport_dns" => Ok(IpcErrorCode::Transport),
         "transport_unreachable" => Ok(IpcErrorCode::Transport),

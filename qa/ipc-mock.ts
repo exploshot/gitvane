@@ -239,8 +239,11 @@ const TOOLING_GRANT_FENCE = 1
 const TOOLING_GRANT_DURATION_MS = 60_000
 const TOOLING_ROLE_TOOLS: GitVaneTool[] = ['repository_status', 'commit_diff', 'commit_proposal']
 let toolingApprovalScope: ToolApprovalScope = 'global'
-const DEFAULT_STRUCTURAL_MERGE_ENABLED = true
-const repositoryStructuralMergeEnabled = new Map<string, boolean>()
+const DEFAULT_REPOSITORY_SETTINGS: RepositorySettings = {
+  structuralMergeEnabled: true,
+  osSandboxAgentsEnabled: false,
+}
+const repositorySettings = new Map<string, RepositorySettings>()
 let toolingActivation: McpServerActivation | null = null
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST = REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER.repeat(
   SHA256_HEX_LENGTH,
@@ -703,7 +706,7 @@ export const control = {
     stashSequence = 0
     jobSequence = 0
     toolingApprovalScope = 'global'
-    repositoryStructuralMergeEnabled.clear()
+    repositorySettings.clear()
     toolingActivation = null
     control.dialogPath = DEFAULT_PATH
   },
@@ -1211,16 +1214,29 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     if (typeof args?.repoPath !== 'string') {
       throw { code: 'validation', message: 'Missing repository path' } satisfies IpcError
     }
-    return {
-      structuralMergeEnabled: repositoryStructuralMergeEnabled.get(args.repoPath) ?? DEFAULT_STRUCTURAL_MERGE_ENABLED,
-    }
+    return repositorySettings.get(args.repoPath) ?? DEFAULT_REPOSITORY_SETTINGS
   },
   set_repository_settings: (args): RepositorySettings => {
     if (typeof args?.repoPath !== 'string' || typeof args.structuralMergeEnabled !== 'boolean') {
       throw { code: 'validation', message: 'Missing structural merge setting' } satisfies IpcError
     }
-    repositoryStructuralMergeEnabled.set(args.repoPath, args.structuralMergeEnabled)
-    return { structuralMergeEnabled: args.structuralMergeEnabled }
+    const settings = {
+      ...(repositorySettings.get(args.repoPath) ?? DEFAULT_REPOSITORY_SETTINGS),
+      structuralMergeEnabled: args.structuralMergeEnabled,
+    }
+    repositorySettings.set(args.repoPath, settings)
+    return settings
+  },
+  set_os_sandbox_agents_enabled: (args): RepositorySettings => {
+    if (typeof args?.repoPath !== 'string' || typeof args.enabled !== 'boolean') {
+      throw { code: 'validation', message: 'Missing OS sandbox agent setting' } satisfies IpcError
+    }
+    const settings = {
+      ...(repositorySettings.get(args.repoPath) ?? DEFAULT_REPOSITORY_SETTINGS),
+      osSandboxAgentsEnabled: args.enabled,
+    }
+    repositorySettings.set(args.repoPath, settings)
+    return settings
   },
   watch_repository: (): RepositoryWatchSubscription => ({
     subscription: 0, repoPath: DEFAULT_PATH, generation: 0, watchedDirectories: 0,

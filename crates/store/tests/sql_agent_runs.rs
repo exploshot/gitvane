@@ -58,6 +58,12 @@ const MIGRATION_READ_LIMIT: u32 = 10;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
 const ADMISSION_ORDER_SEEDS: [u8; 3] = [3, 1, 2];
+const AUTHOR_ADMISSION_CASES: [(RunKind, RunKind, usize, bool); 4] = [
+    (RunKind::Author, RunKind::Author, ADMISSION_CONTENDERS, true),
+    (RunKind::Author, RunKind::LocalTask, ADMISSION_CONTENDERS, false),
+    (RunKind::LocalTask, RunKind::Author, ADMISSION_CONTENDERS, false),
+    (RunKind::Author, RunKind::Author, ADMISSION_CAPACITY, false),
+];
 
 #[test]
 fn agent_run_usage_migration_is_additive_and_reversible() {
@@ -324,6 +330,68 @@ fn concurrent_run_admission_reserves_global_and_repository_capacity() {
         });
         assert_eq!(states.iter().filter(|state| **state == RunState::Preparing).count(), 1);
         assert_eq!(states.iter().filter(|state| **state == RunState::Queued).count(), 1);
+    }
+}
+
+#[test]
+fn isolated_authors_share_repository_without_bypassing_other_admission_limits() {
+    fn admit(
+        connection: &mut SqliteConnection,
+        record: &AgentRunRecord,
+        capacity: usize,
+    ) -> shared_errors::Result<AgentRun> {
+        let (mut preparing, mut step) =
+            advance(record, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+        preparing.run.attempt = RunAttempt::new(record.run.attempt.value() + 1);
+        preparing.lease_id = Some(ADMISSION_LEASE.to_owned());
+        preparing.lease_fence = Some(ADMISSION_FENCE);
+        preparing.owner_instance_id = Some(ADMISSION_OWNER.to_owned());
+        step.attempt = preparing.run.attempt;
+        AgentRunRepository::transition_admitting(
+            connection,
+            record.run.run_id,
+            record.run.revision,
+            &preparing,
+            &step,
+            capacity,
+            ADMISSION_OUTPUT_CAPACITY,
+        )
+    }
+
+    assert!(!AUTHOR_ADMISSION_CASES.is_empty());
+    for (first_kind, second_kind, capacity, second_admitted) in AUTHOR_ADMISSION_CASES {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        let mut first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+        first.run.kind = first_kind;
+        first.run.required_isolation = IsolationClass::MicroVm;
+        first.run.run_group_id =
+            RunGroupId::new(first.run.run_id.to_hex()).expect("first run group");
+        let mut second =
+            record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
+        second.run.kind = second_kind;
+        second.run.required_isolation = IsolationClass::MicroVm;
+        second.run.run_group_id =
+            RunGroupId::new(second.run.run_id.to_hex()).expect("second run group");
+        AgentRunRepository::insert(&mut connection, &first).expect("first queued run");
+        AgentRunRepository::insert(&mut connection, &second).expect("second queued run");
+        assert_eq!(
+            admit(&mut connection, &first, capacity).expect("first admission").state,
+            RunState::Preparing
+        );
+        let result = admit(&mut connection, &second, capacity);
+        if second_admitted {
+            assert_eq!(result.expect("concurrent author admission").state, RunState::Preparing);
+        } else {
+            assert!(matches!(result, Err(Error::AgentRun { reason: AgentRunError::Capacity })));
+            assert_eq!(
+                AgentRunRepository::get(&mut connection, second.run.run_id)
+                    .expect("queued contender")
+                    .run
+                    .state,
+                RunState::Queued
+            );
+        }
     }
 }
 

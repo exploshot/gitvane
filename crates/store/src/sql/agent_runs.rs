@@ -1067,15 +1067,30 @@ impl AgentRunRepository {
                     .count()
                     .get_result(connection)
                     .map_err(|_| persistence())?;
-                let repository_active: i64 = agent_runs::table
+                let mut repository_occupants = agent_runs::table
                     .filter(agent_runs::state.eq_any(&occupied))
                     .filter(agent_runs::owner_instance_id.is_not_null())
                     .filter(agent_runs::repository_id.eq(&next.run.repository_id))
+                    .into_boxed();
+                if next.run.kind == RunKind::Author
+                    && next.run.required_isolation == IsolationClass::MicroVm
+                {
+                    repository_occupants = repository_occupants.filter(
+                        agent_runs::kind
+                            .ne(encode(&RunKind::Author)?)
+                            .or(agent_runs::required_isolation
+                                .ne(encode(&IsolationClass::MicroVm)?))
+                            .or(agent_runs::state
+                                .ne(encode(&RunState::Preparing)?)
+                                .and(agent_runs::state.ne(encode(&RunState::Running)?))),
+                    );
+                }
+                let repository_conflicts: i64 = repository_occupants
                     .count()
                     .get_result(connection)
                     .map_err(|_| persistence())?;
                 if active >= i64::try_from(admission_limit).map_err(|_| invalid_request())?
-                    || repository_active > 0
+                    || repository_conflicts > 0
                 {
                     return Err(run_error(AgentRunError::Capacity));
                 }

@@ -192,6 +192,8 @@ struct LiveRun {
     handle: Arc<RunHandle>,
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_id: String,
+    kind: RunKind,
+    required_isolation: IsolationClass,
     repository_path: String,
     account_lease: Option<AccountLeaseGuard>,
     account_package: Option<PoolPackage>,
@@ -1583,16 +1585,21 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        let (occupied, repository_active) =
-            active_run_counts(self.store.as_ref(), &run.repository_id, in_flight_admissions)
-                .await?;
+        let (occupied, repository_conflicts) =
+            active_run_counts(self.store.as_ref(), &run, in_flight_admissions).await?;
         if occupied >= self.capacity.min(self.leases.capacity())
             || (capacity > 0 && occupied >= capacity)
-            || repository_active > 0
+            || repository_conflicts > 0
         {
             return Ok(run);
         }
-        if self.live.lock().await.values().any(|entry| entry.repository_id == run.repository_id) {
+        if self.live.lock().await.values().any(|entry| {
+            entry.repository_id == run.repository_id
+                && !(run.kind == RunKind::Author
+                    && run.required_isolation == IsolationClass::MicroVm
+                    && entry.kind == RunKind::Author
+                    && entry.required_isolation == IsolationClass::MicroVm)
+        }) {
             return Ok(run);
         }
         if self.store.agent_run_has_unread_output(run.run_id).await? {
@@ -2073,6 +2080,8 @@ impl RunServices {
                         handle: Arc::clone(&handle),
                         permit,
                         repository_id: running.run.repository_id.clone(),
+                        kind: running.run.kind,
+                        required_isolation: running.run.required_isolation,
                         repository_path,
                         account_lease,
                         account_package,
@@ -4910,7 +4919,7 @@ async fn transition_record_async(
 
 async fn active_run_counts(
     store: &SqlStore,
-    repository_id: &str,
+    candidate: &AgentRun,
     in_flight_admissions: &HashSet<AgentRunId>,
 ) -> Result<(usize, usize)> {
     let mut cursor = None;
@@ -4931,7 +4940,13 @@ async fn active_run_counts(
                 if !in_flight_admissions.contains(&record.run.run_id) {
                     total = total.checked_add(1).ok_or_else(persistence)?;
                 }
-                if record.run.repository_id == repository_id {
+                if record.run.repository_id == candidate.repository_id
+                    && !(candidate.kind == RunKind::Author
+                        && candidate.required_isolation == IsolationClass::MicroVm
+                        && record.run.kind == RunKind::Author
+                        && record.run.required_isolation == IsolationClass::MicroVm
+                        && matches!(record.run.state, RunState::Preparing | RunState::Running))
+                {
                     repository = repository.checked_add(1).ok_or_else(persistence)?;
                 }
             }

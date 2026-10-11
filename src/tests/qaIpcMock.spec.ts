@@ -117,17 +117,30 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     control.reset()
     expect(await internals.invoke('get_repository_settings', { repoPath: QA_STACK_REPO })).toEqual({
       structuralMergeEnabled: true,
+      osSandboxAgentsEnabled: false,
     })
     expect(await internals.invoke('set_repository_settings', {
       repoPath: QA_STACK_REPO, structuralMergeEnabled: false,
-    })).toEqual({ structuralMergeEnabled: false })
+    })).toEqual({ structuralMergeEnabled: false, osSandboxAgentsEnabled: false })
+    expect(await internals.invoke('set_os_sandbox_agents_enabled', {
+      repoPath: QA_STACK_REPO, enabled: true,
+    })).toEqual({ structuralMergeEnabled: false, osSandboxAgentsEnabled: true })
     expect(await internals.invoke('get_repository_settings', { repoPath: QA_STACK_REPO })).toEqual({
       structuralMergeEnabled: false,
+      osSandboxAgentsEnabled: true,
     })
     expect(await internals.invoke('get_repository_settings', { repoPath: STASH_REPO })).toEqual({
       structuralMergeEnabled: true,
+      osSandboxAgentsEnabled: false,
     })
+    expect(await internals.invoke('set_repository_settings', {
+      repoPath: QA_STACK_REPO, structuralMergeEnabled: true,
+    })).toEqual({ structuralMergeEnabled: true, osSandboxAgentsEnabled: true })
     control.reset()
+    expect(await internals.invoke('get_repository_settings', { repoPath: QA_STACK_REPO })).toEqual({
+      structuralMergeEnabled: true,
+      osSandboxAgentsEnabled: false,
+    })
   })
 
   it('covers bus conversations and conflict agent drafts with empty QA state', async () => {

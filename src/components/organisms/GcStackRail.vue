@@ -7,7 +7,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.vue'
 import { STACK_COPY, STACK_LIST_LABEL, STACK_OPERATION_STATE_TONES } from '@/constants/stacks'
-import { STACK_VIEW_COPY } from '@/constants/stackView'
+import { STACK_COLUMN_HEADER_CLASSES, STACK_VIEW_COPY } from '@/constants/stackView'
 import { stackRootLabel } from '@/composables/useStackPlan'
 import type { useStackPanel } from '@/composables/useStackPanel'
 import type { StackOperation } from '@/types/generated/bindings'
@@ -36,7 +36,7 @@ const emit = defineEmits<{
 
 <template>
     <GcIsland as="aside" class="sp-rail">
-      <GcSectionHeader variant="eyebrow" class="sp-list-head" :title="STACK_VIEW_COPY.stacks" :count="repositoryReady && state.loadState === 'ready' ? visibleStacks.length : null" />
+      <GcSectionHeader variant="eyebrow" class="sp-list-head" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.stacks" :count="repositoryReady && state.loadState === 'ready' ? visibleStacks.length : null" />
             <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-10">
               <GcIsland as="button"
                 v-for="candidate in visibleStacks" :key="candidate.id" type="button"
@@ -53,6 +53,7 @@ const emit = defineEmits<{
               </GcIsland>
             </nav>
       <GcEmptyState v-if="repositoryReady && state.loadState === 'ready' && visibleStacks.length === 0" data-stack-list-empty layout="stage" icon="branch" :line="STACK_VIEW_COPY.noStacks" :detail="STACK_VIEW_COPY.noStacksDetail" />
+      <slot />
       <p v-if="repositoryReady && state.loadState === 'ready'" class="sp-list-footer">{{ visibleStacks.length === 0 ? STACK_VIEW_COPY.nativeStackCount(0) : STACK_VIEW_COPY.stackListFooter }}</p>
 
       <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'"
@@ -78,14 +79,14 @@ const emit = defineEmits<{
 
 <style scoped>
 .sp-card-top, .sp-card-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); width: 100%; }
-.sp-list-head { padding: 0 var(--gc-size-5); }
+.sp-rail nav { padding: var(--gc-size-12); }
 .sp-card-top { font-size: var(--gc-size-13); color: var(--gc-tx); }
 .sp-card-trunk { margin: var(--gc-size-8) 0; font: var(--gc-size-10_5) var(--gc-font-mono); color: var(--gc-tx2); }
 .sp-card-meta { justify-content: flex-start; gap: var(--gc-size-6); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .sp-health-dot { width: var(--gc-size-8); height: var(--gc-size-8); flex: none; border-radius: 50%; background: var(--gc-amber); box-shadow: 0 0 0 var(--gc-size-3) var(--gc-running); }
 .sp-health-dot.is-healthy { background: var(--gc-green); box-shadow: 0 0 0 var(--gc-size-3) var(--gc-passed); }
 .sp-health-dot.is-unavailable { background: var(--gc-tx3); box-shadow: 0 0 0 var(--gc-size-3) var(--gc-elev2); }
-.sp-list-footer { margin-top: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-14) var(--gc-size-6) 0; color: var(--gc-tx3); font-size: var(--gc-size-11); line-height: var(--gc-line-description); }
+.sp-list-footer { margin-top: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-14) var(--gc-size-16); color: var(--gc-tx3); font-size: var(--gc-size-11); line-height: var(--gc-line-description); }
 .sp-stack-card { --gc-island-border: var(--gc-bd); --gc-island-background: var(--gc-elev); }
 .sp-stack-card.is-selected { --gc-island-border: var(--gc-repo-card-border); --gc-island-background: var(--gc-repo-card-active); box-shadow: inset var(--gc-size-3) 0 0 var(--gc-ac); }
 .sp-stack-card:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }

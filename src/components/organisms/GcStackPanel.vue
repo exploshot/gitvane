@@ -22,7 +22,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcStackConflictAgentHook from '@/components/molecules/GcStackConflictAgentHook.vue'
 import GcStackRail from '@/components/organisms/GcStackRail.vue'
 import { useStackPanel } from '@/composables/useStackPanel'
-import { STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
+import { STACK_COLUMN_HEADER_CLASSES, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
 import { SECTION_LABEL_CLASSES } from '@/constants/shell'
 
 const props = defineProps<{ repoPath: string | null }>()
@@ -70,7 +70,9 @@ function toggleRestorePoint(operationId: string) {
       :shape-label="shapeLabel" :provenance-label="provenanceLabel"
       :operation-label="operationLabel" @select-stack="selectStack"
       @select-recovery="selectRecovery" @review-recoveries="showRecoveries = true"
-    />
+    >
+      <div v-if="repositoryReady" class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
+    </GcStackRail>
     <GcIsland as="main" class="sp-main">
       <div id="stack-import-review" />
       <div v-show="!importReview || !repositoryReady" class="sp-main-content">
@@ -97,7 +99,7 @@ function toggleRestorePoint(operationId: string) {
           />
           <GcEmptyState v-if="state.loadState === 'ready' && stack?.nodes.length === 0 && !trunkAvailable" icon="branch" line="" data-stack-trunk-unavailable />
           <GcIsland v-else-if="state.loadState === 'ready' && stack?.nodes.length === 0" class="sp-trunk-empty" data-stack-trunk-empty>
-            <GcSectionHeader variant="eyebrow" class="sp-empty-top" :title="STACK_VIEW_COPY.stackOverview"><template #actions><GcRefChip :label="stack.trunkBranch" tone="trunk" /></template></GcSectionHeader>
+            <GcSectionHeader variant="eyebrow" class="sp-empty-top" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.stackOverview"><template #actions><GcRefChip :label="stack.trunkBranch" tone="trunk" /></template></GcSectionHeader>
             <div class="sp-empty-hero"><div class="sp-empty-copy">
               <p :class="SECTION_LABEL_CLASSES">{{ STACK_VIEW_COPY.buildFromTrunk }}</p>
               <GcEmptyState class="sp-trunk-message" icon="branch" layout="stage" appearance="stackTrunk" heading :line="STACK_VIEW_COPY.trunkOnlyHeading" :detail="STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch)">
@@ -351,8 +353,8 @@ function toggleRestorePoint(operationId: string) {
           </template>
           <GcEmptyState v-else icon="branch" :line="STACK_VIEW_COPY.noSelection" layout="stage" />
         </GcIsland>
-        <GcIsland as="section" class="sp-detail" data-stack-timeline>
-          <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.timeline" />
+        <GcIsland as="section" class="sp-detail sp-timeline-section" data-stack-timeline>
+          <GcSectionHeader variant="eyebrow" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.timeline" />
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
               <GcListRow as="div" role="group" tabindex="-1" density="compact" class="sp-timeline-entry" @click="toggleOperation(entry.id)">
@@ -384,7 +386,7 @@ function toggleRestorePoint(operationId: string) {
               </div>
             </div>
           </template>
-          <GcIsland data-stack-restore-points class="sp-detail flex flex-col gap-gc-8">
+          <GcIsland data-stack-restore-points class="sp-detail sp-restore-points flex flex-col gap-gc-8">
             <GcSectionHeader variant="eyebrow" :title="STACK_COPY.restorePointsHeading" />
             <template v-if="state.restorePointLoadState === 'error'"></template>
             <GcEmptyState v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty icon="clock" :line="STACK_COPY.restorePointsEmpty" />
@@ -429,18 +431,17 @@ function toggleRestorePoint(operationId: string) {
             <GcButton v-if="restorePoints.length > STACK_RESTORE_POINT_PREVIEW_LIMIT" class="sp-restore-show-all" size="textXs" variant="ghost" :aria-expanded="showAllRestorePoints" @click="showAllRestorePoints = !showAllRestorePoints">{{ showAllRestorePoints ? STACK_VIEW_COPY.showFewerRestorePoints : STACK_VIEW_COPY.showAllRestorePoints(restorePoints.length) }}</GcButton>
           </GcIsland>
     </GcIsland>
-    <div v-if="repositoryReady" class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
   </section>
 </template>
 
 <style scoped>
-.sp-shell { display: grid; grid-template-columns: var(--gc-size-260) minmax(var(--gc-size-392), 1fr) var(--gc-size-360); grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-height: 0; min-width: 0; gap: var(--gc-island-gap); padding: var(--gc-island-gap); font-size: var(--gc-size-12); }
+.sp-shell { display: grid; grid-template-columns: var(--gc-size-260) minmax(var(--gc-size-392), 1fr) var(--gc-size-360); grid-template-rows: minmax(0, 1fr); align-items: stretch; flex: 1; min-height: 0; min-width: 0; gap: var(--gc-island-gap); padding: var(--gc-island-gap); font-size: var(--gc-size-12); }
 .sp-rail, .sp-main, .sp-inspector { min-width: 0; overflow: auto; }
-.sp-rail { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; gap: var(--gc-size-12); padding: var(--gc-size-18) var(--gc-size-12); }
-.sp-main { grid-column: 2; grid-row: 1 / span 2; padding: 0; }
-.sp-main-content { min-height: 100%; }
-.sp-inspector { grid-column: 3; grid-row: 1 / span 2; padding: 0; }
-.sp-import { grid-column: 1; grid-row: 2; max-height: var(--gc-size-238); overflow: auto; }
+.sp-rail { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; padding: 0; }
+.sp-main { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; padding: 0; }
+.sp-main-content { display: flex; flex: 1; flex-direction: column; }
+.sp-inspector { grid-column: 3; grid-row: 1; padding: 0; }
+.sp-import { max-height: var(--gc-size-238); overflow: auto; }
 .sp-title { padding: var(--gc-size-20) var(--gc-size-22) var(--gc-size-18); border: 0; border-bottom: 1px solid var(--gc-bd); border-radius: 0; box-shadow: none; }
 .sp-title-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 .sp-subtitle { margin: var(--gc-size-7) 0 var(--gc-size-14); color: var(--gc-tx2); font-size: var(--gc-size-12); }
@@ -463,11 +464,10 @@ function toggleRestorePoint(operationId: string) {
 .sp-branches-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); min-height: var(--gc-size-48); padding: 0 var(--gc-size-18); border-bottom: 1px solid var(--gc-bd); }
 .sp-branches-head strong { font-size: var(--gc-size-13); }
 .sp-branches-head span { color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.sp-trunk-empty { display: flex; flex-direction: column; min-height: 100%; padding: 0; border: 0; box-shadow: none; }
-.sp-empty-top, .sp-empty-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-10); padding: var(--gc-size-20) var(--gc-size-24); border-bottom: 1px solid var(--gc-bd); }
+.sp-trunk-empty { display: flex; flex: 1; flex-direction: column; padding: 0; border: 0; box-shadow: none; }
 .sp-empty-hero { display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; padding: var(--gc-size-44); }
 .sp-empty-copy { width: 100%; max-width: var(--gc-size-392); text-align: center; }
-.sp-empty-bottom { justify-content: flex-start; margin-top: auto; border-top: 1px solid var(--gc-bd); border-bottom: 0; color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.sp-empty-bottom { display: flex; align-items: center; gap: var(--gc-size-10); margin-top: auto; padding: var(--gc-size-20) var(--gc-size-16); border-top: 1px solid var(--gc-bd); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .sp-summary-error { padding: var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); }
 .sp-row-details { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; color: var(--gc-tx2); }
 .sp-row-meta, .sp-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); }
@@ -477,6 +477,10 @@ function toggleRestorePoint(operationId: string) {
 .sp-title h2 { font-weight: 600; }
 .sp-tools { display: flex; flex-wrap: wrap; gap: var(--gc-size-6); margin-top: var(--gc-size-8); }
 .sp-detail { padding: var(--gc-size-18) var(--gc-size-16); margin: 0; border: 0; border-bottom: 1px solid var(--gc-bd); border-radius: 0; box-shadow: none; }
+.sp-timeline-section { padding: 0; }
+.sp-timeline { padding: var(--gc-size-8) var(--gc-size-16) 0; }
+.sp-timeline-entry { padding-left: 0; padding-right: 0; }
+.sp-restore-points { border-bottom: 0; }
 .sp-detail-branch { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-teal); margin-bottom: var(--gc-size-16); }
 .sp-detail-actions { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .sp-detail-actions summary { cursor: pointer; }
@@ -495,7 +499,7 @@ function toggleRestorePoint(operationId: string) {
 .sp-chevron { display: inline-block; width: var(--gc-size-14); color: var(--gc-ac); }
 .sp-operation-branches { margin: var(--gc-size-9) 0 0 var(--gc-size-9); border-left: 1px solid var(--gc-bd); padding-left: var(--gc-size-11); font: var(--gc-size-10)/1.8 var(--gc-font-mono); color: var(--gc-tx2); }
 .sp-operation-branches li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-operations-footer { margin-top: var(--gc-size-14); padding-top: var(--gc-size-12); border-top: 1px solid var(--gc-bd); color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
+.sp-operations-footer { margin: var(--gc-size-14) var(--gc-size-16) 0; padding: var(--gc-size-12) 0 var(--gc-size-18); border-top: 1px solid var(--gc-bd); color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .sp-restore-point { border-top: var(--gc-size-1) solid var(--gc-bd); padding-top: var(--gc-size-8); }
 .sp-restore-label { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--gc-size-4); }
 .sp-restore-label strong { overflow: hidden; text-overflow: ellipsis; }
@@ -508,7 +512,6 @@ function toggleRestorePoint(operationId: string) {
 .sp-pause { padding: 12px; border: 1px solid var(--gc-amber); border-radius: 8px; background: var(--gc-review-primary-bg); overflow-wrap: anywhere; }
 @media (max-width: 1150px) {
   .sp-shell { grid-template-columns: var(--gc-size-260) minmax(0, 1fr); }
-  .sp-main { grid-row: 1; }
   .sp-inspector { grid-column: 2; grid-row: 2; max-height: var(--gc-size-392); }
   .sp-empty-hero { padding: var(--gc-size-24); }
 }

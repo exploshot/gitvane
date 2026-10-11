@@ -378,7 +378,7 @@ h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font
 .split-row>div[data-origin='deletion'] { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-diff-deletion); }
 .line-number { width: var(--gc-review-gutter-width, var(--gc-size-56)); flex: none; padding-right: var(--gc-size-6); text-align: right; color: var(--gc-tx3); user-select: none; font-variant-numeric: tabular-nums; }
 .origin-marker { width: var(--gc-size-20); flex: none; text-align: center; white-space: pre; user-select: none; }
-.split-row code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; padding-right: var(--gc-size-12); }
+.split-row code { white-space: pre; overflow-x: auto; min-width: 0; flex: 1; padding-right: var(--gc-size-12); }
 .split-row>div.selected-line { box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
 .review-anchor-line { background: var(--gc-acbg); }
 </style>

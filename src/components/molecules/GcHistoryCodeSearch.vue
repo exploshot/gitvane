@@ -125,7 +125,7 @@ async function submit(): Promise<void> {
 
 <template>
   <section class="shrink-0 border-b border-bd p-gc-6 text-gc-12" data-ui="history-search">
-    <form class="flex flex-wrap items-center gap-gc-4" @submit.prevent="submit">
+    <form class="history-search-form" @submit.prevent="submit">
       <strong>{{ copy.heading }}</strong>
       <select v-model="mode" data-ui="history-search.mode" :aria-label="copy.heading"><option value="occurrences">{{ copy.stringMode }}</option><option value="changedLines">{{ copy.regexMode }}</option></select>
       <input v-model="pattern" data-ui="history-search.pattern" :aria-label="copy.pattern" :placeholder="copy.pattern">
@@ -138,3 +138,10 @@ async function submit(): Promise<void> {
     </ol>
   </section>
 </template>
+
+<style scoped>
+.history-search-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); }
+.history-search-form input, .history-search-form select { min-width: var(--gc-size-150); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); padding: var(--gc-size-5) var(--gc-size-8); color: var(--gc-tx); }
+.history-search-form input { flex: 1; }
+.history-search-form button { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-5) var(--gc-size-8); }
+</style>

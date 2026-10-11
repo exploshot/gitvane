@@ -95,7 +95,8 @@ export const SETTINGS_COPY = {
   sessionReadFailed: 'Could not read the saved session for Settings',
   retrySessionRead: 'Retry reading saved session',
   unavailableTitle: 'Not available yet',
-  comingSoonTitle: 'Coming soon',
+  unknownSection: 'Settings section unavailable',
+  unknownSectionReason: 'This settings section is not registered.',
   unavailableReason: 'This feature is coming soon.',
   soonBadge: 'Soon',
   storeFile: 'Cache file',
@@ -154,7 +155,7 @@ export const SETTINGS_DESCRIPTIONS = {
   general: 'Choose how GitVane opens and restores your workspace.',
   appearance: 'Adjust the colours, type and spacing of the interface.',
   keyboard: 'Keyboard shortcuts available throughout GitVane.',
-  engine: 'Inspect the configured remotes of the active repository, run fetch or push, and manage remote deployment approvals.',
+  engine: 'Inspect repository remotes, run fetch or push, and review remote deployment approvals.',
   signing: 'Configure the identity used to sign commits.',
   worktrees: 'Manage defaults for isolated repository worktrees.',
   accounts: 'Connect or disconnect GitHub and GitLab accounts used for repository issues and pull requests.',
@@ -167,9 +168,9 @@ export const SETTINGS_DESCRIPTIONS = {
 } as const satisfies Record<SettingsSectionId, string>
 
 export const SETTINGS_SECTION_ICONS = {
-  general: 'clock', appearance: 'settings', keyboard: 'file', engine: 'branch',
-  signing: 'check', worktrees: 'worktree', accounts: 'remote', agents: 'agents', providers: 'remote',
-  sandboxing: 'warning', storage: 'stash', performance: 'clock', about: 'home',
+  general: 'settings', appearance: 'eye', keyboard: 'keyboard', engine: 'branch',
+  signing: 'check', worktrees: 'worktree', accounts: 'pullRequests', agents: 'agents', providers: 'layers',
+  sandboxing: 'panelRightClose', storage: 'stash', performance: 'clock', about: 'circleDot',
 } as const satisfies Record<SettingsSectionId, IconName>
 
 const SESSION_TAB_COUNT_NONE = 0
@@ -284,7 +285,7 @@ export const MODEL_PROVIDER_COPY = {
   poolStatusUnavailable: 'Pool status is unavailable.',
   laneUnavailable: 'Accounts could not be loaded, so this lane cannot be shown yet.',
   laneLoading: 'Loading accounts…',
-  emptyLane: (lane: string) => `No ${lane.toLowerCase()} accounts yet. Add one to make this lane available to agents.`,
+  emptyLane: (lane: string) => `No ${lane} accounts yet. Add one to make this lane available to agents.`,
   changeFailed: 'Could not change this account. Refresh and try again.',
   invalidChange: 'This change was refused. Refresh accounts and check for active work before retrying.',
   invalidConcurrency: 'Concurrency must be a positive whole number.',

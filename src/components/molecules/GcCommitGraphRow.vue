@@ -348,9 +348,9 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       <button v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
         tabindex="-1" aria-haspopup="dialog" :aria-expanded="menuOpen" :aria-controls="menuOpen ? menuId : undefined"
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
-        class="flex min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
+        class="flex w-full min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
-        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" /></span>
+        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 flex-1 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" /></span>
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
       </button>
     </span>

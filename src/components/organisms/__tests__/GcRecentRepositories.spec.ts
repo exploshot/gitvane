@@ -37,6 +37,14 @@ function mountRecent() {
 }
 
 describe('GcRecentRepositories', () => {
+  async function removeFromMenu(wrapper: ReturnType<typeof mountRecent>['wrapper'], name: string): Promise<void> {
+    const trigger = wrapper.get(`[aria-label="Repository actions: ${name}"]`)
+    await trigger.trigger('click')
+    const remove = document.body.querySelector<HTMLButtonElement>(`[aria-label="Remove from recents: ${name}"]`)
+    expect(remove).not.toBeNull()
+    remove?.click()
+  }
+
   it('shows the complete bounded recent list and filters it by name or path', async () => {
     const { wrapper, recent } = mountRecent()
     const paths = Array.from({ length: RECENT_REPOSITORIES_LIMIT }, (_, index) => `/work/repo-${index}`)
@@ -69,6 +77,17 @@ describe('GcRecentRepositories', () => {
     expect(wrapper.text()).toContain(WORKSPACE_COPY.noMatches)
   })
 
+  it('labels a missing repository path with its unavailable state', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.recordRepository('/work/missing', 1)
+    const entry = recent.repositories[0]
+    expect(entry).toBeDefined()
+    if (entry === undefined) return
+    entry.availability = 'missing'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.repository-unavailable-badge').text()).toBe(WORKSPACE_COPY.unavailableBadge)
+  })
+
   it('removes a repository from recents and offers an undo toast action', async () => {
     const { wrapper, recent, toasts } = mountRecent()
     recent.recordRepository('/work/alpha', 1)
@@ -76,8 +95,7 @@ describe('GcRecentRepositories', () => {
     expect(recent.repositories.length).toBeGreaterThan(0)
     await wrapper.vm.$nextTick()
 
-    const remove = wrapper.get('button[aria-label="Remove from recents: beta"]')
-    await remove.trigger('click')
+    await removeFromMenu(wrapper, 'beta')
     await recent.flush()
     await flushPromises()
 
@@ -97,7 +115,7 @@ describe('GcRecentRepositories', () => {
     await recent.flush()
     replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
 
-    await wrapper.get('button[aria-label="Remove from recents: beta"]').trigger('click')
+    await removeFromMenu(wrapper, 'beta')
     await flushPromises()
 
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta'])
@@ -112,7 +130,7 @@ describe('GcRecentRepositories', () => {
     recent.recordRepository('/work/beta', 2)
     await wrapper.vm.$nextTick()
     await recent.flush()
-    await wrapper.get('button[aria-label="Remove from recents: beta"]').trigger('click')
+    await removeFromMenu(wrapper, 'beta')
     await flushPromises()
     const undo = toasts.items[0]
     if (undo === undefined) throw new Error('Removing a seeded repository must show a toast')
@@ -171,7 +189,7 @@ describe('GcRecentRepositories', () => {
 
     const button = wrapper.getComponent(GcRepoCard).get('button')
     expect(button.attributes('disabled')).toBeDefined()
-    expect(wrapper.get('button[aria-label="Remove from recents: alpha"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[aria-label="Repository actions: alpha"]').attributes('disabled')).toBeDefined()
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/alpha'])
   })
 

@@ -160,7 +160,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 .dashboard-pr-group, .dashboard-pr-footer { border-top: var(--gc-size-1) solid var(--gc-bd2); }
 .dashboard-pr-group { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .dashboard-pr-list {
-  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-bottom: var(--gc-size-16);
   background:
     linear-gradient(var(--gc-panel), transparent) center top / 100% var(--gc-size-24) local,
     linear-gradient(transparent, var(--gc-panel)) center bottom / 100% var(--gc-size-24) local,

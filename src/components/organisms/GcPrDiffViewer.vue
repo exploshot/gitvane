@@ -408,7 +408,7 @@ function downloadPatch(): void {
         :options="REVIEW_DIFF_MODE_OPTIONS"
         @update:model-value="preferences.setMode($event)"
       />
-      <div class="flex items-center gap-gc-4">
+      <div class="flex items-center gap-gc-4" role="group" :aria-label="REVIEW_DIFF_COPY.files">
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousFile, REVIEW_DIFF_COPY.previousFileShortcut)">
           <template #default="{ describedBy }">
             <button type="button" class="diff-navigation-button" :disabled="scopedFiles.length === 0" :aria-label="REVIEW_DIFF_COPY.previousFile" :aria-describedby="describedBy" @click="stepFile(-1)"><GcIcon name="chevronLeft" /></button>
@@ -420,7 +420,7 @@ function downloadPatch(): void {
           </template>
         </GcTooltip>
       </div>
-      <div class="flex items-center gap-gc-4">
+      <div class="flex items-center gap-gc-4" role="group" :aria-label="REVIEW_DIFF_COPY.hunks">
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousHunk, REVIEW_DIFF_COPY.previousHunkShortcut)">
           <template #default="{ describedBy }">
             <button type="button" class="diff-navigation-button" :disabled="hunks.length === 0" :aria-label="REVIEW_DIFF_COPY.previousHunk" :aria-describedby="describedBy" @click="goToHunk(-1)"><GcIcon name="chevronLeft" /></button>

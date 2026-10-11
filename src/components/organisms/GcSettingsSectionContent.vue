@@ -14,9 +14,11 @@ import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardS
 import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DEFAULT_UI_FONT_SIZE_PX, DENSITY_OPTIONS, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS, THEME_OPTIONS, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { SettingsSection } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 
 defineProps<{ section: SettingsSection }>()
 const settings = useSettingsStore()
+const pullRequests = usePullRequestDashboardStore()
 const { store, application, busy, loaded, density, theme, accent, fontSizePx, contentWidth, restoreSessionOnLaunch } = storeToRefs(settings)
 const isMac = reservesMacOsChromeInset()
 const previewFontSizePx = ref(fontSizePx.value)
@@ -46,18 +48,16 @@ function saveFontSize(): void {
 </script>
 
 <template>
-  <GcSettingsGroup v-if="section.comingSoon" :title="SETTINGS_COPY.comingSoonTitle">
-    <div class="gc-settings-row" aria-disabled="true">
-      <div>
-        <h4 class="gc-settings-label">{{ SETTINGS_COPY.comingSoonTitle }}</h4>
-      </div>
-    </div>
+  <GcSettingsGroup v-if="section.comingSoon" :title="SETTINGS_DETAIL_COPY.unavailableGroup">
+    <p class="gc-settings-row gc-settings-description" role="status">{{ SETTINGS_DETAIL_COPY.plannedReason }}</p>
   </GcSettingsGroup>
   <GcSettingsGroup v-else-if="section.id === 'general'" :title="SETTINGS_DETAIL_COPY.preferences">
     <GcSettingsRow :label="SETTINGS_COPY.restoreSessionLabel" :description="SETTINGS_COPY.restoreSessionHint" control-id="restore-session">
       <GcSettingsToggle id="restore-session" :checked="restoreSessionOnLaunch" :disabled="busy || !loaded" @change="settings.setRestoreSessionOnLaunch($event)" />
     </GcSettingsRow>
-    <GcSettingsRow :label="SETTINGS_COPY.prAutoSyncLabel" :description="SETTINGS_COPY.prAutoSyncHint" />
+    <GcSettingsRow :label="SETTINGS_COPY.prAutoSyncLabel" :description="SETTINGS_COPY.prAutoSyncHint" control-id="pr-auto-sync">
+      <GcSettingsToggle id="pr-auto-sync" :checked="pullRequests.automaticSyncEnabled" @change="pullRequests.setAutomaticSyncEnabled($event)" />
+    </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup v-else-if="section.id === 'appearance'" :title="SETTINGS_DETAIL_COPY.preferences">
     <GcSettingsRow :label="SETTINGS_COPY.densityLabel" :description="SETTINGS_COPY.densityHint">

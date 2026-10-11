@@ -45,7 +45,7 @@ function scheduleAutomaticSync(): void {
   syncTimer = setTimeout(() => { syncTimer = undefined; void store.autoRefresh(); scheduleAutomaticSync() }, delay)
 }
 
-watch(() => [store.repository, store.loadState, store.syncState, store.syncSchedules, store.providerPollIntervalsMs], scheduleAutomaticSync, { deep: true, flush: 'sync' })
+watch(() => [store.repository, store.loadState, store.syncState, store.syncSchedules, store.providerPollIntervalsMs, store.automaticSyncEnabled], scheduleAutomaticSync, { deep: true, flush: 'sync' })
 
 function onFocus(): void { if (document.visibilityState !== 'hidden') void store.autoRefresh() }
 function onVisibility(): void { scheduleAutomaticSync(); onFocus() }

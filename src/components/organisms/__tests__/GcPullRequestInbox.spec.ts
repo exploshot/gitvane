@@ -193,7 +193,7 @@ describe('GcPullRequestInbox', () => {
 
     expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
     expect(wrapper.findAll('[data-ui="pr-inbox.review-state"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.draft-state"]')).toHaveLength(rows.length)
+    expect(wrapper.findAll('[data-ui="pr-inbox.draft-state"]')).toHaveLength(rows.filter(row => row.isDraft).length)
   })
 
   it('shows a review pill only when the provider supplies a verdict', async () => {

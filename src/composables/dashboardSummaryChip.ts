@@ -14,9 +14,8 @@ export interface PullRequestChipInput {
 
 export function pullRequestChip({ loaded, available, truncated, incomplete }: PullRequestChipInput): SummaryChip {
   const hiddenByLimit = available > loaded
-  const limited = hiddenByLimit || truncated || incomplete
-  const value = loaded === 0 && limited ? copy.unknown : limited ? copy.atLeast(loaded) : String(loaded)
-  const detail = incomplete ? copy.partialCache : hiddenByLimit ? copy.loadedOfAvailable(loaded, available) : truncated ? copy.newestOnly : copy.cached
+  const value = incomplete && loaded === 0 ? copy.unknown : String(loaded)
+  const detail = incomplete ? copy.partialCache : hiddenByLimit || truncated ? copy.newestOnly : copy.cached
   return { value, detail }
 }
 

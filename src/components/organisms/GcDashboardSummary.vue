@@ -46,7 +46,7 @@ const authored = computed(() => reviewSummary('authored'))
 <template>
   <nav :aria-label="copy.overview" class="dashboard-summary">
     <button type="button" class="summary-chip" :aria-pressed="!attentionOnly && bucket === null" :disabled="rows.length === 0" :title="copy.checked(readyCount, rows.length)" @click="$emit('repositories')">
-      <span class="summary-value">{{ rows.length }}</span>
+      <span class="summary-value">{{ refreshing && readyCount === 0 ? copy.unknown : rows.length }}</span>
       <span class="summary-copy"><span>{{ copy.repositories }}</span><span class="summary-detail">{{ copy.checked(readyCount, rows.length) }}</span></span>
     </button>
     <button type="button" class="summary-chip" :aria-pressed="attentionOnly" :disabled="attentionCount === 0" :aria-label="copy.accessible(attention.value, copy.attention, attention.detail)" @click="$emit('attention')">

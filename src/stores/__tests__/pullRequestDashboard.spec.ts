@@ -82,6 +82,19 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('pull request dashboard store', () => {
+  it('pauses scheduled and event driven sync when General auto sync is off', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    store.setAutomaticSyncEnabled(false)
+    expect(store.nextAutomaticSyncAt()).toBeNull()
+    await store.autoRefresh()
+    await store.triggerRefresh()
+    expect(api.syncPullRequests).not.toHaveBeenCalled()
+    store.setAutomaticSyncEnabled(true)
+    expect(store.automaticSyncEnabled).toBe(true)
+  })
   it('loads an account-wide saved view before a repository mounts', async () => {
     savedViewApi.listSavedPrViewMatches.mockResolvedValue({
       rows: [{ pullRequest: pr(), repositoryRemoteId: otherRepository.remoteId, repositoryFullPath: otherRepository.fullPath }],

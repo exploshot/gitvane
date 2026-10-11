@@ -7,7 +7,7 @@ import { nextTick } from 'vue'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
-import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_COPY, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
 import { IpcApiError } from '@/api/ipcResult'
@@ -103,6 +103,14 @@ function readyHistory(): void {
     },
   }))
 }
+
+it('shows an unavailable state when the history index service cannot load', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code: 'unsupported', message: 'Index service unavailable' } })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  expect(wrapper.get('[data-ui="indexed-history.unavailable"]').text()).toContain(INDEX_COPY.indexUnavailable)
+  expect(wrapper.find('[data-ui="indexed-history-scroll"]').exists()).toBe(false)
+})
 
 it('loads optional heat only for visible indexed rows and brushes dates without a history rewalk', async () => {
   readyHistory()

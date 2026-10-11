@@ -15,6 +15,7 @@ import type { ReviewMode } from '@/constants/reviewAnalysis'
 import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
 import { PREVIEW_COPY } from '@/constants/preview'
+import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -68,7 +69,6 @@ const selectedIssueRepository = computed({
         <span class="review-title-text"><GcIssueText :text="title" /></span>
       </h2>
       <div class="review-header-actions">
-        <GcReviewModeTabs v-if="detail" :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
         <GcButton v-if="detail" data-ui="preview.action" @click="emit('preview')">{{ PREVIEW_COPY.action }}</GcButton>
         <GcMenuButton :label="REVIEW_DIFF_COPY.actions" :disabled="busy || submitting" trigger-class="rounded-gc-4 border border-bd p-gc-6 text-tx3 hover:bg-elev hover:text-tx">
           <GcIcon name="moreHorizontal" />
@@ -84,6 +84,7 @@ const selectedIssueRepository = computed({
         </GcMenuButton>
       </div>
     </div>
+    <GcReviewModeTabs v-if="detail" class="review-header-tabs" :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
     <p v-if="detail" class="review-meta">
       {{ detail.request.author }} · <GcIssueText :text="detail.request.sourceBranch" /> → {{ detail.request.targetBranch }}
       <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
@@ -95,7 +96,7 @@ const selectedIssueRepository = computed({
       <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken :oid="detail.request.headOid" /></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
-      <span v-if="draftNotice && !draftWarning" role="note">{{ draftNotice }}</span>
+      <span v-if="draftNotice && !draftWarning" role="note" class="review-autosave-badge" :title="draftNotice">{{ draftNotice === REVIEW_DRAFT_COPY.persisted ? REVIEW_DRAFT_COPY.saved : REVIEW_DRAFT_COPY.sessionOnly }}</span>
       <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
         {{ issueCopy.reviewRepository }}
         <select v-model="selectedIssueRepository">
@@ -159,6 +160,8 @@ a { color: var(--gc-ac); font-size: var(--gc-size-12); }
   font-size: var(--gc-size-10_5);
 }
 .review-supporting-meta code { font-family: var(--gc-font-mono); }
+.review-header-tabs { margin-top: var(--gc-size-8); }
+.review-autosave-badge { border-radius: var(--gc-size-8); background: var(--gc-elev2); padding: var(--gc-size-2) var(--gc-size-8); }
 .review-draft-warning { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gc-size-12); margin-top: var(--gc-size-10); padding: var(--gc-size-10) var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-amber); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); font-size: var(--gc-size-12); }
 .review-issue-repository { display: flex; align-items: center; gap: var(--gc-size-4); color: var(--gc-tx3); }
 .review-issue-repository select {

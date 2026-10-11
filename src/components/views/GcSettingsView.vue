@@ -8,7 +8,7 @@ import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vu
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
 import GcSettingsLiveEffect from '@/components/organisms/GcSettingsLiveEffect.vue'
 import { MODEL_PROVIDER_COPY, SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
-import type { SettingsSection, SettingsSectionId } from '@/constants/settings'
+import type { SettingsSectionId } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 import '@/styles/settings.css'
@@ -20,7 +20,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => settings.loa
 useBackgroundStatusTask({ kind: 'component-progress', active: () => settings.saving,
   subject: () => SETTINGS_COPY.saving, failure: () => settings.error })
 const section = ref<SettingsSectionId>(shell.settingsSection)
-const current = computed<SettingsSection>(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value) ?? SETTINGS_SECTIONS[0])
+const current = computed(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value))
 watch(section, value => { shell.settingsSection = value })
 watch(() => shell.settingsSection, value => { section.value = value })
 
@@ -61,17 +61,14 @@ onMounted(() => {
       />
       <div class="gc-settings-detail">
         <header class="gc-settings-section-heading">
-          <h2>
-            {{ current.label }}
-          </h2>
-          <p class="gc-settings-description">
-            {{ SETTINGS_DESCRIPTIONS[section] }}
-          </p>
+          <h2>{{ current?.label ?? SETTINGS_COPY.unknownSection }}</h2>
+          <p v-if="current" class="gc-settings-description">{{ SETTINGS_DESCRIPTIONS[current.id] }}</p>
+          <p v-else class="gc-settings-description" role="status">{{ SETTINGS_COPY.unknownSectionReason }}</p>
         </header>
-        <GcSettingsSectionContent :section="current" />
-        <GcDependencySettings v-if="section === DEPENDENCY_SETTINGS_SECTION" />
+        <GcSettingsSectionContent v-if="current" :section="current" />
+        <GcDependencySettings v-if="current?.id === DEPENDENCY_SETTINGS_SECTION" />
       </div>
-      <GcSettingsLiveEffect :section="current" />
+      <GcSettingsLiveEffect v-if="current" :section="current" />
     </div>
   </section>
 </template>

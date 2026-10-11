@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
@@ -176,7 +177,7 @@ async function saveFilter(): Promise<void> {
         </select>
       </label>
       <details class="pr-inbox-filters">
-        <summary>{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></summary>
+        <summary><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></summary>
         <form class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
           <label class="pr-inbox-field">{{ copy.filterTitle }}<input v-model="titleText" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
           <label class="pr-inbox-field">{{ copy.filterRepository }}<input v-model="repositoryText" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
@@ -253,12 +254,7 @@ async function saveFilter(): Promise<void> {
                 :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]"
                 data-ui="pr-inbox.review-state"
               />
-              <GcStatusPill
-                class="shrink-0"
-                :tone="row.isDraft ? 'draft' : 'neutral'"
-                :label="row.isDraft ? copy.draft : copy.readyForReview"
-                data-ui="pr-inbox.draft-state"
-              />
+              <GcStatusPill v-if="row.isDraft" class="shrink-0" tone="draft" :label="copy.draft" data-ui="pr-inbox.draft-state" />
             </span>
           </button>
         </li>
@@ -276,7 +272,8 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 .pr-inbox-saved select { max-width: var(--gc-size-150); }
 .pr-inbox-saved select, .pr-inbox-filters summary { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
-.pr-inbox-filters summary { cursor: pointer; list-style-position: inside; font-size: var(--gc-size-12); white-space: nowrap; }
+.pr-inbox-filters summary { display: flex; align-items: center; gap: var(--gc-size-4); cursor: pointer; list-style: none; font-size: var(--gc-size-12); white-space: nowrap; }
+.pr-inbox-filters summary::-webkit-details-marker { display: none; }
 .pr-inbox-filter-count { margin-left: var(--gc-size-5); color: var(--gc-ac); }
 .pr-inbox-filter-panel { position: absolute; z-index: 10; right: 0; top: calc(100% + var(--gc-size-6)); display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-island-background); box-shadow: var(--gc-island-shadow); padding: var(--gc-size-12); }
 .pr-inbox-field { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); min-width: var(--gc-size-150); }

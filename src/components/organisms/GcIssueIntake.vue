@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -878,7 +877,7 @@ function entryAssignee(entry: VisibleIssue): string | null {
     : entry.issue.assignees[0]?.name ?? entry.issue.assignees[0]?.login ?? null
 }
 function entryInitials(entry: VisibleIssue): string {
-  return entryAssignee(entry)?.slice(0, ISSUE_AVATAR_INITIALS_LENGTH).toLocaleUpperCase() ?? copy.noAssigneeInitials
+  return entryAssignee(entry)?.slice(0, ISSUE_AVATAR_INITIALS_LENGTH).toLocaleUpperCase() ?? ''
 }
 function entryStateLabel(entry: VisibleIssue): string {
   return entry.kind === 'tracker' ? entry.issue.state?.name ?? (entry.issue.resolvedAtMillis === null ? copy.allOpen : copy.closed)
@@ -981,6 +980,9 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
             <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
           </div>
           <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
+          <div v-if="displayIssues.length" class="issue-column-headings" aria-hidden="true">
+            <span class="issue-id">{{ copy.columnId }}</span><span class="issue-title">{{ copy.columnTitle }}</span><span class="issue-state">{{ copy.columnState }}</span><span class="issue-priority">{{ copy.columnPriority }}</span><span class="issue-assignee-heading">{{ copy.columnAssignee }}</span><span class="issue-source-heading">{{ copy.columnSource }}</span><span class="issue-updated">{{ copy.columnUpdated }}</span><span class="issue-actions">{{ copy.columnActions }}</span>
+          </div>
           <ul v-if="displayIssues.length" ref="listElement" class="issue-rows" role="listbox" :aria-label="copy.title">
             <li v-for="(entry, index) in displayIssues" :key="entry.key" :data-source="entry.source" :data-issue-key="entry.key"
               role="option" :aria-selected="selectedKey === entry.key" :tabindex="selectedKey === entry.key || selectedKey === null && index === 0 ? 0 : -1"
@@ -991,11 +993,12 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
               <span class="issue-title" :title="entryTitle(entry)">{{ entryTitle(entry) }}</span>
               <span class="issue-state" :class="`issue-state-${entryState(entry)}`">{{ entryStateLabel(entry) }}</span>
               <span class="issue-priority" :title="entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority">{{ entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority }}</span>
-              <GcUserAvatar v-if="entryAssignee(entry) !== null" :initials="entryInitials(entry)" :label="entryAssignee(entry) ?? copy.noAssignee" size="row" />
-              <span v-else class="issue-avatar-empty" :title="copy.noAssignee">{{ copy.noAssigneeInitials }}</span>
+              <span class="issue-assignee">
+                <GcUserAvatar v-if="entryAssignee(entry) !== null" :initials="entryInitials(entry)" :label="entryAssignee(entry) ?? copy.noAssignee" size="row" />
+                <span v-else class="issue-avatar-empty" :title="copy.noAssignee">{{ copy.noAssignee }}</span>
+              </span>
               <span class="issue-source" :title="copy[entry.source]" :aria-label="copy[entry.source]">
-                <GcIssueTrackerAvatar v-if="entry.kind === 'tracker'" :asset="entry.issue.project.icon" :label="entry.issue.project.key" :reference="{ connectionId: entry.issue.connectionId, issueId: entry.issue.issueId }" />
-                <GcIcon v-else :name="entry.source === ISSUE_SOURCE_IDS.github ? 'repository' : 'remote'" size="utility" />
+                <GcIcon :name="entry.source === ISSUE_SOURCE_IDS.github ? 'repository' : 'remote'" size="utility" />
               </span>
               <span class="issue-updated">{{ updatedLabel(entry) }}</span>
               <span class="issue-actions">
@@ -1079,6 +1082,13 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
 .issue-state-closed { color: var(--gc-tx3); }
 .issue-priority { width: 70px; flex: none; overflow: hidden; color: var(--gc-tx2); text-overflow: ellipsis; white-space: nowrap; }
 .issue-avatar-empty, .issue-source { display: inline-flex; width: 22px; height: 22px; flex: none; align-items: center; justify-content: center; border-radius: 50%; color: var(--gc-tx3); background: var(--gc-elev); font-size: 11px; }
+.issue-assignee { display: flex; width: var(--gc-size-72); flex: none; align-items: center; }
+.issue-avatar-empty { width: auto; height: auto; border-radius: 0; background: transparent; }
+.issue-column-headings { display: flex; align-items: center; gap: var(--gc-size-10); padding: var(--gc-size-6) var(--gc-size-14); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.issue-column-headings .issue-state { background: transparent; padding: 0; }
+.issue-assignee-heading { width: var(--gc-size-72); flex: none; }
+.issue-source-heading { width: var(--gc-size-22); flex: none; }
+.issue-column-headings .issue-actions { opacity: 1; }
 .issue-source { color: var(--gc-ac2); }
 .issue-updated { width: 52px; flex: none; color: var(--gc-tx3); text-align: right; white-space: nowrap; }
 .issue-actions { display: flex; width: 78px; flex: none; justify-content: flex-end; opacity: 0; }

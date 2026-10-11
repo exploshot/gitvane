@@ -9,14 +9,14 @@ describe('pullRequestChip', () => {
       .toEqual({ value: '4', detail: DASHBOARD_SUMMARY_COPY.cached })
   })
 
-  it('marks a count hidden by the page limit and says how many loaded', () => {
+  it('shows the settled loaded count when the page limit hides results', () => {
     expect(pullRequestChip({ loaded: 50, available: 120, truncated: false, incomplete: false }))
-      .toEqual({ value: '50+', detail: DASHBOARD_SUMMARY_COPY.loadedOfAvailable(50, 120) })
+      .toEqual({ value: '50', detail: DASHBOARD_SUMMARY_COPY.newestOnly })
   })
 
   it('marks a truncated window as newest results only', () => {
     expect(pullRequestChip({ loaded: 30, available: 30, truncated: true, incomplete: false }))
-      .toEqual({ value: '30+', detail: DASHBOARD_SUMMARY_COPY.newestOnly })
+      .toEqual({ value: '30', detail: DASHBOARD_SUMMARY_COPY.newestOnly })
   })
 
   it('never pairs a numeric value with a contradicting caption for incomplete results', () => {
@@ -25,9 +25,9 @@ describe('pullRequestChip', () => {
     expect(pullRequestChip({ loaded: 0, available: 0, truncated: false, incomplete: false }).value).toBe('0')
   })
 
-  it('marks a nonzero PR count as a lower bound when an account is unavailable', () => {
+  it('shows only the settled count when an account is unavailable', () => {
     expect(pullRequestChip({ loaded: 4, available: 4, truncated: false, incomplete: true }))
-      .toEqual({ value: '4+', detail: DASHBOARD_SUMMARY_COPY.partialCache })
+      .toEqual({ value: '4', detail: DASHBOARD_SUMMARY_COPY.partialCache })
   })
 })
 

@@ -244,15 +244,15 @@ onScopeDispose(() => { generation += 1 })
           <span>{{ group.title }}</span>
           <span class="changes-count">{{ group.total }}</span>
         </GcButton>
-        <GcButton unstyled v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</GcButton>
-        <GcButton unstyled v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</GcButton>
+        <GcButton v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" size="row" variant="successOutline" class="ml-auto whitespace-nowrap" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</GcButton>
+        <GcButton v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" size="row" variant="dangerOutline" class="ml-auto whitespace-nowrap" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</GcButton>
       </div>
       <div v-show="expanded[group.comparison] && (group.loading || group.total > 0)" :id="`${groupId}-${group.comparison}`" :ref="element => setViewport(group.comparison, element)" class="changes-files" data-diff-stats-list @scroll="virtualRows[group.comparison].onScroll">
         <div class="changes-virtual-space" :style="{ height: `${virtualRows[group.comparison].totalHeightPx.value}px` }">
           <GcContextMenu v-for="(row, index) in virtualRows[group.comparison].visibleItems.value" :key="row.path" :label="row.path" :actions="fileActions(group.comparison, row.path)" class="changes-virtual-row" :style="{ top: `${(virtualRows[group.comparison].range.value.first + index) * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }" @select="chooseFileAction($event, row.path, group.comparison)">
             <div class="changes-file-action-row" @keydown="onFileShortcut($event, row.path, group.comparison)">
               <GcCommitFileRow :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />
-              <GcButton unstyled
+              <GcButton size="textStrong" :variant="group.comparison === 'workdirToIndex' ? 'successOutline' : 'dangerOutline'"
                 type="button"
                 class="changes-file-action"
                 :class="group.comparison === 'workdirToIndex' ? 'changes-file-action-stage' : 'changes-file-action-unstage'"
@@ -266,7 +266,7 @@ onScopeDispose(() => { generation += 1 })
         </div>
         <GcEmptyState v-if="!group.loading && group.rows.length === 0 && group.error === null" icon="folder" :line="query.trim() ? FILE_SEARCH_COPY.empty : group.empty" class="changes-message" data-changes-empty />
       </div>
-      <div v-if="group.error" class="changes-error"><GcButton unstyled type="button" @click="loadPeer">{{ copy.retry }}</GcButton></div>
+      <div v-if="group.error" class="changes-error"><GcButton size="text" variant="accent" type="button" @click="loadPeer">{{ copy.retry }}</GcButton></div>
     </section>
   </div>
 </template>
@@ -277,11 +277,7 @@ onScopeDispose(() => { generation += 1 })
 .changes-group.collapsed { flex: none; }
 .changes-heading { display: flex; align-items: center; flex: none; gap: var(--gc-size-6); height: var(--gc-size-32); padding: 0 var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); color: var(--gc-tx2); font-size: var(--gc-size-12); text-align: left; }
 .changes-disclosure { display: flex; min-width: 0; flex: 1; align-self: stretch; align-items: center; gap: var(--gc-size-6); text-align: left; }
-.changes-disclosure:focus-visible, .changes-bulk-action:focus-visible, .changes-file-action:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }
-.changes-bulk-action { margin-left: auto; padding: var(--gc-size-4) var(--gc-size-7); border: var(--gc-size-1) solid currentColor; border-radius: var(--gc-size-4); font-size: var(--gc-size-10_5); font-weight: 600; white-space: nowrap; }
-.changes-bulk-action-stage { color: var(--gc-green); }
-.changes-bulk-action-unstage { color: var(--gc-red); }
-.changes-bulk-action:disabled { cursor: not-allowed; border-color: var(--gc-bd); color: var(--gc-tx3); }
+.changes-disclosure:focus-visible, .changes-file-action:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }
 .changes-count { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .changes-files { flex: 1; min-height: 0; overflow: auto; }
 .changes-virtual-space { position: relative; }
@@ -290,8 +286,6 @@ onScopeDispose(() => { generation += 1 })
 .changes-file-action-row :deep([data-commit-file-row]) { min-width: 0; flex: 1; }
 .changes-file-action { width: 0; height: var(--gc-size-28); flex: none; margin-right: 0; overflow: hidden; border: 0 solid currentColor; border-radius: var(--gc-size-4); background: var(--gc-panel); font-size: var(--gc-size-15); font-weight: 700; line-height: 1; opacity: 0; pointer-events: none; transition: width 140ms ease, margin-right 140ms ease, opacity 100ms ease, border-width 140ms ease; }
 .changes-file-action-row:hover .changes-file-action, .changes-file-action-row:focus-within .changes-file-action { width: var(--gc-size-28); margin-right: var(--gc-size-4); border-width: var(--gc-size-1); opacity: 1; pointer-events: auto; }
-.changes-file-action-stage { color: var(--gc-green); }
-.changes-file-action-unstage { color: var(--gc-red); }
 .changes-file-action:hover:not(:disabled) { background: var(--gc-elev); }
 .changes-file-action:disabled { cursor: not-allowed; opacity: .45; }
 .changes-message, .changes-error { padding: var(--gc-size-8); font-size: var(--gc-size-12); color: var(--gc-tx3); }

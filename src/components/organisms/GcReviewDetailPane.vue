@@ -232,8 +232,8 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
       class="review-detail-pane-rail"
     >
       <GcButton
-        size="content" variant="ghost" type="button"
-        class="review-detail-pane-icon-button"
+        size="iconSmall" variant="ghost" type="button"
+        class="hover:text-tx"
         :aria-label="REVIEW_DETAIL_PANE_COPY.reopen"
         @click="layout.toggleCollapsed"
       >
@@ -271,8 +271,8 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
           {{ reviewMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : reviewMarkStatus === 'changed' ? REVIEW_DETAIL_PANE_COPY.changedSinceReview : reviewMarkLabel }}
         </GcButton>
         <GcButton
-          size="content" variant="ghost" type="button"
-          class="review-detail-pane-icon-button"
+          size="iconSmall" variant="ghost" type="button"
+          class="hover:text-tx"
           :aria-label="layout.maximized.value ? REVIEW_DETAIL_PANE_COPY.restore : REVIEW_DETAIL_PANE_COPY.maximize"
           @click="layout.toggleMaximized"
         >
@@ -282,8 +282,8 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
           />
         </GcButton>
         <GcButton
-          size="content" variant="ghost" type="button"
-          class="review-detail-pane-icon-button"
+          size="iconSmall" variant="ghost" type="button"
+          class="hover:text-tx"
           :aria-label="REVIEW_DETAIL_PANE_COPY.collapse"
           @click="layout.toggleCollapsed"
         >
@@ -293,8 +293,8 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
           />
         </GcButton>
         <GcButton
-          size="content" variant="ghost" type="button"
-          class="review-detail-pane-icon-button"
+          size="iconSmall" variant="ghost" type="button"
+          class="hover:text-tx"
           :aria-label="REVIEW_DETAIL_PANE_COPY.close"
           @click="onClose"
         >
@@ -436,18 +436,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
 .review-detail-pane-header:focus-visible { outline: none; }
 .review-detail-pane-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--gc-font-mono); font-size: var(--gc-size-12); color: var(--gc-tx2); }
 .review-detail-pane-spacer { flex: 1; }
-.review-detail-pane-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--gc-size-24);
-  height: var(--gc-size-24);
-  border: none;
-  background: transparent;
-  color: var(--gc-tx2);
-  cursor: pointer;
-}
-.review-detail-pane-icon-button:hover { color: var(--gc-tx); }
 .review-detail-pane-body { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; }
 .review-detail-pane-file-header { position: sticky; top: 0; z-index: 2; border-top: var(--gc-size-1) solid var(--gc-bd); }
 .review-detail-pane-placeholder { flex: 1; }

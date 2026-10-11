@@ -478,7 +478,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
       @selection="onInsightSelection" @reset-rows="resetInsightRows" @heat-state="onHeatState" />
     <div v-if="history.error.value !== null || commitIndexError !== null" class="flex min-h-0 flex-1 flex-col items-center justify-center gap-gc-8" role="status" data-ui="indexed-history.unavailable">
       <GcEmptyState icon="repository" :line="INDEX_COPY.indexUnavailable" :detail="INDEX_COPY.historyLoadFailed" />
-      <GcButton unstyled class="underline" @click="history.retry()">{{ INDEX_COPY.retry }}</GcButton>
+      <GcButton size="text" variant="link"  @click="history.retry()">{{ INDEX_COPY.retry }}</GcButton>
     </div>
     <div v-else ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
       <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>

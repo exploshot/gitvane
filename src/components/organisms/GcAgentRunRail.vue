@@ -129,9 +129,9 @@ defineEmits<{
               </template>
             </div>
             <div v-if="agentRuns.phase === 'ready'" class="agents-rail-footer">
-              <GcButton unstyled
+              <GcButton size="control" variant="ghost"
                 type="button"
-                class="agents-ownership-toggle"
+                class="w-full justify-between"
                 :aria-expanded="ownershipOpen"
                 data-ui="agent-workspace.ownership.toggle"
                 @click="$emit('update:ownershipOpen', !ownershipOpen)"

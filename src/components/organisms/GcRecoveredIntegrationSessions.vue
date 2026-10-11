@@ -9,12 +9,11 @@ defineEmits<{ inspect: [index: number] }>()
 
 <template>
   <div v-if="sessions.length > 0" class="flex flex-wrap gap-gc-8 px-gc-8 py-gc-6">
-    <GcButton
+    <GcButton size="compact"
       v-for="(session, index) in sessions"
       :key="session.worktreePath"
-      unstyled
       type="button"
-      class="gc-settings-button"
+     
       data-integration-recovered
       :disabled="session.unavailableReason != null"
       @click="$emit('inspect', index)"

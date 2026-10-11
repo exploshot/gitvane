@@ -71,10 +71,10 @@ defineExpose({ show, close })
 
 <template>
   <div data-ui="global-search">
-    <GcButton unstyled
+    <GcButton size="icon" variant="surface"
       type="button" data-ui="global-search.trigger"
       :aria-label="GLOBAL_SEARCH_COPY.title" :title="SHELL_COPY.search"
-      class="flex h-gc-32 w-gc-32 items-center justify-center gap-gc-8 rounded-gc-7 border border-bd bg-panel text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac xl:w-gc-260 xl:justify-start xl:px-gc-10"
+      class="xl:w-gc-260 xl:justify-start xl:px-gc-10"
       @click="show"
     >
       <GcIcon name="search" size="control" />

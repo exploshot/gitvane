@@ -258,13 +258,13 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
        />
       </template>
     </div>
-    <GcButton unstyled
+    <GcButton size="icon" variant="icon"
       type="button"
       data-ui="workspace-tab-new"
       :title="WORKSPACE_TAB_COPY.newTabLabel"
       :aria-label="WORKSPACE_TAB_COPY.newTabLabel"
       :disabled="opening"
-      class="flex h-gc-32 w-gc-32 shrink-0 items-center justify-center self-center rounded-gc-7 bg-transparent text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
+      class="self-center"
       @click="() => openRepository()"
     >
       <GcIcon :name="NEW_TAB_ICON" size="branch" />

@@ -66,42 +66,42 @@ const matchLabel = computed<string | null>(() => {
     </GcButton>
     <div v-if="confirmingRemoval" :data-ui="`${namespace}.row.remove-confirm`" class="saved-view-actions">
       <span class="saved-view-confirm-text">{{ SAVED_PR_VIEW_COPY.removeConfirm }}</span>
-      <GcButton unstyled type="button" :data-ui="`${namespace}.row.remove-confirm-yes`" :disabled="busy" class="saved-view-action" @click="emit('confirmRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmYes }}</GcButton>
-      <GcButton unstyled type="button" :data-ui="`${namespace}.row.remove-confirm-cancel`" class="saved-view-action" @click="emit('cancelRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmCancel }}</GcButton>
+      <GcButton size="micro" variant="ghost" type="button" :data-ui="`${namespace}.row.remove-confirm-yes`" :disabled="busy" @click="emit('confirmRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmYes }}</GcButton>
+      <GcButton size="micro" variant="ghost" type="button" :data-ui="`${namespace}.row.remove-confirm-cancel`" @click="emit('cancelRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmCancel }}</GcButton>
     </div>
     <div v-else class="saved-view-actions">
-      <GcButton unstyled
+      <GcButton size="micro" variant="ghost"
         type="button"
         :data-ui="`${namespace}.row.move-up`"
         :aria-label="SAVED_PR_VIEW_COPY.moveUp"
         :disabled="!reorderable || !canMoveUp || busy"
-        class="saved-view-action"
+       
         @click="emit('move', -1)"
       >
         <GcIcon name="chevron" size="branch" class="rotate-180" />
       </GcButton>
-      <GcButton unstyled
+      <GcButton size="micro" variant="ghost"
         type="button"
         :data-ui="`${namespace}.row.move-down`"
         :aria-label="SAVED_PR_VIEW_COPY.moveDown"
         :disabled="!reorderable || !canMoveDown || busy"
-        class="saved-view-action"
+       
         @click="emit('move', 1)"
       >
         <GcIcon name="chevron" size="branch" />
       </GcButton>
-      <GcButton unstyled
+      <GcButton size="micro" variant="ghost"
         type="button"
         :data-ui="`${namespace}.row.edit`"
         :disabled="busy"
-        class="saved-view-action"
+       
         @click="emit('edit')"
       >{{ SAVED_PR_VIEW_COPY.edit }}</GcButton>
-      <GcButton unstyled
+      <GcButton size="micro" variant="ghost"
         type="button"
         :data-ui="`${namespace}.row.remove`"
         :disabled="busy"
-        class="saved-view-action"
+       
         @click="emit('requestRemove')"
       >{{ SAVED_PR_VIEW_COPY.remove }}</GcButton>
     </div>
@@ -118,8 +118,5 @@ const matchLabel = computed<string | null>(() => {
 .saved-view-warning { flex: none; color: var(--gc-tx2); }
 .saved-view-reason { font-size: var(--gc-size-10); color: var(--gc-tx2); }
 .saved-view-actions { display: flex; align-items: center; gap: var(--gc-size-6); }
-.saved-view-action { font-size: var(--gc-size-10); color: var(--gc-tx2); }
-.saved-view-action:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
-.saved-view-action:disabled { cursor: not-allowed; opacity: 0.5; }
 .saved-view-confirm-text { font-size: var(--gc-size-10); }
 </style>

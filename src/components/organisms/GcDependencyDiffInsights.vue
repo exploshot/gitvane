@@ -126,8 +126,8 @@ async function details(identity: DependencyIdentity): Promise<void> {
         :text="COPY.onlineScan"
       >
         <GcButton
-          size="content" variant="ghost" type="button"
-          :class="DEPENDENCY_HEADER_CLASSES.button"
+          size="iconSmall" variant="iconSoft" type="button"
+         
           :disabled="insights.status.value === 'loading'"
           :aria-label="COPY.onlineScan"
           :aria-describedby="describedBy"
@@ -146,8 +146,8 @@ async function details(identity: DependencyIdentity): Promise<void> {
         :text="COPY.openDependencySettings"
       >
         <GcButton
-          size="content" variant="ghost" type="button"
-          :class="DEPENDENCY_HEADER_CLASSES.button"
+          size="iconSmall" variant="iconSoft" type="button"
+         
           :aria-label="COPY.openDependencySettings"
           :aria-describedby="describedBy"
           data-dependency-settings-link

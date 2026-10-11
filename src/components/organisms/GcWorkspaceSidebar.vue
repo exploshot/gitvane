@@ -113,7 +113,7 @@ const {
     <div v-if="messages.some(entry => entry.tone === 'status')" v-show="!collapsed" data-ui="explorer-messages" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd px-gc-12 py-gc-6 text-gc-11">
       <div v-for="entry in messages.filter(entry => entry.tone === 'status')" :key="entry.key" :data-ui="entry.ui" :role="NOTE_ROLES[entry.tone]" class="flex min-w-0 items-start gap-gc-6 break-words" :class="NOTE_TONES[entry.tone]">
         <p class="min-w-0 flex-1">{{ entry.text }}<template v-if="entry.detail !== null"> <span class="font-mono">{{ entry.detail }}</span></template></p>
-        <GcButton unstyled v-if="entry.action !== null" type="button" :data-ui="NOTE_ACTIONS[entry.action].ui" class="shrink-0 underline" @click="runNoteAction(entry.action)">{{ NOTE_ACTIONS[entry.action].label }}</GcButton>
+        <GcButton size="text" variant="link" v-if="entry.action !== null" type="button" :data-ui="NOTE_ACTIONS[entry.action].ui" class="shrink-0" @click="runNoteAction(entry.action)">{{ NOTE_ACTIONS[entry.action].label }}</GcButton>
       </div>
     </div>
     <div ref="scrollElement" v-show="!collapsed" data-ui="explorer-content" class="min-h-0 flex-1 overflow-y-auto pb-gc-24"
@@ -173,9 +173,9 @@ const {
                 <span class="shrink-0 text-tx">{{ row.name }}</span>
                 <span class="min-w-0 truncate text-gc-10 text-tx3">{{ providerLabel(row.url) }}</span>
               </GcButton>
-              <GcButton unstyled type="button" data-ui="explorer-remote-fetch" :aria-label="EXPLORER_COPY.fetchRemote(row.name)" :title="EXPLORER_COPY.fetchRemote(row.name)"
+              <GcButton size="row" type="button" data-ui="explorer-remote-fetch" :aria-label="EXPLORER_COPY.fetchRemote(row.name)" :title="EXPLORER_COPY.fetchRemote(row.name)"
                 :disabled="fetchPending || !remoteNames.includes(row.name)"
-                class="inline-flex h-gc-20 shrink-0 items-center gap-gc-3 rounded-gc-4 border border-bd bg-elev px-gc-6 text-gc-10 text-tx2 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
+               
                 @click="void fetchRemotes([row.name])">
                 <GcIcon name="remote" size="tiny" />{{ EXPLORER_COPY.fetch }}
               </GcButton>
@@ -295,7 +295,7 @@ const {
           <header class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
             <h2 class="text-gc-14 font-semibold">{{ WORKTREE_COPY.compareHeading }}</h2>
             <span class="min-w-0 flex-1 truncate font-mono text-gc-11 text-tx3" :title="comparisonPath">{{ comparisonPath }}</span>
-            <GcButton unstyled type="button" :aria-label="WORKTREE_COPY.compareClose" class="text-gc-12" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</GcButton>
+            <GcButton size="sm" type="button" :aria-label="WORKTREE_COPY.compareClose" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</GcButton>
           </header>
           <form class="flex items-end gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="loadComparison">
             <label class="flex min-w-0 flex-1 flex-col gap-gc-4 text-gc-12">
@@ -305,7 +305,7 @@ const {
             <datalist id="worktree-wip-refs">
               <option v-for="branch in comparisonRefs" :key="`${branch.kind}:${branch.name}`" :value="branch.name" />
             </datalist>
-            <GcButton unstyled type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</GcButton>
+            <GcButton size="sm" type="submit" :disabled="comparisonLoading">{{ WORKTREE_COPY.compareLoad }}</GcButton>
           </form>
           <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
           <template v-if="comparisonFiles.length > 0">

@@ -137,7 +137,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
       </section>
     </div>
     <div class="dashboard-pr-footer px-gc-16 py-gc-12">
-      <GcButton unstyled type="button" class="text-gc-12 font-semibold text-ac focus-visible:outline focus-visible:outline-ac" @click="openReviews">{{ copy.viewAll }}</GcButton>
+      <GcButton size="textStrong" variant="accent" type="button" @click="openReviews">{{ copy.viewAll }}</GcButton>
     </div>
   </GcIsland>
 </template>

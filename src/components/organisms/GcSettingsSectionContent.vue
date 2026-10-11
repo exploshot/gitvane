@@ -106,7 +106,7 @@ function saveFontSize(): void {
       </div>
     </template>
     <div class="gc-settings-row">
-      <GcButton unstyled class="gc-settings-button" @click="settings.loadIdentities()">{{ SETTINGS_DETAIL_COPY.refresh }}</GcButton>
+      <GcButton size="compact" @click="settings.loadIdentities()">{{ SETTINGS_DETAIL_COPY.refresh }}</GcButton>
     </div>
   </GcSettingsGroup>
   <GcSettingsGroup v-else :title="SETTINGS_DETAIL_COPY.application">

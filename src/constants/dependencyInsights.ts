@@ -219,7 +219,6 @@ export const DEPENDENCY_SUMMARY_COPY = {
 export const DEPENDENCY_HEADER_CLASSES = {
   row: 'flex min-w-0 flex-wrap items-center gap-gc-8 border-b border-bd bg-elev px-gc-12 py-gc-6 text-gc-11 text-tx2',
   tag: 'shrink-0 rounded-gc-4 bg-elev2 px-gc-6 py-gc-2 text-gc-10 uppercase tracking-gc-column text-tx3 focus-visible:outline focus-visible:outline-2',
-  button: 'inline-flex h-gc-24 w-gc-24 shrink-0 items-center justify-center rounded-gc-4 text-tx2 hover:bg-elev2 hover:text-tx focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed',
 } as const
 export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock.yaml', 'Cargo.lock'] as const
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1
@@ -312,7 +311,6 @@ export const ADVISORY_CONFIGURATION_ICONS: Record<AdvisoryConfigurationState, Ic
 export const ADVISORY_CONFIGURATION_CLASSES: Record<AdvisoryConfigurationState, string> = {
   configured: 'border-bd text-tx3', notConfigured: 'border-ac text-tx2', failed: 'border-red text-red',
 }
-export const DEPENDENCY_ACTION_CLASSES = 'inline-flex items-center gap-gc-6 rounded-gc-6 border border-bd bg-elev px-gc-10 py-gc-6 text-gc-11_5 text-tx2 hover:border-ac hover:text-tx disabled:opacity-dimmed'
 export const DEPENDENCY_SECTION_HEADING_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 
 export function dependencyEvidenceStatus(bundles: readonly AdvisoryBundleProvenance[]): 'unknown' | 'absent' | 'stale' | 'invalid' {

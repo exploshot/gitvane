@@ -39,10 +39,9 @@ onMounted(() => {
     <template #header><header class="gc-settings-toolbar">
       <h1>{{ SETTINGS_COPY.title }}</h1>
       <span v-if="section === 'engine' && !settings.loading && !settings.saving" class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.optionsNote }}</span>
-      <GcButton
-        unstyled
+      <GcButton size="compact"
         :aria-label="SETTINGS_COPY.back"
-        class="gc-settings-button"
+       
         @click="shell.closeSettings()"
       >
         {{ SETTINGS_COPY.back }}

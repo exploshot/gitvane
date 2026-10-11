@@ -67,7 +67,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
       <header class="flex items-center gap-gc-8 border-b border-bd px-gc-14 py-gc-10">
         <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-gc-6 bg-acbg font-semibold text-ac2" aria-hidden="true"><GcIssueTrackerAvatar :reference="issueReference" :asset="issue?.project.icon ?? null" :label="issue?.project.key ?? target.reference.issueId" /></span>
         <div class="min-w-0 flex-1"><strong class="text-ac2">{{ target.reference.issueId }}</strong><p v-if="issue" class="truncate text-gc-11 text-tx3">{{ issue.project.name }}</p></div>
-        <GcButton size="content" variant="ghost" type="button" :aria-label="copy.close" class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></GcButton>
+        <GcButton size="iconSmall" variant="mutedIcon" type="button" :aria-label="copy.close" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></GcButton>
       </header>
       <div v-if="issue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ issue.summary }}</h3>
@@ -76,7 +76,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
         <div v-if="issue.details?.customFields?.length"><p class="text-gc-10 text-tx3">{{ REPOSITORY_ISSUES_COPY.customFields }}</p><dl><div v-for="field in issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl></div>
         <div v-if="issue.details?.comments"><p class="text-gc-10 text-tx3">{{ copy.comments }}</p><p v-if="(issue.details?.comments?.length ?? 0) === 0">{{ REPOSITORY_ISSUES_COPY.emptyComments }}</p><ul v-else><li v-for="(comment, index) in issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? REPOSITORY_ISSUES_COPY.unknownAuthor }}</strong> · {{ age(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul></div>
         <div v-if="issue.details?.linkedPullRequests?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedPullRequests }}</p><ul><li v-for="link in issue.details?.linkedPullRequests ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
-        <GcButton size="content" variant="ghost" type="button" data-ui="issue-hover.open" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', issueReference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></GcButton>
+        <GcButton size="action" variant="outlineAccent" type="button" data-ui="issue-hover.open" @click="emit('open', issueReference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></GcButton>
       </div>
       <div v-else-if="providerIssue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold">{{ providerIssue.title }}</h3>
@@ -94,8 +94,8 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
       </div>
       <div v-else-if="outcome?.kind === 'sourcePicker' && !loading" class="space-y-gc-8 p-gc-14">
         <p>{{ copy.chooseSource }}</p>
-        <GcButton size="content" variant="ghost" v-for="source in outcome.sources" :key="source.issue.connectionId" type="button" data-ui="issue-hover.open"
-          class="block rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev"
+        <GcButton size="action" variant="outlineAccent" v-for="source in outcome.sources" :key="source.issue.connectionId" type="button" data-ui="issue-hover.open"
+          class="block"
           @click="emit('open', { connectionId: source.issue.connectionId, issueId: source.issue.issueId })">{{ source.label }} · {{ source.issue.summary }}</GcButton>
       </div>
       <div v-else class="p-gc-14 text-tx2"><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>

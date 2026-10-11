@@ -273,7 +273,7 @@ watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
             <label class="min-w-0 flex-1">{{ GRAPH_INSIGHTS_COPY.to }}
               <GcTextInput data-ui="graph-insights.to" type="range" class="w-full" :min="0" :max="dateMap.bins.length - 1" :value="dateToBin" @input="brushInput($event, 'to')" />
             </label>
-            <GcButton unstyled v-if="dateSelection !== null" data-ui="graph-insights.clear" type="button" class="underline" @click="clearDateBrush">{{ GRAPH_INSIGHTS_COPY.clear }}</GcButton>
+            <GcButton size="text" variant="link" v-if="dateSelection !== null" data-ui="graph-insights.clear" type="button"  @click="clearDateBrush">{{ GRAPH_INSIGHTS_COPY.clear }}</GcButton>
           </div>
         </div>
     </div>

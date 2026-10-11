@@ -72,22 +72,62 @@ export const NAVIGATION_COPY = {
   forward: 'Go forward',
 } as const
 
-export const NAVIGATION_HISTORY_BUTTON_CLASSES = 'flex h-gc-32 w-gc-32 items-center justify-center rounded-gc-7 text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed'
-
 export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 
 export const BUTTON_SIZES = {
-  default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13',
-  row: 'h-gc-19 gap-gc-4 rounded-gc-4 px-gc-7 text-gc-10_5',
-  sm: 'h-gc-28 gap-gc-4 rounded-gc-6 px-gc-8 text-gc-11',
-  content: 'h-auto gap-gc-4 rounded-gc-4 px-0 text-inherit',
+  default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13 font-semibold',
+  row: 'h-gc-19 gap-gc-4 rounded-gc-4 px-gc-7 text-gc-10_5 font-semibold',
+  sm: 'h-gc-28 gap-gc-4 rounded-gc-6 px-gc-8 text-gc-11 font-semibold',
+  content: 'h-auto gap-gc-4 rounded-gc-4 px-0 text-inherit font-semibold',
+  compact: 'min-h-gc-30 gap-gc-6 rounded-gc-8 px-gc-12 py-gc-4 text-gc-12_5 font-medium',
+  toolbar: 'h-full gap-gc-7 rounded-none px-gc-12 text-gc-13 font-medium',
+  icon: 'h-gc-32 w-gc-32 rounded-gc-7 px-0 text-gc-13 font-semibold',
+  text: 'h-auto gap-gc-4 rounded-gc-4 px-0 font-normal',
+  iconSmall: 'h-gc-24 w-gc-24 rounded-gc-4 px-0 text-gc-11 font-semibold',
+  iconAction: 'h-gc-26 w-gc-26 rounded-gc-4 px-0 text-gc-11 font-semibold',
+  micro: 'h-auto gap-gc-4 rounded-gc-4 px-0 text-gc-10 font-normal',
+  context: 'h-gc-24 min-w-gc-24 gap-gc-4 rounded-gc-4 px-gc-4 text-gc-11 font-normal',
+  inline: 'h-auto gap-gc-4 rounded-gc-3 px-gc-7 py-gc-3 text-gc-12 font-normal',
+  control: 'h-auto gap-gc-4 rounded-gc-4 px-gc-8 py-gc-4 font-normal',
+  menuFooter: 'h-auto gap-gc-8 rounded-gc-4 p-gc-8 font-semibold',
+  tinyIcon: 'h-gc-18 w-gc-18 rounded-gc-3 px-0 text-gc-15 font-normal',
+  roundIcon: 'h-gc-18 w-gc-18 rounded-full px-0 text-gc-11 font-semibold',
+  roundStep: 'h-gc-28 w-gc-28 rounded-full px-0 text-gc-12 font-semibold',
+  wrapped: 'h-auto min-h-gc-28 gap-gc-4 rounded-gc-4 px-gc-7 py-gc-4 text-gc-12 font-semibold whitespace-normal',
+  action: 'h-auto gap-gc-6 rounded-gc-6 px-gc-10 py-gc-6 text-gc-11_5 font-semibold',
+  trigger: 'h-auto gap-gc-6 rounded-gc-3 px-gc-4 font-semibold',
+  switcher: 'h-auto min-w-gc-120 max-w-gc-180 gap-gc-6 rounded-gc-4 px-gc-4 py-gc-4 font-semibold',
+  textSm: 'h-auto gap-gc-4 rounded-gc-4 px-0 text-gc-12 font-normal',
+  textXs: 'h-auto gap-gc-4 rounded-gc-4 px-0 text-gc-11_5 font-normal',
+  textStrong: 'h-auto gap-gc-4 rounded-gc-4 px-0 text-gc-12 font-semibold',
 } as const
 
 export const BUTTON_VARIANTS = {
   primary: 'border-transparent bg-ac text-on-accent',
-  secondary: 'border-bd bg-elev text-tx2',
+  secondary: 'border-bd bg-elev text-tx2 hover:bg-elev2',
   ghost: 'border-transparent bg-transparent text-tx2',
   danger: 'border-red bg-failed text-red hover:bg-red hover:text-white',
+  dangerGhost: 'border-transparent bg-transparent text-red',
+  toolbar: 'border-transparent bg-transparent text-tx hover:bg-elev2',
+  icon: 'border-transparent bg-transparent text-tx2 hover:bg-elev',
+  successOutline: 'border-current bg-transparent text-green disabled:border-bd disabled:text-tx3',
+  dangerOutline: 'border-current bg-transparent text-red disabled:border-bd disabled:text-tx3',
+  accent: 'border-transparent bg-transparent text-ac',
+  link: 'border-transparent bg-transparent text-ac underline',
+  mutedIcon: 'border-transparent bg-transparent text-tx3 hover:bg-elev hover:text-tx',
+  surface: 'border-bd bg-panel text-tx hover:bg-elev',
+  muted: 'border-transparent bg-transparent text-tx3 hover:bg-elev2 hover:text-tx',
+  subtle: 'border-transparent bg-transparent text-inherit hover:bg-acbg',
+  quiet: 'border-transparent bg-transparent text-inherit hover:bg-elev',
+  repository: 'border-transparent bg-transparent text-inherit hover:bg-acbg hover:text-ac2',
+  roundSurface: 'border-bd2 bg-panel text-tx2',
+  raised: 'border-bd2 bg-elev2 text-tx',
+  outlineHover: 'border-bd bg-elev text-tx2 hover:border-ac hover:text-tx',
+  outlineAccent: 'border-bd bg-transparent text-ac2 hover:bg-elev',
+  iconSoft: 'border-transparent bg-transparent text-tx2 hover:bg-elev2 hover:text-tx',
+  softLink: 'border-transparent bg-transparent text-ac2 underline',
+  trigger: 'border-transparent bg-transparent text-tx2 hover:text-tx',
+  accentSoft: 'border-transparent bg-transparent text-ac2',
 } as const
 
 export const STATUS_TONES = {

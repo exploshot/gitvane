@@ -24,7 +24,7 @@ const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.
 </script>
 
 <template>
-  <GcButton class="flow-execution-row" :class="{ compact }" size="content" variant="ghost" type="button" :data-execution="execution.id" :aria-current="selected ? 'true' : undefined" @click="emit('select', execution.id)">
+  <GcButton class="flow-execution-row" :class="{ compact }" unstyled type="button" :data-execution="execution.id" :aria-current="selected ? 'true' : undefined" @click="emit('select', execution.id)">
     <GcStatusPill :tone="tone" :label="FLOW_COPY.executionStates[execution.state]" />
     <span class="flow-execution-title">{{ execution.package.title }}</span>
     <span class="flow-execution-node">{{ nodeLabel }}</span>

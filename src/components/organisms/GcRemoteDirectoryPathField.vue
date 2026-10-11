@@ -184,10 +184,10 @@ defineExpose({ focus })
         autocomplete="off" spellcheck="false"
         @input="onInput" @keydown="onKeydown" @blur="onBlur"
       />
-      <GcButton unstyled
+      <GcButton size="sm"
         type="button" data-ui="remote-connect.directory-browse" :disabled="disabled || !browsable"
         :aria-label="copy.pathBrowseLabel"
-        class="shrink-0 rounded-gc-6 border border-bd px-gc-8 text-gc-11_5 text-tx2 hover:bg-elev disabled:opacity-dimmed"
+        class="shrink-0"
         @mousedown.prevent @click="openBrowse"
       >
         {{ copy.pathBrowse }}
@@ -196,9 +196,9 @@ defineExpose({ focus })
 
     <div v-if="panelOpen" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd bg-elev p-gc-8" data-ui="remote-connect.directory-picker">
       <div class="flex items-center gap-gc-6">
-        <GcButton unstyled
+        <GcButton size="iconSmall" variant="mutedIcon"
           type="button" data-ui="remote-connect.directory-up" :disabled="!canGoUp" :aria-label="copy.pickerUpLabel"
-          class="shrink-0 rounded-gc-4 p-gc-2 hover:bg-panel disabled:opacity-dimmed" @mousedown.prevent @click="goUp"
+          @mousedown.prevent @click="goUp"
         >
           <GcIcon name="chevron" size="tiny" class="rotate-180" />
         </GcButton>

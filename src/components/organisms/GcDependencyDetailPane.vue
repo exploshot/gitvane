@@ -6,7 +6,7 @@ import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import {
   ADVISORY_CONFIGURATION_ACTIONS_LABEL, ADVISORY_CONFIGURATION_CLASSES, ADVISORY_CONFIGURATION_COPY,
-  ADVISORY_CONFIGURATION_ICONS, advisoryConfigurationState, DEPENDENCY_ACTION_CLASSES,
+  ADVISORY_CONFIGURATION_ICONS, advisoryConfigurationState,
   DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY, DEPENDENCY_INTEGRATION_COPY,
   DEPENDENCY_SECTION_HEADING_CLASSES, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
   dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFetchedAt,
@@ -149,8 +149,8 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         {{ store.selection?.identity.name ?? COPY.title }}
       </h2>
       <GcButton
-        size="content" variant="ghost" type="button"
-        class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev"
+        size="iconSmall" variant="mutedIcon" type="button"
+       
         :aria-label="COPY.close"
         @click="close"
       >
@@ -198,9 +198,9 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         class="flex flex-wrap gap-gc-8"
       >
         <GcButton
-          size="content" variant="ghost" type="button"
+          size="action" variant="outlineHover" type="button"
           data-sync-corpus
-          :class="DEPENDENCY_ACTION_CLASSES"
+         
           :disabled="syncDisabled"
           @click="syncCorpus"
         >
@@ -208,9 +208,9 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
           {{ COPY.sync }}
         </GcButton>
         <GcButton
-          size="content" variant="ghost" type="button"
+          size="action" variant="outlineHover" type="button"
           data-scan-dependency
-          :class="DEPENDENCY_ACTION_CLASSES"
+         
           :disabled="refreshDisabled || !onlineEnabled"
           :title="onlineEnabled ? DEPENDENCY_INTEGRATION_COPY.onlineEnabled : DEPENDENCY_INTEGRATION_COPY.onlineDisabled"
           @click="store.analyze(true)"
@@ -228,9 +228,9 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
     </section>
     <div class="flex flex-wrap gap-gc-8">
       <GcButton
-        size="content" variant="ghost" type="button"
+        size="action" variant="outlineHover" type="button"
         data-refresh-dependency
-        :class="DEPENDENCY_ACTION_CLASSES"
+       
         :disabled="refreshDisabled"
         @click="store.analyze()"
       >
@@ -352,9 +352,9 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       </h3>
       <div class="flex flex-wrap items-center gap-gc-8">
         <GcButton
-          size="content" variant="ghost" type="button"
+          size="action" variant="outlineHover" type="button"
           data-compare
-          :class="DEPENDENCY_ACTION_CLASSES"
+         
           :disabled="store.selection === null || store.selection.scope.baseRevision === null || store.comparison.status === 'loading'"
           @click="store.compare()"
         >
@@ -408,8 +408,8 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       </h3>
       <div class="flex flex-wrap items-center gap-gc-8">
         <GcButton
-          size="content" variant="ghost" type="button"
-          :class="DEPENDENCY_ACTION_CLASSES"
+          size="action" variant="outlineHover" type="button"
+         
           :disabled="store.corpus.status === 'loading'"
           @click="store.loadCorpus()"
         >

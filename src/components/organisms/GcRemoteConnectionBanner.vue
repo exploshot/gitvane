@@ -37,12 +37,12 @@ async function connectAgain(): Promise<void> {
     class="remote-connection-banner"
   >
     <GcIcon name="remote" size="control" />
-    <GcButton unstyled
+    <GcButton size="sm"
       v-if="record?.health.status === 'disconnected' || repositoryUnavailable"
       type="button"
       data-ui="remote-connection.connect-again"
       :disabled="connections.connecting"
-      class="remote-connection-connect-again"
+      class="shrink-0"
       @click="connectAgain"
     >
       {{ connections.connecting ? REMOTE_CONNECTION_BANNER_COPY.connectAgainPending : REMOTE_CONNECTION_BANNER_COPY.connectAgain }}
@@ -62,12 +62,4 @@ async function connectAgain(): Promise<void> {
   color: var(--gc-red);
   border-bottom: var(--gc-size-1) solid var(--gc-bd);
 }
-.remote-connection-connect-again {
-  flex: none;
-  border-radius: var(--gc-size-4);
-  padding: var(--gc-size-2) var(--gc-size-8);
-  border: var(--gc-size-1) solid var(--gc-bd);
-  color: var(--gc-tx);
-}
-.remote-connection-connect-again:disabled { opacity: var(--gc-dimmed); cursor: default; }
 </style>

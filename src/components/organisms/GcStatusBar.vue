@@ -58,6 +58,6 @@ const reviewLabel = computed(() => {
     <GcMessages />
     <span class="min-w-0 flex-1" aria-hidden="true" />
     <span class="font-mono">{{ SHELL_COPY.encoding }}</span>
-    <GcButton unstyled type="button" data-ui="status-bar.shortcuts" class="shrink-0 font-mono hover:text-tx" @click="openShortcutsModal">{{ shortcutsButtonLabel }}</GcButton>
+    <GcButton size="text" variant="ghost" type="button" data-ui="status-bar.shortcuts" class="shrink-0 font-mono hover:text-tx" @click="openShortcutsModal">{{ shortcutsButtonLabel }}</GcButton>
   </footer>
 </template>

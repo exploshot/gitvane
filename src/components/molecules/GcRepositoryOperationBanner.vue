@@ -20,7 +20,7 @@ const emit = defineEmits<{ resolve: []; continue: []; abort: [] }>()
       <GcButton v-if="!resolving" size="row" variant="primary" data-ui="repo.operation.resolve" @click="emit('resolve')">{{ copy.resolve }}</GcButton>
       <template v-if="operation.kind !== 'workingTree'">
         <GcButton size="row" data-ui="repo.operation.continue" :disabled="!operation.canContinue" :title="operation.canContinue ? undefined : copy.resolveFirst" @click="emit('continue')">{{ copy.continue }}</GcButton>
-        <GcButton size="row" data-ui="repo.operation.abort" class="operation-abort" :disabled="!operation.canAbort" @click="emit('abort')">{{ copy.abort }}</GcButton>
+        <GcButton size="row" variant="dangerGhost" data-ui="repo.operation.abort" :disabled="!operation.canAbort" @click="emit('abort')">{{ copy.abort }}</GcButton>
       </template>
     </div>
   </div>
@@ -33,6 +33,5 @@ const emit = defineEmits<{ resolve: []; continue: []; abort: [] }>()
 .operation-dash { margin: 0 var(--gc-size-4); color: var(--gc-tx2); }
 .operation-label strong { color: var(--gc-amber); font-weight: 600; }
 .operation-actions { display: flex; flex: none; align-items: center; gap: var(--gc-size-6); }
-.operation-abort { color: var(--gc-red); }
 .operation-actions button:disabled { opacity: .5; }
 </style>

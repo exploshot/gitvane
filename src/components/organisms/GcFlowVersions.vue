@@ -20,7 +20,7 @@ const selectedVersion = computed(() => record.value?.versions.find(version => ve
     </template>
     <template #main>
       <div v-if="record?.versions.length" class="flow-version-list">
-        <GcButton v-for="version in record.versions" :key="version.number" size="content" variant="ghost"
+        <GcButton v-for="version in record.versions" :key="version.number" unstyled
           class="flows-version" :aria-current="selectedVersionNumber === version.number ? 'true' : undefined"
           @click="selectedVersionNumber = version.number">
           <strong>{{ FLOW_COPY.version }} {{ version.number }}</strong>

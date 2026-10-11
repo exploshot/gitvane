@@ -250,7 +250,7 @@ function submit(): void {
 
       <div v-for="(clause, index) in rejectedClauses" :key="index" :data-ui="`${namespace}.invalid-clause`" class="saved-view-invalid-clause">
         <span>{{ clause }}</span>
-        <GcButton unstyled type="button" :data-ui="`${namespace}.invalid-clause.remove`" @click="removeRejectedClause(index)">{{ SAVED_PR_VIEW_COPY.removeCondition }}</GcButton>
+        <GcButton size="micro" variant="ghost" type="button" :data-ui="`${namespace}.invalid-clause.remove`" @click="removeRejectedClause(index)">{{ SAVED_PR_VIEW_COPY.removeCondition }}</GcButton>
       </div>
 
       <fieldset v-if="!rawMode" class="saved-view-conditions">
@@ -287,11 +287,10 @@ function submit(): void {
             <GcCheckbox :label="SAVED_PR_VIEW_COPY.negateCondition" :data-ui="`${namespace}.clause.negated`" :model-value="clause.negated === true" @update:model-value="setNegated(index, $event)" />
             <span>{{ SAVED_PR_VIEW_COPY.negateCondition }}</span>
           </label>
-          <GcButton unstyled
+          <GcButton size="micro" variant="ghost"
             type="button"
             :data-ui="`${namespace}.clause.remove`"
             :aria-label="SAVED_PR_VIEW_COPY.removeCondition"
-            class="saved-view-clause-remove"
             @click="removeClause(index)"
           >{{ SAVED_PR_VIEW_COPY.removeCondition }}</GcButton>
         </div>
@@ -319,8 +318,6 @@ function submit(): void {
 .saved-view-clause-control { flex: 1; min-width: 0; }
 .saved-view-clause-negated { display: flex; align-items: center; gap: var(--gc-size-4); font-size: var(--gc-size-10); }
 .saved-view-clause-control select, .saved-view-clause-control input { width: 100%; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); font-size: var(--gc-size-11); }
-.saved-view-clause-remove { flex: none; font-size: var(--gc-size-10); color: var(--gc-tx2); }
-.saved-view-clause-remove:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
 .saved-view-editor-preview { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-editor-note { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-invalid-clause { display: flex; justify-content: space-between; gap: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); }

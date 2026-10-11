@@ -132,9 +132,9 @@ onBeforeUnmount(() => {
           {{ copy.pinned }}
         </span>
         <GcButton
-          size="content" variant="ghost" type="button"
+          size="iconSmall" variant="mutedIcon" type="button"
           :aria-label="copy.close"
-          class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev"
+         
           @click="emit('close')"
         >
           <GcIcon name="x" />
@@ -250,8 +250,8 @@ onBeforeUnmount(() => {
           :entries="sections.advisory.entries"
         />
         <GcButton
-          size="content" variant="ghost" type="button"
-          class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev"
+          size="action" variant="outlineAccent" type="button"
+         
           @click="emit('details', { ...target.identity })"
         >
           {{ copy.details }}

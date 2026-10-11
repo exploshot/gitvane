@@ -101,14 +101,14 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
 <template>
   <section v-if="path !== null" class="border-t border-bd px-gc-16 py-gc-12" data-file-inspection>
     <div class="flex gap-gc-8">
-      <GcButton unstyled type="button" class="text-gc-12 text-accent underline" @click="open('history')">{{ COPY.history }}</GcButton>
-      <GcButton unstyled type="button" class="text-gc-12 text-accent underline" @click="open('blame')">{{ COPY.blame }}</GcButton>
+      <GcButton size="textSm" variant="link" type="button" @click="open('history')">{{ COPY.history }}</GcButton>
+      <GcButton size="textSm" variant="link" type="button" @click="open('blame')">{{ COPY.blame }}</GcButton>
     </div>
     <p v-if="busy" class="mt-gc-8 text-gc-12 text-tx2">{{ COPY.loading }}</p>
     <div v-if="mode === 'history' && !busy && failure === null" class="mt-gc-8">
       <p v-if="history.length === 0" class="text-gc-12 text-tx2">{{ COPY.noHistory }}</p>
       <div v-for="entry in history" :key="entry.sha" class="flex gap-gc-8 py-gc-4 text-gc-12">
-        <GcButton unstyled type="button" class="font-mono text-accent underline" @click="emit('navigate', entry.sha)">{{ entry.sha.slice(0, FILE_INSPECTION_SHA_PREFIX_LENGTH) }}</GcButton>
+        <GcButton size="text" variant="link" type="button" class="font-mono" @click="emit('navigate', entry.sha)">{{ entry.sha.slice(0, FILE_INSPECTION_SHA_PREFIX_LENGTH) }}</GcButton>
         <GcButton unstyled type="button" class="min-w-0 flex-1 truncate text-left text-tx" :title="COPY.openDiff" @click="openDiff(entry)">{{ entry.summary }}</GcButton>
         <time class="text-tx3">{{ new Date(entry.timestamp * SECONDS_TO_MILLISECONDS).toLocaleDateString() }}</time>
       </div>
@@ -119,11 +119,11 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
       <p v-if="blame?.lines.length === 0" class="text-gc-12 text-tx2">{{ COPY.noLines }}</p>
       <div v-for="line in blame?.lines ?? []" :key="line.number" class="flex gap-gc-8 font-mono text-gc-11_5 whitespace-pre">
         <span class="text-tx3">{{ line.number }}</span>
-        <GcButton unstyled type="button" class="text-accent underline" :title="line.summary" @click="emit('navigate', line.sha)">{{ line.sha.slice(0, FILE_INSPECTION_SHA_PREFIX_LENGTH) }}</GcButton>
+        <GcButton size="text" variant="link" type="button" :title="line.summary" @click="emit('navigate', line.sha)">{{ line.sha.slice(0, FILE_INSPECTION_SHA_PREFIX_LENGTH) }}</GcButton>
         <time class="text-tx3">{{ new Date(line.timestamp * SECONDS_TO_MILLISECONDS).toLocaleDateString() }}</time>
         <span class="text-tx2">{{ line.summary }}</span>
         <span class="text-tx">{{ line.content }}</span>
-        <GcButton unstyled v-if="line.parentSha !== null && line.parentPath !== null" type="button" class="text-accent underline" :title="COPY.before"
+        <GcButton size="text" variant="link" v-if="line.parentSha !== null && line.parentPath !== null" type="button" class="text-accent underline" :title="COPY.before"
           @click="open('blame', line.parentSha, line.parentPath)">{{ COPY.before }}</GcButton>
       </div>
     </div>

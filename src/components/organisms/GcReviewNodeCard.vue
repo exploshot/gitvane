@@ -58,8 +58,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
     <header class="review-node-banner">
       <span class="review-node-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
       <GcButton
-        size="content" variant="ghost" type="button"
-        class="review-node-disclosure"
+        size="tinyIcon" variant="muted" type="button"
         :aria-expanded="expanded"
         :aria-label="copy.toggleSection(section.title, expanded)"
         @click="emit('toggle')"
@@ -78,7 +77,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
       class="review-node-preview"
       :aria-label="copy.sectionAnchors(anchors.length)"
     >
-      <GcButton size="content" variant="ghost"
+      <GcButton unstyled
         v-for="anchor in previewAnchors"
         :key="`${anchor.side}:${anchor.lineStart}:${anchor.lineEnd}`"
         type="button"
@@ -87,7 +86,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
         :aria-label="copy.selectAnchor(anchor.lineStart, anchor.lineEnd)"
         @click="emit('selectAnchor', anchor)"
       >{{ anchorLabel(anchor) }}</GcButton>
-      <GcButton size="content" variant="ghost"
+      <GcButton unstyled
         v-if="canRevealAnchors"
         type="button"
         class="review-node-more"
@@ -117,18 +116,6 @@ function isSelected(anchor: ReviewAnchor): boolean {
 .review-node-dot[data-review-priority='primary'] { background: var(--gc-review-primary); }
 .review-node-dot[data-review-priority='secondary'] { background: var(--gc-review-secondary); }
 .review-node-dot[data-review-priority='skim'] { background: var(--gc-review-skim); }
-.review-node-disclosure {
-  display: grid;
-  width: var(--gc-size-18);
-  height: var(--gc-size-18);
-  flex: none;
-  place-items: center;
-  border-radius: var(--gc-size-3);
-  color: var(--gc-tx3);
-  font-size: var(--gc-size-15);
-  line-height: 1;
-}
-.review-node-disclosure:hover { background: var(--gc-elev2); color: var(--gc-tx); }
 .review-node-title {
   display: -webkit-box;
   overflow: hidden;
@@ -176,7 +163,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
   overflow-wrap: break-word;
   word-break: normal;
 }
-.review-node-disclosure:focus-visible, .review-node-anchor:focus-visible, .review-node-more:focus-visible {
+.review-node-anchor:focus-visible, .review-node-more:focus-visible {
   outline: var(--gc-size-2) solid var(--gc-ac);
   outline-offset: var(--gc-size-1);
 }

@@ -26,23 +26,9 @@
 }
 .gc-settings-toolbar h1 { flex: 0 0 calc(var(--gc-settings-nav-width) - var(--gc-size-16)); font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 600; letter-spacing: var(--gc-heading-tracking); }
 .gc-settings-toolbar > .gc-settings-description { flex: 1; }
-.gc-settings-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--gc-size-6);
-  min-height: var(--gc-size-30);
-  padding: var(--gc-size-4) var(--gc-size-12);
-  border: var(--gc-size-1) solid var(--gc-bd);
-  border-radius: var(--gc-size-8);
-  background: var(--gc-elev);
-  color: var(--gc-tx2);
-  font-size: calc(var(--gc-size-12_5) + var(--gc-ui-font-offset));
-  font-weight: 500;
-}
-.gc-settings button:hover:not(:disabled) { background-color: var(--gc-elev2); }
-.gc-settings button:disabled, .gc-settings input:disabled { opacity: var(--gc-dimmed); cursor: not-allowed; }
-.gc-settings button:focus-visible, .gc-settings input:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
+.gc-settings-nav-group button:hover:not(:disabled), .gc-settings-accent-options button:hover:not(:disabled) { background-color: var(--gc-elev2); }
+.gc-settings input:disabled { opacity: var(--gc-dimmed); cursor: not-allowed; }
+.gc-settings-nav-group button:focus-visible, .gc-settings-accent-options button:focus-visible, .gc-settings input:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
 .gc-settings-body { display: grid; grid-template-columns: var(--gc-settings-nav-width) minmax(0, 1fr) var(--gc-settings-effect-width); flex: 1; min-height: 0; }
 .gc-settings-nav { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-topbar); }
 .gc-settings-nav-heading { padding: var(--gc-size-16) var(--gc-size-14) var(--gc-size-12); }

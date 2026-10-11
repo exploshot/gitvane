@@ -162,9 +162,9 @@ function onFileListKeydown(event: KeyboardEvent): void {
           <span class="min-w-0 truncate">
             {{ REVIEW_FILE_TREE_COPY.scopeSummary(stackScope.title, scopedFiles.length) }}
           </span>
-          <GcButton unstyled
+          <GcButton size="text" variant="softLink"
             type="button"
-            class="diff-file-scope-clear"
+            class="shrink-0"
             @click="emit('clearStackScope')"
           >
             {{ REVIEW_FILE_TREE_COPY.clearScope }}
@@ -253,7 +253,6 @@ function onFileListKeydown(event: KeyboardEvent): void {
   color: var(--gc-tx2);
   font-size: var(--gc-size-11);
 }
-.diff-file-scope-clear { flex: none; color: var(--gc-ac2); text-decoration: underline; }
 .diff-file-list-status { flex: none; padding: var(--gc-size-6) var(--gc-size-8); font-size: var(--gc-size-11); color: var(--gc-tx3); }
 .diff-file-list-error { color: var(--gc-red); display: flex; align-items: center; gap: var(--gc-size-8); }
 .diff-file-retry { text-decoration: underline; }

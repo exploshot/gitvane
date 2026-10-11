@@ -4,9 +4,10 @@ use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
+use shared_types::RepositorySettings;
 use store::{
-    MIGRATIONS, open_app_sql_store, open_migrated, open_peer_sql_store, sidecar_path,
-    sql_database_path,
+    MIGRATIONS, get_repository_settings, open_app_sql_store, open_migrated, open_peer_sql_store,
+    sidecar_path, sql_database_path,
 };
 
 const CHILD_ROOT: &str = "NGG621_PEER_CHILD_ROOT";
@@ -16,6 +17,8 @@ const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
 const CHILD_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
+const REPOSITORY_IDENTITY: &str = "/repo/.git";
+const APPLIED_ONCE: i64 = 1;
 #[cfg(unix)]
 const WAL_READER_ROOT: &str = "NGG_SQL_WAL_READER_ROOT";
 #[cfg(unix)]
@@ -44,6 +47,22 @@ diesel::table! {
     recorded_migrations (version) {
         version -> Text,
     }
+}
+
+fn one_migration_behind(path: &std::path::Path) -> (Vec<String>, String) {
+    let mut connection = open_migrated(path).expect("migrated database");
+    let applied = connection.applied_migrations().expect("applied migrations");
+    assert!(applied.len() > 1);
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("latest migration reverted");
+    assert!(applied.contains(&reverted));
+    assert_eq!(
+        connection.applied_migrations().expect("reverted migrations").len() + 1,
+        applied.len()
+    );
+    let mut expected: Vec<String> =
+        applied.into_iter().map(|version| version.to_string()).collect();
+    expected.sort();
+    (expected, reverted.to_string())
 }
 
 #[test]
@@ -241,41 +260,69 @@ fn a_first_run_app_and_peer_open_concurrently() {
 }
 
 #[test]
-fn a_peer_refuses_pending_migrations_without_applying_them() {
+fn a_peer_applies_a_pending_migration_and_reads_the_store() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let path = sql_database_path(directory.path());
-    let mut connection = open_migrated(&path).expect("migrated database");
-    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .expect("embedded migrations");
-    assert!(!embedded.is_empty());
-    let before = connection.applied_migrations().expect("applied migrations");
-    assert_eq!(before.len(), embedded.len());
+    let (expected, _) = one_migration_behind(&path);
 
-    connection.revert_last_migration(MIGRATIONS).expect("latest migration reverted");
-    let reverted = connection.applied_migrations().expect("reverted migrations");
-    assert!(!reverted.is_empty());
-    assert_eq!(reverted.len() + 1, before.len());
-    drop(connection);
-
-    match open_peer_sql_store(directory.path()) {
-        Ok(_) => panic!("peer applied a pending migration"),
-        Err(Error::PeerDatabaseOlder { version_found, version_expected }) => {
-            let detail = Error::PeerDatabaseOlder { version_found, version_expected }.to_string();
-            assert!(detail.contains("older than this gv"));
-            assert!(detail.contains("GitVane app will migrate it on its next start"));
-            assert!(detail.contains("GITVANE_DATA_DIR"));
-            assert_eq!(usize::try_from(version_found).expect("count fits usize"), reverted.len());
-            assert_eq!(
-                usize::try_from(version_expected).expect("count fits usize"),
-                embedded.len()
-            );
-        }
-        Err(other) => panic!("peer returned the wrong error: {other:?}"),
-    }
+    let peer = open_peer_sql_store(directory.path()).expect("peer migrated older store");
+    assert_eq!(
+        get_repository_settings(&peer, REPOSITORY_IDENTITY).expect("settings read"),
+        RepositorySettings::default()
+    );
+    drop(peer);
 
     let rendered = path.to_str().expect("database path is utf-8");
-    let mut unchanged = SqliteConnection::establish(rendered).expect("database reopened");
-    assert_eq!(unchanged.applied_migrations().expect("applied migrations"), reverted);
+    let mut connection = SqliteConnection::establish(rendered).expect("database reopened");
+    let mut applied: Vec<String> = connection
+        .applied_migrations()
+        .expect("applied migrations")
+        .into_iter()
+        .map(|version| version.to_string())
+        .collect();
+    applied.sort();
+    assert_eq!(applied, expected);
+}
+
+#[test]
+fn concurrent_peers_apply_the_pending_migration_once() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = sql_database_path(directory.path());
+    let (expected, latest) = one_migration_behind(&path);
+    let start = std::sync::Barrier::new(3);
+
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            start.wait();
+            let peer = open_peer_sql_store(directory.path()).expect("first peer opened");
+            get_repository_settings(&peer, REPOSITORY_IDENTITY).expect("first peer read")
+        });
+        let second = scope.spawn(|| {
+            start.wait();
+            let peer = open_peer_sql_store(directory.path()).expect("second peer opened");
+            get_repository_settings(&peer, REPOSITORY_IDENTITY).expect("second peer read")
+        });
+        start.wait();
+        assert_eq!(first.join().expect("first peer completed"), RepositorySettings::default());
+        assert_eq!(second.join().expect("second peer completed"), RepositorySettings::default());
+    });
+
+    let rendered = path.to_str().expect("database path is utf-8");
+    let mut connection = SqliteConnection::establish(rendered).expect("database reopened");
+    let mut applied: Vec<String> = connection
+        .applied_migrations()
+        .expect("applied migrations")
+        .into_iter()
+        .map(|version| version.to_string())
+        .collect();
+    applied.sort();
+    assert_eq!(applied, expected);
+    let latest_count: i64 = recorded_migrations::table
+        .filter(recorded_migrations::version.eq(latest.as_str()))
+        .count()
+        .get_result(&mut connection)
+        .expect("latest migration journal count");
+    assert_eq!(latest_count, APPLIED_ONCE);
 }
 
 #[test]
@@ -287,6 +334,8 @@ fn a_peer_reports_when_the_database_is_newer_than_the_build() {
         .values(recorded_migrations::version.eq(FUTURE_MIGRATION_VERSION))
         .execute(&mut connection)
         .expect("future migration version recorded");
+    let before = connection.applied_migrations().expect("future migration journal");
+    assert!(before.iter().any(|version| version.to_string() == FUTURE_MIGRATION_VERSION));
     drop(connection);
 
     match open_peer_sql_store(directory.path()) {
@@ -301,6 +350,10 @@ fn a_peer_reports_when_the_database_is_newer_than_the_build() {
         }
         Err(other) => panic!("peer returned the wrong error: {other:?}"),
     }
+
+    let rendered = path.to_str().expect("database path is utf-8");
+    let mut connection = SqliteConnection::establish(rendered).expect("database reopened");
+    assert_eq!(connection.applied_migrations().expect("unchanged journal"), before);
 }
 
 #[test]
@@ -316,14 +369,9 @@ fn a_peer_reports_unversioned_populated_database_as_schema_mismatch() {
 
     match open_peer_sql_store(directory.path()) {
         Ok(_) => panic!("peer accepted an unversioned populated database"),
-        Err(Error::Migration { version_found, version_expected }) => {
-            assert_eq!(version_found, 0);
-            assert!(version_expected > version_found);
-            assert!(
-                !Error::Migration { version_found, version_expected }
-                    .to_string()
-                    .contains("will migrate")
-            );
+        Err(Error::Store { operation, detail, .. }) => {
+            assert_eq!(operation, "sql_schema_migrate");
+            assert!(detail.contains("records no schema version"));
         }
         Err(other) => panic!("peer returned the wrong error: {other:?}"),
     }

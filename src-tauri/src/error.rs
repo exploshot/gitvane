@@ -474,7 +474,6 @@ define_ipc_error_codes! {
     shared_errors::Error::Store { .. } => Store,
     shared_errors::Error::RecordNotFound { .. } => NotFound,
     shared_errors::Error::Migration { .. } => Migration,
-    shared_errors::Error::PeerDatabaseOlder { .. } => Migration,
     shared_errors::Error::PeerDatabaseNewer { .. } => Migration,
     shared_errors::Error::Agent { .. } => Agent,
     shared_errors::Error::Ipc { .. } => Ipc,

@@ -2,7 +2,7 @@
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { IconName } from '@/constants/shell'
 
-withDefaults(defineProps<{ icon: IconName; line: string; detail?: string; layout?: 'inline' | 'stage' }>(), { layout: 'inline' })
+withDefaults(defineProps<{ icon: IconName; line: string; detail?: string; layout?: 'inline' | 'stage'; heading?: boolean }>(), { layout: 'inline', heading: false })
 </script>
 
 <template>
@@ -10,7 +10,8 @@ withDefaults(defineProps<{ icon: IconName; line: string; detail?: string; layout
     <div class="gc-empty-state-message">
       <GcIcon :name="icon" :size="layout === 'stage' ? 'rail' : 'row'" class="text-tx3" />
       <div class="gc-empty-state-copy">
-        <p class="text-gc-13">{{ line }}</p>
+        <h2 v-if="heading" class="text-gc-13">{{ line }}</h2>
+        <p v-else class="text-gc-13">{{ line }}</p>
         <p v-if="detail" class="mt-gc-4 text-gc-11_5 text-tx3">{{ detail }}</p>
       </div>
     </div>

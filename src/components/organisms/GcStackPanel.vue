@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcStackSectionHeader from '@/components/molecules/GcStackSectionHeader.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -18,6 +21,8 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcStackConflictAgentHook from '@/components/molecules/GcStackConflictAgentHook.vue'
 import GcStackRail from '@/components/organisms/GcStackRail.vue'
 import { useStackPanel } from '@/composables/useStackPanel'
+import { STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
+import { SECTION_LABEL_CLASSES } from '@/constants/shell'
 
 const props = defineProps<{ repoPath: string | null }>()
 const emit = defineEmits<{ openHistory: [oid: string]; openDiff: [oldOid: string, newOid: string] }>()
@@ -42,10 +47,20 @@ const {
   STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_LABELS, isStackScopeExclusion, stackNodeDepth,
   STACK_COPY, STACK_JOIN_GATE_LABELS, STACK_JOIN_GATE_TONES, STACK_OPERATION_STATE_TONES, STACK_RESTORE_POINT_CHECKOUT_STALE, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_SHORT_OID_LENGTH
 } = useStackPanel(props, emit)
+const showAllRestorePoints = ref(false)
+const expandedRestorePoints = ref<string[]>([])
+const visibleRestorePoints = computed(() => showAllRestorePoints.value ? restorePoints.value : restorePoints.value.slice(0, STACK_RESTORE_POINT_PREVIEW_LIMIT))
+const latestUndoableRestackId = computed(() => timeline.value.find((entry) => entry.kind === 'restack' && entry.state.kind === 'completed' && state.value.restoresByStack[entry.stackId]?.operationId !== entry.id)?.id ?? null)
+
+function toggleRestorePoint(operationId: string) {
+  expandedRestorePoints.value = expandedRestorePoints.value.includes(operationId)
+    ? expandedRestorePoints.value.filter((id) => id !== operationId)
+    : [...expandedRestorePoints.value, operationId]
+}
 </script>
 
 <template>
-  <section :aria-label="STACK_COPY.heading" class="sp-shell" :class="{ 'is-trunk-only': stack?.nodes.length === 0 }">
+  <section :aria-label="STACK_COPY.heading" class="sp-shell">
     <GcStackRail
       :repository-ready="repositoryReady" :state="state" :stack="stack"
       :visible-stacks="visibleStacks" :show-recoveries="showRecoveries"
@@ -81,26 +96,14 @@ const {
           />
           <GcEmptyState v-if="state.loadState === 'ready' && stack?.nodes.length === 0 && !trunkAvailable" icon="branch" line="" data-stack-trunk-unavailable />
           <GcIsland v-else-if="state.loadState === 'ready' && stack?.nodes.length === 0" class="sp-trunk-empty" data-stack-trunk-empty>
-            <div class="sp-empty-top"><GcSectionLabel :label="STACK_VIEW_COPY.stackOverview" /><GcRefChip :label="stack.trunkBranch" tone="trunk" /></div>
+            <GcStackSectionHeader class="sp-empty-top" :label="STACK_VIEW_COPY.stackOverview"><GcRefChip :label="stack.trunkBranch" tone="trunk" /></GcStackSectionHeader>
             <div class="sp-empty-hero"><div class="sp-empty-copy">
-              <GcSectionLabel :label="STACK_VIEW_COPY.buildFromTrunk" />
-              <h2>{{ STACK_VIEW_COPY.trunkOnlyHeading }}</h2>
-              <p>{{ STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch) }}</p>
-              <div class="sp-empty-actions">
+              <p :class="SECTION_LABEL_CLASSES">{{ STACK_VIEW_COPY.buildFromTrunk }}</p>
+              <GcEmptyState class="sp-trunk-message" icon="branch" layout="stage" heading :line="STACK_VIEW_COPY.trunkOnlyHeading" :detail="STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch)">
                 <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
                 <GcButton data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
-              </div>
-              <p class="sp-import-hint">{{ STACK_VIEW_COPY.importHint }}</p>
+              </GcEmptyState>
             </div>
-              <div class="sp-trunk-illustration" aria-hidden="true">
-                <svg viewBox="0 0 210 210" fill="none">
-                  <path class="sp-next-line" d="M105 145 V114 C105 89 135 89 135 59" />
-                  <path class="sp-trunk-line" d="M105 179 V145" />
-                  <circle class="sp-trunk-node" cx="105" cy="145" r="7" />
-                </svg>
-                <span class="sp-next-label">{{ STACK_VIEW_COPY.nextBranch }}</span>
-                <GcRefChip class="sp-trunk-chip" :label="stack.trunkBranch" tone="trunk" />
-              </div>
             </div>
             <div class="sp-empty-bottom"><GcStatusPill tone="passed" :label="STACK_VIEW_COPY.healthyTrunk" /><span>{{ STACK_VIEW_COPY.readyForBranch }}</span></div>
           </GcIsland>
@@ -116,7 +119,7 @@ const {
 
       <template v-if="repositoryReady && state.loadState === 'ready' && state.discoveryState === 'available' && stack !== null && stack.nodes.length > 0">
         <GcIsland as="header" class="sp-title"><div class="sp-title-meta">
-          <GcSectionLabel :label="STACK_VIEW_COPY.stackOverview" />
+          <GcStackSectionHeader :label="STACK_VIEW_COPY.stackOverview" />
           <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
         </div>
         <div class="sp-title-name"><h2>{{ stackTitle(stack) }}</h2><GcButton data-stack-rename variant="ghost" :disabled="mutationBusy" @click="beginRename">{{ STACK_VIEW_COPY.renameStack }}</GcButton></div>
@@ -348,13 +351,13 @@ const {
           <p v-else>{{ STACK_VIEW_COPY.noSelection }}</p>
         </GcIsland>
         <GcIsland as="section" class="sp-detail" data-stack-timeline>
-          <GcSectionLabel :label="STACK_VIEW_COPY.timeline" />
+          <GcStackSectionHeader :label="STACK_VIEW_COPY.timeline" />
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
               <div class="sp-timeline-entry">
                 <GcButton unstyled type="button" :aria-expanded="expandedOperations.has(entry.id)" @click="toggleOperation(entry.id)"><span class="sp-chevron">{{ expandedOperations.has(entry.id) ? STACK_VIEW_COPY.expandedGlyph : STACK_VIEW_COPY.collapsedGlyph }}</span>{{ timelineLabel(entry) }}</GcButton>
                 <time :datetime="dateTime(entry.updatedAtUnixMs)">{{ relativeTimestamp(entry.updatedAtUnixMs) }}</time>
-                <GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" class="whitespace-nowrap" :disabled="mutationBusy" @click="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton>
+                <GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" data-stack-timeline-undo class="sp-timeline-undo" size="row" variant="ghost" :class="{ 'is-latest': entry.id === latestUndoableRestackId }" :disabled="mutationBusy" @click="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton>
               </div>
               <ul v-if="expandedOperations.has(entry.id)" class="sp-operation-branches"><li v-for="branchName in operationBranchNames(entry)" :key="branchName">{{ branchName }}</li><li v-if="state.restorePoints.some((point) => point.operationId === entry.id)">{{ STACK_VIEW_COPY.restorePointLabel }} · {{ stack?.trunkBranch }}</li></ul>
               <p v-if="entry.kind === 'submit' && entry.steps.some((step) => step.state === 'uncertain')">{{ STACK_VIEW_COPY.uncertainSubmissionGuidance }}</p>
@@ -381,25 +384,24 @@ const {
             </div>
           </template>
           <GcIsland data-stack-restore-points class="sp-detail flex flex-col gap-gc-8">
-            <GcSectionLabel :label="STACK_COPY.restorePointsHeading" />
+            <GcStackSectionHeader :label="STACK_COPY.restorePointsHeading" />
             <template v-if="state.restorePointLoadState === 'error'"></template>
             <p v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty class="text-gc-12 text-tx2">
               {{ STACK_COPY.restorePointsEmpty }}
             </p>
-            <ol class="sp-restore-list"><li v-for="point in restorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">
+            <ol class="sp-restore-list"><li v-for="point in visibleRestorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">
               <div class="sp-restore-row">
                 <div class="sp-restore-label">
                   <strong data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 text-tx">{{ STACK_COPY.restorePointOperation }}</strong>
                   <span class="text-gc-11_5 text-tx3">{{ STACK_COPY.nodeCount(point.branches.length) }}</span>
                   <time v-if="point.writtenAtUnixMs !== null" :datetime="dateTime(point.writtenAtUnixMs)" class="text-gc-11_5 text-tx3">{{ relativeTimestamp(point.writtenAtUnixMs) }}</time>
-                  <span v-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-11 text-amber">{{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}</span>
+                  <GcStatusPill v-if="point.status.kind === 'refused' && point.status.reason === 'stackChanged'" data-stack-restore-refused tone="neutral" :label="STACK_COPY.restorePointStackChanged" />
+                  <span v-else-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-11 text-tx3">{{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}</span>
                 </div>
-                <GcButton v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId !== point.operationId" data-stack-restore-action :disabled="mutationBusy" @click="confirmingRestorePointId = point.operationId">{{ STACK_COPY.undo }}</GcButton>
+                <GcButton v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId !== point.operationId" data-stack-restore-action size="row" variant="ghost" :disabled="mutationBusy" @click="confirmingRestorePointId = point.operationId">{{ STACK_COPY.undo }}</GcButton>
               </div>
-              <details class="sp-restore-branches">
-                <summary>{{ STACK_VIEW_COPY.showBranches(point.branches.length) }}</summary>
-                <ul><li v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">{{ STACK_COPY.restorePointBranch(branch.branchName, branch.targetOid.slice(0, STACK_SHORT_OID_LENGTH)) }}</li></ul>
-              </details>
+              <GcButton class="sp-restore-disclosure" size="textXs" variant="ghost" :aria-expanded="expandedRestorePoints.includes(point.operationId)" @click="toggleRestorePoint(point.operationId)"><GcIcon :name="expandedRestorePoints.includes(point.operationId) ? 'chevronDown' : 'chevronRight'" size="tiny" aria-hidden="true" />{{ STACK_VIEW_COPY.showBranches(point.branches.length) }}</GcButton>
+              <ul v-if="expandedRestorePoints.includes(point.operationId)" class="sp-restore-branches"><li v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">{{ STACK_COPY.restorePointBranch(branch.branchName, branch.targetOid.slice(0, STACK_SHORT_OID_LENGTH)) }}</li></ul>
               <div v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId === point.operationId" data-stack-restore-confirm class="flex flex-col gap-gc-6">
                 <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
                 <div class="flex gap-gc-8">
@@ -425,6 +427,7 @@ const {
                 </div>
               </template>
             </li></ol>
+            <GcButton v-if="restorePoints.length > STACK_RESTORE_POINT_PREVIEW_LIMIT" class="sp-restore-show-all" size="textXs" variant="ghost" :aria-expanded="showAllRestorePoints" @click="showAllRestorePoints = !showAllRestorePoints">{{ showAllRestorePoints ? STACK_VIEW_COPY.showFewerRestorePoints : STACK_VIEW_COPY.showAllRestorePoints(restorePoints.length) }}</GcButton>
           </GcIsland>
     </GcIsland>
     <div v-if="repositoryReady" class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
@@ -432,8 +435,7 @@ const {
 </template>
 
 <style scoped>
-.sp-shell { display: grid; grid-template-columns: var(--gc-size-260) minmax(0, 1fr) var(--gc-size-326); grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-height: 0; min-width: 0; gap: var(--gc-island-gap); padding: var(--gc-island-gap); font-size: var(--gc-size-12); }
-.sp-shell.is-trunk-only { grid-template-columns: var(--gc-size-260) minmax(0, 1fr); }
+.sp-shell { display: grid; grid-template-columns: var(--gc-size-260) minmax(var(--gc-size-392), 1fr) var(--gc-size-360); grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-height: 0; min-width: 0; gap: var(--gc-island-gap); padding: var(--gc-island-gap); font-size: var(--gc-size-12); }
 .sp-rail, .sp-main, .sp-inspector { min-width: 0; overflow: auto; }
 .sp-rail { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; gap: var(--gc-size-12); padding: var(--gc-size-18) var(--gc-size-12); }
 .sp-main { grid-column: 2; grid-row: 1 / span 2; padding: 0; }
@@ -470,21 +472,11 @@ const {
 .sp-lanes :deep([data-stack-outcome='tipMovedExternally']) { background: var(--gc-ref-blue); }
 .sp-trunk-empty { display: flex; flex-direction: column; min-height: 100%; padding: 0; border: 0; box-shadow: none; }
 .sp-empty-top, .sp-empty-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-10); padding: var(--gc-size-20) var(--gc-size-24); border-bottom: 1px solid var(--gc-bd); }
-.sp-empty-top .gc-island { width: auto; }
-.sp-empty-hero { display: grid; grid-template-columns: minmax(0, 1fr) var(--gc-size-260); gap: var(--gc-size-34); align-items: center; flex: 1; padding: var(--gc-size-44); }
-.sp-empty-copy h2 { margin: var(--gc-size-10) 0 var(--gc-size-12); font-size: var(--gc-size-26); font-weight: 600; }
-.sp-empty-copy > p { max-width: var(--gc-size-392); color: var(--gc-tx2); font-size: var(--gc-size-13); line-height: var(--gc-line-diff); }
-.sp-trunk-illustration { position: relative; display: grid; place-items: center; width: var(--gc-size-260); height: var(--gc-size-260); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-14); background: radial-gradient(var(--gc-review-canvas-grid) 1px, transparent 1px); background-size: var(--gc-review-canvas-grid-size) var(--gc-review-canvas-grid-size); }
-.sp-trunk-illustration svg { width: var(--gc-size-210); height: var(--gc-size-210); }
-.sp-next-label { position: absolute; top: var(--gc-size-60); right: var(--gc-size-24); color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.sp-trunk-chip { position: absolute; bottom: var(--gc-size-32); }
-.sp-trunk-line, .sp-trunk-node { stroke: var(--gc-green); stroke-width: var(--gc-size-3); }
-.sp-trunk-line, .sp-next-line { fill: none; stroke-linecap: round; }
-.sp-trunk-node { fill: var(--gc-panel); }
-.sp-next-line { stroke: var(--gc-bd); stroke-width: var(--gc-size-2); stroke-dasharray: var(--gc-size-4) var(--gc-size-7); }
+.sp-empty-hero { display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; padding: var(--gc-size-44); }
+.sp-empty-copy { width: 100%; max-width: var(--gc-size-392); text-align: center; }
+.sp-trunk-message :deep(.gc-empty-state-copy h2) { max-width: var(--gc-size-392); color: var(--gc-tx); font-size: var(--gc-size-26); font-weight: 600; line-height: var(--gc-line-subject); text-wrap: balance; }
+.sp-trunk-message :deep(.gc-empty-state-copy p) { max-width: var(--gc-size-392); color: var(--gc-tx2); font-size: var(--gc-size-13); line-height: var(--gc-line-description); text-wrap: pretty; }
 .sp-empty-bottom { justify-content: flex-start; margin-top: auto; border-top: 1px solid var(--gc-bd); border-bottom: 0; color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.sp-import-hint { margin-top: var(--gc-size-14); color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.sp-empty-actions { display: flex; flex-wrap: wrap; gap: var(--gc-size-10); margin: var(--gc-size-28) 0 0; }
 .sp-summary-error { padding: var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); }
 .sp-row-details { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; color: var(--gc-tx2); }
 .sp-row-meta, .sp-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); }
@@ -508,30 +500,35 @@ const {
 .sp-detail dt, .sp-timeline time { color: var(--gc-tx3); }
 .sp-timeline li { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) 0; }
 .sp-timeline-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--gc-size-6); white-space: nowrap; }
-.sp-restore-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gc-size-8); white-space: nowrap; }
+.sp-restore-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gc-size-8); }
 .sp-timeline-entry > button:first-child { min-width: 0; overflow-wrap: anywhere; }
 .sp-timeline-entry > button:last-child, .sp-restore-row > button { flex-shrink: 0; white-space: nowrap; }
 .sp-timeline-entry > button:first-child { text-align: left; color: var(--gc-tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sp-timeline-undo { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+.sp-timeline-undo.is-latest, .sp-timeline li:hover .sp-timeline-undo, .sp-timeline li:focus-within .sp-timeline-undo { opacity: 1; pointer-events: auto; }
+.sp-timeline-undo:hover, .sp-timeline-undo:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); }
 .sp-chevron { display: inline-block; width: var(--gc-size-14); color: var(--gc-ac); }
 .sp-operation-branches { margin: var(--gc-size-9) 0 0 var(--gc-size-9); border-left: 1px solid var(--gc-bd); padding-left: var(--gc-size-11); font: var(--gc-size-10)/1.8 var(--gc-font-mono); color: var(--gc-tx2); }
 .sp-operation-branches li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-operations-footer { margin-top: var(--gc-size-14); padding-top: var(--gc-size-12); border-top: 1px solid var(--gc-bd); color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .sp-restore-point { border-top: var(--gc-size-1) solid var(--gc-bd); padding-top: var(--gc-size-8); }
-.sp-restore-label { display: flex; min-width: 0; align-items: center; gap: var(--gc-size-4); overflow: hidden; }
+.sp-restore-label { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--gc-size-4); }
 .sp-restore-label strong { overflow: hidden; text-overflow: ellipsis; }
 .sp-restore-label time { flex-shrink: 0; }
-.sp-restore-branches summary { color: var(--gc-ac2); cursor: pointer; }
-.sp-restore-branches ul { padding: var(--gc-size-6) 0 0 var(--gc-size-12); overflow-wrap: anywhere; }
+.sp-restore-disclosure, .sp-restore-show-all { color: var(--gc-ac2); }
+.sp-restore-disclosure:hover, .sp-restore-disclosure:focus-visible, .sp-restore-show-all:hover, .sp-restore-show-all:focus-visible { color: var(--gc-tx); }
+.sp-restore-branches { padding: var(--gc-size-6) 0 0 var(--gc-size-12); overflow-wrap: anywhere; }
 .sp-table { width: 100%; text-align: left; border-collapse: collapse; }
 .sp-table th, .sp-table td { padding: 8px 6px; border-bottom: 1px solid var(--gc-bd); }
 .sp-pause { padding: 12px; border: 1px solid var(--gc-amber); border-radius: 8px; background: var(--gc-review-primary-bg); overflow-wrap: anywhere; }
 .sp-pause h4 { margin-top: 8px; }
-@media (max-width: 1050px) {
-  .sp-shell { grid-template-columns: minmax(var(--gc-size-150), 1fr) minmax(0, 4fr); }
+@media (max-width: 1150px) {
+  .sp-shell { grid-template-columns: var(--gc-size-260) minmax(0, 1fr); }
   .sp-main { grid-row: 1; }
-  .sp-inspector { grid-column: 2; grid-row: 2; max-height: var(--gc-size-238); }
-  .sp-empty-hero { grid-template-columns: minmax(0, 1fr); gap: var(--gc-size-20); padding: var(--gc-size-24); }
-  .sp-trunk-illustration { width: var(--gc-size-180); height: var(--gc-size-180); }
-  .sp-trunk-illustration svg { width: var(--gc-size-180); height: var(--gc-size-180); }
+  .sp-inspector { grid-column: 2; grid-row: 2; max-height: var(--gc-size-392); }
+  .sp-empty-hero { padding: var(--gc-size-24); }
+}
+@media (hover: none) {
+  .sp-timeline-undo { opacity: 1; pointer-events: auto; }
 }
 </style>

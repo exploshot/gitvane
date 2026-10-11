@@ -421,6 +421,7 @@ export const STACK_COPY = {
   restorePointsEmpty: 'No restore points yet.',
   restorePointsLoading: 'Loading restore points…',
   restorePointsLoadFailed: 'Restore points could not be loaded.',
+  restorePointStackChanged: 'Stack changed',
   restorePointUnknownStack: 'Unknown stack',
   skippedBranch: 'Skipped / behind parent',
   retrySkipped: 'Preview restack to retry skipped branches',

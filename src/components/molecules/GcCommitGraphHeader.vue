@@ -16,7 +16,8 @@ defineEmits<{ resize: [column: GraphColumnId, width: number] }>()
 <template>
   <div data-graph-header class="grid h-gc-28 shrink-0 border-b border-bd2 bg-panel text-gc-11 font-medium text-tx2" :style="{ gridTemplateColumns: graphGridTemplate(widths) }">
     <div v-for="column in GRAPH_COLUMN_IDS" :key="column" :data-graph-column="column" :aria-hidden="widths[column] === 0 ? true : undefined" class="relative flex min-w-0 items-center" :class="widths[column] === 0 ? 'overflow-hidden' : 'px-gc-8'">
-      <span v-if="widths[column] > 0" class="truncate">{{ GRAPH_WORKSPACE_COPY[column] }}</span>
+      <span v-if="widths[column] > 0" class="min-w-0 truncate">{{ GRAPH_WORKSPACE_COPY[column] }}</span>
+      <div v-if="column === 'sha' && $slots.trailing" class="ml-auto flex shrink-0 items-center"><slot name="trailing" /></div>
       <GcResizeHandle
         v-if="widths[column] > 0"
         :model-value="widths[column]" :min="column === 'graph' ? requiredRail : GRAPH_COLUMN_MINIMUMS[column]"

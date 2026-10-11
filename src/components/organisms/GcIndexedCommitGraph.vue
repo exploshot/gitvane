@@ -47,7 +47,8 @@ const props = defineProps<{
   worktreeBranches: readonly GraphRefWorktree[]; refActionPending: boolean; refActionError: string | null; pinnedRef: string | null; pinnedSha: string | null
   reorderableShas?: ReadonlySet<string>; reorderReason?: string | null; compareSha?: string | null; selectionShas?: ReadonlySet<string>
 }>()
-const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number]; reorder: [drop: HistoryReorderDrop] }>()
+const insightsEnabled = defineModel<boolean>('enabled', { default: false })
+const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number]; reorder: [drop: HistoryReorderDrop]; insightsStatus: [status: 'off' | 'loading' | 'ready' | 'unavailable' | 'error'] }>()
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha].map(([sha, refs]) => [sha, refs.map(ref => [ref.fullName, ref.targetSha, ref.isHead])]), props.worktrees.map(tree => [tree.path, tree.headOid])]))
 const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'), toRef(props, 'pinnedSha'))
 const indexedCount = history.indexedCount
@@ -71,6 +72,7 @@ function onHeatState(state: { metric: GraphHeatMetric | 'off'; values: Map<numbe
   heatMetric.value = state.metric
   heatValues.value = state.values
   insightsState.value = state.status
+  emit('insightsStatus', state.status)
 }
 function heatColor(position: number): string | undefined {
   if (insightsState.value !== 'ready' || heatMetric.value === 'off') return undefined
@@ -470,7 +472,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 
 <template>
   <div class="relative flex min-h-0 flex-1 flex-col">
-    <GcGraphInsights :repository-key="repositoryKey" :snapshot="history.snapshot.value" :indexed-count="indexedCount"
+    <GcGraphInsights v-model:enabled="insightsEnabled" :repository-key="repositoryKey" :snapshot="history.snapshot.value" :indexed-count="indexedCount"
       :index-complete="indexComplete" :history-error="history.error.value" :history-ipc-error="history.ipcError.value"
       :visible-start="commitIndexForDisplayRow(first)" :visible-count="visibleCount"
       @selection="onInsightSelection" @reset-rows="resetInsightRows" @heat-state="onHeatState" />

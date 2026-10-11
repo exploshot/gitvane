@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { GRAPH_INSIGHTS_COPY, GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES, GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_MINIMAP_BAR_MAX_PERCENT, GRAPH_MINIMAP_BAR_MIN_PERCENT, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
@@ -21,11 +20,11 @@ const graphReadOwner = {}
 const props = defineProps<{ repositoryKey: string | null; snapshot: string | null; indexedCount: number;
   indexComplete: boolean; historyError: string | null; historyIpcError: IpcError | null;
   visibleStart: number; visibleCount: number }>()
+const insightsEnabled = defineModel<boolean>('enabled', { required: true })
 const emit = defineEmits<{ selection: [selection: GraphDateSelection | null]; resetRows: [];
   heatState: [state: { metric: GraphHeatMetric | 'off'; values: Map<number, number>; status: 'off' | 'loading' | 'ready' | 'unavailable' | 'error' }] }>()
 const backgroundTasks = useBackgroundTasksStore()
 const toasts = useToastStore()
-const insightsEnabled = ref(false)
 const insightsState = ref<'off' | 'loading' | 'ready' | 'unavailable' | 'error'>('off')
 const insightsError = ref<string | null>(null)
 const dateMap = shallowRef<GraphDateMap | null>(null)
@@ -255,13 +254,7 @@ watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
 </script>
 
 <template>
-    <div v-if="!insightsEnabled" class="flex shrink-0 justify-end border-b border-bd px-gc-8 py-gc-4">
-      <GcIconButton data-ui="graph-insights.toggle" icon="scanSearch" :label="GRAPH_INSIGHTS_COPY.show" bordered class="bg-panel" @click="insightsEnabled = true" />
-    </div>
-    <div v-if="insightsEnabled" class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
-      <GcButton unstyled data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = false">{{ GRAPH_INSIGHTS_COPY.hide }}</GcButton>
-      <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" class="ml-gc-8" />
-      <div v-else-if="insightsState === 'ready' && dateMap !== null" class="mt-gc-4 flex flex-col gap-gc-4">
+    <div v-if="insightsEnabled && insightsState === 'ready' && dateMap !== null" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
         <label class="flex items-center gap-gc-4">{{ GRAPH_INSIGHTS_COPY.overlay }}
           <GcSelect data-ui="graph-insights.metric" class="rounded border border-bd bg-bg px-gc-4" :value="heatMetric" @change="metricInput">
             <option value="off">{{ GRAPH_INSIGHTS_COPY.off }}</option>
@@ -283,7 +276,6 @@ watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
             <GcButton unstyled v-if="dateSelection !== null" data-ui="graph-insights.clear" type="button" class="underline" @click="clearDateBrush">{{ GRAPH_INSIGHTS_COPY.clear }}</GcButton>
           </div>
         </div>
-      </div>
     </div>
     <div v-if="dateWindow?.count === 0" data-ui="graph-insights.empty" role="status" class="px-gc-8 py-gc-4 text-gc-11_5 text-tx3">{{ GRAPH_INSIGHTS_COPY.none }}</div>
 </template>

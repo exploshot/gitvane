@@ -2,9 +2,12 @@ import { createPinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref, type PropType } from 'vue'
 
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
+import GcGraphInsights from '@/components/organisms/GcGraphInsights.vue'
+import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
 import { INDEX_COPY, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
@@ -67,14 +70,38 @@ function fixtureBounds(fromBin: number, toBin: number): [number, number] {
 const MIDDLE_TO_END = fixtureBounds(MIDDLE_DATE_BIN, COMMIT_DATE_MAP.bins.length - 1)
 const START_TO_MIDDLE = fixtureBounds(0, MIDDLE_DATE_BIN)
 
+const GraphWithInsightsHeader = defineComponent({
+  props: { repositoryKey: { type: String as PropType<string | null>, default: '/repo' } },
+  setup(props) {
+    const enabled = ref(false)
+    const status = ref('off')
+    return () => h('div', [
+      h(GcCommitGraphHeader, { widths: GRAPH_COLUMN_DEFAULTS }, {
+        trailing: () => [
+          h(GcIconButton, {
+            'data-ui': 'graph-insights.toggle', icon: 'scanSearch',
+            label: enabled.value ? GRAPH_INSIGHTS_COPY.hide : GRAPH_INSIGHTS_COPY.show,
+            'aria-pressed': enabled.value,
+            onClick: () => { enabled.value = !enabled.value },
+          }),
+          enabled.value && status.value === 'unavailable' ? h('span', { 'data-ui': 'graph-insights.unavailable' }) : null,
+        ],
+      }),
+      h(GcIndexedCommitGraph, {
+        repositoryKey: props.repositoryKey, contextKey: 'insights', seedFilter: null,
+        commits, layout, refsBySha: new Map(), selectedSha: null, now: 0,
+        widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+        worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+        enabled: enabled.value,
+        'onUpdate:enabled': (value: boolean) => { enabled.value = value },
+        onInsightsStatus: (value: string) => { status.value = value },
+      }),
+    ])
+  },
+})
+
 function graph() {
-  return mount(GcIndexedCommitGraph, {
-    props: {
-      repositoryKey: '/repo', contextKey: 'insights', seedFilter: null,
-      commits, layout, refsBySha: new Map(), selectedSha: null, now: 0,
-      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
-      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
-    },
+  return mount(GraphWithInsightsHeader, {
     global: { plugins: [createPinia()], stubs: {
       GcCommitGraphCanvas: true,
       GcCommitGraphRow: { props: ['commit'], template: '<div v-bind="$attrs" :data-commit-sha="commit.sha" />' },
@@ -109,10 +136,26 @@ it('uses a labelled icon control for history insights', () => {
   const toggle = wrapper.get('[data-ui="graph-insights.toggle"]')
   expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.show)
   expect(toggle.attributes('title')).toBe(GRAPH_INSIGHTS_COPY.show)
+  expect(toggle.attributes('aria-pressed')).toBe('false')
   expect(toggle.classes()).not.toContain('absolute')
-  expect(toggle.element.parentElement?.classList.contains('border-b')).toBe(true)
+  expect(toggle.element.closest('[data-graph-header]')).not.toBeNull()
   expect(toggle.find('svg').exists()).toBe(true)
   expect(toggle.text()).toBe('')
+})
+
+it('keeps one toggle in the column header while insights open and close', async () => {
+  const wrapper = graph()
+  const toggle = wrapper.get('[data-ui="graph-insights.toggle"]')
+  await toggle.trigger('click')
+  expect(wrapper.getComponent(GcGraphInsights).props('enabled')).toBe(true)
+  expect(wrapper.findAll('[data-ui="graph-insights.toggle"]')).toHaveLength(1)
+  expect(toggle.attributes('aria-pressed')).toBe('true')
+  expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.hide)
+  expect(toggle.attributes('title')).toBe(GRAPH_INSIGHTS_COPY.hide)
+  await toggle.trigger('click')
+  expect(wrapper.getComponent(GcGraphInsights).props('enabled')).toBe(false)
+  expect(toggle.attributes('aria-pressed')).toBe('false')
+  expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.show)
 })
 
 it('shows an unavailable state when the history index service cannot load', async () => {
@@ -417,7 +460,7 @@ it('hides out-of-range commits inside a nonmonotonic history span', async () => 
   expect(hidden.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.excluded)
   await hidden.trigger('focusin')
   await hidden.trigger('keydown', { key: 'Enter' })
-  expect(wrapper.emitted('select')).toBeUndefined()
+  expect(wrapper.getComponent(GcIndexedCommitGraph).emitted('select')).toBeUndefined()
 })
 
 it('keeps overlay requests and mounted rows bounded at the 100k history fixture', async () => {

@@ -72,6 +72,17 @@ async function mountInbox(attachTo?: Element) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('opens filters from a labelled icon button', async () => {
+    const wrapper = await mountInbox()
+    const toggle = wrapper.get('[data-ui="pr-inbox.filters-toggle"]')
+    expect(toggle.text()).toContain(PR_INBOX_COPY.filters)
+    expect(toggle.find('svg').exists()).toBe(true)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-ui="pr-inbox.filter"]').isVisible()).toBe(true)
+  })
+
   it('publishes one message and one toast for a failed inbox load', async () => {
     mockCommands.listPullRequestInbox.mockResolvedValue({
       status: 'error', error: { code: 'provider', message: 'Upstream unavailable' },

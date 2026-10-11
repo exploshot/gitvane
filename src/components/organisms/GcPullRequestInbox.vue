@@ -35,6 +35,7 @@ const repository = useRepositoryStore()
 const shell = useShellStore()
 const workspace = useWorkspaceStore()
 const localSelected = ref(false)
+const filtersOpen = ref(false)
 const {
   bucket, rows, counts, loading, error, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
   accountTruncated, filter, filterFields, savedFilterId, savedFilters, pendingSaveCount,
@@ -207,9 +208,9 @@ async function saveFilter(): Promise<void> {
           <option v-for="saved in savedFilters" :key="saved.id" :value="saved.id">{{ saved.name }}</option>
         </select>
       </label>
-      <details v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
-        <summary><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></summary>
-        <form class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
+      <div v-if="!localSelected && accounts.length > 0" class="pr-inbox-filters">
+        <GcButton data-ui="pr-inbox.filters-toggle" size="row" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><GcIcon name="filter" size="control" />{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></GcButton>
+        <form v-show="filtersOpen" class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
           <label class="pr-inbox-field">{{ copy.filterTitle }}<input v-model="titleText" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
           <label class="pr-inbox-field">{{ copy.filterRepository }}<input v-model="repositoryText" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
           <label class="pr-inbox-drafts"><input v-model="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts">{{ copy.includeDrafts }}</label>
@@ -223,7 +224,7 @@ async function saveFilter(): Promise<void> {
             <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
           </div>
         </form>
-      </details>
+      </div>
     </div>
 
     <template v-if="localSelected">
@@ -291,9 +292,8 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-tab { display: flex; align-items: center; gap: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-5) var(--gc-size-10); font-size: var(--gc-size-12); white-space: nowrap; }
 .pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 .pr-inbox-saved select { max-width: var(--gc-size-150); }
-.pr-inbox-saved select, .pr-inbox-filters summary { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
-.pr-inbox-filters summary { display: flex; align-items: center; gap: var(--gc-size-4); cursor: pointer; list-style: none; font-size: var(--gc-size-12); white-space: nowrap; }
-.pr-inbox-filters summary::-webkit-details-marker { display: none; }
+.pr-inbox-saved select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
+.pr-inbox-filters [data-ui='pr-inbox.filters-toggle'] { gap: var(--gc-size-4); white-space: nowrap; }
 .pr-inbox-filter-count { margin-left: var(--gc-size-5); color: var(--gc-ac); }
 .pr-inbox-filter-panel { position: absolute; z-index: 10; right: 0; top: calc(100% + var(--gc-size-6)); display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-island-background); box-shadow: var(--gc-island-shadow); padding: var(--gc-size-12); }
 .pr-inbox-field { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); min-width: var(--gc-size-150); }

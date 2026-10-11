@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
+import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_DEFAULT, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
 import { PR_INBOX_CI_FAILURE_STATES, PR_INBOX_COPY as copy } from '@/constants/pullRequestInbox'
 import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
 import type { LocalPullRequestRecord, PrInboxRow } from '@/types/generated/bindings'
@@ -33,7 +33,7 @@ defineEmits<{ open: [] }>()
     </span>
     <span class="pr-statuses">
       <template v-if="provider">
-        <GcStatusPill v-if="provider.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[provider.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[provider.pullRequest.reviewDecision]" data-ui="pr-inbox.review-state" />
+        <GcStatusPill v-if="provider.pullRequest.reviewDecision !== null && provider.pullRequest.reviewDecision !== PR_REVIEW_DECISION_DEFAULT" :tone="PR_REVIEW_DECISION_TONE[provider.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[provider.pullRequest.reviewDecision]" data-ui="pr-inbox.review-state" />
         <GcStatusPill v-if="provider.isDraft" tone="draft" :label="copy.draft" data-ui="pr-inbox.draft-state" />
       </template>
       <GcStatusPill v-else-if="local" tone="draft" :label="LOCAL_PULL_REQUEST_COPY.state[local.state]" />

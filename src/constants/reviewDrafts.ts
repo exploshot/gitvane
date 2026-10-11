@@ -2,6 +2,8 @@ import type { ReviewDraftVerdictDto } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
 export const REVIEW_DRAFT_SAVE_DELAY_MS = 800
+export const REVIEW_DRAFT_TIMESTAMP_MS = 1_000
+export const REVIEW_DRAFT_SAVED_TIME_FORMAT: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' }
 export const MAX_REVIEW_COMPOSER_BODIES_PER_PR = 128
 export const MAX_REVIEW_SUMMARY_BYTES = 65_536
 
@@ -23,6 +25,7 @@ export const REVIEW_DRAFT_COPY = {
   saveDraft: 'Save draft',
   saving: 'Saving…',
   saved: 'Draft saved',
+  savedAt: (time: string) => `Saved ${time}`,
   sessionOnly: 'Session only',
   saveFailed: 'The draft could not be saved.',
   deleteFailed: 'The draft comment could not be removed.',

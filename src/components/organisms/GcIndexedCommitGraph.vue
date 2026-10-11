@@ -21,6 +21,7 @@ import GcCommitGraphRow from '@/components/organisms/GcCommitGraphRow.vue'
 import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount } from '@/constants/graph'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
@@ -688,7 +689,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 
 <template>
   <div class="relative flex min-h-0 flex-1 flex-col">
-    <button v-if="!insightsEnabled" data-ui="graph-insights.toggle" type="button" class="absolute right-gc-8 top-gc-8 z-10 rounded-gc-6 bg-panel px-gc-8 py-gc-4 text-gc-11_5 text-tx2" @click="insightsEnabled = true">{{ GRAPH_INSIGHTS_COPY.show }}</button>
+    <GcIconButton v-if="!insightsEnabled" data-ui="graph-insights.toggle" icon="scanSearch" :label="GRAPH_INSIGHTS_COPY.show" bordered class="absolute right-gc-8 top-gc-8 z-10 bg-panel" @click="insightsEnabled = true" />
     <div v-if="insightsEnabled" class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
       <button data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = false">{{ GRAPH_INSIGHTS_COPY.hide }}</button>
       <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" class="ml-gc-8" />

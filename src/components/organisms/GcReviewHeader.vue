@@ -14,7 +14,8 @@ import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
-import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
+import { UI_LOCALE } from '@/constants/locale'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -28,6 +29,7 @@ const props = withDefaults(defineProps<{
   canAnalyze?: boolean
   analyzing?: boolean
   draftNotice?: string | null
+  draftSavedAt?: number | null
   draftWarning?: boolean
   draftCanLink?: boolean
   recovering?: boolean
@@ -46,6 +48,7 @@ const props = withDefaults(defineProps<{
   canAnalyze: false,
   analyzing: false,
   draftNotice: null,
+  draftSavedAt: null,
   draftWarning: false,
   draftCanLink: false,
   recovering: false,
@@ -62,6 +65,9 @@ const title = computed(() => props.localRecord?.title ?? props.detail?.request.t
 const identity = computed(() => props.localRecord?.id ?? `#${props.detail?.request.number ?? ''}`)
 const localComparison = computed(() => props.localRecord === null ? null
   : `${shortLocalOid(props.localRecord.base_oid)} → ${shortLocalOid(props.localRecord.head_oid)}`)
+const savedLabel = computed(() => props.draftNotice === REVIEW_DRAFT_COPY.persisted && props.draftSavedAt !== null
+  ? REVIEW_DRAFT_COPY.savedAt(new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(props.draftSavedAt * REVIEW_DRAFT_TIMESTAMP_MS)))
+  : props.draftNotice === REVIEW_DRAFT_COPY.persisted ? REVIEW_DRAFT_COPY.saved : REVIEW_DRAFT_COPY.sessionOnly)
 const selectedIssueRepository = computed({
   get: () => issueRepository?.reviewRepository.value ?? '',
   set: (repoPath: string) => { if (issueRepository !== null) issueRepository.reviewRepository.value = repoPath === '' ? null : repoPath },
@@ -101,7 +107,7 @@ const selectedIssueRepository = computed({
       <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken @copy-error="reportOidCopyFailure" :oid="detail.request.headOid" /></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
-      <span v-if="draftNotice && !draftWarning" role="note" class="review-autosave-badge" :title="draftNotice">{{ draftNotice === REVIEW_DRAFT_COPY.persisted ? REVIEW_DRAFT_COPY.saved : REVIEW_DRAFT_COPY.sessionOnly }}</span>
+      <span v-if="draftNotice && !draftWarning" role="note" class="review-autosave-badge" :title="draftNotice">{{ savedLabel }}</span>
       <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
         {{ issueCopy.reviewRepository }}
         <select v-model="selectedIssueRepository">

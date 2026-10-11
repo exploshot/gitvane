@@ -58,6 +58,22 @@ function withoutVueScope(element: Element): string {
 }
 
 describe('GcVirtualDiff', () => {
+  it('wraps split code within each side while keeping line numbers fixed', () => {
+    const { descriptor } = parseSfc(readFileSync(resolve('src/components/organisms/GcVirtualDiff.vue'), 'utf8'))
+    expect(descriptor.styles.length).toBeGreaterThan(0)
+    const styles = parseCss(descriptor.styles.map(style => style.content).join('\n'))
+    const rules = new Map<string, Map<string, string>>()
+    styles.walkRules(rule => {
+      if (rule.selector !== '.split-row code' && rule.selector !== '.line-number') return
+      const declarations = new Map<string, string>()
+      rule.walkDecls(declaration => declarations.set(declaration.prop, declaration.value))
+      rules.set(rule.selector, declarations)
+    })
+    expect(rules.get('.split-row code')?.get('white-space')).toBe('pre-wrap')
+    expect(rules.get('.split-row code')?.get('overflow-wrap')).toBe('anywhere')
+    expect(rules.get('.line-number')?.get('flex')).toBe('none')
+  })
+
   it.each(['unified', 'split'] as const)('gives every %s review gutter button a 24 px target', async (mode) => {
     const wrapper = mount(GcVirtualDiff, {
       props: { hunks: [mixedHunk], mode },

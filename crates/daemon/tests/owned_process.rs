@@ -71,6 +71,7 @@ async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
             cleanup: false,
             dry_run: false,
             include_ignored: false,
+            fresh_grace: None,
         },
         &target,
     )
@@ -96,6 +97,7 @@ async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
             cleanup: false,
             dry_run: false,
             include_ignored: false,
+            fresh_grace: None,
         },
         &target,
     )

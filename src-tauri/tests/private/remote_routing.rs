@@ -218,6 +218,7 @@ impl Script {
         cancellation: Cancellation,
     ) -> TransportResult {
         match operation {
+            TransportOperation::UpdateSubmodule { .. } => TransportResult::UpdateSubmodule(()),
             TransportOperation::Fetch { request } => TransportResult::Fetch(FetchOutcome {
                 remote_name: request.remote_name,
                 updates: vec![RefUpdate {

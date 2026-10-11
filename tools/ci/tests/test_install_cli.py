@@ -16,6 +16,32 @@ class InstallCliTests(unittest.TestCase):
             binary.write_text(f'{version}:{name}')
             binary.chmod(0o700)
 
+    def test_release_layout_source_installs_its_current_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'dist'
+            destination = root / 'bin'
+            self.pair(root / 'build', 'built')
+            install_cli.install(root / 'build', source)
+            self.assertTrue((source / 'gv').is_symlink())
+
+            install_cli.install(source, destination)
+
+            self.assertEqual((destination / 'gv').read_text(), 'built:gv')
+            self.assertEqual((destination / 'gitvane-structural-helper').read_text(),
+                             'built:gitvane-structural-helper')
+
+    def test_release_layout_source_without_current_release_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'dist'
+            self.pair(root / 'build', 'built')
+            install_cli.install(root / 'build', source)
+            (source / install_cli.RELEASES / install_cli.CURRENT).unlink()
+
+            with self.assertRaises(ValueError):
+                install_cli.install(source, root / 'bin')
+
     def test_legacy_executable_and_helper_move_together(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

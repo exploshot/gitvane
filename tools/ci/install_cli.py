@@ -66,7 +66,17 @@ def link_target(path: Path) -> str | None:
     return os.readlink(path) if path.is_symlink() else None
 
 
+def release_source(source: Path) -> Path:
+    if not all(link_target(source / name) == f'{RELEASES}/{CURRENT}/{name}' for name in BINARIES):
+        return source
+    current = link_target(source / RELEASES / CURRENT)
+    if current is None or Path(current).name != current:
+        raise ValueError(f'{source} has no current gv release')
+    return source / RELEASES / current
+
+
 def install(source: Path, destination: Path) -> None:
+    source = release_source(source)
     validate_pair(source)
     destination.mkdir(parents=True, exist_ok=True)
     releases = destination / RELEASES

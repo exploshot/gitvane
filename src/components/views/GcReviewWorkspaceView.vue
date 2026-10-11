@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
-import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
+import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
@@ -808,8 +808,7 @@ watch(mode, (next) => {
 .page-heading { position: absolute; width: var(--gc-size-1); height: var(--gc-size-1); overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .review-content { min-height: 0; overflow: hidden; display: flex; flex: 1; flex-direction: column; gap: var(--gc-island-gap); }
 .review-workspace-main { position: relative; display: grid; min-width: 0; min-height: 0; flex: 1; gap: var(--gc-island-gap); overflow: hidden; }
-.review-stack-menu-section { border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-4) var(--gc-size-8); }
-.review-stack-menu-section :deep(.stack-review) { align-items: stretch; flex-direction: column; }
+.review-stack-menu-section { border-top: var(--gc-size-1) solid var(--gc-bd); margin-top: var(--gc-size-4); padding-top: var(--gc-size-4); }
 .recovery { padding: var(--gc-size-16); }
 @media (max-width: 900px) { .review-workspace-main { grid-template-columns: minmax(0, 1fr) !important; overflow: auto; padding-right: 0 !important; } }
 </style>

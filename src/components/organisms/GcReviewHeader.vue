@@ -2,6 +2,7 @@
 import { computed, inject } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcReviewHeaderActions from '@/components/molecules/GcReviewHeaderActions.vue'
@@ -77,12 +78,12 @@ const selectedIssueRepository = computed({
         :has-draft="hasDraft" :draft-count="draftCount" :can-discard="canDiscard"
         :draft-action-disabled="draftActionDisabled" @preview="emit('preview')" @review="emit('review')" @discard="emit('discard')">
         <template #menu>
-          <button type="button" role="menuitem" class="review-menu-item" :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</button>
-          <button v-if="detail && canAnalyze" type="button" role="menuitem" class="review-menu-item" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</button>
-          <button v-if="canRecover" type="button" role="menuitem" class="review-menu-item" :disabled="recovering" data-review-recover @click="emit('recover')">
+          <GcMenuItem :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcMenuItem>
+          <GcMenuItem v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcMenuItem>
+          <GcMenuItem v-if="canRecover" :disabled="recovering" data-review-recover @click="emit('recover')">
             {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
-          </button>
-          <a v-if="detail" role="menuitem" class="review-menu-item" :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
+          </GcMenuItem>
+          <GcMenuItem v-if="detail" :href="detail.request.webUrl">{{ copy.openProvider }}</GcMenuItem>
           <slot name="actions" />
         </template>
       </GcReviewHeaderActions>
@@ -139,9 +140,6 @@ const selectedIssueRepository = computed({
 .review-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-identity :deep(.stack-review) { padding: 0; }
 a { color: var(--gc-ac); font-size: var(--gc-size-12); }
-.review-menu-item { display: block; width: 100%; padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); color: var(--gc-tx2); text-align: left; white-space: nowrap; }
-.review-menu-item:hover:not(:disabled) { background: var(--gc-elev); color: var(--gc-tx); }
-.review-menu-item:disabled { opacity: var(--gc-opacity-disabled); }
 .review-head-oid { display: inline-flex; align-items: center; gap: var(--gc-size-4); }
 .review-number, .review-meta, .review-supporting-meta { color: var(--gc-tx3); }
 .review-state-badge { color: var(--gc-tx2); font-weight: 600; }

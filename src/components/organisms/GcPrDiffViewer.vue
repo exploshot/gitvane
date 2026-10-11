@@ -4,8 +4,10 @@ import type { ComponentPublicInstance } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
@@ -411,33 +413,24 @@ function downloadPatch(): void {
       <div class="flex items-center gap-gc-4" role="group" :aria-label="REVIEW_DIFF_COPY.files">
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousFile, REVIEW_DIFF_COPY.previousFileShortcut)">
           <template #default="{ describedBy }">
-            <button type="button" class="diff-navigation-button" :disabled="scopedFiles.length === 0" :aria-label="REVIEW_DIFF_COPY.previousFile" :aria-describedby="describedBy" @click="stepFile(-1)"><GcIcon name="chevronLeft" /></button>
+            <GcIconButton bordered tooltip icon="chevronLeft" :label="REVIEW_DIFF_COPY.previousFile" :disabled="scopedFiles.length === 0" :aria-describedby="describedBy" @click="stepFile(-1)" />
           </template>
         </GcTooltip>
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.nextFile, REVIEW_DIFF_COPY.nextFileShortcut)">
           <template #default="{ describedBy }">
-            <button type="button" class="diff-navigation-button" :disabled="scopedFiles.length === 0" :aria-label="REVIEW_DIFF_COPY.nextFile" :aria-describedby="describedBy" @click="stepFile(1)"><GcIcon name="chevronRight" /></button>
+            <GcIconButton bordered tooltip icon="chevronRight" :label="REVIEW_DIFF_COPY.nextFile" :disabled="scopedFiles.length === 0" :aria-describedby="describedBy" @click="stepFile(1)" />
           </template>
         </GcTooltip>
-        <GcMenuButton :label="REVIEW_DIFF_COPY.fileActions" trigger-class="diff-overflow-trigger">
-          {{ REVIEW_DIFF_COPY.fileActionsGlyph }}
-          <template #panel>
-            <button type="button" class="diff-overflow-item"
-              :disabled="selectedFile === null || selectedFile.patch === null" @click="downloadPatch">
-              {{ REVIEW_DIFF_COPY.downloadPatch }}
-            </button>
-          </template>
-        </GcMenuButton>
       </div>
       <div class="flex items-center gap-gc-4" role="group" :aria-label="REVIEW_DIFF_COPY.hunks">
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousHunk, REVIEW_DIFF_COPY.previousHunkShortcut)">
           <template #default="{ describedBy }">
-            <button type="button" class="diff-navigation-button" :disabled="hunks.length === 0" :aria-label="REVIEW_DIFF_COPY.previousHunk" :aria-describedby="describedBy" @click="goToHunk(-1)"><GcIcon name="chevronLeft" /></button>
+            <GcIconButton bordered tooltip icon="chevronLeft" :label="REVIEW_DIFF_COPY.previousHunk" :disabled="hunks.length === 0" :aria-describedby="describedBy" @click="goToHunk(-1)" />
           </template>
         </GcTooltip>
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.nextHunk, REVIEW_DIFF_COPY.nextHunkShortcut)">
           <template #default="{ describedBy }">
-            <button type="button" class="diff-navigation-button" :disabled="hunks.length === 0" :aria-label="REVIEW_DIFF_COPY.nextHunk" :aria-describedby="describedBy" @click="goToHunk(1)"><GcIcon name="chevronRight" /></button>
+            <GcIconButton bordered tooltip icon="chevronRight" :label="REVIEW_DIFF_COPY.nextHunk" :disabled="hunks.length === 0" :aria-describedby="describedBy" @click="goToHunk(1)" />
           </template>
         </GcTooltip>
       </div>
@@ -449,6 +442,15 @@ function downloadPatch(): void {
         >
           {{ draftCopy.saved }}
         </span>
+        <GcMenuButton :label="REVIEW_DIFF_COPY.fileActions"
+          trigger-class="rounded-gc-4 border border-bd p-gc-6 text-tx3 hover:bg-elev hover:text-tx">
+          <GcIcon name="moreHorizontal" />
+          <template #panel>
+            <GcMenuItem :disabled="selectedFile === null || selectedFile.patch === null" @click="downloadPatch">
+              {{ REVIEW_DIFF_COPY.downloadPatch }}
+            </GcMenuItem>
+          </template>
+        </GcMenuButton>
       </div>
     </div>
     <div class="diff-layout">
@@ -730,9 +732,6 @@ function downloadPatch(): void {
 <style scoped>
 .diff-viewer { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; gap: var(--gc-size-8); color: var(--gc-tx); }
 .diff-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); min-height: var(--gc-size-34); border-bottom: var(--gc-size-1) solid var(--gc-bd); padding-bottom: var(--gc-size-6); }
-.diff-navigation-button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--gc-size-28); min-height: var(--gc-size-28); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); color: var(--gc-tx2); }
-.diff-navigation-button:hover:not(:disabled), .diff-navigation-button:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); outline: var(--gc-size-1) solid var(--gc-ac); }
-.diff-navigation-button:disabled { opacity: var(--gc-dimmed); }
 .diff-layout { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(var(--gc-size-180), 18rem) minmax(0, 1fr); gap: var(--gc-size-8); }
 .diff-file-list { display: flex; min-height: 0; flex-direction: column; gap: var(--gc-size-2); overflow: hidden; padding: var(--gc-size-6); }
 .diff-file-scroll { flex: 1; min-height: 0; overflow-y: auto; }
@@ -766,11 +765,6 @@ function downloadPatch(): void {
 .diff-hunk-bulk { flex: none; border-radius: var(--gc-size-6); padding: 0 var(--gc-size-6); color: var(--gc-tx3); }
 .diff-hunk-bulk:hover, .diff-hunk-bulk:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); outline: var(--gc-size-1) solid var(--gc-ac); }
 .diff-hunk-summary { position: sticky; top: var(--diff-file-header-height); z-index: 2; height: var(--diff-hunk-summary-height); line-height: var(--diff-hunk-summary-height); }
-.diff-overflow-trigger { min-width: var(--gc-size-24); height: var(--gc-size-24); border-radius: var(--gc-size-6); color: var(--gc-tx3); }
-.diff-overflow-trigger:hover, .diff-overflow-trigger:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); }
-.diff-overflow-item { display: block; width: 100%; border-radius: var(--gc-size-4); padding: var(--gc-size-4) var(--gc-size-8); text-align: left; }
-.diff-overflow-item:hover:not(:disabled), .diff-overflow-item:focus-visible { background: var(--gc-elev2); }
-.diff-overflow-item:disabled { opacity: var(--gc-dimmed); }
 .rv-line-actions { font-size: var(--gc-size-12); }
 .rv-line-actions--expanded { display: grid; gap: var(--gc-size-4); padding: var(--gc-size-4) 0 var(--gc-size-6) var(--gc-review-gutter-width, var(--gc-size-56)); }
 .rv-line-comments { display: grid; gap: var(--gc-size-4); }

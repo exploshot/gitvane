@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
 import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX, REVIEW_FILE_PATH_TRUNCATE_LENGTH, REVIEW_OPEN_HUNK_LIMIT } from '@/constants/reviewDiff'
@@ -123,7 +124,7 @@ afterEach(() => {
 })
 
 describe('GcPrDiffViewer', () => {
-  it('groups labeled file actions with the labeled file and hunk arrows', () => {
+  it('keeps file actions out of the labeled file and hunk arrow groups', () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
     const toolbar = wrapper.get('.diff-toolbar')
     const fileGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.files}"]`)
@@ -132,7 +133,8 @@ describe('GcPrDiffViewer', () => {
     expect(fileGroup.get(`[aria-label="${REVIEW_DIFF_COPY.nextFile}"]`).attributes('aria-describedby')).toBeDefined()
     expect(hunkGroup.get(`[aria-label="${REVIEW_DIFF_COPY.previousHunk}"]`).attributes('aria-describedby')).toBeDefined()
     expect(hunkGroup.get(`[aria-label="${REVIEW_DIFF_COPY.nextHunk}"]`).attributes('aria-describedby')).toBeDefined()
-    expect(fileGroup.get(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(true)
+    expect(fileGroup.find(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(false)
+    expect(toolbar.get(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(true)
     expect(toolbar.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
     wrapper.unmount()
   })
@@ -356,8 +358,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
     const previous = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.previousFile}"]`)
     const next = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.nextFile}"]`)
-    expect(previous.classes()).toContain('diff-navigation-button')
-    expect(next.classes()).toContain('diff-navigation-button')
+    expect(wrapper.findAllComponents(GcIconButton)).toHaveLength(4)
     const tooltipText = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
     expect(tooltipText).toContain(REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousFile, REVIEW_DIFF_COPY.previousFileShortcut))
     expect(tooltipText).toContain(REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.nextHunk, REVIEW_DIFF_COPY.nextHunkShortcut))

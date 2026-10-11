@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
+import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'

@@ -1488,7 +1488,9 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
             };
             let completed_path = loop {
                 let run = services.get(completed_id).await.expect("completed author state");
-                if run.state == RunState::Completed {
+                if run.state == RunState::Completed
+                    && run.disposition != WorktreeDisposition::Active
+                {
                     assert_eq!(run.disposition, WorktreeDisposition::CleanRemovable);
                     break run.worktree_path.expect("completed author worktree");
                 }

@@ -295,11 +295,24 @@ impl LiveFlowRunner {
                     }
                     Err(error) => return Err(error),
                 };
-                if author_terminal(run.state) {
+                if author_terminal(run.state)
+                    && !(run.state == RunState::Completed
+                        && run.disposition == WorktreeDisposition::Active)
+                {
                     return Ok(());
                 }
+                if run.state == RunState::Completed {
+                    tokio::time::sleep(RUN_POLL).await;
+                    continue;
+                }
                 match self.runs.cancel(run_id, run.revision).await {
-                    Ok(settled) if author_terminal(settled.state) => return Ok(()),
+                    Ok(settled)
+                        if author_terminal(settled.state)
+                            && !(settled.state == RunState::Completed
+                                && settled.disposition == WorktreeDisposition::Active) =>
+                    {
+                        return Ok(());
+                    }
                     Ok(_)
                     | Err(Error::AgentRun {
                         reason:

@@ -4312,8 +4312,11 @@ async fn recovered_terminal_settlement_completes_model_account_lease() {
 
 #[tokio::test]
 async fn first_reconciliation_propagates_terminal_account_completion_failure() {
+    let release = tempfile::tempdir().expect("release scratch");
+    let marker = release.path().join(LIMIT_MARKER);
     let argument = format!(
-        "read -r task || :; while test ! -e {LIMIT_MARKER}; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; exit {SUCCESS_EXIT_CODE}"
+        "read -r task || :; while test ! -e '{}'; do sleep {LIMIT_MARKER_POLL_SECONDS}; done; exit {SUCCESS_EXIT_CODE}",
+        marker.display()
     );
     let mut fixture = fixture_with_launch(process_config(&argument)).await;
     let pool = model_account_pool();
@@ -4323,8 +4326,7 @@ async fn first_reconciliation_propagates_terminal_account_completion_failure() {
         .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
         .with_account_completion_failure_for_test(Arc::clone(&completion_failure));
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
-    let worktree = started.worktree_path.as_deref().expect("worktree path");
-    std::fs::write(PathBuf::from(worktree).join(LIMIT_MARKER), b"").expect("release process");
+    std::fs::write(marker, b"").expect("release process");
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         loop {
             let run = fixture.services.get(started.run_id).await.expect("terminal run");

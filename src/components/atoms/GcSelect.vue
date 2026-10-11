@@ -1,10 +1,10 @@
-<script setup lang="ts">
-const props = withDefaults(defineProps<{ modelValue?: string | number; value?: string | number; size?: 'default' | 'compact' }>(), { size: 'default' })
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+<script setup lang="ts" generic="T extends string | number">
+const props = withDefaults(defineProps<{ modelValue?: T | null; value?: T; size?: 'default' | 'compact' }>(), { size: 'default' })
+const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 </script>
 
 <template>
-  <select :value="props.modelValue ?? props.value" :class="{ 'gc-select-compact': size === 'compact' }" @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value)"><slot /></select>
+  <select :value="props.modelValue ?? props.value" :class="{ 'gc-select-compact': size === 'compact' }" @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value as T)"><slot /></select>
 </template>
 
 <style scoped>

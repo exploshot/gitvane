@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -704,12 +706,12 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
           <GcMenuButton :label="EXPLORER_COPY.moreActions" :disabled="repoPath === null" data-ui="explorer-more" trigger-class="h-gc-24 w-gc-24 rounded-gc-4 text-tx2 hover:bg-elev2" panel-class="min-w-gc-210">
             <GcIcon name="moreHorizontal" size="branch" />
             <template #panel>
-              <button type="button" role="menuitem" data-ui="explorer-settings" @click="emit('settings')">{{ EXPLORER_COPY.settings }}</button>
-              <button type="button" role="menuitem" data-ui="explorer-release" :disabled="tags.length < 2" @click="releaseOpen = true">{{ RELEASE_COPY.open }}</button>
-              <button type="button" role="menuitem" data-ui="explorer-more.manage-worktrees" @click="emit('manageWorktrees')">
+              <GcButton unstyled type="button" role="menuitem" data-ui="explorer-settings" @click="emit('settings')">{{ EXPLORER_COPY.settings }}</GcButton>
+              <GcButton unstyled type="button" role="menuitem" data-ui="explorer-release" :disabled="tags.length < 2" @click="releaseOpen = true">{{ RELEASE_COPY.open }}</GcButton>
+              <GcButton unstyled type="button" role="menuitem" data-ui="explorer-more.manage-worktrees" @click="emit('manageWorktrees')">
                 {{ managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees }}
-              </button>
-              <button type="button" role="menuitem" data-ui="explorer-more.refresh-submodules" :disabled="submoduleState === 'loading'" @click="emit('reloadSubmodules')">{{ SUBMODULE_COPY.refresh }}</button>
+              </GcButton>
+              <GcButton unstyled type="button" role="menuitem" data-ui="explorer-more.refresh-submodules" :disabled="submoduleState === 'loading'" @click="emit('reloadSubmodules')">{{ SUBMODULE_COPY.refresh }}</GcButton>
             </template>
           </GcMenuButton>
         </div>
@@ -723,7 +725,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
     </nav>
 
     <div v-show="!collapsed" class="flex shrink-0 flex-col gap-gc-8 border-b border-bd p-gc-8">
-      <button
+      <GcButton unstyled
         v-if="repoPath !== null && headLabel !== null"
         type="button"
         data-ui="explorer-head"
@@ -742,8 +744,8 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
           <GcIcon v-if="workingChanges === 0" name="check" size="branch" />
           {{ headStatus }}
         </span>
-      </button>
-      <input
+      </GcButton>
+      <GcTextInput
         v-model="explorerQuery"
         :aria-label="EXPLORER_COPY.filter"
         :placeholder="EXPLORER_COPY.filterPlaceholder"
@@ -751,14 +753,13 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
         data-ui="explorer-filter"
         type="search"
         class="h-gc-28 w-full min-w-0 rounded-gc-4 border border-bd bg-bg px-gc-6 text-gc-11 text-tx placeholder:text-tx3 focus-visible:outline focus-visible:outline-ac"
-        @input="filterInput"
-      >
+        @input="filterInput" />
     </div>
 
     <div v-if="messages.some(entry => entry.tone === 'status')" v-show="!collapsed" data-ui="explorer-messages" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd px-gc-12 py-gc-6 text-gc-11">
       <div v-for="entry in messages.filter(entry => entry.tone === 'status')" :key="entry.key" :data-ui="entry.ui" :role="NOTE_ROLES[entry.tone]" class="flex min-w-0 items-start gap-gc-6 break-words" :class="NOTE_TONES[entry.tone]">
         <p class="min-w-0 flex-1">{{ entry.text }}<template v-if="entry.detail !== null"> <span class="font-mono">{{ entry.detail }}</span></template></p>
-        <button v-if="entry.action !== null" type="button" :data-ui="NOTE_ACTIONS[entry.action].ui" class="shrink-0 underline" @click="runNoteAction(entry.action)">{{ NOTE_ACTIONS[entry.action].label }}</button>
+        <GcButton unstyled v-if="entry.action !== null" type="button" :data-ui="NOTE_ACTIONS[entry.action].ui" class="shrink-0 underline" @click="runNoteAction(entry.action)">{{ NOTE_ACTIONS[entry.action].label }}</GcButton>
       </div>
     </div>
     <div ref="scrollElement" v-show="!collapsed" data-ui="explorer-content" class="min-h-0 flex-1 overflow-y-auto pb-gc-24"
@@ -795,13 +796,13 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
             </GcExplorerSectionHeader>
 
             <div v-else-if="row.kind === 'folder'" class="h-full px-gc-4">
-              <button type="button" v-bind="treeItem(row) ?? {}" data-ui="explorer-folder" :data-folder="row.path" :aria-expanded="row.expanded" :title="row.path" data-tree-focus
+              <GcButton unstyled type="button" v-bind="treeItem(row) ?? {}" data-ui="explorer-folder" :data-folder="row.path" :aria-expanded="row.expanded" :title="row.path" data-tree-focus
                 class="explorer-tree-button" @click="toggleRow(row.key)">
                 <GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" class="shrink-0" />
                 <GcIcon name="folder" size="nav" class="shrink-0" />
                 <span class="min-w-0 truncate">{{ row.label }}</span>
                 <span class="ml-auto shrink-0 text-gc-10 text-tx3">{{ row.count }}</span>
-              </button>
+              </GcButton>
             </div>
 
             <GcExplorerRefRow v-else-if="row.kind === 'ref'" class="h-full" :branch="row.branch" :label="row.label" :tree-item="treeItem(row)"
@@ -811,19 +812,19 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
               @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
 
             <div v-else-if="row.kind === 'remote'" data-ui="explorer-remote-group" :data-remote="row.name" class="flex h-full min-w-0 items-center gap-gc-4 px-gc-4">
-              <button type="button" v-bind="treeItem(row) ?? {}" data-ui="explorer-remote-toggle" :aria-expanded="row.expanded" :title="remoteDetail(row.name, row.url)" data-tree-focus
+              <GcButton unstyled type="button" v-bind="treeItem(row) ?? {}" data-ui="explorer-remote-toggle" :aria-expanded="row.expanded" :title="remoteDetail(row.name, row.url)" data-tree-focus
                 class="explorer-tree-button" @click="toggleRow(row.key)">
                 <GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" class="shrink-0" />
                 <GcIcon name="remote" size="nav" class="shrink-0" />
                 <span class="shrink-0 text-tx">{{ row.name }}</span>
                 <span class="min-w-0 truncate text-gc-10 text-tx3">{{ providerLabel(row.url) }}</span>
-              </button>
-              <button type="button" data-ui="explorer-remote-fetch" :aria-label="EXPLORER_COPY.fetchRemote(row.name)" :title="EXPLORER_COPY.fetchRemote(row.name)"
+              </GcButton>
+              <GcButton unstyled type="button" data-ui="explorer-remote-fetch" :aria-label="EXPLORER_COPY.fetchRemote(row.name)" :title="EXPLORER_COPY.fetchRemote(row.name)"
                 :disabled="fetchPending || !remoteNames.includes(row.name)"
                 class="inline-flex h-gc-20 shrink-0 items-center gap-gc-3 rounded-gc-4 border border-bd bg-elev px-gc-6 text-gc-10 text-tx2 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
                 @click="void fetchRemotes([row.name])">
                 <GcIcon name="remote" size="tiny" />{{ EXPLORER_COPY.fetch }}
-              </button>
+              </GcButton>
             </div>
 
             <GcExplorerStashRow v-else-if="row.kind === 'stash'" :tree-item="treeItem(row)" :entry="row.entry" :now="now" :pending="isStashActionPending(row.entry.index)" :confirming="stashDrop.isConfirming(row.entry)"
@@ -940,25 +941,25 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
           <header class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
             <h2 class="text-gc-14 font-semibold">{{ WORKTREE_COPY.compareHeading }}</h2>
             <span class="min-w-0 flex-1 truncate font-mono text-gc-11 text-tx3" :title="comparisonPath">{{ comparisonPath }}</span>
-            <button type="button" :aria-label="WORKTREE_COPY.compareClose" class="text-gc-12" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</button>
+            <GcButton unstyled type="button" :aria-label="WORKTREE_COPY.compareClose" class="text-gc-12" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</GcButton>
           </header>
           <form class="flex items-end gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="loadComparison">
             <label class="flex min-w-0 flex-1 flex-col gap-gc-4 text-gc-12">
               {{ WORKTREE_COPY.compareTarget }}
-              <input v-model="comparisonTarget" required list="worktree-wip-refs" class="rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
+              <GcTextInput v-model="comparisonTarget" required list="worktree-wip-refs" class="rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" />
             </label>
             <datalist id="worktree-wip-refs">
               <option v-for="branch in comparisonRefs" :key="`${branch.kind}:${branch.name}`" :value="branch.name" />
             </datalist>
-            <button type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</button>
+            <GcButton unstyled type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</GcButton>
           </form>
           <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
           <template v-if="comparisonFiles.length > 0">
             <label class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">
               {{ WORKTREE_COPY.compareFile }}
-              <select v-model="comparisonSelectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
+              <GcSelect v-model="comparisonSelectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
                 <option v-for="file in comparisonFiles" :key="diffFilePath(file) ?? ''" :value="diffFilePath(file)">{{ diffFilePath(file) }}</option>
-              </select>
+              </GcSelect>
             </label>
             <article v-if="comparisonSelectedFile" class="min-h-0 flex-1 overflow-y-auto">
               <GcDiffFileHeader :file="comparisonSelectedFile" />

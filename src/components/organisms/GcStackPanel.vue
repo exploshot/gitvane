@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
 import { isRecord } from '@/composables/validation'
@@ -753,7 +755,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
 
               <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
                 <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ group.heading }}</h3>
-                <button
+                <GcButton unstyled
                   v-for="entry in group.operations" :key="entry.id"
                   type="button" :data-stack-recovery-operation="entry.id"
                   class="text-left text-gc-12 text-tx2 hover:text-tx"
@@ -761,7 +763,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   @click="selectRecovery(entry)"
                 >
                   {{ entry.stackId }} — {{ operationLabel(entry) }}
-                </button>
+                </GcButton>
               </div>
             </div>
     </GcIsland>
@@ -817,9 +819,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <GcButton v-if="state.loadState === 'ready' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
 
       <form v-if="createStackOpen && repositoryReady && state.loadState === 'ready'" data-stack-create-form class="sp-create-form" @submit.prevent="submitCreateStack">
-        <label>{{ STACK_VIEW_COPY.createStackName }}<input v-model="createStackName" data-stack-create-name :disabled="state.createBusy" /></label>
-        <label>{{ STACK_VIEW_COPY.createStackTrunk }}<select v-model="createStackTrunk" data-stack-create-trunk :disabled="state.createBusy || createStackBranches.length === 0"><option v-for="branch in createStackBranches" :key="branch" :value="branch">{{ branch }}</option></select></label>
-        <label>{{ STACK_VIEW_COPY.createStackInitialBranch }}<select v-model="createStackBranch" data-stack-create-branch :disabled="state.createBusy || createStackInitialBranches.length === 0"><option v-for="branch in createStackInitialBranches" :key="branch" :value="branch">{{ branch }}</option></select></label>
+        <label>{{ STACK_VIEW_COPY.createStackName }}<GcTextInput v-model="createStackName" data-stack-create-name :disabled="state.createBusy" /></label />
+        <label>{{ STACK_VIEW_COPY.createStackTrunk }}<GcSelect v-model="createStackTrunk" data-stack-create-trunk :disabled="state.createBusy || createStackBranches.length === 0"><option v-for="branch in createStackBranches" :key="branch" :value="branch">{{ branch }}</option></GcSelect></label>
+        <label>{{ STACK_VIEW_COPY.createStackInitialBranch }}<GcSelect v-model="createStackBranch" data-stack-create-branch :disabled="state.createBusy || createStackInitialBranches.length === 0"><option v-for="branch in createStackInitialBranches" :key="branch" :value="branch">{{ branch }}</option></GcSelect></label>
         <GcButton data-stack-create-save variant="primary" :disabled="state.createBusy || createStackInitialBranches.length === 0" @click="submitCreateStack">{{ STACK_VIEW_COPY.createStackSave }}</GcButton>
         <GcButton data-stack-create-cancel variant="ghost" :disabled="state.createBusy" @click="createStackOpen = false">{{ STACK_VIEW_COPY.createStackCancel }}</GcButton>
       </form>
@@ -830,7 +832,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
         </div>
         <div class="sp-title-name"><h2>{{ stackTitle(stack) }}</h2><GcButton data-stack-rename variant="ghost" :disabled="mutationBusy" @click="beginRename">{{ STACK_VIEW_COPY.renameStack }}</GcButton></div>
-        <div v-if="editingTitle" class="sp-name-editor"><label for="stack-display-name">{{ STACK_VIEW_COPY.nameLabel }}</label><input id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName"><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
+        <div v-if="editingTitle" class="sp-name-editor"><label for="stack-display-name">{{ STACK_VIEW_COPY.nameLabel }}</label><GcTextInput id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName" /><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
 
         <p class="sp-subtitle">{{ STACK_VIEW_COPY.builtOn(stack.trunkBranch, stack.nodes.length, stackFork(stack)) }}</p>
         <div class="sp-mode-row"><GcSettingsSegmented :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionLabel :label="STACK_ROW_COPY.summary" /></div>
@@ -908,7 +910,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <GcButton :data-stack-toggle-commits="row.branchName" size="row" variant="ghost" :aria-expanded="expandedCommits.includes(row.branchName)" :disabled="!rowSummary(row.branchName) || rowSummary(row.branchName)?.unavailable !== null" @click.stop="toggleCommits(row.branchName)">{{ expandedCommits.includes(row.branchName) ? STACK_ROW_COPY.hideCommits : STACK_ROW_COPY.showCommits }}<template v-if="rowSummary(row.branchName)?.unavailable === null"> · {{ STACK_ROW_COPY.commits(rowSummary(row.branchName)!.ahead) }}</template></GcButton>
                 </div>
                 <div v-if="expandedCommits.includes(row.branchName)" class="sp-row-commits" :data-stack-commits="row.branchName">
-                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><button type="button" @click.stop="emit('openHistory', commit.oid)"><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code> {{ commit.subject }}</button></li></ol>
+                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><GcButton unstyled type="button" @click.stop="emit('openHistory', commit.oid)"><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code> {{ commit.subject }}</GcButton></li></ol>
                   <p v-if="rowSummary(row.branchName)?.commitsTruncated">{{ STACK_ROW_COPY.moreCommits }}</p>
                 </div>
 
@@ -954,13 +956,13 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               />
               <template v-if="operation.state.kind === 'paused' && selectedPause !== null">
                 <nav v-if="pauses.length > 1" class="flex flex-wrap gap-gc-4">
-                  <button
+                  <GcButton unstyled
                     v-for="pause in pauses" :key="pause.branchName" type="button"
                     :data-stack-select-pause="pause.branchName"
                     class="rounded-gc-6 border px-gc-8 py-gc-4 text-gc-11_5"
                     :class="pause.branchName === selectedPause.branchName ? 'border-ac text-tx' : 'border-bd text-tx2'"
                     @click="repoPath !== null && stacks.selectPause(repoPath, pause.branchName)"
-                  >{{ pause.branchName }}</button>
+                  >{{ pause.branchName }}</GcButton>
                 </nav>
                 <section
                   v-if="pausedAnchorDecline !== null && pausedAnchorExplanation !== null"
@@ -1062,7 +1064,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
               <div class="sp-timeline-entry">
-                <button type="button" :aria-expanded="expandedOperations.has(entry.id)" @click="toggleOperation(entry.id)"><span class="sp-chevron">{{ expandedOperations.has(entry.id) ? STACK_VIEW_COPY.expandedGlyph : STACK_VIEW_COPY.collapsedGlyph }}</span>{{ timelineLabel(entry) }}</button>
+                <GcButton unstyled type="button" :aria-expanded="expandedOperations.has(entry.id)" @click="toggleOperation(entry.id)"><span class="sp-chevron">{{ expandedOperations.has(entry.id) ? STACK_VIEW_COPY.expandedGlyph : STACK_VIEW_COPY.collapsedGlyph }}</span>{{ timelineLabel(entry) }}</GcButton>
                 <time :datetime="dateTime(entry.updatedAtUnixMs)">{{ relativeTimestamp(entry.updatedAtUnixMs) }}</time>
                 <GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" class="whitespace-nowrap" :disabled="mutationBusy" @click="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton>
               </div>

@@ -360,7 +360,7 @@ fn tree_diff_files(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
-        let diff = tree_diff(&repo, old_sha, new_sha)?;
+        let diff = tree_diff(repo, old_sha, new_sha)?;
         let mut files = collect_diff_files(&diff, checkpoint)?;
         let target = match old_sha {
             Some(old_sha) => DiffTarget::TreeToTree {
@@ -370,7 +370,7 @@ fn tree_diff_files(
             None => DiffTarget::EmptyTreeToTree { new_sha: new_sha.to_string() },
         };
         checkpoint()?;
-        attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
         checkpoint()?;
         Ok(files)
     })
@@ -408,11 +408,11 @@ fn workdir_diff_files(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
-        let diff = workdir_diff(&repo, sha)?;
+        let diff = workdir_diff(repo, sha)?;
         let mut files = collect_diff_files(&diff, checkpoint)?;
         let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
         checkpoint()?;
-        attach_selected_context(&repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
         checkpoint()?;
         Ok(files)
     })
@@ -568,14 +568,12 @@ pub fn list_diff_files_filtered_with_checkpoint(
     with_read_repository(repo_path, |repo| {
         let diff = match target {
             DiffTarget::WorkdirToIndex => {
-                live_diff_with_untracked(&repo, false, false, !tracked_only)?
+                live_diff_with_untracked(repo, false, false, !tracked_only)?
             }
-            DiffTarget::IndexToHead => live_diff(&repo, true, false)?,
-            DiffTarget::TreeToTree { old_sha, new_sha } => {
-                tree_diff(&repo, Some(old_sha), new_sha)?
-            }
-            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
-            DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
+            DiffTarget::IndexToHead => live_diff(repo, true, false)?,
+            DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(repo, Some(old_sha), new_sha)?,
+            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha)?,
+            DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
         };
         checkpoint()?;
         diff.deltas()
@@ -585,7 +583,7 @@ pub fn list_diff_files_filtered_with_checkpoint(
                     old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
                     new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
                     status: file_status(delta.status()),
-                    identity: summary_identity(&repo, target, &delta)?,
+                    identity: summary_identity(repo, target, &delta)?,
                 })
             })
             .collect()
@@ -753,14 +751,14 @@ fn get_diff_path_validated(
             || repo.workdir().is_some_and(|root| root.join(&requested).is_dir());
         let snapshot = if live {
             Some(if directory {
-                crate::staging::snapshot(&repo)?
+                crate::staging::snapshot(repo)?
             } else {
-                crate::staging::snapshot_path(&repo, path)?
+                crate::staging::snapshot_path(repo, path)?
             })
         } else {
             None
         };
-        let mut diff = pathspec_diff(&repo, target, &[path])?;
+        let mut diff = pathspec_diff(repo, target, &[path])?;
         if !path.ends_with('/')
             && let DiffTarget::TreeToWorkdir { sha } = target
             && let Some(index) = selected_delta_index(&diff, Some(path))?
@@ -770,7 +768,7 @@ fn get_diff_path_validated(
                 let mut partner = None;
                 for cross_directory in [false, true] {
                     let candidates = workdir_rename_candidates(
-                        &repo,
+                        repo,
                         sha,
                         path,
                         delta.status(),
@@ -780,7 +778,7 @@ fn get_diff_path_validated(
                     let mut paths = Vec::with_capacity(candidates.len() + 1);
                     paths.push(path);
                     paths.extend(candidates.iter().map(String::as_str));
-                    let candidate_diff = pathspec_diff(&repo, target, &paths)?;
+                    let candidate_diff = pathspec_diff(repo, target, &paths)?;
                     let candidate_index = selected_delta_index(&candidate_diff, Some(path))?;
                     if let Some(candidate_index) = candidate_index {
                         let candidate = candidate_diff
@@ -799,7 +797,7 @@ fn get_diff_path_validated(
                     }
                 }
                 if let Some(partner) = partner {
-                    diff = pathspec_diff(&repo, target, &[path, &partner])?;
+                    diff = pathspec_diff(repo, target, &[path, &partner])?;
                 }
             }
         }
@@ -814,16 +812,16 @@ fn get_diff_path_validated(
             {
                 if let Some(index) = selected_delta_index(&diff, Some(path))? {
                     let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
-                    paths.extend(live_rename_candidates(&repo, target, delta, path, checkpoint)?);
+                    paths.extend(live_rename_candidates(repo, target, delta, path, checkpoint)?);
                 }
             } else {
                 let stamp = match target {
                     DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => {
-                        Some(crate::staging::rename_snapshot(&repo)?)
+                        Some(crate::staging::rename_snapshot(repo)?)
                     }
                     _ => None,
                 };
-                let pairs = rename_pairs(&repo, target, stamp, checkpoint)?;
+                let pairs = rename_pairs(repo, target, stamp, checkpoint)?;
                 for (old, new) in pairs {
                     checkpoint()?;
                     if path_component_matches(&old, &requested, path.ends_with('/'))?
@@ -836,7 +834,7 @@ fn get_diff_path_validated(
             }
             if paths.len() > 1 {
                 diff = pathspec_diff(
-                    &repo,
+                    repo,
                     target,
                     &paths.iter().map(String::as_str).collect::<Vec<_>>(),
                 )?;
@@ -879,16 +877,16 @@ fn get_diff_path_validated(
                 }
             }
             let current = if directory {
-                crate::staging::snapshot(&repo)?
+                crate::staging::snapshot(repo)?
             } else {
-                crate::staging::snapshot_path(&repo, path)?
+                crate::staging::snapshot_path(repo, path)?
             };
             if snapshot != current {
                 return Err(crate::staging::selection_error());
             }
         }
         checkpoint()?;
-        attach_selected_context(&repo, &diff, &mut files, target, None, selected)?;
+        attach_selected_context(repo, &diff, &mut files, target, None, selected)?;
         Ok(files)
     })
 }

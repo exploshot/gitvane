@@ -285,8 +285,8 @@ pub fn get_repository_status_with_retry(
     with_read_repository(repo_path, |repo| {
         retry_index_lock(repo_path, policy, &checkpoint, || {
             let (head, head_sha, detached) = head_info(repo)?;
-            let merge_state = merge_state(&repo)?;
-            let untracked_mode = untracked_files_mode(&repo)?;
+            let merge_state = merge_state(repo)?;
+            let untracked_mode = untracked_files_mode(repo)?;
 
             let mut options = StatusOptions::new();
             options

@@ -82,6 +82,58 @@ function expectGeometry(graph: NodeCanvasGraph, layout: ReturnType<typeof routeF
   }
 }
 
+function expectRouteClearance(graph: NodeCanvasGraph, layout: ReturnType<typeof routeFlow>): void {
+  let checked = 0
+  for (const route of layout.routes) {
+    const edge = graph.edges.find(item => item.id === route.id)!
+    for (const node of graph.nodes.filter(item => item.id !== edge.from && item.id !== edge.to)) {
+      for (let index = 1; index < route.points.length; index += 1) {
+        const from = route.points[index - 1]!
+        const to = route.points[index]!
+        const near = Math.max(from.x, to.x) > node.x - FLOW_CANVAS.routeClearance
+          && Math.min(from.x, to.x) < node.x + FLOW_CANVAS.nodeWidth + FLOW_CANVAS.routeClearance
+          && Math.max(from.y, to.y) > node.y - FLOW_CANVAS.routeClearance
+          && Math.min(from.y, to.y) < node.y + flowNodeHeight(node) + FLOW_CANVAS.routeClearance
+        expect(near, `${route.id} approaches ${node.id}`).toBe(false)
+        checked += 1
+      }
+    }
+  }
+  expect(checked).toBeGreaterThan(0)
+}
+
+function expectDistinctTrunks(graph: NodeCanvasGraph, layout: ReturnType<typeof routeFlow>): void {
+  let checked = 0
+  for (let left = 0; left < layout.routes.length; left += 1) {
+    const first = layout.routes[left]!
+    const firstTarget = graph.edges.find(edge => edge.id === first.id)!.to
+    for (let right = left + 1; right < layout.routes.length; right += 1) {
+      const second = layout.routes[right]!
+      if (firstTarget === graph.edges.find(edge => edge.id === second.id)!.to) continue
+      for (let firstIndex = 1; firstIndex < first.points.length; firstIndex += 1) {
+        const a = first.points[firstIndex - 1]!
+        const b = first.points[firstIndex]!
+        for (let secondIndex = 1; secondIndex < second.points.length; secondIndex += 1) {
+          const c = second.points[secondIndex - 1]!
+          const d = second.points[secondIndex]!
+          const vertical = a.x === b.x && c.x === d.x && a.x === c.x
+          const horizontal = a.y === b.y && c.y === d.y && a.y === c.y
+          const overlap = vertical
+            ? Math.max(0, Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y))
+              - Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)))
+            : horizontal
+              ? Math.max(0, Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x))
+                - Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x))) : 0
+          expect(overlap, `${first.id} shares a trunk with ${second.id}`)
+            .toBeLessThanOrEqual(FLOW_CANVAS.routeChannelSpacing)
+          checked += 1
+        }
+      }
+    }
+  }
+  expect(checked).toBeGreaterThan(0)
+}
+
 describe('flow layout', () => {
   it('ranks nodes without overlapping boxes and minimises a crossing', () => {
     const layout = layoutFlow(graph)
@@ -149,6 +201,8 @@ describe('flow layout', () => {
       edges: graph.edges,
     }
     expectGeometry(placed, layout)
+    expectRouteClearance(placed, layout)
+    expectDistinctTrunks(placed, layout)
     const back = layout.routes.filter(route => route.back)
     expect(back.length).toBeGreaterThan(0)
     expect(back.length).toBe(2)
@@ -211,6 +265,29 @@ describe('flow layout', () => {
       expect(route.points[1]!.x).toBeGreaterThan(route.points[0]!.x)
       expect(route.points[2]!.x).toBe(route.points[1]!.x)
       expect(route.points.every(point => point.y >= top && point.y <= bottom)).toBe(true)
+    }
+    const stacked = ['implement:failed', 'repair:retry', 'implement:completed', 'repair:exhausted']
+      .map(id => layout.routes.find(route => route.id === id)!)
+    expect(stacked).toHaveLength(4)
+    const outgoingChannels = stacked.map(route => route.points[1]!.x).sort((left, right) => left - right)
+    expect(new Set(outgoingChannels).size).toBe(stacked.length)
+    for (let index = 1; index < outgoingChannels.length; index += 1) {
+      expect(outgoingChannels[index]! - outgoingChannels[index - 1]!).toBe(FLOW_CANVAS.routeChannelSpacing)
+    }
+    expect(FLOW_CANVAS.nodeHorizontalGap).toBeGreaterThanOrEqual(
+      2 * FLOW_CANVAS.routeClearance + (stacked.length - 1) * FLOW_CANVAS.routeChannelSpacing)
+    for (const route of stacked) {
+      const source = graph.edges.find(edge => edge.id === route.id)!.from
+      expect(route.points[1]!.x - layout.positions.get(source)!.x - FLOW_CANVAS.nodeWidth)
+        .toBeGreaterThanOrEqual(FLOW_CANVAS.routeClearance)
+    }
+    const leftRails = ['repair:retry', 'repair:exhausted', 'review:changes_needed']
+      .map(id => layout.routes.find(route => route.id === id)!)
+    expect(leftRails).toHaveLength(3)
+    const incomingChannels = leftRails.map(route => route.points[4]!.x).sort((left, right) => left - right)
+    expect(new Set(incomingChannels).size).toBe(leftRails.length)
+    for (let index = 1; index < incomingChannels.length; index += 1) {
+      expect(incomingChannels[index]! - incomingChannels[index - 1]!).toBe(FLOW_CANVAS.routeChannelSpacing)
     }
   })
 

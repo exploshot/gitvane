@@ -18,7 +18,7 @@ import type { DiffContextGap } from '@/constants/diffContext'
 import { DIFF_CONTEXT_COPY, contextControlLabel } from '@/constants/diffContext'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
-import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
+import type { DiffHunk, DiffLine, DiffSide } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 enableAutoUnmount(afterEach)
@@ -61,7 +61,11 @@ describe('GcVirtualDiff', () => {
   it.each(['unified', 'split'] as const)('gives every %s review gutter button a 24 px target', async (mode) => {
     const wrapper = mount(GcVirtualDiff, {
       props: { hunks: [mixedHunk], mode },
-      slots: { 'line-affordance': ({ line }: { line: DiffLine }) => h('button', { class: 'line-comment-affordance', 'aria-label': `Comment on ${line.newLineno ?? line.oldLineno}` }) },
+      slots: { 'line-affordance': ({ line, side }: { line: DiffLine; side: DiffSide }) => h('button', {
+        class: 'line-comment-affordance',
+        'data-side': side,
+        'aria-label': `Comment on ${side} line ${side === 'old' ? line.oldLineno : line.newLineno}`,
+      }) },
     })
     await nextTick()
     const buttons = wrapper.findAll('button.line-comment-affordance')
@@ -69,6 +73,12 @@ describe('GcVirtualDiff', () => {
       + (mode === 'split' ? mixedHunk.lines.filter(line => line.origin === 'context').length : 0)
     expect(expectedTargets).toBeGreaterThan(0)
     expect(buttons).toHaveLength(expectedTargets)
+    expect(buttons.map(button => button.attributes('data-side'))).toEqual(mode === 'unified'
+      ? ['new', 'old', 'new', 'new']
+      : ['old', 'new', 'old', 'new', 'old', 'new'])
+    expect(buttons.map(button => button.attributes('aria-label'))).toEqual(mode === 'unified'
+      ? ['Comment on new line 8', 'Comment on old line 9', 'Comment on new line 9', 'Comment on new line 10']
+      : ['Comment on old line 8', 'Comment on new line 8', 'Comment on old line 9', 'Comment on new line 9', 'Comment on old line 10', 'Comment on new line 10'])
 
     const { descriptor } = parseSfc(readFileSync(resolve('src/components/molecules/GcVirtualDiff.vue'), 'utf8'))
     expect(descriptor.styles.length).toBeGreaterThan(0)

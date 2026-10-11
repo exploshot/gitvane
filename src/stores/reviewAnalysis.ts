@@ -139,6 +139,7 @@ export interface ReviewAnalysisRecord {
   manifest: ReviewAnalysisManifest | null
   pages: Record<number, ReviewAnalysisPage>
   pageErrors: Record<number, string>
+  pageErrorCodes: Record<number, string>
   pageErrorDetails: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
@@ -307,7 +308,7 @@ function fail(record: ReviewAnalysisRecord, reason: unknown, source: string, ope
   record.failures[source] = {
     ...failure,
     details: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed),
-    code: ipcErrorCode(reason),
+    code: ipcErrorCode(reason) ?? 'ipc',
     repositoryRefusal: repositoryRefusal(reason),
     repositoryUnavailable: repositoryUnavailable(reason, operation),
   }
@@ -356,6 +357,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     manifest: null,
     pages: {},
     pageErrors: {},
+    pageErrorCodes: {},
     pageErrorDetails: {},
     pageRecoveries: {},
     pageLoading: {},
@@ -496,31 +498,18 @@ async function fetchReadyManifest(
   onProgress: (progress: ReviewRepositoryProgress) => void,
   current: () => boolean,
 ): Promise<ReviewAnalysisManifest | null> {
-  try {
-    return await fetchManifest(review, onProgress)
-  } catch (initialReason: unknown) {
-    if (ipcErrorCode(initialReason) !== 'not_found') throw initialReason
-    if (headOid === null) return null
-    while (current()) {
-      const progress = await getReviewPrecomputeProgress(review, headOid)
-      if (progress === null) {
-        try { return await fetchManifest(review, onProgress) }
-        catch (reason: unknown) {
-          if (ipcErrorCode(reason) === 'not_found') return null
-          throw reason
-        }
-      }
-      onProgress(progress)
-      await new Promise<void>(resolve => setTimeout(resolve, REVIEW_PRECOMPUTE_POLL_MS))
-      if (!current()) return null
-      try {
-        return await fetchManifest(review, onProgress)
-      } catch (reason: unknown) {
-        if (ipcErrorCode(reason) !== 'not_found') throw reason
-      }
-    }
-    return null
+  const initial = await fetchManifest(review, onProgress)
+  if (initial !== null || headOid === null) return initial
+  while (current()) {
+    const progress = await getReviewPrecomputeProgress(review, headOid)
+    if (progress === null) return fetchManifest(review, onProgress)
+    onProgress(progress)
+    await new Promise<void>(resolve => setTimeout(resolve, REVIEW_PRECOMPUTE_POLL_MS))
+    if (!current()) return null
+    const manifest = await fetchManifest(review, onProgress)
+    if (manifest !== null) return manifest
   }
+  return null
 }
 
 function needsFileDiff(state: ReviewFileDiffState | undefined): boolean {
@@ -606,7 +595,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       toastId = useMessagesStore().add({
         key: activeToastKey,
         identity: { kind: 'review-analysis', subject: activeToastKey },
-        failure: { kind: 'review-analysis', code: record.errorCode ?? undefined,
+        failure: { kind: 'review-analysis', code: record.errorCode ?? record.pageErrorCodes[failedPages[0]!] ?? 'ipc',
           provider: review.connectionId, repository: review.fullPath },
         severity: 'error',
         source: REVIEW_ANALYSIS_COPY.title,
@@ -821,6 +810,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pages = {}
       record.fileDiffs = {}
       record.pageErrors = {}
+      record.pageErrorCodes = {}
       record.pageErrorDetails = {}
       record.pageRecoveries = {}
       record.pageLoading = {}
@@ -910,6 +900,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const generation = record.pageGeneration
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
+      delete record.pageErrorCodes[ordinal]
       delete record.pageErrorDetails[ordinal]
       delete record.pageRecoveries[ordinal]
       clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
@@ -971,6 +962,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (current()) {
           const reportedMessage = reviewAnalysisMessage(reason).message
           record.pageErrors[ordinal] = reportedMessage
+          record.pageErrorCodes[ordinal] = ipcErrorCode(reason) ?? 'ipc'
           record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           const recovery = pageRecovery(reason)
           record.pageRecoveries[ordinal] = recovery
@@ -1092,6 +1084,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.loading = false
           this.transient.phase = null
           this.transient.error = REVIEW_ANALYSIS_COPY.stale
+          this.transient.errorCode = 'validation'
           this.transient.errorDetails = REVIEW_ANALYSIS_COPY.stale
           this.transient.recovery = 'syncAndRetry'
           this.updateFailureToast({ kind: 'failure', review, headOid })
@@ -1110,6 +1103,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
+        record.pageErrorCodes = {}
         record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
@@ -1226,6 +1220,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
+        record.pageErrorCodes = {}
         record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}

@@ -2371,6 +2371,16 @@ async fn gui_precompute_uses_shared_start_for_managed_review() {
     assert!(published.is_some());
 }
 
+#[test]
+fn absent_review_manifest_is_a_typed_empty_result() {
+    let absent = optional_review_analysis_manifest(Err(IpcError::not_found("no plan")));
+    assert!(matches!(absent, Ok(None)));
+    let failure = optional_review_analysis_manifest(Err(IpcError::from(Error::Ipc {
+        detail: "store unavailable".to_owned(),
+    })));
+    assert!(matches!(failure, Err(IpcError { code: IpcErrorCode::Ipc, .. })));
+}
+
 struct ManagedCommandFixture {
     directory: tempfile::TempDir,
     worktree: std::path::PathBuf,

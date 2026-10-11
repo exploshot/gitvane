@@ -383,10 +383,10 @@ where
                     .update(false, None)
                     .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error));
             }
-            if let Some(source) = submodule_update_source(repo_path, path)? {
-                if source != url {
-                    return Err(source_rewritten());
-                }
+            if let Some(source) = submodule_update_source(repo_path, path)?
+                && source != url
+            {
+                return Err(source_rewritten());
             }
             match submodule.open() {
                 Ok(child) => require_no_source_rewrite(&child, &url)?,

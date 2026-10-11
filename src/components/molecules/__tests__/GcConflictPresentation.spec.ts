@@ -4,12 +4,14 @@ import { afterEach, expect, it } from 'vitest'
 import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
 import GcConflictSidePane from '@/components/molecules/GcConflictSidePane.vue'
 import type { ConflictHunkText } from '@/composables/useConflicts'
-import { CONFLICT_LINE_PAIR_CELL_BUDGET, CONFLICT_SIDE_TONES, CONFLICT_WORD_DIFF_TOKEN_BUDGET } from '@/constants/conflict'
+import { CONFLICT_LINE_PAIR_CELL_BUDGET, CONFLICT_SIDE_TONES, CONFLICT_WORD_DIFF_TOKEN_BUDGET, CONFLICT_WORD_TOKENS } from '@/constants/conflict'
 
 enableAutoUnmount(afterEach)
 
 const PATH = 'src/example.ts'
 const LARGE_FILE_LINE_COUNT = 10_000
+const LARGE_HUNK_LINE_COUNT = 63
+const LARGE_HUNK_TOKEN_COUNT = 511
 
 function side(text: string, compareText: string) {
   return mount(GcConflictSidePane, {
@@ -78,6 +80,18 @@ it('emphasizes a changed token in a 200-token pair', () => {
   const left = `${words.join(' ')}!`
   const right = `${words.map((word, index) => index === 50 ? 'changed' : word).join(' ')}!`
   expect(side(left, right).findAll('[data-word-change]').map((word) => word.text())).toEqual(['word50'])
+})
+
+it('emphasizes whole lines when a 63-line hunk has unrelated 511-token pairs', () => {
+  const ours = '!'.repeat(LARGE_HUNK_TOKEN_COUNT)
+  const theirs = '?'.repeat(LARGE_HUNK_TOKEN_COUNT)
+  const lines = Array.from({ length: LARGE_HUNK_LINE_COUNT }, () => ours)
+  const comparisons = Array.from({ length: LARGE_HUNK_LINE_COUNT }, () => theirs)
+  expect(ours.match(CONFLICT_WORD_TOKENS)).toHaveLength(LARGE_HUNK_TOKEN_COUNT)
+  expect(theirs.match(CONFLICT_WORD_TOKENS)).toHaveLength(LARGE_HUNK_TOKEN_COUNT)
+  const wrapper = side(lines.join('\n'), comparisons.join('\n'))
+  expect(wrapper.findAll('[data-conflict-line]')).toHaveLength(LARGE_HUNK_LINE_COUNT)
+  expect(wrapper.findAll('[data-word-change]').map((segment) => segment.text())).toEqual(lines)
 })
 
 it('uses line tint for a pair exceeding the token budget before alignment', () => {

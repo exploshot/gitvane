@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import {
   CONFLICT_WORD_DIFF_TOKEN_BUDGET, CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_SIDE_TONES, CONFLICT_WORD_TOKENS,
+  CONFLICT_WORD_DIFF_DISTANCE_LIMIT, CONFLICT_HUNK_WORD_DIFF_WORK_BUDGET,
   CONFLICT_LINE_PAIR_CELL_BUDGET, CONFLICT_LINE_PAIR_WORD_LIMIT, CONFLICT_LINE_WORDS,
   EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK,
 } from '@/constants/conflict'
@@ -89,29 +90,35 @@ function tokenCount(line: string): number {
   return count
 }
 
-function wordSegments(line: string, comparison: string | undefined): { text: string; changed: boolean }[] {
+function wordSegments(line: string, comparison: string | undefined,
+  work: { remaining: number }): { text: string; changed: boolean }[] {
   if (comparison === undefined || comparison === line) return [{ text: line, changed: false }]
+  if (work.remaining === EMPTY_COUNT) return [{ text: line, changed: true }]
   const leftCount = tokenCount(line)
   if (leftCount > CONFLICT_WORD_DIFF_TOKEN_BUDGET) return [{ text: line, changed: false }]
   const rightCount = tokenCount(comparison)
   if (rightCount > CONFLICT_WORD_DIFF_TOKEN_BUDGET) return [{ text: line, changed: false }]
   const left = line.match(CONFLICT_WORD_TOKENS) ?? []
   const right = comparison.match(CONFLICT_WORD_TOKENS) ?? []
-  const maxDistance = left.length + right.length
-  const offset = maxDistance
-  const frontier = new Int32Array(maxDistance * 2 + FIRST_LINE_NUMBER)
+  const maxDistance = Math.min(left.length + right.length, CONFLICT_WORD_DIFF_DISTANCE_LIMIT)
+  const offset = maxDistance + FIRST_LINE_NUMBER
+  const frontier = new Int32Array(offset * 2 + FIRST_LINE_NUMBER)
   const trace: Int32Array[] = []
   let distance = EMPTY_COUNT
   let complete = false
   for (; distance <= maxDistance && !complete; distance++) {
     trace.push(frontier.slice())
     for (let diagonal = -distance; diagonal <= distance; diagonal += FIRST_LINE_NUMBER + FIRST_LINE_NUMBER) {
+      if (work.remaining === EMPTY_COUNT) return [{ text: line, changed: true }]
+      work.remaining--
       let x = diagonal === -distance || diagonal !== distance
         && frontier[offset + diagonal - FIRST_LINE_NUMBER]! < frontier[offset + diagonal + FIRST_LINE_NUMBER]!
         ? frontier[offset + diagonal + FIRST_LINE_NUMBER]!
         : frontier[offset + diagonal - FIRST_LINE_NUMBER]! + FIRST_LINE_NUMBER
       let y = x - diagonal
       while (x < left.length && y < right.length && left[x] === right[y]) {
+        if (work.remaining === EMPTY_COUNT) return [{ text: line, changed: true }]
+        work.remaining--
         x++
         y++
       }
@@ -122,6 +129,7 @@ function wordSegments(line: string, comparison: string | undefined): { text: str
       }
     }
   }
+  if (!complete) return [{ text: line, changed: true }]
   const same = new Set<number>()
   let x = left.length
   let y = right.length
@@ -146,7 +154,10 @@ function wordSegments(line: string, comparison: string | undefined): { text: str
 
 const pairedLines = computed(() => props.side === 'ancestor' || props.compareText === null
   ? [] : alignedLines(lines.value, comparedLines.value))
-const segments = computed(() => lines.value.map((line, index) => wordSegments(line, pairedLines.value[index])))
+const segments = computed(() => {
+  const work = { remaining: CONFLICT_HUNK_WORD_DIFF_WORK_BUDGET }
+  return lines.value.map((line, index) => wordSegments(line, pairedLines.value[index], work))
+})
 
 function emphasis(side: ConflictSide): string | undefined {
   return side === 'ancestor' ? undefined : CONFLICT_SIDE_TONES[side].emphasis

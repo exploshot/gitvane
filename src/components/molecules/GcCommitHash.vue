@@ -29,13 +29,13 @@ async function copyHash(): Promise<void> {
 <template>
   <span class="inline-flex flex-wrap items-center gap-gc-4">
     <GcTooltip v-slot="{ describedBy }" :text="[explanation, copy.reveal, sha].filter(Boolean).join('\n')">
-      <GcButton unstyled type="button" data-ui="commit-hash.reveal" class="rounded text-ac2 underline decoration-dotted underline-offset-2 hover:text-tx focus-visible:outline focus-visible:outline-ac"
+      <GcButton size="text" variant="softLink" type="button" data-ui="commit-hash.reveal" class="decoration-dotted underline-offset-2 hover:text-tx"
         :aria-describedby="describedBy" :aria-label="`${copy.reveal}: ${sha}`" @click="emit('navigate', sha)">
         {{ sha.slice(0, DETAIL_SHA_LENGTH) }}
       </GcButton>
     </GcTooltip>
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.copy}\n${sha}`">
-      <GcButton unstyled type="button" data-ui="commit-hash.copy" class="rounded p-gc-4 text-tx3 hover:bg-elev hover:text-tx focus-visible:outline focus-visible:outline-ac"
+      <GcButton size="iconSmall" variant="mutedIcon" type="button" data-ui="commit-hash.copy"
         :aria-describedby="describedBy" :aria-label="`${copy.copy}: ${sha}`" @click="copyHash">
         <GcIcon :name="feedback === 'copied' ? 'check' : 'copy'" size="branch" />
       </GcButton>

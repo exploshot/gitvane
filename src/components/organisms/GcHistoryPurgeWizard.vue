@@ -208,11 +208,11 @@ function addSelectedAuditPaths(): void {
           <h3>{{ copy.auditedPaths }}</h3>
           <div v-for="path in exactAuditPaths" :key="path" class="flex items-center justify-between gap-gc-6">
             <span class="min-w-0 break-all font-mono">{{ path }}</span>
-            <GcButton unstyled type="button" :aria-label="`${copy.removeAuditedPath}: ${path}`" class="shrink-0 rounded-gc-6 border border-bd px-gc-8 py-gc-4" @click="purge.removeAuditedPath(path)">{{ copy.removeAuditedPath }}</GcButton>
+            <GcButton size="sm" type="button" :aria-label="`${copy.removeAuditedPath}: ${path}`" class="shrink-0" @click="purge.removeAuditedPath(path)">{{ copy.removeAuditedPath }}</GcButton>
           </div>
         </section>
         <p class="text-gc-11 text-tx3">{{ copy.pathHelp }}</p>
-        <GcButton unstyled type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="loadSizeAudit">{{ copy.sizeAudit }}</GcButton>
+        <GcButton size="sm" type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start" @click="loadSizeAudit">{{ copy.sizeAudit }}</GcButton>
 
         <section v-if="readySizeAudit" data-ui="history-purge.size-results" class="flex max-h-gc-320 flex-col gap-gc-6 overflow-y-auto text-gc-12">
           <h3>{{ copy.sizeAuditTitle }}</h3>
@@ -222,7 +222,7 @@ function addSelectedAuditPaths(): void {
             <GcCheckbox :model-value="selectedAuditPaths.includes(blob.path)" :label="blob.path" data-ui="history-purge.size-select" @update:model-value="toggleAuditPath(blob.path, $event)" />
             <span class="min-w-0 break-all font-mono">{{ blob.path }}<br><span class="font-sans text-tx3">{{ copy.sizeAuditRow(blob.sizeBytes, blob.atHead, blob.retainedAtHead) }} · {{ copy.sizeAuditFirst }} {{ blob.firstCommit }} · {{ copy.sizeAuditLast }} {{ blob.lastCommit }}</span></span>
           </label>
-          <GcButton unstyled type="button" data-ui="history-purge.size-apply" :disabled="selectedAuditPaths.length === 0" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="addSelectedAuditPaths">{{ copy.sizeAuditApply }}</GcButton>
+          <GcButton size="sm" type="button" data-ui="history-purge.size-apply" :disabled="selectedAuditPaths.length === 0" class="self-start" @click="addSelectedAuditPaths">{{ copy.sizeAuditApply }}</GcButton>
         </section>
         <fieldset class="flex flex-col gap-gc-4 text-gc-12">
           <legend>{{ copy.refs }}</legend>
@@ -237,10 +237,10 @@ function addSelectedAuditPaths(): void {
         <p class="text-gc-11 text-tx3">{{ copy.secretHelp }}</p>
         <label class="text-gc-12"><GcCheckbox v-model="keepEmpty" :label="copy.keepEmpty" /> {{ copy.keepEmpty }}</label>
         <label class="text-gc-12"><GcCheckbox v-model="addToGitignore" :label="copy.addToGitignore" /> {{ copy.addToGitignore }}</label>
-        <GcButton unstyled type="button" data-ui="history-purge.preview" :disabled="!validInput || busy" class="self-end rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="purge.preview()">{{ busy ? copy.working : copy.preview }}</GcButton>
-        <GcButton unstyled type="button" data-ui="history-purge.load-previous" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="repoPath !== null && purge.list(repoPath)">{{ copy.loadPrevious }}</GcButton>
+        <GcButton size="sm" type="button" data-ui="history-purge.preview" :disabled="!validInput || busy" class="self-end" @click="purge.preview()">{{ busy ? copy.working : copy.preview }}</GcButton>
+        <GcButton size="sm" type="button" data-ui="history-purge.load-previous" class="self-start" @click="repoPath !== null && purge.list(repoPath)">{{ copy.loadPrevious }}</GcButton>
         <section v-if="purges.length > 0" class="flex flex-col gap-gc-4"><h3>{{ copy.previous }}</h3>
-          <GcButton unstyled v-for="entry in purges" :key="entry.purgeId" type="button" class="self-start rounded-gc-6 border border-bd px-gc-8 py-gc-4 font-mono" @click="purge.openExisting(entry.purgeId)">{{ entry.purgeId }}</GcButton>
+          <GcButton size="sm" v-for="entry in purges" :key="entry.purgeId" type="button" class="self-start font-mono" @click="purge.openExisting(entry.purgeId)">{{ entry.purgeId }}</GcButton>
         </section>
       </template>
       <template v-else-if="step === 'preview' || step === 'confirm'">
@@ -266,29 +266,29 @@ function addSelectedAuditPaths(): void {
           <GcTextInput v-model="confirmationName" data-ui="history-purge.confirm-name" autocomplete="off" class="rounded-gc-6 border border-bd bg-elev p-gc-8" />
         </label>
         <div class="flex justify-end gap-gc-8">
-          <GcButton unstyled type="button" class="rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="back">{{ copy.back }}</GcButton>
-          <GcButton unstyled v-if="step === 'preview'" type="button" data-ui="history-purge.continue" class="rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="purge.continueToConfirmation()">{{ copy.continue }}</GcButton>
-          <GcButton unstyled v-else type="button" data-ui="history-purge.run" :disabled="!canConfirm || busy" class="rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="purge.purge()">{{ busy ? copy.working : copy.run }}</GcButton>
-          <GcButton unstyled v-if="purgeJob" type="button" data-ui="history-purge.cancel" :disabled="cancelling" class="rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="purge.cancelPurge()">{{ copy.cancel }}</GcButton>
+          <GcButton size="sm" type="button" @click="back">{{ copy.back }}</GcButton>
+          <GcButton size="sm" v-if="step === 'preview'" type="button" data-ui="history-purge.continue" @click="purge.continueToConfirmation()">{{ copy.continue }}</GcButton>
+          <GcButton size="sm" v-else type="button" data-ui="history-purge.run" :disabled="!canConfirm || busy" @click="purge.purge()">{{ busy ? copy.working : copy.run }}</GcButton>
+          <GcButton size="sm" v-if="purgeJob" type="button" data-ui="history-purge.cancel" :disabled="cancelling" @click="purge.cancelPurge()">{{ copy.cancel }}</GcButton>
         </div>
       </template>
       <template v-else-if="report || existing">
         <p data-ui="history-purge.id">{{ copy.purgeId }}: <span class="font-mono">{{ report?.purgeId ?? existing?.purgeId }}</span></p>
         <h3 class="font-semibold">{{ copy.affectedRefs }}</h3>
         <ul><li v-for="change in report?.refsUpdated ?? existing?.refs ?? []" :key="change.refName" class="break-all font-mono text-gc-11">{{ change.refName }}: {{ change.backupRef }}</li></ul>
-        <GcButton unstyled type="button" data-ui="history-purge.undo" :disabled="busy" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="purge.undo()">{{ copy.undo }}</GcButton>
+        <GcButton size="sm" type="button" data-ui="history-purge.undo" :disabled="busy" class="self-start" @click="purge.undo()">{{ copy.undo }}</GcButton>
         <h3 class="font-semibold">{{ copy.forcePush }}</h3>
         <ul><li v-for="remote in report?.remotesContaining ?? []" :key="remote.refName">
-          <GcButton unstyled type="button" :disabled="pushedRefs.includes(remote.refName)" class="rounded-gc-6 border border-bd px-gc-8 py-gc-4" @click="selectedRemote = remote">{{ remote.remote }}/{{ remote.branch }}</GcButton>
+          <GcButton size="sm" type="button" :disabled="pushedRefs.includes(remote.refName)" @click="selectedRemote = remote">{{ remote.remote }}/{{ remote.branch }}</GcButton>
         </li></ul>
         <div v-if="selectedRemote" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd p-gc-8">
           <p class="break-all font-mono text-gc-11">{{ selectedRemote.refName }}: {{ selectedRemote.oldRemoteOid }}</p>
           <label><GcCheckbox v-model="remoteConfirmed" :label="copy.forcePushConfirm" /> {{ copy.forcePushConfirm }}</label>
-          <GcButton unstyled type="button" :disabled="!remoteConfirmed || pushPending" class="self-start rounded-gc-6 border border-bd px-gc-8 py-gc-4" @click="pushRemote">{{ copy.forcePush }}</GcButton>
+          <GcButton size="sm" type="button" :disabled="!remoteConfirmed || pushPending" class="self-start" @click="pushRemote">{{ copy.forcePush }}</GcButton>
         </div>
         <h3 class="font-semibold">{{ copy.finalize }}</h3>
         <label><GcCheckbox v-model="finalizeConfirmed" :label="copy.finalizeConfirm" data-ui="history-purge.finalize-confirm" /> {{ copy.finalizeConfirm }}</label>
-        <GcButton unstyled type="button" data-ui="history-purge.finalize" :disabled="!finalizeConfirmed || busy" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="purge.finalize()">{{ copy.finalize }}</GcButton>
+        <GcButton size="sm" type="button" data-ui="history-purge.finalize" :disabled="!finalizeConfirmed || busy" class="self-start" @click="purge.finalize()">{{ copy.finalize }}</GcButton>
       </template>
     </div>
   </GcModal>

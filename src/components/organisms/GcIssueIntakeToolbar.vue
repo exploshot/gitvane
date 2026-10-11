@@ -67,7 +67,7 @@ const emit = defineEmits<{
       </label>
       <div class="issue-sync">
         <GcTooltip v-if="repoPath !== null" v-slot="{ describedBy }" :text="syncTooltip">
-          <GcButton unstyled data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" :aria-busy="loading || trackerLoading" :aria-describedby="describedBy" @click="emit('refresh')">
+          <GcButton size="sm" data-ui="issues.refresh" type="button" :disabled="loading || trackerLoading" :aria-busy="loading || trackerLoading" :aria-describedby="describedBy" @click="emit('refresh')">
             <GcIcon v-if="loading || trackerLoading" name="spinner" size="control" class="issue-spin" />
             <span v-else-if="syncIndicator !== 'idle'" data-ui="issues.sync-indicator" class="issue-sync-dot" :class="syncIndicator === 'error' ? 'bg-red' : 'bg-amber'" />
             {{ copy.refresh }}
@@ -88,7 +88,6 @@ const emit = defineEmits<{
 .issue-pill-active { border-color: var(--gc-ac); color: var(--gc-tx); background: var(--gc-acbg); }
 .issue-select select { max-width: 150px; border: 1px solid var(--gc-bd); border-radius: 7px; padding: 5px 8px; color: var(--gc-tx); background: var(--gc-panel); font-size: 12px; }
 .issue-sync { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
-.issue-sync-button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 5px 8px; font-size: 12px; }
 .issue-spin { animation: issue-spin 1s linear infinite; }
 .issue-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

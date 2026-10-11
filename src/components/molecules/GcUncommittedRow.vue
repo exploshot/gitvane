@@ -64,7 +64,7 @@ function onOpenKeydown(event: KeyboardEvent): void {
         <span class="text-red" :title="GRAPH_WORKSPACE_COPY.deleted(counts.deleted)">− {{ counts.deleted }}</span>
       </span>
       <span v-else class="truncate text-tx2">{{ SHELL_COPY.changes(changeCount) }}</span>
-      <GcButton unstyled v-if="!current" ref="openButton" type="button" data-open-worktree tabindex="-1" :disabled="pending" class="invisible shrink-0 rounded-gc-3 px-gc-4 text-gc-10 text-ac2 group-hover:visible group-focus-within:visible inline-flex items-center gap-gc-3" @click.stop="emit('open')" @keydown="onOpenKeydown"><span>{{ GRAPH_WORKSPACE_COPY.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></GcButton>
+      <GcButton size="row" variant="accent" v-if="!current" ref="openButton" type="button" data-open-worktree tabindex="-1" :disabled="pending" class="invisible text-ac2 group-hover:visible group-focus-within:visible" @click.stop="emit('open')" @keydown="onOpenKeydown"><span>{{ GRAPH_WORKSPACE_COPY.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></GcButton>
       <span v-if="current" class="truncate text-gc-10 text-tx3">{{ GRAPH_WORKSPACE_COPY.current }}</span>
     </span>
     <span role="gridcell" :title="worktreeName" :class="widths.author === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-10_5 text-tx3">{{ worktreeName }}</span>

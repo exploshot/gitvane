@@ -80,7 +80,7 @@ function openFullDetail(event: MouseEvent): void {
     :aria-current="current ? 'step' : undefined"
   >
     <div class="review-canvas-header">
-      <GcButton size="content" variant="ghost" type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
+      <GcButton unstyled type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
         <span class="review-canvas-heading">
           <span v-if="stepNumber !== undefined" class="review-canvas-step-number" :aria-label="REVIEW_CANVAS_CARD_COPY.step(stepNumber)">{{ stepNumber }}</span>
           <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
@@ -91,7 +91,7 @@ function openFullDetail(event: MouseEvent): void {
       </GcButton>
       <div class="review-canvas-actions">
         <GcButton
-          size="content" variant="ghost" type="button"
+          size="roundIcon" variant="roundSurface" type="button"
           class="review-canvas-reviewed"
           :disabled="marks.pending || marks.scope === null"
           :aria-label="markLabel"
@@ -104,7 +104,7 @@ function openFullDetail(event: MouseEvent): void {
         <span v-if="markStatus === 'olderHead'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead }}</span>
         <span v-if="markStatus === 'changed'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.changedSinceReview }}</span>
         <span v-if="markStatus === 'new'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.newSinceReview }}</span>
-        <GcButton size="content" variant="ghost"
+        <GcButton size="roundIcon" variant="roundSurface"
           v-if="fullDetailAvailable"
           type="button"
           class="review-canvas-open-detail"
@@ -126,7 +126,7 @@ function openFullDetail(event: MouseEvent): void {
       </template>
       <p v-else class="review-canvas-preview-empty">{{ REVIEW_CANVAS_NODE_COPY.diffEmpty }}</p>
     </div>
-    <GcButton size="content" variant="ghost"
+    <GcButton size="roundStep" variant="raised"
       type="button"
       class="review-canvas-step review-canvas-step-prev"
       :aria-label="REVIEW_CONSTELLATION_COPY.previousStep"
@@ -135,7 +135,7 @@ function openFullDetail(event: MouseEvent): void {
     >
       <GcIcon name="chevronLeft" />
     </GcButton>
-    <GcButton size="content" variant="ghost"
+    <GcButton size="roundStep" variant="raised"
       type="button"
       class="review-canvas-step review-canvas-step-next"
       :aria-label="REVIEW_CONSTELLATION_COPY.nextStep"
@@ -144,7 +144,7 @@ function openFullDetail(event: MouseEvent): void {
     >
       <GcIcon name="chevronRight" />
     </GcButton>
-    <GcButton size="content" variant="ghost"
+    <GcButton size="roundIcon" variant="roundSurface"
       type="button"
       class="review-canvas-expand"
       :aria-label="expandLabel"
@@ -226,43 +226,14 @@ function openFullDetail(event: MouseEvent): void {
   white-space: nowrap;
 }
 .review-canvas-actions { display: inline-flex; flex: none; align-items: center; gap: var(--gc-size-4); padding: var(--gc-size-10) var(--gc-size-8) 0 0; }
-.review-canvas-reviewed {
-  display: grid;
-  place-items: center;
-  width: var(--gc-size-18);
-  height: var(--gc-size-18);
-  border: var(--gc-size-1) solid var(--gc-bd2);
-  border-radius: 50%;
-  background: var(--gc-panel);
-  color: var(--gc-tx2);
-}
-.review-canvas-open-detail {
-  display: grid;
-  place-items: center;
-  width: var(--gc-size-18);
-  height: var(--gc-size-18);
-  border: var(--gc-size-1) solid var(--gc-bd2);
-  border-radius: 50%;
-  background: var(--gc-panel);
-  color: var(--gc-tx2);
-}
 .review-canvas-open-detail:hover,
 .review-canvas-open-detail:focus-visible { color: var(--gc-ac2); }
-.review-canvas-reviewed:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-canvas-step {
   position: absolute;
   top: 50%;
   z-index: 1;
-  display: grid;
-  place-items: center;
-  width: var(--gc-size-28);
-  height: var(--gc-size-28);
   transform: translateY(-50%);
-  border: var(--gc-size-1) solid var(--gc-bd2);
-  border-radius: 50%;
-  background: var(--gc-elev2);
   box-shadow: 0 var(--gc-size-2) var(--gc-size-8) var(--gc-shadow);
-  color: var(--gc-tx);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--gc-review-motion) ease, border-color var(--gc-review-motion) ease, color var(--gc-review-motion) ease;
@@ -278,15 +249,7 @@ function openFullDetail(event: MouseEvent): void {
   position: absolute;
   bottom: calc(var(--gc-size-18) * -0.5);
   left: 50%;
-  display: grid;
-  place-items: center;
-  width: var(--gc-size-18);
-  height: var(--gc-size-18);
   transform: translateX(-50%);
-  border: var(--gc-size-1) solid var(--gc-bd2);
-  border-radius: 50%;
-  background: var(--gc-panel);
-  color: var(--gc-tx2);
 }
 .review-canvas-expand[aria-expanded='true'] { transform: translateX(-50%) rotate(180deg); }
 .review-canvas-expanded { grid-column: 1 / -1; min-height: 0; overflow: auto; border-top: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) var(--gc-size-18); }

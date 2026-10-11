@@ -155,7 +155,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     @mouseenter="setHoveredNode(placed.node.id)"
     @mouseleave="setHoveredNode(null)"
   >
-    <GcButton size="content" variant="ghost"
+    <GcButton unstyled
       v-if="simplified"
       type="button"
       class="review-canvas-tile"
@@ -167,7 +167,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       <span v-if="placed.card.kind !== 'fold'" class="review-canvas-tile-step" :style="tileLabelStyle">{{ steps.indexOf(placed.node.id) + 1 }}</span>
       <span v-if="tileLabelVisible(placed.node)" :style="tileLabelStyle">{{ compactTitle(placed.card) }}</span>
     </GcButton>
-    <GcButton size="content" variant="ghost"
+    <GcButton unstyled
       v-else-if="placed.card.kind === 'file'"
       type="button"
       class="review-constellation-file"
@@ -490,15 +490,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.review-constellation-view { display: inline-flex; gap: var(--gc-size-2); }
-.review-constellation-view button {
-  border-radius: var(--gc-size-6);
-  padding: var(--gc-size-2) var(--gc-size-8);
-  color: var(--gc-tx2);
-  font-size: var(--gc-size-10_5);
-}
-.review-constellation-view button[aria-pressed='true'] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
-.review-constellation-view button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 .review-detail-column { display: flex; min-width: 0; min-height: 0; }
 .review-constellation-announcement {
   position: absolute;
@@ -512,19 +503,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   .review-constellation { grid-template-columns: minmax(0, 1fr); }
   .review-rail { display: none; }
   .review-detail-column { position: absolute; inset: 0; z-index: 4; }
-}
-.review-canvas-toolbar {
-  display: flex; align-items: center; justify-content: space-between;
-  width: 100%; gap: var(--gc-size-12); padding: var(--gc-size-8);
-  border-bottom: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel);
-  font-size: var(--gc-size-12); pointer-events: auto;
-}
-.review-rereview-banner {
-  position: absolute; top: var(--gc-size-48); left: var(--gc-size-16);
-  display: flex; gap: var(--gc-size-12); max-width: calc(100% - var(--gc-size-96));
-  padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-amber);
-  border-radius: var(--gc-size-8); background: var(--gc-panel); color: var(--gc-amber);
-  font-size: var(--gc-size-12); pointer-events: auto;
 }
 .review-stack-label {
   position: absolute; padding-top: var(--gc-size-8); overflow: hidden;

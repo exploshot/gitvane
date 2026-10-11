@@ -92,7 +92,7 @@ function saveConcurrency(): void {
             <GcMenuItem data-model-provider-concurrency-action @click="action = 'concurrency'">{{ copy.maxParallelRuns }}</GcMenuItem>
             <GcMenuItem :disabled="first" data-model-provider-up @click="emit('move', account.id, -1)">{{ copy.moveUp }}</GcMenuItem>
             <GcMenuItem :disabled="last" data-model-provider-down @click="emit('move', account.id, 1)">{{ copy.moveDown }}</GcMenuItem>
-            <GcMenuItem class="model-provider-remove-action" data-model-provider-remove @click="action = 'remove'">{{ copy.remove }}</GcMenuItem>
+            <GcMenuItem class="text-red" data-model-provider-remove @click="action = 'remove'">{{ copy.remove }}</GcMenuItem>
           </template>
         </GcMenuButton>
       </div>
@@ -110,7 +110,7 @@ function saveConcurrency(): void {
     </div>
     <div v-if="action === 'remove'" class="model-provider-account-detail">
       <p class="gc-settings-description">{{ copy.removalHelp }}</p>
-      <GcButton size="sm" class="model-provider-remove-action" data-model-provider-confirm-remove @click="emit('remove', account.id); action = null">{{ copy.confirmRemove }}</GcButton>
+      <GcButton size="sm" variant="dangerGhost" data-model-provider-confirm-remove @click="emit('remove', account.id); action = null">{{ copy.confirmRemove }}</GcButton>
       <GcButton size="sm" variant="ghost" @click="action = null">{{ copy.cancelRemove }}</GcButton>
     </div>
   </div>
@@ -129,6 +129,5 @@ function saveConcurrency(): void {
 .model-provider-account-detail code { width: 100%; overflow-wrap: anywhere; color: var(--gc-tx2); }
 .model-provider-account-detail label { display: grid; gap: var(--gc-size-8); }
 .model-provider-account-detail label :deep(input) { max-width: var(--gc-size-96); }
-.model-provider-remove-action { color: var(--gc-red); }
 @media (max-width: 720px) { .model-provider-account-main { flex-wrap: wrap; } .model-provider-account-actions { width: 100%; justify-content: flex-start; padding-left: var(--gc-size-48); } }
 </style>

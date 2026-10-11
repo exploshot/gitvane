@@ -233,7 +233,7 @@ async function saveFilter(): Promise<void> {
     <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
 
     <div v-if="activeFilterChips.length > 0" class="pr-inbox-active-filters" data-ui="pr-inbox.active-filters" :aria-label="copy.filters">
-      <GcButton size="content" variant="ghost"
+      <GcButton unstyled
         v-for="chip in activeFilterChips"
         :key="chip.id"
         type="button"

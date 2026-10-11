@@ -102,7 +102,7 @@ function onInput(event: Event): void {
     :data-staging-ready="stagingReady"
   >
     <header>
-      <GcButton unstyled
+      <GcButton size="iconSmall" variant="subtle"
         data-ui="repo.diff.close"
         :aria-label="copy.closeDiff"
         @click="emit('close')"
@@ -143,7 +143,7 @@ function onInput(event: Event): void {
         >
           {{ SOURCE_EDIT_COPY.readOnly }}
         </span>
-        <GcButton unstyled
+        <GcButton size="inline" variant="subtle"
           v-else
           ref="editButtonRef"
           data-ui="repo.diff.edit"
@@ -158,7 +158,7 @@ function onInput(event: Event): void {
           v-slot="{ describedBy }"
           :text="DIFF_CONTEXT_COPY.less"
         >
-          <GcButton unstyled
+          <GcButton size="inline" variant="subtle"
             data-ui="repo.diff.less-context"
             :aria-describedby="describedBy"
             @click="context.showLessAll"
@@ -166,7 +166,7 @@ function onInput(event: Event): void {
             {{ DIFF_CONTEXT_COPY.less }}
           </GcButton>
         </GcTooltip>
-        <GcButton unstyled @click="emit('focus')">
+        <GcButton size="inline" variant="subtle" @click="emit('focus')">
           {{ focused ? copy.restoreDiff : copy.focusDiff }}
         </GcButton>
       </div>
@@ -185,7 +185,7 @@ function onInput(event: Event): void {
         {{ SOURCE_EDIT_COPY.label }} — {{ path }}
       </label>
       <div v-if="loading" />
-      <div v-else-if="error"><GcButton unstyled type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
+      <div v-else-if="error"><GcButton size="text" variant="link" type="button" data-ui="repo.diff.retry" class="ml-gc-8" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
 
       <GcTextarea
         v-if="editorPhase !== 'unavailable' && editorPhase !== 'loading'"
@@ -214,7 +214,7 @@ function onInput(event: Event): void {
         >
           {{ SOURCE_EDIT_COPY.saving }}
         </span>
-        <GcButton unstyled
+        <GcButton size="inline" variant="subtle"
           v-if="stale"
           data-ui="repo.diff.editor-reload"
           :disabled="editorBlocked"
@@ -222,7 +222,7 @@ function onInput(event: Event): void {
         >
           {{ SOURCE_EDIT_COPY.reload }}
         </GcButton>
-        <GcButton unstyled
+        <GcButton size="inline" variant="subtle"
           v-if="editorPhase !== 'unavailable'"
           data-ui="repo.diff.editor-save"
           :disabled="editorBlocked || !dirty"
@@ -230,7 +230,7 @@ function onInput(event: Event): void {
         >
           {{ SOURCE_EDIT_COPY.save }}
         </GcButton>
-        <GcButton unstyled
+        <GcButton size="inline" variant="subtle"
           data-ui="repo.diff.editor-cancel"
           :disabled="editorPhase === 'saving'"
           @click="editorPhase === 'unavailable' ? editor.dismiss() : editor.cancelEditor()"
@@ -244,7 +244,7 @@ function onInput(event: Event): void {
       class="code-scroll"
     >
       <div v-if="loading" />
-      <div v-else-if="error"><GcButton unstyled type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
+      <div v-else-if="error"><GcButton size="text" variant="link" type="button" data-ui="repo.diff.retry" class="ml-gc-8" @click="emit('retry')">{{ copy.retry }}</GcButton></div>
       <GcEmptyState v-else icon="folder" :line="DIFF_COPY.empty" />
     </div>
     <div
@@ -325,8 +325,8 @@ function onInput(event: Event): void {
 .repo-diff { position: relative; min-width: 0; display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--gc-bg); font-size: var(--gc-size-12); }
 header, .comparison { flex: none; display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-5) var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 header { background: var(--gc-elev2); }
-button { padding: var(--gc-size-3) var(--gc-size-7); border-radius: var(--gc-size-3); white-space: nowrap; }
-button:hover, button[aria-pressed=true] { background: var(--gc-acbg); }
+header button[aria-pressed] { padding: var(--gc-size-3) var(--gc-size-7); border-radius: var(--gc-size-3); white-space: nowrap; }
+header button[aria-pressed]:hover, header button[aria-pressed=true] { background: var(--gc-acbg); }
 .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; }
 .comparison { color: var(--gc-tx2); font-size: var(--gc-size-11); justify-content: space-between; }
 .comparison span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -340,5 +340,4 @@ button:hover, button[aria-pressed=true] { background: var(--gc-acbg); }
 .editor-note { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .source-edit textarea { flex: 1; min-height: 0; width: 100%; resize: none; font-family: monospace; font-size: var(--gc-size-12); background: var(--gc-elev1); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-3); padding: var(--gc-size-6); }
 .editor-actions { display: flex; align-items: center; gap: var(--gc-size-8); flex: none; }
-.editor-actions button:disabled { opacity: 0.5; }
 </style>

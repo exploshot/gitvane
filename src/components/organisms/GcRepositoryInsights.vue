@@ -290,7 +290,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
       <div><h2>{{ copy.heading }}</h2><p>{{ copy.activity }}</p></div>
       <div class="insights-controls" :aria-label="copy.dateRange">
         <div class="insights-presets" role="group" :aria-label="copy.dateRange">
-          <GcButton unstyled v-for="days in INSIGHTS_DATE_PRESETS" :key="days" type="button" class="gc-settings-button"
+          <GcButton size="compact" v-for="days in INSIGHTS_DATE_PRESETS" :key="days" type="button"
             :aria-pressed="fromDay === presetRange(days, today, earliest).from && throughDay === today"
             @click="preset(days)">{{ days === 0 ? copy.all : copy.days(days) }}</GcButton>
         </div>
@@ -346,7 +346,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
             :title="copy.punchLegend(Math.round((index + 1) / INSIGHTS_HEAT_CLASSES.length * punchPeak))" /><span :aria-label="copy.punchLegend(punchPeak)">{{ number.format(punchPeak) }}</span></template>
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.volume" :subtitle="copy.volumeSummary(number.format(totals.commits))">
-          <template #controls><div role="group" :aria-label="copy.volume" class="insights-groupings"><GcButton unstyled v-for="period in INSIGHTS_GROUPINGS" :key="period" type="button" class="gc-settings-button" :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</GcButton></div></template>
+          <template #controls><div role="group" :aria-label="copy.volume" class="insights-groupings"><GcButton size="compact" v-for="period in INSIGHTS_GROUPINGS" :key="period" type="button" :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</GcButton></div></template>
           <GcInsightsBarChart :rows="chartRows" mode="volume" :label="copy.volume" @select="chooseVolume" />
         </GcInsightsChartFrame>
         <GcInsightsChartFrame :title="copy.churn" :subtitle="copy.churnSummary(number.format(totals.additions), number.format(totals.deletions))">
@@ -375,7 +375,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
             </GcButton>
           </li>
         </ul>
-        <GcButton unstyled v-if="hasMore" type="button" class="gc-settings-button mt-gc-10" @click="more">{{ copy.more }}</GcButton>
+        <GcButton size="compact" v-if="hasMore" type="button" class="mt-gc-10" @click="more">{{ copy.more }}</GcButton>
       </section>
       </div>
     </template>

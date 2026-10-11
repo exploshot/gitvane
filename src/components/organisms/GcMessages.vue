@@ -8,7 +8,6 @@ import GcPopover from '@/components/molecules/GcPopover.vue'
 import { trapTab } from '@/composables/useFocusTrap'
 import { CONTEXT_MENU_GEOMETRY } from '@/constants/contextMenu'
 import { MESSAGE_COPY as copy } from '@/constants/messages'
-import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { useMessagesStore, type Message } from '@/stores/messages'
 
 const store = useMessagesStore()
@@ -86,10 +85,9 @@ onBeforeUnmount(removeListeners)
 
 <template>
   <span class="inline-flex shrink-0 items-center" data-ui="messages">
-    <GcButton size="content" variant="ghost" ref="trigger" type="button" data-ui="messages.trigger" aria-haspopup="dialog"
+    <GcButton size="trigger" variant="trigger" ref="trigger" type="button" data-ui="messages.trigger" aria-haspopup="dialog"
       :aria-expanded="open" :aria-controls="open ? panelId : undefined"
       :aria-label="`${copy.trigger}: ${copy.unread(unread.error, unread.warning, unread.info)}`"
-      class="inline-flex items-center gap-gc-6 rounded-gc-3 px-gc-4 hover:text-tx focus-visible:outline focus-visible:outline-ac"
       @click="toggle" @keydown.esc="close(true)"
     >
       <GcIcon name="warning" size="tiny" aria-hidden="true" />
@@ -111,7 +109,7 @@ onBeforeUnmount(removeListeners)
       >
         <div class="flex items-center justify-between px-gc-4 pb-gc-6">
           <h2 :id="headingId" class="text-gc-11 font-semibold uppercase text-tx3">{{ copy.heading }}</h2>
-          <GcButton size="content" variant="ghost" v-if="items.length > 0" type="button" data-ui="messages.clear" class="gc-settings-button" @click="clearAll">{{ copy.clear }}</GcButton>
+          <GcButton size="compact" v-if="items.length > 0" type="button" data-ui="messages.clear" @click="clearAll">{{ copy.clear }}</GcButton>
         </div>
         <p v-if="items.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="messages.empty">{{ copy.empty }}</p>
         <ul v-else class="flex flex-col gap-gc-2">
@@ -120,7 +118,7 @@ onBeforeUnmount(removeListeners)
               <GcIcon name="warning" size="tiny" :class="item.severity === 'error' ? 'text-red' : item.severity === 'warning' ? 'text-amber' : 'text-ac'" aria-hidden="true" />
               <span class="min-w-0 flex-1 truncate font-semibold">{{ item.source }}</span>
               <span v-if="item.count > 1" class="font-mono text-tx3">{{ item.count }}×</span>
-              <GcButton size="content" variant="ghost" type="button" data-ui="messages.dismiss" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx3 hover:text-tx']" :aria-label="copy.dismiss" @click="store.dismiss(item.id)">
+              <GcButton size="iconSmall" variant="mutedIcon" type="button" data-ui="messages.dismiss" :aria-label="copy.dismiss" @click="store.dismiss(item.id)">
                 <GcIcon name="close" size="tiny" aria-hidden="true" />
               </GcButton>
             </div>
@@ -129,8 +127,8 @@ onBeforeUnmount(removeListeners)
             <div class="flex items-center justify-between gap-gc-6 text-gc-11 text-tx3">
               <time :datetime="new Date(item.timestamp).toISOString()">{{ copy.timestamp(item.timestamp) }}</time>
               <div class="flex items-center gap-gc-6">
-                <GcButton size="content" variant="ghost" v-if="item.action" type="button" data-ui="messages.action" class="gc-settings-button" :disabled="item.busy || item.action.disabled?.()" @click="store.act(item.id)">{{ item.action.label }}</GcButton>
-                <GcButton size="content" variant="ghost" type="button" data-ui="messages.copy" class="gc-settings-button" @click="copyDetail(item)">{{ copy.copy }}</GcButton>
+                <GcButton size="compact" v-if="item.action" type="button" data-ui="messages.action" :disabled="item.busy || item.action.disabled?.()" @click="store.act(item.id)">{{ item.action.label }}</GcButton>
+                <GcButton size="compact" type="button" data-ui="messages.copy" @click="copyDetail(item)">{{ copy.copy }}</GcButton>
               </div>
             </div>
           </li>

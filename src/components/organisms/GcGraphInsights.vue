@@ -257,7 +257,7 @@ watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
 <template>
     <GcIconButton v-if="!insightsEnabled" data-ui="graph-insights.toggle" icon="scanSearch" :label="GRAPH_INSIGHTS_COPY.show" bordered class="absolute right-gc-8 top-gc-8 z-10 bg-panel" @click="insightsEnabled = true" />
     <div v-if="insightsEnabled" class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
-      <GcButton unstyled data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = false">{{ GRAPH_INSIGHTS_COPY.hide }}</GcButton>
+      <GcButton size="text" variant="link" data-ui="graph-insights.toggle" type="button"  @click="insightsEnabled = false">{{ GRAPH_INSIGHTS_COPY.hide }}</GcButton>
       <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" class="ml-gc-8" />
       <div v-else-if="insightsState === 'ready' && dateMap !== null" class="mt-gc-4 flex flex-col gap-gc-4">
         <label class="flex items-center gap-gc-4">{{ GRAPH_INSIGHTS_COPY.overlay }}
@@ -278,7 +278,7 @@ watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
             <label class="min-w-0 flex-1">{{ GRAPH_INSIGHTS_COPY.to }}
               <GcTextInput data-ui="graph-insights.to" type="range" class="w-full" :min="0" :max="dateMap.bins.length - 1" :value="dateToBin" @input="brushInput($event, 'to')" />
             </label>
-            <GcButton unstyled v-if="dateSelection !== null" data-ui="graph-insights.clear" type="button" class="underline" @click="clearDateBrush">{{ GRAPH_INSIGHTS_COPY.clear }}</GcButton>
+            <GcButton size="text" variant="link" v-if="dateSelection !== null" data-ui="graph-insights.clear" type="button"  @click="clearDateBrush">{{ GRAPH_INSIGHTS_COPY.clear }}</GcButton>
           </div>
         </div>
       </div>

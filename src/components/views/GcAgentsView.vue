@@ -509,7 +509,6 @@ const {
 .agents-state[data-state="failed"], .agents-state[data-state="recoveryBlocked"] { color: var(--gc-red); background: var(--gc-failed); }
 .agents-state[data-state="waitingForAccount"], .agents-state[data-state="queued"] { color: var(--gc-amber); background: var(--gc-running); }
 .agents-rail-footer { border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); max-height: 36%; overflow: auto; }
-.agents-ownership-toggle { width: 100%; display: flex; justify-content: space-between; padding: var(--gc-size-4); }
 .agents-ownership { padding: var(--gc-size-8); overflow-wrap: anywhere; }
 .agents-ownership li { display: grid; gap: var(--gc-size-4); border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8) 0; }
 .agents-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }

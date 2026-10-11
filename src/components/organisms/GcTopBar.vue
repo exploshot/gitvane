@@ -55,7 +55,7 @@ function reopenCloneOnRemoteTab(): void {
     <div data-tauri-drag-region :class="TOPBAR_DRAG_REGION_CLASSES" />
     <GcGlobalSearch class="shrink-0" />
     <div role="group" :aria-label="SHELL_COPY.openRepositoryGroup" data-ui="repo-source.group" class="inline-flex h-gc-32 shrink-0 divide-x divide-bd overflow-hidden rounded-gc-7 border border-bd bg-elev">
-      <GcButton ref="openButton" data-ui="repo-source.open" :data-open-result="openResult" class="!h-full !rounded-none !border-0 !px-gc-12 !font-medium !text-tx hover:bg-elev2" :disabled="opening" @click="() => openRepository()">
+      <GcButton ref="openButton" data-ui="repo-source.open" :data-open-result="openResult" variant="toolbar" size="toolbar" :disabled="opening" @click="() => openRepository()">
         <GcIcon name="folder" size="control" />
         {{ SHELL_COPY.open }}
       </GcButton>
@@ -72,7 +72,7 @@ function reopenCloneOnRemoteTab(): void {
               <GcIcon name="remote" size="control" />
               {{ REMOTE_CONNECT_COPY.trigger }}
             </GcButton>
-            <GcButton variant="ghost" role="menuitem" data-ui="repo-source.clone" class="w-full !justify-start" @click="openClone">
+            <GcButton variant="ghost" align="start" role="menuitem" data-ui="repo-source.clone" class="w-full" @click="openClone">
               <GcIcon name="clone" size="control" />
               {{ SHELL_COPY.clone }}
             </GcButton>

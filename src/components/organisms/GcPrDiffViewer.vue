@@ -360,7 +360,7 @@ function downloadPatch(): void {
             >
               −{{ selectedFile.deletions }}
             </span>
-            <GcButton unstyled
+            <GcButton size="context" variant="muted"
               v-if="hunks.length > 0"
               type="button"
               class="diff-hunk-bulk ml-auto shrink-0"
@@ -422,7 +422,7 @@ function downloadPatch(): void {
                       v-if="reviewTabId && baseOid && headOid"
                       #line-affordance="{ line, side }"
                     >
-                      <GcButton unstyled
+                      <GcButton size="iconSmall" variant="muted"
                         v-if="line && selectedFile && (side !== 'old' || line.origin !== 'context') && commentAffordanceLabel(selectedFile.path, line)"
                         type="button"
                         class="line-comment-affordance"
@@ -479,14 +479,14 @@ function downloadPatch(): void {
                                 class="rv-line-comment-body"
                                 v-html="renderSafeMarkdown(comment.body)"
                               />
-                              <GcButton unstyled
+                              <GcButton size="micro" variant="link"
                                 type="button"
                                 :disabled="commentActionsDisabled"
                                 @click="startEditComment(comment.id)"
                               >
                                 {{ draftCopy.editComment }}
                               </GcButton>
-                              <GcButton unstyled
+                              <GcButton size="micro" variant="link"
                                 type="button"
                                 :disabled="commentActionsDisabled"
                                 @click="void removeLineComment(comment.id)"
@@ -536,8 +536,6 @@ function downloadPatch(): void {
 .diff-layout { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(var(--gc-size-180), 18rem) minmax(0, 1fr); gap: var(--gc-size-8); }
 .diff-pane { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow-y: auto; }
 .diff-file-header { position: sticky; top: 0; z-index: 3; height: var(--diff-file-header-height); flex: none; background: var(--gc-panel); }
-.diff-hunk-bulk { flex: none; border-radius: var(--gc-size-6); padding: 0 var(--gc-size-6); color: var(--gc-tx3); }
-.diff-hunk-bulk:hover, .diff-hunk-bulk:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); outline: var(--gc-size-1) solid var(--gc-ac); }
 .diff-hunk-summary { position: sticky; top: var(--diff-file-header-height); z-index: 2; height: var(--diff-hunk-summary-height); line-height: var(--diff-hunk-summary-height); }
 .rv-line-actions { font-size: var(--gc-size-12); }
 .rv-line-actions--expanded { display: grid; gap: var(--gc-size-4); padding: var(--gc-size-4) 0 var(--gc-size-6) var(--gc-review-gutter-width, var(--gc-size-56)); }
@@ -545,7 +543,6 @@ function downloadPatch(): void {
 .rv-line-comments li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-4) var(--gc-size-8); }
 .rv-line-comment-pending { font-size: var(--gc-size-10); padding: var(--gc-size-1) var(--gc-size-6); border-radius: var(--gc-size-14); background: var(--gc-ac); color: var(--gc-bg); }
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.rv-line-comments button { text-decoration: underline; }
 @media (max-width: 760px) {
   .diff-layout { grid-template-columns: 1fr; grid-template-rows: minmax(var(--gc-size-96), 25%) minmax(0, 1fr); }
   .diff-toolbar > div:last-child { width: 100%; margin-left: 0; }

@@ -149,14 +149,14 @@ onBeforeUnmount(removeListeners)
 <template>
   <div class="repository-switchers">
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.repositories}\n${repository.repositoryName ?? ''}\n${repository.displayRepositoryPath ?? ''}`">
-      <GcButton size="content" variant="ghost" ref="repositoryButton" type="button" data-ui="repo.switch" :aria-describedby="describedBy" :aria-label="copy.repositories"
+      <GcButton size="switcher" variant="quiet" ref="repositoryButton" type="button" data-ui="repo.switch" :aria-describedby="describedBy" :aria-label="copy.repositories"
         aria-haspopup="dialog" :aria-expanded="active === 'repositories'" :aria-controls="active === 'repositories' ? panelId : undefined"
         :disabled="repositoryBusy" @click="toggle('repositories')">
         <strong>{{ repository.repositoryName === null ? copy.noRepository : repository.repositoryName }}</strong><GcIcon name="chevron" size="tiny" />
       </GcButton>
     </GcTooltip>
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${branchLabel}`">
-      <GcButton size="content" variant="ghost" ref="branchButton" type="button" data-ui="branch.switch" class="branch-trigger" :aria-describedby="describedBy" :aria-label="copy.branches"
+      <GcButton size="switcher" variant="quiet" ref="branchButton" type="button" data-ui="branch.switch" class="branch-trigger" :aria-describedby="describedBy" :aria-label="copy.branches"
         aria-haspopup="dialog" :aria-expanded="active === 'branches'" :aria-controls="active === 'branches' ? panelId : undefined"
         :disabled="branchBusy || repository.loadState !== 'ready'" @click="toggle('branches')">
         <GcIcon name="branch" size="branch" /><span>{{ branchLabel }}</span><GcIcon name="chevron" size="tiny" />
@@ -171,7 +171,7 @@ onBeforeUnmount(removeListeners)
       <div class="switch-options">
         <template v-if="active === 'repositories'">
           <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.displayPath">
-          <GcButton size="content" variant="ghost" type="button" :aria-describedby="describedBy" data-switch-option :data-repository-path="entry.path" :disabled="repositoryBusy" @click="openPath(entry.path)">
+          <GcButton unstyled type="button" :aria-describedby="describedBy" data-switch-option :data-repository-path="entry.path" :disabled="repositoryBusy" @click="openPath(entry.path)">
             <GcIcon name="folder" size="control" /><span><b>{{ entry.displayName }}</b><small>{{ entry.displayPath }}</small></span><em v-if="entry.path === repository.repoPath">{{ copy.current }}</em>
           </GcButton>
           </GcTooltip>
@@ -179,7 +179,7 @@ onBeforeUnmount(removeListeners)
         </template>
         <template v-else>
           <GcTooltip v-for="branch in branches" :key="branch.fullName" v-slot="{ describedBy }" :text="[branch.name, occupiedPath(branch)].filter(Boolean).join('\n')">
-          <GcButton size="content" variant="ghost" type="button" :aria-describedby="describedBy" data-switch-option :data-branch-target="branch.fullName" :disabled="branchBusy" @click="chooseBranch(branch)">
+          <GcButton unstyled type="button" :aria-describedby="describedBy" data-switch-option :data-branch-target="branch.fullName" :disabled="branchBusy" @click="chooseBranch(branch)">
             <GcIcon :name="occupiedPath(branch) ? 'worktree' : 'branch'" size="control" /><span><b>{{ branch.name }}</b><small v-if="occupiedPath(branch)">{{ occupiedPath(branch) }}</small></span>
             <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
           </GcButton>
@@ -187,28 +187,25 @@ onBeforeUnmount(removeListeners)
           <p v-if="repository.branchLoadError === null && repository.branchesLoaded && !branches.length">{{ copy.noBranches }}</p>
         </template>
       </div>
-      <footer v-if="active === 'repositories'"><GcButton size="content" variant="ghost" type="button" data-switch-option :disabled="repositoryBusy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</GcButton></footer>
+      <footer v-if="active === 'repositories'"><GcButton size="menuFooter" variant="icon" type="button" data-switch-option class="w-full" :disabled="repositoryBusy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</GcButton></footer>
       <footer v-else>{{ repository.branchCheckoutPending ? copy.switching : copy.localOnly }}</footer>
   </GcPopover>
 </template>
 
 <style scoped>
 .repository-switchers { display: flex; align-items: center; gap: var(--gc-size-8); flex: none; min-width: 0; }
-.repository-switchers button { display: inline-flex; align-items: center; gap: var(--gc-size-6); padding: var(--gc-size-4); border-radius: var(--gc-size-4); min-width: var(--gc-size-120); max-width: var(--gc-size-180); }
 .repository-switchers strong, .branch-trigger span { display: block; min-width: 0; flex: 1; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch-trigger { color: var(--gc-teal); }
-.repository-switchers button:hover { background: var(--gc-elev); }
 .repository-switch-menu { position: fixed; z-index: 900; display: flex; flex-direction: column; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 var(--gc-size-8) var(--gc-size-24) var(--gc-shadow); font-size: var(--gc-size-12); overflow: hidden; }
 .repository-switch-menu header { display: flex; flex-direction: column; gap: var(--gc-size-8); padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .repository-switch-menu :deep(input) { background: var(--gc-bg); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-6) var(--gc-size-8); width: 100%; }
 .switch-options { overflow: auto; min-height: 0; padding: var(--gc-size-4); }
-.switch-options button, footer button { width: 100%; display: flex; align-items: center; gap: var(--gc-size-8); text-align: left; padding: var(--gc-size-8); border-radius: var(--gc-size-4); }
-.switch-options :deep(.inline-flex) { display: flex; width: 100%; }
+.switch-options button { width: 100%; display: flex; align-items: center; gap: var(--gc-size-8); text-align: left; padding: var(--gc-size-8); border-radius: var(--gc-size-4); }
 .switch-options b, .switch-options small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .switch-options button span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .switch-options small { display: block; color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .switch-options em { font-size: var(--gc-size-10); color: var(--gc-tx2); font-style: normal; flex-shrink: 0; }
-.switch-options button:hover, footer button:hover { background: var(--gc-elev); }
+.switch-options button:hover { background: var(--gc-elev); }
 .repository-switch-menu button:focus-visible, .repository-switchers button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(-1 * var(--gc-size-2)); }
 .repository-switch-menu button:disabled, .repository-switchers button:disabled { opacity: .5; cursor: wait; }
 .repository-switch-menu p, footer { padding: var(--gc-size-8) var(--gc-size-12); }

@@ -92,7 +92,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
                 <p class="mt-gc-2 text-gc-12" :class="item.actionId === 'conflicts' ? 'text-red' : 'text-tx2'">{{ item.title }}</p>
                 <p v-if="item.stale" class="text-gc-11 text-tx3">{{ WORKSPACE_COPY.stale }}</p>
               </div>
-              <GcButton variant="ghost" size="row" class="attention-action !h-auto !min-h-gc-28 !whitespace-normal !py-gc-4 !text-gc-12" :disabled="pendingPath !== null || item.checking" :aria-label="DASHBOARD_ATTENTION_COPY.actionLabel(item.action, item.repositoryName)" @click="act(item.repoPath, item.actionId, item.stale)">
+              <GcButton variant="ghost" size="wrapped" class="attention-action" :disabled="pendingPath !== null || item.checking" :aria-label="DASHBOARD_ATTENTION_COPY.actionLabel(item.action, item.repositoryName)" @click="act(item.repoPath, item.actionId, item.stale)">
                 {{ pendingPath === item.repoPath && pendingAction === item.actionId ? DASHBOARD_ATTENTION_COPY.pending : item.action }}
               </GcButton>
             </li>
@@ -104,7 +104,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       <p v-else-if="!checking" class="p-gc-14 text-gc-12 text-tx2">{{ DASHBOARD_ATTENTION_COPY.unavailable }}</p>
       <div v-if="!checking && incomplete > 0" class="px-gc-14 pb-gc-14 text-gc-12 text-tx2">
         <span>{{ DASHBOARD_ATTENTION_COPY.incomplete(incomplete) }}</span>{{ ' ' }}
-        <GcButton unstyled type="button" class="ml-gc-4 mt-gc-6 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="dashboard.showStatusIssues()">{{ DASHBOARD_ATTENTION_COPY.showIncomplete }}</GcButton>
+        <GcButton size="text" variant="accentSoft" type="button" class="ml-gc-4 mt-gc-6" @click="dashboard.showStatusIssues()">{{ DASHBOARD_ATTENTION_COPY.showIncomplete }}</GcButton>
       </div>
     </div>
   </GcCard>

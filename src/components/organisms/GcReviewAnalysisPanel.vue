@@ -380,11 +380,10 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       <section class="review-analysis-route" :aria-label="copy.stacks">
         <div class="review-analysis-route-header">
           <p class="review-analysis-label">{{ copy.stacks }}</p>
-          <GcButton
-            unstyled
+            <GcButton size="micro" variant="softLink"
+           
             v-if="selectedStack !== null"
             type="button"
-            class="review-analysis-clear-stack"
             @click="emit('selectStack', null)"
           >{{ copy.clearStack }}</GcButton>
         </div>
@@ -555,8 +554,6 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
   gap: var(--gc-size-8);
   padding: 0 var(--gc-size-12) var(--gc-size-6);
 }
-.review-analysis-clear-stack { color: var(--gc-ac2); font-size: var(--gc-size-10_5); }
-.review-analysis-clear-stack:hover { text-decoration: underline; }
 .review-analysis-files { overflow-y: auto; padding: var(--gc-size-10) 0 var(--gc-size-12); }
 .review-analysis-expanded-file { flex: none; max-height: 40%; overflow-y: auto; border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
 .review-analysis-expanded-file-header { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); padding: var(--gc-size-6) var(--gc-size-12); background: var(--gc-panel); }
@@ -593,6 +590,5 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
 }
 .review-analysis-virtual-row .review-analysis-stack-name,
 .review-analysis-virtual-row .review-analysis-transition { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-analysis-clear-stack:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 @media (max-width: 760px) { .review-analysis-panel { min-width: 0; max-width: none; width: 100%; } }
 </style>

@@ -115,7 +115,7 @@ defineExpose({ showAllRepositories })
       <GcButton v-if="repositories.length > 0" variant="ghost" size="row" :disabled="refreshing" class="ml-auto gap-gc-6" @click="dashboard.refresh()">
         {{ WORKSPACE_COPY.refresh }}
       </GcButton>
-      <GcButton unstyled v-if="repositories.length > RECENT_REPOSITORIES_PREVIEW && !showAll && !statusIssuesOnly && !attentionOnly" type="button" class="text-gc-12 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="showAllRepositories">
+      <GcButton size="textSm" variant="accentSoft" v-if="repositories.length > RECENT_REPOSITORIES_PREVIEW && !showAll && !statusIssuesOnly && !attentionOnly" type="button" @click="showAllRepositories">
         {{ DASHBOARD_COPY.allRepositories }}
       </GcButton>
     </div>
@@ -123,7 +123,7 @@ defineExpose({ showAllRepositories })
       <GcTextInput v-model="query" type="search" :aria-label="WORKSPACE_COPY.filter" :placeholder="WORKSPACE_COPY.filter" class="h-gc-32 w-full rounded-gc-6 border border-bd bg-bg px-gc-10 text-gc-12 text-tx placeholder:text-tx2 outline-none focus:border-ac" />
       <div v-if="statusIssuesOnly || attentionOnly" class="mt-gc-8 flex flex-wrap items-center justify-between gap-gc-8 text-gc-12">
         <span class="repository-filter-chip">{{ attentionOnly ? WORKSPACE_COPY.attention : DASHBOARD_ATTENTION_COPY.statusFilter }} · {{ attentionOnly ? attentionPathSet.size : statusIssues.length }}</span>
-        <GcButton unstyled type="button" class="text-ac2 focus-visible:outline focus-visible:outline-ac" @click="showAllRepositories">{{ DASHBOARD_ATTENTION_COPY.clearStatusFilter }}</GcButton>
+        <GcButton size="text" variant="accentSoft" type="button" @click="showAllRepositories">{{ DASHBOARD_ATTENTION_COPY.clearStatusFilter }}</GcButton>
       </div>
     </div>
     <GcEmptyState v-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />

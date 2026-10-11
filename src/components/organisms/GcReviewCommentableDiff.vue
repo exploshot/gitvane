@@ -169,8 +169,7 @@ function publishedResolved(line: DiffLine): boolean {
     >
       <span>{{ REVIEW_SCOPED_DIFF_COPY.hiddenHunks(hiddenHunkCount) }}</span>
       <GcButton
-        size="content" variant="ghost" type="button"
-        class="review-scoped-diff-toggle"
+        size="text" variant="softLink" type="button"
         :aria-pressed="wholeFileRevealed"
         @click="wholeFileRevealed = !wholeFileRevealed"
       >{{ scopeToggleLabel }}</GcButton>
@@ -198,7 +197,7 @@ function publishedResolved(line: DiffLine): boolean {
           v-if="commentingEnabled"
           #line-affordance="{ line, side }"
         >
-          <GcButton size="content" variant="ghost"
+          <GcButton size="iconSmall" variant="muted"
             v-if="(side !== 'old' || line.origin !== 'context') && commentAffordanceLabel(path, line)"
             type="button"
             class="line-comment-affordance"
@@ -308,7 +307,6 @@ function publishedResolved(line: DiffLine): boolean {
   color: var(--gc-tx3);
   font-size: var(--gc-size-11);
 }
-.review-scoped-diff-toggle { color: var(--gc-ac2); text-decoration: underline; }
 .rv-line-actions { font-size: var(--gc-size-12); }
 .rv-line-actions--expanded {
   display: grid;
@@ -335,5 +333,4 @@ function publishedResolved(line: DiffLine): boolean {
 }
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rv-line-comments button { text-decoration: underline; }
-.line-comment-affordance { display: inline-flex; align-items: center; justify-content: center; }
 </style>

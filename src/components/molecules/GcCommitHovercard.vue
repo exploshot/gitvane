@@ -63,7 +63,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
       @mouseenter="emit('enter')" @focusin="emit('enter')" @mouseleave="emit('leave', $event)" @focusout="emit('leave', $event)">
       <header class="border-b border-bd px-gc-14 py-gc-10">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ commit.summary }}</h3>
-        <GcButton v-if="issueId" size="content" variant="ghost" type="button" data-commit-issue class="mt-gc-6 inline-flex rounded-gc-3 bg-acbg px-gc-6 py-gc-2 text-gc-11 text-ac2 hover:outline hover:outline-ac focus-visible:outline focus-visible:outline-ac" :aria-label="`${copy.linkedIssue}: ${issueId}`" @click="emit('openIssue')">{{ issueId }}</GcButton>
+        <GcButton v-if="issueId" unstyled type="button" data-commit-issue class="mt-gc-6 inline-flex rounded-gc-3 bg-acbg px-gc-6 py-gc-2 text-gc-11 text-ac2 hover:outline hover:outline-ac focus-visible:outline focus-visible:outline-ac" :aria-label="`${copy.linkedIssue}: ${issueId}`" @click="emit('openIssue')">{{ issueId }}</GcButton>
       </header>
       <div class="space-y-gc-12 p-gc-14">
         <p v-if="body.trim()" data-commit-body class="overflow-y-auto whitespace-pre-wrap text-gc-11 leading-relaxed text-tx2" :style="{ maxHeight: `${COMMIT_HOVER.bodyMaxHeightPx}px` }">{{ body }}</p>

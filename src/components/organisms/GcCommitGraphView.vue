@@ -21,7 +21,7 @@ function retry(): void {
     <div v-else-if="loadState === 'loading'" class="flex flex-1" />
     <div v-else-if="ipcContractState === 'bindings-out-of-date' || graphLoadError !== null || loadState === 'error' && branchLoadError === null" class="flex flex-1 flex-col items-center justify-center gap-gc-8" role="status" data-ui="graph.unavailable">
       <GcEmptyState icon="repository" :line="INDEX_COPY.indexUnavailable" :detail="INDEX_COPY.historyLoadFailed" />
-      <GcButton unstyled v-if="store.repoPath !== null && ipcContractState === 'current'" data-ui="graph.retry" class="underline" @click="retry">{{ REPOSITORY_COPY.retry }}</GcButton>
+      <GcButton size="text" variant="link" v-if="store.repoPath !== null && ipcContractState === 'current'" data-ui="graph.retry" class="underline" @click="retry">{{ REPOSITORY_COPY.retry }}</GcButton>
     </div>
     <div v-else-if="commitGraph.length === 0" class="flex flex-1 items-center justify-center text-gc-12_5 text-tx3">
       {{ REPOSITORY_COPY.emptyGraph }}

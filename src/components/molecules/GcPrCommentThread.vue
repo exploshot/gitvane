@@ -56,7 +56,7 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
       <div class="rv-thread-body" v-html="rendered(comment.body)" />
     </article>
     <GcPrCommentComposer v-if="replying" :save-label="copy.reply" :disabled="replyDisabled" @save="submitReply" @cancel="emit('cancelReply')" />
-    <GcButton v-else size="row" class="rv-thread-reply-trigger" :disabled="replyDisabled" @click="emit('startReply')">{{ copy.reply }}</GcButton>
+    <GcButton v-else size="row" class="self-start" :disabled="replyDisabled" @click="emit('startReply')">{{ copy.reply }}</GcButton>
   </div>
 </template>
 
@@ -70,5 +70,4 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
 .rv-thread-body { margin-top: 4px; overflow-wrap: anywhere; }
 .rv-thread-body :deep(p) { white-space: pre-wrap; }
 .rv-thread-body :deep(code) { background: var(--gc-elev2); padding: 0 4px; border-radius: 3px; }
-.rv-thread-reply-trigger { align-self: flex-start; }
 </style>

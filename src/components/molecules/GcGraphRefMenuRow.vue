@@ -31,10 +31,10 @@ const detail = computed(() => props.entry.worktreePath === null
       <GcIcon name="check" size="chip" />{{ GRAPH_REF_MENU_COPY.current }}
     </span>
     <GcIcon v-if="entry.worktreePath !== null" name="worktree" size="chip" data-ref-worktree class="shrink-0 text-teal" />
-    <GcButton unstyled
+    <GcButton size="row"
       v-if="entry.action !== 'none'" type="button" :[GRAPH_REF_MENU_ACTION_ATTRIBUTE]="entry.action"
       :disabled="pending" :title="pending ? GRAPH_REF_MENU_COPY.busy : actionLabel"
-      class="shrink-0 rounded-gc-4 border border-bd px-gc-6 py-gc-1 text-gc-10 text-tx2 hover:bg-elev disabled:opacity-dimmed focus-visible:outline focus-visible:outline-ac"
+      class="shrink-0"
       @click="emit('act', entry)"
     >{{ actionLabel }}</GcButton>
     <em v-else-if="!entry.isCurrent" data-ref-read-only class="shrink-0 text-gc-10 not-italic text-tx3">{{ GRAPH_REF_MENU_COPY.readOnly }}</em>

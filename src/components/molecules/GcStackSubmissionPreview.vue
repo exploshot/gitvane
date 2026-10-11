@@ -111,10 +111,10 @@ function actionLabel(action: StackSubmissionAction): string {
       </ol>
     </div>
     <div class="flex gap-gc-8">
-      <GcButton unstyled data-stack-submission-confirm type="button" :disabled="busy" class="rounded-gc-6 bg-ac px-gc-10 py-gc-6 text-gc-12 text-on-accent" @click="$emit('confirm')">
+      <GcButton size="sm" variant="primary" data-stack-submission-confirm type="button" :disabled="busy" @click="$emit('confirm')">
         {{ busy ? STACK_COPY.submissionConfirming : STACK_COPY.submissionConfirm }}
       </GcButton>
-      <GcButton unstyled data-stack-submission-cancel type="button" :disabled="busy" class="rounded-gc-6 border border-bd px-gc-10 py-gc-6 text-gc-12 text-tx2" @click="$emit('cancel')">
+      <GcButton size="sm" variant="secondary" data-stack-submission-cancel type="button" :disabled="busy" @click="$emit('cancel')">
         {{ STACK_COPY.submissionCancel }}
       </GcButton>
     </div>

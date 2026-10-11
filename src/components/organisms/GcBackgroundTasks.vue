@@ -133,11 +133,11 @@ onBeforeUnmount(() => {
 
 <template>
   <span class="inline-flex min-w-0 shrink items-center" data-ui="background-tasks">
-    <GcButton size="content" variant="ghost"
+    <GcButton size="trigger" variant="trigger"
       v-if="visible" ref="trigger" type="button" data-ui="background-tasks.trigger"
       aria-haspopup="dialog" :aria-expanded="open" :aria-controls="open ? panelId : undefined"
       :aria-label="`${copy.trigger}: ${summary}`"
-      class="inline-flex min-w-0 items-center gap-gc-6 rounded-gc-3 px-gc-4 hover:text-tx focus-visible:outline focus-visible:outline-ac"
+      class="min-w-0"
       @click="toggle" @keydown="onTriggerKeydown"
     >
       <template v-if="current !== null">
@@ -175,8 +175,8 @@ onBeforeUnmount(() => {
               <span class="min-w-0 flex-1 truncate" data-ui="background-tasks.task-label">{{ label(task) }}</span>
               <span class="shrink-0 font-mono text-tx3" data-ui="background-tasks.elapsed">{{ copy.elapsed(now - task.startedAt) }}</span>
               <span v-if="task.queuedWaitMs !== null" class="shrink-0 font-mono text-tx3" data-ui="background-tasks.queued-wait">{{ copy.waited(task.queuedWaitMs) }}</span>
-              <GcButton size="content" variant="ghost"
-                v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="gc-settings-button shrink-0"
+              <GcButton size="compact"
+                v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="shrink-0"
                 :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
               >{{ task.cancelling ? copy.cancelling : copy.cancel }}</GcButton>
             </div>
@@ -203,8 +203,8 @@ onBeforeUnmount(() => {
             <li v-for="task in queued" :key="task.id" data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
               <span class="min-w-0 flex-1 truncate">{{ label(task) }}</span>
               <span class="shrink-0 font-mono text-tx3">{{ copy.elapsed(now - task.queuedAt) }}</span>
-              <GcButton size="content" variant="ghost"
-                v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="gc-settings-button shrink-0"
+              <GcButton size="compact"
+                v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="shrink-0"
                 :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
               >{{ task.cancelling ? copy.cancelling : copy.cancel }}</GcButton>
             </li>

@@ -240,7 +240,7 @@ onBeforeUnmount(() => {
     <div v-for="group in compact ? REPOSITORY_COMMAND_COMPACT_GROUPS : REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
       <template v-for="kind in group.commands" :key="kind">
         <GcTooltip v-slot="{ describedBy }" :text="copy[kind]">
-          <GcButton unstyled type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
+          <GcButton size="control" variant="quiet" type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
             :aria-controls="active === kind ? panelId : undefined"
             :disabled="commandDisabled(kind)" @click="onCommandClick(kind, $event)">{{ copy[kind] }}</GcButton>
         </GcTooltip>
@@ -257,14 +257,14 @@ onBeforeUnmount(() => {
       </template>
     </div>
     <div v-if="compact" class="command-group network-split" role="group" :aria-label="copy.networkCommands">
-      <GcButton unstyled type="button" data-ui="repo.command.fetch" :disabled="commandDisabled('fetch')" @click="onCommandClick('fetch', $event)">{{ copy.fetch }}</GcButton>
+      <GcButton size="control" variant="quiet" type="button" data-ui="repo.command.fetch" :disabled="commandDisabled('fetch')" @click="onCommandClick('fetch', $event)">{{ copy.fetch }}</GcButton>
       <GcMenuButton :label="copy.networkCommands" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" panel-class="command-menu">
         <GcIcon name="chevronDown" size="tiny" />
         <template #panel><GcButton unstyled v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</GcButton></template>
       </GcMenuButton>
     </div>
     <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
-      <header><b>{{ copy[active] }}</b><GcButton unstyled type="button" @click="close()">{{ copy.close }}</GcButton></header>
+      <header><b>{{ copy[active] }}</b><GcButton size="control" variant="quiet" type="button" @click="close()">{{ copy.close }}</GcButton></header>
 
       <GcCommitComposer v-if="active === 'commit'" />
       <template v-else-if="active === 'branch'">
@@ -272,12 +272,12 @@ onBeforeUnmount(() => {
           <label>{{ copy.branchName }}<GcTextInput v-model="branchName" required :disabled="pending" /></label>
           <label>{{ copy.startPoint }}<GcTextInput v-model="startPoint" required :disabled="pending" /></label>
           <p>{{ copy.createHint }}</p>
-          <GcButton unstyled class="command-submit" type="submit" :disabled="busy || !branchName.trim() || !startPoint.trim()">{{ copy.createBranch }}</GcButton>
+          <GcButton size="sm" class="self-end" type="submit" :disabled="busy || !branchName.trim() || !startPoint.trim()">{{ copy.createBranch }}</GcButton>
         </form>
         <form class="delete-branch" @submit.prevent="deleteBranch">
           <label>{{ copy.deleteBranch }}<GcSelect v-model="deleteTarget" :disabled="pending"><option value="" disabled>{{ copy.chooseBranch }}</option><option v-for="branch in deletableBranches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect></label>
           <label class="checkbox"><GcCheckbox v-model="deleteConfirmed" :label="copy.confirmDelete" :disabled="pending || !deleteTarget" />{{ copy.confirmDelete }}</label>
-          <GcButton unstyled class="command-submit" type="submit" :disabled="busy || !deleteTarget || !deleteConfirmed">{{ copy.deleteBranch }}</GcButton>
+          <GcButton size="sm" class="self-end" type="submit" :disabled="busy || !deleteTarget || !deleteConfirmed">{{ copy.deleteBranch }}</GcButton>
         </form>
       </template>
       <form v-else-if="active === 'pull'" @submit.prevent="pullPolicy && actions.pull(pullPolicy)">
@@ -296,7 +296,7 @@ onBeforeUnmount(() => {
           <p v-if="pullOutcome.targetOid">{{ copy.pullTarget }}: {{ pullOutcome.targetOid }}</p>
         </template>
         <GcButton v-if="pullJob" data-ui="repo.pull.cancel" @click="actions.cancelPull">{{ copy.cancelPull }}</GcButton>
-        <GcButton unstyled class="command-submit" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</GcButton>
+        <GcButton size="sm" class="self-end" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</GcButton>
       </form>
       <form v-else @submit.prevent="active === 'fetch' ? actions.fetch(remote, prune, tags) : actions.push(remote)">
         <label>{{ copy.remote }}<GcSelect v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></GcSelect></label>
@@ -306,7 +306,7 @@ onBeforeUnmount(() => {
           <label class="checkbox"><GcCheckbox v-model="tags" :label="copy.tags" :disabled="pending" />{{ copy.tags }}</label>
         </template>
         <template v-else><p v-if="branchUnavailable || repository.branchesLoaded">{{ branchLabel }}</p><p>{{ copy.pushHint }}</p></template>
-        <GcButton unstyled class="command-submit" type="submit" :disabled="busy || remotesLoading || !remote || active === 'push' && !repository.currentBranch">{{ copy[active] }}</GcButton>
+        <GcButton size="sm" class="self-end" type="submit" :disabled="busy || remotesLoading || !remote || active === 'push' && !repository.currentBranch">{{ copy[active] }}</GcButton>
       </form>
     </section>
   </div>
@@ -328,10 +328,7 @@ onBeforeUnmount(() => {
 .command-pending { display: inline-flex; align-items: center; gap: var(--gc-size-6); }
 .command-pending::before { content: ''; width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); background: var(--gc-amber); }
 .repository-commands > span { color: var(--gc-tx2); font-size: var(--gc-size-11); }
-button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-4); }
-button:hover:not(:disabled) { background: var(--gc-elev); }
-button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
 .command-panel { position: fixed; z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; white-space: normal; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 var(--gc-size-8) var(--gc-size-24) var(--gc-shadow); }
 header { display: flex; align-items: center; justify-content: space-between; }
 form { display: flex; flex-direction: column; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
@@ -342,6 +339,5 @@ textarea { resize: vertical; }
 .checkbox input { width: auto; }
 p { color: var(--gc-tx2); overflow-wrap: anywhere; font-size: var(--gc-size-11); }
 .command-error { color: var(--gc-red); }
-.command-submit { align-self: flex-end; border: 1px solid var(--gc-bd); background: var(--gc-elev); }
 .delete-branch { border-top: 1px solid var(--gc-bd); padding-top: var(--gc-size-12); margin-top: var(--gc-size-12); }
 </style>

@@ -44,10 +44,10 @@ function toggleConnect(): void {
         <div>
           <h4 class="gc-settings-label">{{ entry.connectionId }}</h4>
         </div>
-        <GcButton unstyled v-if="entry.canDisconnect" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</GcButton>
+        <GcButton size="compact" v-if="entry.canDisconnect" :disabled="providers.busy" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</GcButton>
       </div>
       <div class="gc-settings-row">
-        <GcButton unstyled class="gc-settings-button" :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
+        <GcButton size="compact" :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
       </div>
     </template>
     <div v-for="account in providers.accounts" :key="account.connectionId" class="gc-settings-row" data-settings-accounts-account>
@@ -61,11 +61,11 @@ function toggleConnect(): void {
           </template>
         </div>
       </div>
-      <GcButton unstyled class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</GcButton>
+      <GcButton size="compact" :disabled="providers.busy" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</GcButton>
     </div>
     <p v-if="!providers.accounts.length && !providers.accountsLoading" class="gc-settings-row gc-settings-description">{{ copy.noAccounts }}</p>
     <div class="gc-settings-row">
-      <GcButton unstyled class="gc-settings-button" data-settings-accounts-toggle @click="toggleConnect">{{ connectFormVisible ? copy.closeConnect : copy.addAccount }}</GcButton>
+      <GcButton size="compact" data-settings-accounts-toggle @click="toggleConnect">{{ connectFormVisible ? copy.closeConnect : copy.addAccount }}</GcButton>
     </div>
   </GcSettingsGroup>
   <GcProviderConnectionForm v-if="connectFormVisible" :busy="providers.connecting" @connect="connect" />

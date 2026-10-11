@@ -196,7 +196,7 @@ function onKeydown(event: KeyboardEvent): void {
       <aside v-if="selectedPreview !== null" class="w-2/5 min-w-gc-280 max-w-md overflow-y-auto border-l border-bd bg-panel max-md:max-h-gc-260 max-md:w-full max-md:min-w-0 max-md:border-l-0 max-md:border-t" :aria-label="PR_DASHBOARD_COPY.preview" data-ui="pull-request-preview">
         <header class="flex items-start justify-between gap-gc-8 border-b border-bd p-gc-14">
           <div class="min-w-0"><p class="font-mono text-gc-11 text-tx3">#{{ selectedPreview.number }}</p><h2 class="break-words text-gc-13 font-semibold">{{ selectedPreview.title }}</h2></div>
-          <GcButton unstyled type="button" class="text-gc-11 text-tx3 hover:text-tx" @click="previewId = null">{{ PR_DASHBOARD_COPY.closePreview }}</GcButton>
+          <GcButton size="micro" variant="ghost" type="button" class="text-tx3 hover:text-tx" @click="previewId = null">{{ PR_DASHBOARD_COPY.closePreview }}</GcButton>
         </header>
         <div class="flex flex-col gap-gc-14 p-gc-14 text-gc-11_5">
           <div class="flex flex-wrap items-center gap-gc-6"><GcStatusPill :tone="PR_STATE_TONE[selectedPreview.state]" :label="PR_STATE_COPY[selectedPreview.state]" /><span>{{ activityLabel(selectedPreview.providerUpdatedAt) }}</span></div>

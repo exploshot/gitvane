@@ -104,9 +104,8 @@ function toggle(nodeId: ReviewNodeId): void {
 <template>
   <article :data-review-analysis-file="sectionsOnly ? undefined : file.path" class="review-analysis-file" :data-review-mark="fileMarkStatus" :data-review-priority="file.reviewPriority">
     <header v-if="!sectionsOnly" class="review-analysis-file-header">
-      <GcButton unstyled
+      <GcButton size="tinyIcon" variant="muted"
         type="button"
-        class="review-analysis-disclosure"
         :aria-expanded="expanded"
         :aria-label="copy.toggleFile(file.path, expanded)"
         @click="toggle(fileNode)"
@@ -117,7 +116,7 @@ function toggle(nodeId: ReviewNodeId): void {
         <span class="review-analysis-file-path" :title="file.path">{{ file.path }}</span>
         <span v-if="file.previousPath" class="review-analysis-file-previous">{{ copy.renamedFrom(file.previousPath) }}</span>
       </div>
-      <GcButton unstyled type="button" :disabled="marks.pending || marks.scope === null" :aria-label="fileMarkLabel" :title="fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel" @click="marks.toggle(fileNode)">{{ fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel }}</GcButton>
+      <GcButton size="micro" variant="ghost" type="button" :disabled="marks.pending || marks.scope === null" :aria-label="fileMarkLabel" :title="fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel" @click="marks.toggle(fileNode)">{{ fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel }}</GcButton>
       <div class="review-analysis-file-badges">
         <span v-if="hotspot" class="review-analysis-hotspot" :title="copy.hotspotDetail(hotspot)">{{ copy.hotspotBadge(hotspot) }}</span>
         <GcReviewKindBadge :kind="file.changeKind" />
@@ -167,9 +166,6 @@ function toggle(nodeId: ReviewNodeId): void {
 .review-analysis-file[data-review-mark="olderHead"] { opacity: var(--gc-review-visited-opacity); }
 .review-analysis-file { border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
 .review-analysis-file-header { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; padding: var(--gc-size-7) var(--gc-size-8); background: var(--gc-panel); }
-.review-analysis-disclosure { display: grid; width: var(--gc-size-18); height: var(--gc-size-18); flex: none; place-items: center; border-radius: var(--gc-size-3); color: var(--gc-tx3); font-size: var(--gc-size-15); line-height: 1; }
-.review-analysis-disclosure:hover { background: var(--gc-elev2); color: var(--gc-tx); }
-.review-analysis-disclosure:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 .review-analysis-file-copy { display: grid; min-width: 0; flex: 1; gap: var(--gc-size-2); }
 .review-analysis-file-path { overflow: hidden; color: var(--gc-tx); font-family: var(--gc-font-mono); font-size: var(--gc-size-11_5); text-overflow: ellipsis; white-space: nowrap; }
 .review-analysis-file-previous { overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10); text-overflow: ellipsis; white-space: nowrap; }

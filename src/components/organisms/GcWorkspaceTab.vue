@@ -120,12 +120,12 @@ defineExpose({ focus })
       <GcStatusPill v-else data-ui="workspace-tab-local" tone="neutral" :label="REPOSITORY_COPY.local" />
       <GcAgentCountBadge :count="agentCount" />
     </div>
-    <GcButton unstyled
+    <GcButton size="iconSmall" variant="icon"
       type="button"
       data-ui="workspace-tab-close"
       :aria-label="WORKSPACE_TAB_COPY.closeTabLabel(displayLabel)"
       :class="[props.current ? '' : WORKSPACE_TAB_CLOSE_HIDDEN_CLASS, WORKSPACE_TAB_CLOSE_VISIBLE_CLASSES]"
-      class="flex h-gc-24 w-gc-24 shrink-0 items-center justify-center self-center rounded-gc-4 bg-transparent text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac"
+      class="self-center"
       @click="emit('close')"
     >
       <GcIcon name="close" size="tiny" />

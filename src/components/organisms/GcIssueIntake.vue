@@ -39,7 +39,7 @@ const {
           </GcEmptyState>
           <template v-else-if="state.kind === 'unavailable' || state.kind === 'authorization'"></template>
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">
-            <GcButton unstyled v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
+            <GcButton size="sm" v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
           </div>
           <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
           <div v-if="displayIssues.length" class="issue-column-headings" aria-hidden="true">
@@ -65,9 +65,9 @@ const {
               </span>
               <span class="issue-updated">{{ updatedLabel(entry) }}</span>
               <span class="issue-actions">
-                <GcButton unstyled type="button" data-ui="issue.open" :aria-label="copy.open" :title="copy.open" :disabled="opening" @click.stop="openEntry(entry)"><GcIcon name="externalLink" size="utility" /></GcButton>
-                <GcButton unstyled type="button" data-ui="issue.start" :aria-label="copy.startWork" :title="copy.startWork" :disabled="starting" @click.stop="startEntry(entry)"><GcIcon name="branch" size="utility" /></GcButton>
-                <GcButton unstyled type="button" data-ui="issue.menu" :aria-label="copy.contextActions" :title="copy.contextActions" @click.stop="toggleMenu(entry)"><GcIcon name="moreHorizontal" size="utility" /></GcButton>
+                <GcButton size="iconAction" variant="mutedIcon" type="button" data-ui="issue.open" :aria-label="copy.open" :title="copy.open" :disabled="opening" @click.stop="openEntry(entry)"><GcIcon name="externalLink" size="utility" /></GcButton>
+                <GcButton size="iconAction" variant="mutedIcon" type="button" data-ui="issue.start" :aria-label="copy.startWork" :title="copy.startWork" :disabled="starting" @click.stop="startEntry(entry)"><GcIcon name="branch" size="utility" /></GcButton>
+                <GcButton size="iconAction" variant="mutedIcon" type="button" data-ui="issue.menu" :aria-label="copy.contextActions" :title="copy.contextActions" @click.stop="toggleMenu(entry)"><GcIcon name="moreHorizontal" size="utility" /></GcButton>
               </span>
               <div v-if="menuKey === entry.key" class="issue-menu" role="menu" :aria-label="copy.contextActions">
                 <GcButton unstyled role="menuitem" type="button" @click.stop="startEntry(entry)">{{ copy.startWork }}</GcButton>
@@ -76,23 +76,23 @@ const {
             </li>
           </ul>
           <div v-else-if="state.kind === 'ready' && source === ISSUE_SOURCE_IDS.youtrack && trackerListReady && !trackerLoading && trackerBindings.length === 0 && trackerError === null" class="issue-message">
-            <GcButton unstyled type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
+            <GcButton size="sm" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
           </div>
           <GcEmptyState v-else-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && trackerError === null && nextCursor === null"
             icon="search" :line="visibleIssues.length || issueState !== ISSUE_STATE_IDS.open ? copy.noResults : copy.empty" />
           <div v-if="state.kind === 'ready' && (issues.length || history.length || nextCursor !== null)" class="pages">
-            <GcButton unstyled type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</GcButton>
-            <GcButton unstyled type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</GcButton>
+            <GcButton size="sm" type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</GcButton>
+            <GcButton size="sm" type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</GcButton>
           </div>
-          <GcButton unstyled v-if="hasTrackerPages" type="button" class="issue-more" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</GcButton>
+          <GcButton size="sm" v-if="hasTrackerPages" type="button" class="mx-gc-14 my-gc-8" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</GcButton>
         </div>
         <aside v-if="selected" class="issue-detail" :aria-label="copy.details">
           <header class="issue-detail-header">
             <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ entryTitle(selected) }}</h2></div>
-            <GcButton unstyled type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></GcButton>
+            <GcButton size="iconAction" variant="mutedIcon" type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></GcButton>
           </header>
           <div v-if="detailUnavailable" class="issue-detail-body">
-            <GcButton unstyled type="button" @click="selected.kind === 'tracker' ? loadTrackerDetail() : selectEntry(selected)">{{ copy.retryDetail }}</GcButton>
+            <GcButton size="sm" type="button" @click="selected.kind === 'tracker' ? loadTrackerDetail() : selectEntry(selected)">{{ copy.retryDetail }}</GcButton>
           </div>
           <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
@@ -106,7 +106,7 @@ const {
             <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
             <section v-if="!detailLoading"><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="selected.issue.details?.linkedPullRequests?.length || linkedPullRequests(selected).length"><li v-for="link in selected.issue.details?.linkedPullRequests ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.id }} · {{ link.title }}</li><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else-if="selected.issue.details?.linkedPullRequests">{{ copy.noLinkedPullRequests }}</p></section>
             <section v-if="!detailLoading"><h3>{{ copy.linkedIssues }}</h3><ul v-if="selected.issue.details?.linkedIssues?.length"><li v-for="link in selected.issue.details?.linkedIssues ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.relationship }} · {{ link.id }} {{ link.title }}</li></ul><p v-else-if="selected.issue.details?.linkedIssues">{{ copy.noLinkedIssues }}</p></section>
-            <div class="issue-detail-actions"><GcButton unstyled type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</GcButton><GcButton unstyled type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</GcButton></div>
+            <div class="issue-detail-actions"><GcButton size="sm" type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</GcButton><GcButton size="sm" type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</GcButton></div>
           </div>
         </aside>
       </GcCard>
@@ -117,7 +117,6 @@ const {
 
 <style scoped>
 .issue-intake { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; gap: var(--gc-island-gap); }
-.issue-sync-button, .issue-link-button, .pages button, .issue-more, .issue-detail-actions button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 5px 8px; font-size: 12px; }
 .issue-content { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; gap: var(--gc-island-gap); overflow: hidden; }
 .issue-card { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .issue-main { flex: 1; min-width: 0; overflow-y: auto; }
@@ -145,8 +144,6 @@ const {
 .issue-source { display: inline-flex; width: var(--issue-source-width); flex: none; align-items: center; gap: var(--gc-size-4); color: var(--gc-ac2); }
 .issue-updated { width: 52px; flex: none; color: var(--gc-tx3); text-align: right; white-space: nowrap; }
 .issue-actions { display: flex; width: 78px; flex: none; justify-content: flex-end; }
-.issue-actions button, .issue-detail-header button { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 4px; color: var(--gc-tx3); }
-.issue-actions button:hover, .issue-detail-header button:hover { color: var(--gc-tx); background: var(--gc-elev); }
 .issue-menu { position: absolute; z-index: 10; top: 32px; right: 10px; display: grid; min-width: 150px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 4px; background: var(--gc-panel); box-shadow: 0 8px 20px #0003; }
 .issue-menu button { padding: 6px 8px; border-radius: 4px; text-align: left; }
 .issue-menu button:hover { background: var(--gc-elev); }
@@ -159,7 +156,6 @@ const {
 .issue-detail-meta, .issue-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; color: var(--gc-tx3); }
 .issue-branch { display: flex; align-items: center; gap: 6px; }
 .pages { display: flex; gap: 8px; padding: 8px 14px; }
-.issue-more { margin: 8px 14px; }
 .issue-shortcuts { padding: 0 12px; color: var(--gc-tx3); font-size: 11px; }
 button:disabled { opacity: .5; }
 </style>

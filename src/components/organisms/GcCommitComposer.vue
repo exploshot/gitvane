@@ -311,16 +311,16 @@ defineExpose({ focus })
     <label>{{ copy.summary }}<GcTextInput ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput" /></label>
     <div v-if="suggestion" data-ui="commit.suggestion">
       <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>
-      <GcButton unstyled type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</GcButton>
+      <GcButton size="sm" type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</GcButton>
     </div>
     <label>{{ copy.description }}<GcTextarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
     <label class="checkbox"><GcCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
-    <GcButton unstyled v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</GcButton>
+    <GcButton size="sm" v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</GcButton>
     <p v-else-if="!editing && name && email" data-ui="commit.identity">{{ copy.identity(name, email) }}</p>
     <details :open="optionsOpen" @toggle="toggleOptions">
       <summary>{{ copy.commitOptions }}</summary>
       <p v-if="missing">{{ copy.identityMissing }}</p>
-      <GcButton unstyled v-if="!editing" type="button" data-ui="commit.editIdentity" :disabled="pending || identityLoading || !active" @click="editing = true">{{ copy.editIdentity }}</GcButton>
+      <GcButton size="sm" v-if="!editing" type="button" data-ui="commit.editIdentity" :disabled="pending || identityLoading || !active" @click="editing = true">{{ copy.editIdentity }}</GcButton>
       <div v-else class="author-fields">
         <label>{{ copy.authorName }}<GcTextInput v-model="name" data-ui="commit.authorName" required :disabled="pending || identityLoading || !active" @input="onAuthorInput" /></label>
         <label>{{ copy.authorEmail }}<GcTextInput v-model="email" data-ui="commit.authorEmail" type="email" required :disabled="pending || identityLoading || !active" @input="onAuthorInput" /></label>
@@ -328,7 +328,7 @@ defineExpose({ focus })
       <p>{{ copy.authorHint }}</p>
 
     </details>
-    <GcButton unstyled class="command-submit" data-ui="commit.submit" type="submit" :disabled="commitBlocked">{{ amend ? copy.amend : copy.commit }}</GcButton>
+    <GcButton size="sm" class="self-stretch" data-ui="commit.submit" type="submit" :disabled="commitBlocked">{{ amend ? copy.amend : copy.commit }}</GcButton>
   </form>
 </template>
 
@@ -344,8 +344,5 @@ p { color: var(--gc-tx2); overflow-wrap: anywhere; font-size: var(--gc-size-11);
 pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--gc-tx2); }
 .command-error { color: var(--gc-red); }
 button, summary { cursor: pointer; }
-button { padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); font-size: var(--gc-size-12); }
-button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
-.command-submit { align-self: stretch; border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-elev); }
+input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 </style>

@@ -50,7 +50,7 @@ const statusId = useId()
       <time :datetime="openedAtIso" class="sr-only">{{ DASHBOARD_ROW_COPY.lastOpened(openedAt) }}</time>
     </span>
     <span class="repo-actions">
-      <GcButton unstyled type="button" :disabled="disabled" class="repo-open rounded-gc-6 border border-bd bg-panel px-gc-12 py-gc-6 text-center text-gc-12 font-medium text-tx disabled:cursor-wait" @click.stop="$emit('open')">{{ active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.openRecent }}</GcButton>
+      <GcButton size="sm" variant="surface" type="button" :disabled="disabled" class="repo-open" @click.stop="$emit('open')">{{ active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.openRecent }}</GcButton>
       <span class="repo-freshness" :title="DASHBOARD_ROW_COPY.lastOpened(openedAt)"><slot name="freshness"><time :datetime="openedAtIso">{{ openedAt }}</time></slot></span>
       <GcMenuButton v-if="removable" :label="`${DASHBOARD_ROW_COPY.moreActions}: ${name}`" :disabled="disabled" trigger-class="repo-overflow" @click.stop>
         <GcIcon name="moreHorizontal" size="control" />

@@ -14,7 +14,6 @@ import {
   FEEDBACK_EMAIL_PATTERN,
   FEEDBACK_LIMITS as limits,
 } from '@/constants/feedback'
-import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { commands } from '@/api/ipcCommands'
 import type { FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
 import { useMessagesStore } from '@/stores/messages'
@@ -83,7 +82,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <GcButton unstyled type="button" :title="copy.title" :aria-label="copy.title" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac']" data-ui="feedback.open" @click="show">
+  <GcButton size="iconSmall" variant="icon" type="button" :title="copy.title" :aria-label="copy.title" data-ui="feedback.open" @click="show">
     <GcIcon name="file" size="utility" />
   </GcButton>
   <GcModal :open="open" :title="copy.title" @close="close">
@@ -98,9 +97,9 @@ async function submit(): Promise<void> {
       <label class="flex flex-col gap-gc-4">{{ copy.type }}<GcSelect v-model="kindId" required :disabled="sending || loading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"><option v-for="kind in kinds" :key="kind.id" :value="kind.id">{{ kind.name }}</option></GcSelect></label>
       <p v-if="loading" role="status">{{ copy.loading }}</p>
 
-      <GcButton unstyled v-if="kinds.length === 0 && !loading" type="button" class="text-ac" @click="load">{{ copy.retry }}</GcButton>
-      <GcButton unstyled type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid" class="rounded-gc-6 bg-ac p-gc-8 text-on-accent disabled:opacity-50">{{ sending ? copy.sending : copy.send }}</GcButton>
+      <GcButton size="text" variant="accent" v-if="kinds.length === 0 && !loading" type="button"  @click="load">{{ copy.retry }}</GcButton>
+      <GcButton size="sm" variant="primary" type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid">{{ sending ? copy.sending : copy.send }}</GcButton>
     </form>
-    <GcButton unstyled type="button" :disabled="sending" class="mt-gc-12 rounded-gc-6 border border-bd p-gc-6 text-tx2" @click="close">{{ copy.close }}</GcButton>
+    <GcButton size="sm" type="button" :disabled="sending" class="mt-gc-12" @click="close">{{ copy.close }}</GcButton>
   </GcModal>
 </template>

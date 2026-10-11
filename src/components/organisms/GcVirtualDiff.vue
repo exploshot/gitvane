@@ -289,18 +289,18 @@ watch(() => props.activeLine, (line) => {
       <template v-for="row in rows" :key="row.index">
         <div v-if="row.kind === 'header'" class="hunk-header" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-diff-hunk>
           <h3>{{ row.hunk.header }}</h3>
-          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ LINE_SELECTION_COPY.selected(lineSelection.count(row.hunk)) }} <GcButton unstyled type="button" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</GcButton></span>
+          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ LINE_SELECTION_COPY.selected(lineSelection.count(row.hunk)) }} <GcButton size="text" variant="ghost" type="button" class="underline" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</GcButton></span>
           <slot v-if="!preparing" name="actions" :hunk="row.hunk" :selection="lineSelection.selection(row.hunk)" :selected-count="lineSelection.count(row.hunk)" />
         </div>
         <div v-else-if="row.kind === 'gap' && row.gap" class="context-gap" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-context-gap="row.gap.id">
           <GcTooltip v-if="row.gap.allowUp && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.above">
-            <GcButton unstyled type="button" data-context-up :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.above, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')"><GcIcon name="chevronUp" aria-hidden="true" /></GcButton>
+            <GcButton size="context" variant="muted" type="button" data-context-up :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.above, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')"><GcIcon name="chevronUp" aria-hidden="true" /></GcButton>
           </GcTooltip>
           <GcTooltip v-if="row.gap.allowDown && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.below">
-            <GcButton unstyled type="button" data-context-down :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.below, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')"><GcIcon name="chevronDown" aria-hidden="true" /></GcButton>
+            <GcButton size="context" variant="muted" type="button" data-context-down :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.below, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')"><GcIcon name="chevronDown" aria-hidden="true" /></GcButton>
           </GcTooltip>
           <span v-if="!row.gap.loading">{{ row.gap.count > 0 ? `${row.gap.count} ${DIFF_CONTEXT_COPY.unchanged}` : DIFF_CONTEXT_COPY.allShown }}</span>
-          <GcButton unstyled v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.less, filePath, row.gap)" :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</GcButton>
+          <GcButton size="context" variant="muted" v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.less, filePath, row.gap)" :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</GcButton>
         </div>
         <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.line), 'active-line': matchesExpandedLine(row.line) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.line) ? '' : undefined">
           <div class="diff-line-row">
@@ -357,8 +357,6 @@ watch(() => props.activeLine, (line) => {
 .context-gap span { min-width: 0; overflow-wrap: anywhere; }
 .context-gap .context-error { color: var(--gc-red); flex-basis: 100%; }
 h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font: var(--gc-size-12) var(--gc-font-mono); }
-.context-gap button { flex: none; min-width: var(--gc-size-24); height: var(--gc-size-24); border-radius: var(--gc-size-4); }
-.context-gap button:hover, .context-gap button:focus-visible { background: var(--gc-elev2); outline: var(--gc-size-1) solid var(--gc-ac); }
 .diff-line { display: flex; flex-direction: column; min-height: var(--diff-row-height); }
 .diff-line-row { display: flex; line-height: var(--diff-row-height); }
 .line-content { flex: 1; min-width: 0; }
@@ -368,7 +366,6 @@ h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font
 .diff-line :deep(.line-comment-affordance:focus-visible), .split-row :deep(.line-comment-affordance:focus-visible) { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(var(--gc-size-1) * -1); }
 .selected-line { box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
 .selected-summary { font-size: var(--gc-size-11); flex: none; }
-.selected-summary button { text-decoration: underline; }
 .split-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: var(--diff-row-height); font: var(--gc-size-12)/var(--diff-row-height) var(--gc-font-mono); }
 .split-row-actions { min-width: 0; grid-row: 2; }
 .split-row-actions--old { grid-column: 1; }

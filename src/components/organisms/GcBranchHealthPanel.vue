@@ -183,7 +183,7 @@ async function deleteSelected(): Promise<void> {
           <span role="cell"><GcCheckbox :model-value="selected.has(row.branchName)" :label="copy.select(row.branchName)"
             :disabled="deleting || !removable(row.branchName)" @update:model-value="toggle(row.branchName)" /></span>
           <div class="min-w-0" role="cell">
-            <GcButton unstyled type="button" class="text-ac hover:underline" :aria-label="copy.openGraph(row.branchName)"
+            <GcButton size="text" variant="link" type="button" :aria-label="copy.openGraph(row.branchName)"
               :disabled="row.tipOid === null" @click="openGraph(row.tipOid)">{{ row.branchName }}</GcButton>
           </div>
           <GcStatusPill :tone="rowTone(row)" :label="rowStatus(row)" :data-ui="`branch-health.status.${row.branchName}`" role="cell" />

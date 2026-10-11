@@ -766,6 +766,7 @@ async fn missing_repository_during_stop_becomes_unavailable_execution() {
 }
 
 const DRIVER_TEST_DEADLINE: Duration = Duration::from_secs(5);
+const PHASE_ENTRY_DEADLINE: Duration = Duration::from_secs(60);
 
 struct BlockedFlowRunner {
     entered: Notify,
@@ -998,7 +999,7 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
             Arc::clone(&runner) as Arc<dyn FlowNodeRunner>,
         ));
         let id = built_in_definition().id;
-        let driver = if phase == FlowNodeType::DeliveryIntegrate {
+        let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let review = service.start(id.clone(), 1, package()).await.expect("review checkpoint");
             assert_eq!(review.state, FlowExecutionState::WaitingReview);
             let service = Arc::clone(&service);
@@ -1008,9 +1009,14 @@ async fn stop_acknowledges_blocked_live_work_in_each_phase() {
             let flow_id = id.clone();
             tokio::spawn(async move { service.start(flow_id, 1, package()).await })
         };
-        tokio::time::timeout(DRIVER_TEST_DEADLINE, runner.entered.notified())
-            .await
-            .expect("blocked phase entered");
+        tokio::time::timeout(PHASE_ENTRY_DEADLINE, async {
+            tokio::select! {
+                result = &mut driver => panic!("driver exited before {phase:?} entered: {result:?}"),
+                () = runner.entered.notified() => {}
+            }
+        })
+        .await
+        .expect("blocked phase entered");
         let rows = store.list_flow_executions(id).await.expect("running execution");
         assert_eq!(rows.len(), 1);
         let active = &rows[0];

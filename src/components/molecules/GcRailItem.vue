@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { IconName } from '@/constants/shell'
@@ -15,7 +16,7 @@ defineEmits<{ select: [] }>()
 
 <template>
   <GcTooltip :text="label" v-slot="{ describedBy }">
-    <button
+    <GcButton unstyled
       type="button"
       :disabled="dimmed"
       :aria-label="label"
@@ -27,6 +28,6 @@ defineEmits<{ select: [] }>()
     >
       <span v-if="active" class="absolute bottom-gc-10 left-0 top-gc-10 w-gc-2_5 rounded-gc-3 bg-ac" />
       <GcIcon :name="icon" size="rail" />
-    </button>
+    </GcButton>
   </GcTooltip>
 </template>

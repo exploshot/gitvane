@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, ref, watch } from 'vue'
 import { commands } from '@/types/generated/bindings'
 import type { MessageInsights, MessageUnavailableReason, MessageWarning } from '@/types/generated/bindings'
@@ -83,7 +86,7 @@ const amend = ref(false)
 const amendHeadSha = ref<string | null>(null)
 const amendStale = ref(false)
 const optionsOpen = ref(false)
-const summaryInput = ref<HTMLInputElement | null>(null)
+const summaryInput = ref<InstanceType<typeof GcTextInput> | null>(null)
 const message = computed(() => description.value.trim()
   ? `${summary.value.trim()}\n\n${description.value.trim()}` : summary.value.trim())
 const headSha = computed(() => repository.status?.headSha ?? null)
@@ -305,27 +308,27 @@ defineExpose({ focus })
     <GcCouplingWarnings v-if="stagedPaths.length > 0" :repo-path="repository.repoPath"
       :paths="stagedPaths" context="commit" />
     <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
-    <label>{{ copy.summary }}<input ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput"></label>
+    <label>{{ copy.summary }}<GcTextInput ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput" /></label>
     <div v-if="suggestion" data-ui="commit.suggestion">
       <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>
-      <button type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</button>
+      <GcButton unstyled type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</GcButton>
     </div>
-    <label>{{ copy.description }}<textarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
+    <label>{{ copy.description }}<GcTextarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
     <label class="checkbox"><GcSettingsCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
-    <button v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</button>
+    <GcButton unstyled v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</GcButton>
     <p v-else-if="!editing && name && email" data-ui="commit.identity">{{ copy.identity(name, email) }}</p>
     <details :open="optionsOpen" @toggle="toggleOptions">
       <summary>{{ copy.commitOptions }}</summary>
       <p v-if="missing">{{ copy.identityMissing }}</p>
-      <button v-if="!editing" type="button" data-ui="commit.editIdentity" :disabled="pending || identityLoading || !active" @click="editing = true">{{ copy.editIdentity }}</button>
+      <GcButton unstyled v-if="!editing" type="button" data-ui="commit.editIdentity" :disabled="pending || identityLoading || !active" @click="editing = true">{{ copy.editIdentity }}</GcButton>
       <div v-else class="author-fields">
-        <label>{{ copy.authorName }}<input v-model="name" data-ui="commit.authorName" required :disabled="pending || identityLoading || !active" @input="onAuthorInput"></label>
-        <label>{{ copy.authorEmail }}<input v-model="email" data-ui="commit.authorEmail" type="email" required :disabled="pending || identityLoading || !active" @input="onAuthorInput"></label>
+        <label>{{ copy.authorName }}<GcTextInput v-model="name" data-ui="commit.authorName" required :disabled="pending || identityLoading || !active" @input="onAuthorInput" /></label>
+        <label>{{ copy.authorEmail }}<GcTextInput v-model="email" data-ui="commit.authorEmail" type="email" required :disabled="pending || identityLoading || !active" @input="onAuthorInput" /></label>
       </div>
       <p>{{ copy.authorHint }}</p>
 
     </details>
-    <button class="command-submit" data-ui="commit.submit" type="submit" :disabled="commitBlocked">{{ amend ? copy.amend : copy.commit }}</button>
+    <GcButton unstyled class="command-submit" data-ui="commit.submit" type="submit" :disabled="commitBlocked">{{ amend ? copy.amend : copy.commit }}</GcButton>
   </form>
 </template>
 

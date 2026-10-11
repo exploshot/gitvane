@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -102,9 +103,9 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
       </GcButton>
     </div>
     <div class="dashboard-pr-filter px-gc-16 pb-gc-10" role="group" :aria-label="DASHBOARD_POLISH_COPY.pullRequestFilter">
-      <button type="button" :aria-pressed="bucket === null" @click="emit('update:bucket', null)">{{ DASHBOARD_POLISH_COPY.allPullRequests }}</button>
-      <button type="button" :aria-pressed="bucket === 'reviewRequested'" @click="emit('update:bucket', 'reviewRequested')">{{ DASHBOARD_POLISH_COPY.reviewRequests }}</button>
-      <button type="button" :aria-pressed="bucket === 'authored'" @click="emit('update:bucket', 'authored')">{{ DASHBOARD_POLISH_COPY.authoredRequests }}</button>
+      <GcButton unstyled type="button" :aria-pressed="bucket === null" @click="emit('update:bucket', null)">{{ DASHBOARD_POLISH_COPY.allPullRequests }}</GcButton>
+      <GcButton unstyled type="button" :aria-pressed="bucket === 'reviewRequested'" @click="emit('update:bucket', 'reviewRequested')">{{ DASHBOARD_POLISH_COPY.reviewRequests }}</GcButton>
+      <GcButton unstyled type="button" :aria-pressed="bucket === 'authored'" @click="emit('update:bucket', 'authored')">{{ DASHBOARD_POLISH_COPY.authoredRequests }}</GcButton>
     </div>
 
     <div ref="groupsElement" class="dashboard-pr-groups" :class="{ 'dashboard-pr-groups-filtered': bucket !== null }">
@@ -113,7 +114,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
         <div class="dashboard-pr-list px-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac" role="region" :aria-label="copy.heading[group.bucket]" tabindex="0">
           <ul v-if="group.page && group.page.items.length">
             <li v-for="row in group.page.items" :key="JSON.stringify([row.connectionId, row.repositoryRemoteId, row.pullRequest.number])" class="dashboard-pr-item">
-              <button type="button" class="dashboard-pr-row group w-full rounded-gc-6 px-gc-8 py-gc-8 text-left hover:bg-elev focus-visible:bg-elev focus-visible:outline focus-visible:outline-ac" :title="row.pullRequest.title" @click="inbox.openRow(row)">
+              <GcButton unstyled type="button" class="dashboard-pr-row group w-full rounded-gc-6 px-gc-8 py-gc-8 text-left hover:bg-elev focus-visible:bg-elev focus-visible:outline focus-visible:outline-ac" :title="row.pullRequest.title" @click="inbox.openRow(row)">
                 <span class="flex items-start gap-gc-8">
                   <span class="dashboard-pr-title min-w-0 flex-1 text-gc-13 font-semibold text-tx">{{ row.pullRequest.title }}</span>
                   <GcIcon name="chevronRight" size="branch" class="mt-gc-4 text-tx2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
@@ -128,15 +129,15 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
                   <GcStatusPill v-if="row.isDraft" tone="draft" :label="copy.draft" />
                   <GcStatusPill v-if="row.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]" />
                 </span>
-              </button>
+              </GcButton>
             </li>
           </ul>
-          <p v-else-if="group.page && !group.notice && !error && !syncError" class="text-gc-12 text-tx2">{{ copy.empty[group.bucket] }}</p>
+          <GcEmptyState v-else-if="group.page && !group.notice && !error && !syncError" icon="pullRequests" :line="copy.empty[group.bucket]" />
         </div>
       </section>
     </div>
     <div class="dashboard-pr-footer px-gc-16 py-gc-12">
-      <button type="button" class="text-gc-12 font-semibold text-ac focus-visible:outline focus-visible:outline-ac" @click="openReviews">{{ copy.viewAll }}</button>
+      <GcButton unstyled type="button" class="text-gc-12 font-semibold text-ac focus-visible:outline focus-visible:outline-ac" @click="openReviews">{{ copy.viewAll }}</GcButton>
     </div>
   </GcCard>
 </template>

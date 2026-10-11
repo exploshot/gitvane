@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
@@ -28,16 +29,16 @@ async function copyHash(): Promise<void> {
 <template>
   <span class="inline-flex flex-wrap items-center gap-gc-4">
     <GcTooltip v-slot="{ describedBy }" :text="[explanation, copy.reveal, sha].filter(Boolean).join('\n')">
-      <button type="button" data-ui="commit-hash.reveal" class="rounded text-ac2 underline decoration-dotted underline-offset-2 hover:text-tx focus-visible:outline focus-visible:outline-ac"
+      <GcButton unstyled type="button" data-ui="commit-hash.reveal" class="rounded text-ac2 underline decoration-dotted underline-offset-2 hover:text-tx focus-visible:outline focus-visible:outline-ac"
         :aria-describedby="describedBy" :aria-label="`${copy.reveal}: ${sha}`" @click="emit('navigate', sha)">
         {{ sha.slice(0, DETAIL_SHA_LENGTH) }}
-      </button>
+      </GcButton>
     </GcTooltip>
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.copy}\n${sha}`">
-      <button type="button" data-ui="commit-hash.copy" class="rounded p-gc-4 text-tx3 hover:bg-elev hover:text-tx focus-visible:outline focus-visible:outline-ac"
+      <GcButton unstyled type="button" data-ui="commit-hash.copy" class="rounded p-gc-4 text-tx3 hover:bg-elev hover:text-tx focus-visible:outline focus-visible:outline-ac"
         :aria-describedby="describedBy" :aria-label="`${copy.copy}: ${sha}`" @click="copyHash">
         <GcIcon :name="feedback === 'copied' ? 'check' : 'copy'" size="branch" />
-      </button>
+      </GcButton>
     </GcTooltip>
     <span v-if="feedback === 'copied'" role="status" class="text-green">{{ copy.copied }}</span>
   </span>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { NAVIGATION_COPY, NAVIGATION_HISTORY_BUTTON_CLASSES } from '@/constants/shell'
 
@@ -8,7 +9,7 @@ const emit = defineEmits<{ back: []; forward: [] }>()
 
 <template>
   <div class="flex shrink-0 items-center gap-gc-2">
-    <button
+    <GcButton unstyled
       type="button"
       data-ui="navigation-history.back"
       :aria-label="NAVIGATION_COPY.back"
@@ -18,8 +19,8 @@ const emit = defineEmits<{ back: []; forward: [] }>()
       @click="emit('back')"
     >
       <GcIcon name="chevron" size="control" class="rotate-90" />
-    </button>
-    <button
+    </GcButton>
+    <GcButton unstyled
       type="button"
       data-ui="navigation-history.forward"
       :aria-label="NAVIGATION_COPY.forward"
@@ -29,6 +30,6 @@ const emit = defineEmits<{ back: []; forward: [] }>()
       @click="emit('forward')"
     >
       <GcIcon name="chevron" size="control" class="-rotate-90" />
-    </button>
+    </GcButton>
   </div>
 </template>

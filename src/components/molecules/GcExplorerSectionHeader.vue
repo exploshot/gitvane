@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { ExplorerTreeItemAttrs } from '@/composables/explorerTree'
 import { EXPLORER_COPY } from '@/constants/explorer'
@@ -10,7 +11,7 @@ const emit = defineEmits<{ toggle: [] }>()
 
 <template>
   <div data-ui="explorer-section" class="flex h-full items-center gap-gc-2 bg-panel pr-gc-4">
-    <button
+    <GcButton unstyled
       type="button"
       v-bind="treeItem ?? {}"
       :aria-expanded="expanded"
@@ -23,7 +24,7 @@ const emit = defineEmits<{ toggle: [] }>()
       <GcIcon name="chevron" size="branch" :class="expanded ? '' : '-rotate-90'" class="shrink-0" />
       <span class="min-w-0 truncate">{{ label }}</span>
       <span data-ui="explorer-section.count" class="ml-auto shrink-0 tracking-normal">{{ count === null ? EXPLORER_COPY.countUnknown : count }}</span>
-    </button>
+    </GcButton>
     <span v-if="$slots.actions" class="flex shrink-0 items-center gap-gc-2">
       <slot name="actions" />
     </span>

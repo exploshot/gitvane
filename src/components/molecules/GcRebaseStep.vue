@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { REBASE_ACTION_LABELS, REBASE_ACTIONS, REBASE_COPY, REBASE_MOVE } from '@/constants/rebase'
 import type { RebaseStep } from '@/types/generated/bindings'
@@ -32,13 +34,13 @@ function changeMessage(event: Event): void {
     <p class="whitespace-pre-wrap break-words text-gc-13 text-tx">{{ summary }}</p>
     <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
       {{ REBASE_COPY.action }}
-      <select :value="step.action" :disabled="disabled" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="changeAction">
+      <GcSelect :value="step.action" :disabled="disabled" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="changeAction">
         <option v-for="action in REBASE_ACTIONS" :key="action" :value="action">{{ REBASE_ACTION_LABELS[action] }}</option>
-      </select>
+      </GcSelect>
     </label>
     <label v-if="step.action === 'reword'" class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
       {{ REBASE_COPY.message }}
-      <textarea :value="step.message" :disabled="disabled" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @input="changeMessage" />
+      <GcTextarea :value="step.message" :disabled="disabled" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @input="changeMessage" />
     </label>
     <p v-if="step.action === 'squash' || step.action === 'fixup'" class="border-l border-amber pl-gc-12 text-gc-12 text-amber" data-rebase-group>
       {{ group === null ? REBASE_COPY.missingGroup : `${REBASE_COPY.group} ${group}` }}

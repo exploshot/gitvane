@@ -83,22 +83,22 @@ function selectNode(id: string): void {
           <div class="agents-map-list">
             <ul :aria-label="AGENT_WORKBENCH_COPY.mapTitle">
               <li>
-                <button type="button" class="agents-map-node root" :aria-pressed="selectedRunId === null"
+                <GcButton unstyled type="button" class="agents-map-node root" :aria-pressed="selectedRunId === null"
                   :data-node-id="AGENT_MAP_LAYOUT.rootId" @click="selectNode(AGENT_MAP_LAYOUT.rootId)">
                   <strong>{{ graph.nodes[0]?.label }}</strong>
                   <span>{{ graph.nodes[0]?.subtitle }}</span>
-                </button>
+                </GcButton>
               </li>
               <li v-if="flowNodes.length > 0">
                 <h4>{{ AGENT_MAP_COPY.flowExecution }}</h4>
                 <ul>
                   <li v-for="node in flowNodes" :key="node.id">
-                    <button type="button" class="agents-map-node flow" :data-node-id="node.id"
+                    <GcButton unstyled type="button" class="agents-map-node flow" :data-node-id="node.id"
                       :data-flow-execution="node.id.slice(AGENT_MAP_LAYOUT.flowPrefix.length)"
                       :data-state="node.state" @click="selectNode(node.id)">
                       <strong>{{ node.label }}</strong>
                       <span>{{ node.subtitle }}</span>
-                    </button>
+                    </GcButton>
                   </li>
                 </ul>
               </li>
@@ -106,11 +106,11 @@ function selectNode(id: string): void {
                 <h4>{{ group.label }}</h4>
                 <ul>
                   <li v-for="node in group.nodes" :key="node.id">
-                    <button type="button" class="agents-map-node run" :data-node-id="node.id"
+                    <GcButton unstyled type="button" class="agents-map-node run" :data-node-id="node.id"
                       :data-state="node.state" :aria-pressed="selectedId === node.id" @click="selectNode(node.id)">
                       <strong>{{ node.label }}</strong>
                       <span>{{ node.subtitle }}</span>
-                    </button>
+                    </GcButton>
                   </li>
                 </ul>
               </li>

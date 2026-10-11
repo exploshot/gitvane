@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Stack, StackProviderProjection, StackUnimportableItem } from '@/types/generated/bindings'
 import { computeStackLaneLayout, isUnimportableEdge, isUnimportableBranch, type StackLaneEdge, type StackLaneRow } from '@/composables/stackLaneLayout'
@@ -149,13 +150,13 @@ function toggle(branchName: string): void {
         <span v-if="overview" role="gridcell" class="stack-lane-graph__graph-cell" />
         <span v-if="showStep && !overview" role="gridcell" class="stack-lane-graph__step">{{ row.step }}</span>
         <div role="gridcell" class="stack-lane-graph__branch">
-          <button v-if="row.descendantCount > 0 && !overview" class="stack-lane-graph__toggle" type="button" tabindex="-1"
+          <GcButton unstyled v-if="row.descendantCount > 0 && !overview" class="stack-lane-graph__toggle" type="button" tabindex="-1"
             :aria-label="row.collapsed ? STACK_GRAPH_COPY.expand : STACK_GRAPH_COPY.collapse"
-            :aria-expanded="!row.collapsed" @click="toggle(row.branchName)">{{ row.collapsed ? '▸' : '▾' }}</button>
-          <button class="stack-lane-graph__name" type="button" tabindex="-1" :aria-pressed="selectedBranch === row.branchName" :title="row.branchName" @click="focusBranch(row.branchName); emit('select', row.branchName)">
+            :aria-expanded="!row.collapsed" @click="toggle(row.branchName)">{{ row.collapsed ? '▸' : '▾' }}</GcButton>
+          <GcButton unstyled class="stack-lane-graph__name" type="button" tabindex="-1" :aria-pressed="selectedBranch === row.branchName" :title="row.branchName" @click="focusBranch(row.branchName); emit('select', row.branchName)">
             <GcRefChip v-if="overview" :label="row.branchName" :tone="row.branchName === stack.trunkBranch ? 'trunk' : currentBranch === row.branchName ? 'head' : 'remote'" />
             <template v-else>{{ row.branchName }}</template>
-          </button>
+          </GcButton>
           <span v-if="row.collapsed" class="stack-lane-graph__folded">+{{ row.descendantCount }} {{ STACK_GRAPH_COPY.folded }}</span>
         </div>
         <div v-if="!compact || $slots.state" role="gridcell" class="stack-lane-graph__state"><slot name="state" :row="row"><span v-if="row.branchName === stack.trunkBranch">{{ STACK_GRAPH_COPY.trunk }}</span></slot></div>

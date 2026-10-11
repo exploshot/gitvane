@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
@@ -46,10 +48,10 @@ function releaseHeld(entry: BusConversationEntry): void {
     <template v-else-if="bus.phase === 'ready'">
       <label class="block text-gc-12 text-tx2">
         {{ AGENT_BUS_COPY.mailbox }}
-        <select :value="bus.mailboxMode" :disabled="bus.pending" data-ui="agent-bus.mode" @change="changeMode">
+        <GcSelect :value="bus.mailboxMode" :disabled="bus.pending" data-ui="agent-bus.mode" @change="changeMode">
           <option value="" disabled>{{ AGENT_BUS_COPY.unknownMode }}</option>
           <option v-for="mode in modes" :key="mode" :value="mode">{{ AGENT_BUS_COPY[mode] }}</option>
-        </select>
+        </GcSelect>
       </label>
       <div class="mt-gc-12 grid gap-gc-12 md:grid-cols-2">
         <nav :aria-label="AGENT_BUS_COPY.title">
@@ -84,7 +86,7 @@ function releaseHeld(entry: BusConversationEntry): void {
               size="row" :disabled="bus.pending" @click="releaseHeld(row)">{{ AGENT_BUS_COPY.releaseHeld }}</GcButton>
             <form class="mt-gc-12" @submit.prevent="reply">
               <label class="block text-gc-12">{{ AGENT_BUS_COPY.reply }}
-                <textarea v-model="draft" class="block w-full" :placeholder="AGENT_BUS_COPY.replyPlaceholder" :disabled="bus.pending" />
+                <GcTextarea v-model="draft" class="block w-full" :placeholder="AGENT_BUS_COPY.replyPlaceholder" :disabled="bus.pending" />
               </label>
               <GcButton type="submit" variant="primary" :disabled="bus.pending || draft.trim().length === 0">
                 {{ bus.pending ? AGENT_BUS_COPY.sending : AGENT_BUS_COPY.send }}

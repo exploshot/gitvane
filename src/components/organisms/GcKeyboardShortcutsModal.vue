@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, ref } from 'vue'
 
 import GcKeyCap from '@/components/atoms/GcKeyCap.vue'
@@ -43,12 +45,12 @@ function close(): void {
 <template>
   <GcModal :open="open" :title="copy.title" @close="close">
     <div class="flex w-gc-392 max-w-full min-w-0 flex-col gap-gc-12" data-ui="keyboard-shortcuts.body">
-      <input
+      <GcTextInput
         v-model="query" type="search" data-ui="keyboard-shortcuts.filter" :aria-label="copy.filterLabel"
         :placeholder="copy.filterPlaceholder" autocomplete="off" spellcheck="false"
         class="w-full rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-gc-12_5 text-tx outline-none focus:border-ac"
-      >
-      <p v-if="groups.length === 0" role="status" data-ui="keyboard-shortcuts.empty" class="text-gc-12 text-tx3">{{ copy.noMatches }}</p>
+      />
+      <GcEmptyState v-if="groups.length === 0" icon="keyboard" :line="copy.noMatches" role="status" data-ui="keyboard-shortcuts.empty" />
       <section v-for="entry in groups" :key="entry.group" data-ui="keyboard-shortcuts.group" class="flex flex-col gap-gc-6">
         <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ entry.group }}</h3>
         <div v-for="shortcut in entry.shortcuts" :key="shortcut.id" data-ui="keyboard-shortcuts.row" class="flex items-center justify-between gap-gc-12 text-gc-12_5 text-tx2">

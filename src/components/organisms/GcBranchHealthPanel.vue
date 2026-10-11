@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 
 import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
@@ -171,7 +172,7 @@ async function deleteSelected(): Promise<void> {
       <div v-for="index in BRANCH_HEALTH_SKELETON_ROWS" :key="index" class="branch-health-skeleton-row"><span /><span /><span /><span /></div>
     </div>
     <div v-else-if="state === 'unavailable'" />
-    <p v-else-if="state === 'ready' && rows.length === 0" role="status">{{ copy.empty }}</p>
+    <GcEmptyState v-else-if="state === 'ready' && rows.length === 0" icon="branch" :line="copy.empty" role="status" />
     <template v-else-if="state === 'ready'">
       <h3 class="text-gc-14 font-semibold">{{ copy.cleanup }}</h3>
       <div class="branch-health-table" role="table" :aria-label="copy.cleanup">
@@ -182,8 +183,8 @@ async function deleteSelected(): Promise<void> {
           <span role="cell"><GcSettingsCheckbox :model-value="selected.has(row.branchName)" :label="copy.select(row.branchName)"
             :disabled="deleting || !removable(row.branchName)" @update:model-value="toggle(row.branchName)" /></span>
           <div class="min-w-0" role="cell">
-            <button type="button" class="text-ac hover:underline" :aria-label="copy.openGraph(row.branchName)"
-              :disabled="row.tipOid === null" @click="openGraph(row.tipOid)">{{ row.branchName }}</button>
+            <GcButton unstyled type="button" class="text-ac hover:underline" :aria-label="copy.openGraph(row.branchName)"
+              :disabled="row.tipOid === null" @click="openGraph(row.tipOid)">{{ row.branchName }}</GcButton>
           </div>
           <GcStatusPill :tone="rowTone(row)" :label="rowStatus(row)" :data-ui="`branch-health.status.${row.branchName}`" role="cell" />
           <span role="cell">{{ row.ageDays === null ? copy.unknown : copy.days(row.ageDays) }}</span>

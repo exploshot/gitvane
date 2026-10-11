@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -18,7 +19,7 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
 </script>
 
 <template>
-  <button
+  <GcButton unstyled
     type="button"
     class="review-fold-card"
     :data-review-fold="group.id"
@@ -31,7 +32,7 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
     <span class="review-fold-unfold" aria-hidden="true">
       <GcIcon name="chevron" size="tiny" />
     </span>
-  </button>
+  </GcButton>
 </template>
 
 <style scoped>

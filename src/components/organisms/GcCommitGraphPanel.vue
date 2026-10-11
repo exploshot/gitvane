@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
@@ -435,12 +437,12 @@ async function onSelect(sha: string): Promise<void> {
       <div class="flex flex-col gap-gc-8">
         <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
           {{ promptCopy?.field }}
-          <textarea v-if="promptCopy?.multiline === true" :value="prompt?.text" data-ui="commit-prompt.text" rows="4" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptText" />
-          <input v-else :value="prompt?.text" data-ui="commit-prompt.text" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptText">
+          <GcTextarea v-if="promptCopy?.multiline === true" :value="prompt?.text" data-ui="commit-prompt.text" rows="4" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptText" />
+          <GcTextInput v-else :value="prompt?.text" data-ui="commit-prompt.text" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptText" />
         </label>
         <label v-if="(promptCopy?.annotationField ?? null) !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
           {{ promptCopy?.annotationField }}
-          <textarea :value="prompt?.annotation" data-ui="commit-prompt.annotation" rows="3" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptAnnotation" />
+          <GcTextarea :value="prompt?.annotation" data-ui="commit-prompt.annotation" rows="3" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptAnnotation" />
         </label>
         
         <div class="flex gap-gc-8">

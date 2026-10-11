@@ -26,7 +26,7 @@ const age = computed(() => props.entry.createdAt === null ? null : relativeShort
       <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.drop-confirm-cancel`" @click="emit('cancelDrop')">{{ STASH_COPY.dropConfirmCancel }}</GcButton>
     </div>
     <template v-else>
-      <button
+      <GcButton unstyled
         type="button"
         v-bind="treeItem ?? {}"
         :data-ui="`${NAMESPACE}.select`"
@@ -38,7 +38,7 @@ const age = computed(() => props.entry.createdAt === null ? null : relativeShort
         <GcIcon name="stash" size="nav" class="shrink-0" />
         <span :data-ui="`${NAMESPACE}.message`" class="min-w-0 truncate">{{ message }}</span>
         <span :data-ui="`${NAMESPACE}.detail`" class="ml-auto shrink-0 text-gc-10 text-tx3">{{ age ?? branch }}</span>
-      </button>
+      </GcButton>
       <div class="pointer-events-none absolute inset-y-0 right-gc-4 flex items-center gap-gc-2 bg-panel pl-gc-4 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
         <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.apply`" :disabled="pending" @click="emit('apply')">{{ STASH_COPY.apply }}</GcButton>
         <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.pop`" :disabled="pending" @click="emit('pop')">{{ STASH_COPY.pop }}</GcButton>

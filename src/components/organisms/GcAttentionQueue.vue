@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
 
@@ -98,12 +99,12 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
           </ul>
         </section>
       </div>
-      <p v-else-if="empty" class="p-gc-14 text-gc-12 text-tx2">{{ DASHBOARD_ATTENTION_COPY.empty }}</p>
+      <GcEmptyState v-else-if="empty" icon="check" :line="DASHBOARD_ATTENTION_COPY.empty" />
       <p v-else-if="caughtUp" class="flex items-start gap-gc-8 p-gc-14 text-gc-12 text-tx2"><GcIcon name="check" class="shrink-0 text-green" />{{ DASHBOARD_POLISH_COPY.caughtUp }}</p>
       <p v-else-if="!checking" class="p-gc-14 text-gc-12 text-tx2">{{ DASHBOARD_ATTENTION_COPY.unavailable }}</p>
       <div v-if="!checking && incomplete > 0" class="px-gc-14 pb-gc-14 text-gc-12 text-tx2">
         <span>{{ DASHBOARD_ATTENTION_COPY.incomplete(incomplete) }}</span>{{ ' ' }}
-        <button type="button" class="ml-gc-4 mt-gc-6 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="dashboard.showStatusIssues()">{{ DASHBOARD_ATTENTION_COPY.showIncomplete }}</button>
+        <GcButton unstyled type="button" class="ml-gc-4 mt-gc-6 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="dashboard.showStatusIssues()">{{ DASHBOARD_ATTENTION_COPY.showIncomplete }}</GcButton>
       </div>
     </div>
   </GcCard>

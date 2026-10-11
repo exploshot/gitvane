@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -45,7 +46,7 @@ const matchLabel = computed<string | null>(() => {
     :data-kind="entry.kind"
     class="saved-view-row"
   >
-    <button
+    <GcButton unstyled
       type="button"
       role="option"
       :data-saved-pr-view-id="entry.id"
@@ -62,14 +63,14 @@ const matchLabel = computed<string | null>(() => {
       <GcIcon v-if="entry.kind === 'rejected'" name="warning" size="branch" class="saved-view-warning" />
       <span class="saved-view-name">{{ entry.name }}</span>
       <span v-if="matchLabel !== null" :data-ui="`${namespace}.row.count`" class="saved-view-count">{{ matchLabel }}</span>
-    </button>
+    </GcButton>
     <div v-if="confirmingRemoval" :data-ui="`${namespace}.row.remove-confirm`" class="saved-view-actions">
       <span class="saved-view-confirm-text">{{ SAVED_PR_VIEW_COPY.removeConfirm }}</span>
-      <button type="button" :data-ui="`${namespace}.row.remove-confirm-yes`" :disabled="busy" class="saved-view-action" @click="emit('confirmRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmYes }}</button>
-      <button type="button" :data-ui="`${namespace}.row.remove-confirm-cancel`" class="saved-view-action" @click="emit('cancelRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmCancel }}</button>
+      <GcButton unstyled type="button" :data-ui="`${namespace}.row.remove-confirm-yes`" :disabled="busy" class="saved-view-action" @click="emit('confirmRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmYes }}</GcButton>
+      <GcButton unstyled type="button" :data-ui="`${namespace}.row.remove-confirm-cancel`" class="saved-view-action" @click="emit('cancelRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmCancel }}</GcButton>
     </div>
     <div v-else class="saved-view-actions">
-      <button
+      <GcButton unstyled
         type="button"
         :data-ui="`${namespace}.row.move-up`"
         :aria-label="SAVED_PR_VIEW_COPY.moveUp"
@@ -78,8 +79,8 @@ const matchLabel = computed<string | null>(() => {
         @click="emit('move', -1)"
       >
         <GcIcon name="chevron" size="branch" class="rotate-180" />
-      </button>
-      <button
+      </GcButton>
+      <GcButton unstyled
         type="button"
         :data-ui="`${namespace}.row.move-down`"
         :aria-label="SAVED_PR_VIEW_COPY.moveDown"
@@ -88,21 +89,21 @@ const matchLabel = computed<string | null>(() => {
         @click="emit('move', 1)"
       >
         <GcIcon name="chevron" size="branch" />
-      </button>
-      <button
+      </GcButton>
+      <GcButton unstyled
         type="button"
         :data-ui="`${namespace}.row.edit`"
         :disabled="busy"
         class="saved-view-action"
         @click="emit('edit')"
-      >{{ SAVED_PR_VIEW_COPY.edit }}</button>
-      <button
+      >{{ SAVED_PR_VIEW_COPY.edit }}</GcButton>
+      <GcButton unstyled
         type="button"
         :data-ui="`${namespace}.row.remove`"
         :disabled="busy"
         class="saved-view-action"
         @click="emit('requestRemove')"
-      >{{ SAVED_PR_VIEW_COPY.remove }}</button>
+      >{{ SAVED_PR_VIEW_COPY.remove }}</GcButton>
     </div>
   </li>
 </template>

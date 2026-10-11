@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -78,24 +82,24 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <button type="button" :title="copy.title" :aria-label="copy.title" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac']" data-ui="feedback.open" @click="show">
+  <GcButton unstyled type="button" :title="copy.title" :aria-label="copy.title" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac']" data-ui="feedback.open" @click="show">
     <GcIcon name="file" size="utility" />
-  </button>
+  </GcButton>
   <GcModal :open="open" :title="copy.title" @close="close">
     <form v-if="!receipt" class="flex min-w-0 flex-col gap-gc-12" @submit.prevent="submit">
       <p class="text-gc-12 text-tx2">{{ copy.privacy }}</p>
       <label class="flex items-center gap-gc-6"><input v-model="anonymous" type="checkbox" :disabled="sending" data-ui="feedback.anonymous">{{ copy.anonymous }}</label>
       <p v-if="anonymous" class="text-gc-12 text-tx2">{{ copy.anonymousHint }}</p>
-      <label v-else class="flex flex-col gap-gc-4">{{ copy.email }}<input v-model="email" type="email" required :maxlength="limits.email" :disabled="sending" autocomplete="email" data-ui="feedback.email" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"></label>
+      <label v-else class="flex flex-col gap-gc-4">{{ copy.email }}<GcTextInput v-model="email" type="email" required :maxlength="limits.email" :disabled="sending" autocomplete="email" data-ui="feedback.email" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
 
-      <label class="flex flex-col gap-gc-4">{{ copy.summary }}<input v-model="summary" required :maxlength="limits.summary" :disabled="sending" data-ui="feedback.summary" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"></label>
-      <label class="flex flex-col gap-gc-4">{{ copy.description }}<textarea v-model="description" :maxlength="limits.description" :disabled="sending" rows="6" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
-      <label class="flex flex-col gap-gc-4">{{ copy.type }}<select v-model="kindId" required :disabled="sending || loading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"><option v-for="kind in kinds" :key="kind.id" :value="kind.id">{{ kind.name }}</option></select></label>
+      <label class="flex flex-col gap-gc-4">{{ copy.summary }}<GcTextInput v-model="summary" required :maxlength="limits.summary" :disabled="sending" data-ui="feedback.summary" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
+      <label class="flex flex-col gap-gc-4">{{ copy.description }}<GcTextarea v-model="description" :maxlength="limits.description" :disabled="sending" rows="6" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
+      <label class="flex flex-col gap-gc-4">{{ copy.type }}<GcSelect v-model="kindId" required :disabled="sending || loading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"><option v-for="kind in kinds" :key="kind.id" :value="kind.id">{{ kind.name }}</option></GcSelect></label>
       <p v-if="loading" role="status">{{ copy.loading }}</p>
 
-      <button v-if="kinds.length === 0 && !loading" type="button" class="text-ac" @click="load">{{ copy.retry }}</button>
-      <button type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid" class="rounded-gc-6 bg-ac p-gc-8 text-on-accent disabled:opacity-50">{{ sending ? copy.sending : copy.send }}</button>
+      <GcButton unstyled v-if="kinds.length === 0 && !loading" type="button" class="text-ac" @click="load">{{ copy.retry }}</GcButton>
+      <GcButton unstyled type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid" class="rounded-gc-6 bg-ac p-gc-8 text-on-accent disabled:opacity-50">{{ sending ? copy.sending : copy.send }}</GcButton>
     </form>
-    <button type="button" :disabled="sending" class="mt-gc-12 rounded-gc-6 border border-bd p-gc-6 text-tx2" @click="close">{{ copy.close }}</button>
+    <GcButton unstyled type="button" :disabled="sending" class="mt-gc-12 rounded-gc-6 border border-bd p-gc-6 text-tx2" @click="close">{{ copy.close }}</GcButton>
   </GcModal>
 </template>

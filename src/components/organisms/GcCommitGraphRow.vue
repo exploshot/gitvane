@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, onBeforeUnmount, ref, useAttrs, useId, watch } from 'vue'
 import { getActivePinia } from 'pinia'
 
@@ -79,7 +80,7 @@ const rootAttrs = () => ({ class: attrs.class, style: attrs.style, 'aria-rowinde
 const selectionAttrs = () => Object.fromEntries(
   Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style' && key !== 'title' && key !== 'aria-rowindex'),
 )
-const selectButton = ref<HTMLButtonElement | null>(null)
+const selectButton = ref<InstanceType<typeof GcButton> | null>(null)
 const selectionTemplate = computed(() => GRAPH_COLUMN_IDS.slice(1).map((column) => `${props.widths[column]}px`).join(' '))
 
 const author = computed(() => signatureLabel(props.commit.author))
@@ -109,7 +110,7 @@ const identity = computed(() => JSON.stringify([props.contextKey, graphRefIdenti
 
 const menuId = `graph-ref-menu-${useId()}`
 const menuRef = ref<InstanceType<typeof GcGraphRefMenu> | null>(null)
-const triggerRef = ref<HTMLButtonElement | null>(null)
+const triggerRef = ref<InstanceType<typeof GcButton> | null>(null)
 const menuOpen = ref(false)
 const pinned = ref(false)
 const hoverBlocked = ref(false)
@@ -138,7 +139,7 @@ function menuContains(target: EventTarget | null): boolean {
 function onOutsidePointer(event: Event): void {
   if (menuContains(event.target)) return
   const target = event.target
-  if (target instanceof Node && triggerRef.value?.contains(target) === true) return
+  if (target instanceof Node && triggerRef.value?.element?.contains(target) === true) return
   closeMenu()
 }
 
@@ -169,8 +170,8 @@ function closeMenu(restore = false): void {
   pinned.value = false
   removeListeners()
   if (!restore || !wasOpen) return
-  const trigger = triggerRef.value
-  if (trigger === null || !trigger.isConnected) return
+  const trigger = triggerRef.value?.element
+  if (trigger === null || trigger === undefined || !trigger.isConnected) return
   hoverBlocked.value = true
   trigger.focus()
 }
@@ -180,8 +181,8 @@ function dismiss(): void { closeMenu() }
 function openMenu(pin: boolean): void {
   clearOpenTimer()
   clearCloseTimer()
-  const trigger = triggerRef.value
-  if (trigger === null || entries.value.length === 0) return
+  const trigger = triggerRef.value?.element
+  if (trigger === null || trigger === undefined || entries.value.length === 0) return
   const bounds = trigger.getBoundingClientRect()
   anchor.value = { left: bounds.left, top: bounds.top, bottom: bounds.bottom, width: bounds.width }
   viewport.value = { width: window.innerWidth, height: window.innerHeight }
@@ -369,17 +370,17 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">
     <span role="gridcell" aria-colindex="1" data-ref-column @mouseenter="issueText?.dismiss()" @focusin="issueText?.dismiss()" :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
       <span v-if="unlinkedWorktreePaths.length > 0" :title="unlinkedWorktreePaths.join(', ')" data-worktree-marker class="shrink-0 text-teal"><GcIcon name="worktree" size="tiny" /></span>
-      <button v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
+      <GcButton unstyled v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
         tabindex="-1" aria-haspopup="dialog" :aria-expanded="menuOpen" :aria-controls="menuOpen ? menuId : undefined"
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex w-full min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
         <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 flex-1 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :valid-drop="integration?.validTarget(branch.fullName) === true" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" @drag-start="startBranchDrag(branch, $event)" @drag-end="integration?.end()" @drag-over="overBranch(branch, $event)" @drop="dropBranch(branch, $event)" /></span>
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
-      </button>
+      </GcButton>
     </span>
     <span role="gridcell" aria-colindex="2" :aria-colspan="GRAPH_COLUMN_IDS.length - 1" class="row-start-1 col-start-2 -col-end-1 grid h-full min-w-0 items-center" :style="{ gridTemplateColumns: selectionTemplate }">
-      <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
+      <GcButton unstyled v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
         ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="isCurrent ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
         @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)" @keydown="onCommitCardKeydown"
         class="row-start-1 col-start-1 -col-end-1 grid h-full w-full items-center text-left focus-visible:outline focus-visible:outline-ac"
@@ -389,7 +390,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         <span data-graph-column="author" :class="widths.author === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx2">{{ author }}</span>
         <span data-graph-column="when" :class="widths.when === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx3">{{ when }}</span>
         <span data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5">{{ shortSha }}</span>
-      </button>
+      </GcButton>
       <GcIssueText ref="issueText" :text="commit.summary" :pill-tabindex="-1" :class="selected ? 'font-semibold' : 'font-medium'" @chip-enter="emit('issueHover')" @keydown="onIssueKeydown"
         class="pointer-events-none relative z-10 col-start-2 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />
     </span>

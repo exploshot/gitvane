@@ -1007,6 +1007,20 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["content", "hunks", "oursProvenance", "theirsProvenance"]
     );
     check!(ConflictOutsideLine, ConflictOutsideLine::Common, []);
+    check!(
+        GraphPageRef,
+        GraphPageRef {
+            full_name: "refs/heads/main".into(),
+            target_sha: "abc".into(),
+            is_head: true
+        },
+        ["fullName", "isHead", "targetSha"]
+    );
+    check!(
+        HistoryScrollAnchor,
+        HistoryScrollAnchor { sha: "abc".into(), offset: 4 },
+        ["offset", "sha"]
+    );
     assert_eq!(
         WorktreeUnavailableReason::PermissionDenied.serialize(WireSerializer).unwrap(),
         WireValue::String("permissionDenied".into())

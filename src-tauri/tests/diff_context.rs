@@ -29,7 +29,7 @@ fn context_command_exports_snapshot_request_lines_and_typed_error() {
     assert!(context[0].contains("request: DiffContextRequest"));
     assert!(context[0].contains("Promise<Result<DiffLine[], IpcError>>"));
     assert!(bindings.contains("export type DiffContext"));
-    assert!(bindings.contains("TAURI_INVOKE(\"get_diff_context\", { repoPath, request })"));
+    assert!(bindings.contains("TAURI_INVOKE(\"get_diff_context\", { repoPath, request, job })"));
 }
 
 #[tokio::test]

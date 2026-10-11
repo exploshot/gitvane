@@ -21,7 +21,8 @@ fn round_trip<T: DeserializeOwned + Serialize>(value: Value) {
 fn repository_activity_ready_uses_camel_case_fields_and_repository_scope() {
     let wire = json!({
         "state": "ready", "snapshot": "snapshot", "indexedCount": 1,
-        "isComplete": true, "calendar": [], "punchCard": [], "volume": [],
+        "isComplete": true, "countsComplete": true, "lineIndexedCount": 1,
+        "linesComplete": true, "calendar": [], "punchCard": [], "volume": [],
         "largest": [], "matches": null
     });
     round_trip::<RepositoryActivity>(wire.clone());

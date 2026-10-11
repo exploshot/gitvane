@@ -60,9 +60,9 @@ fn hold(
 }
 
 #[tokio::test]
-async fn queued_cancellation_releases_admission_for_waiting_ipc_job() {
+async fn queued_cancellation_removes_waiter_before_next_ipc_job() {
     let scheduler = GitScheduler::new(SchedulerLimits {
-        admitted: 2,
+        admitted: 1,
         records: 4,
         ..SchedulerLimits::default()
     })
@@ -105,13 +105,13 @@ async fn queued_cancellation_releases_admission_for_waiting_ipc_job() {
         .unwrap();
     let error = tokio::time::timeout(DEADLINE, second).await.unwrap().unwrap().unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::JobCancelled));
-    tokio::time::timeout(DEADLINE, overflow).await.unwrap().unwrap().unwrap();
     assert!(matches!(
         scheduler.poll(&second_id).unwrap().phase,
         JobPhase::Cancelled { point: JobCancellationPoint::BeforeExecution, .. }
     ));
     release.send(()).unwrap();
     first.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, overflow).await.unwrap().unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -128,7 +128,10 @@ async fn running_read_cancellation_is_observed_at_a_safe_checkpoint() {
             reason: JobCancellationReason::RequestedByUser,
         })
         .unwrap();
-    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Running));
+    assert!(matches!(
+        scheduler.poll(&id).unwrap().phase,
+        JobPhase::Cancelled { point: JobCancellationPoint::ReadCheckpoint, .. }
+    ));
     release.send(()).unwrap();
     assert!(matches!(handle.await.unwrap().unwrap_err().code, IpcErrorCode::JobCancelled));
     assert!(matches!(

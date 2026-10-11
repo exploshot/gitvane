@@ -16,7 +16,7 @@ use gitvane_core::issue_trackers::{
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
 use providers::issue_tracker::{TrackerClient, ValidatedTrackerConnection};
-use shared_errors::Error;
+use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::{
     BranchRef, RefKind, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
 };
@@ -30,7 +30,6 @@ const LOCKED_BASE_URL: &str = "https://locked.example/";
 const HEALTHY_CONNECTION_ID: &str = "healthy-tracker";
 const HEALTHY_BASE_URL: &str = "https://healthy.example/";
 const HEALTHY_TOKEN: &[u8] = b"healthy-token";
-const TRACKER_PROVIDER: &str = "YouTrack issue tracker";
 const INDEPENDENT_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct TrackerCredentialFixture;
@@ -770,8 +769,6 @@ async fn locked_tracker_credential_error_is_propagated() {
         .await;
     assert!(matches!(
         result,
-        Err(Error::Provider { provider, detail })
-            if provider == TRACKER_PROVIDER
-                && detail == "could not read issue tracker credentials"
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Locked })
     ));
 }

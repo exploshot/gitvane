@@ -164,6 +164,14 @@ where
     let worker_key = account_key.clone();
     let worker = std::thread::Builder::new().name("credential-store".to_owned()).spawn(move || {
         let result = call().map_err(|error| unavailable(platform_reason(&error)));
+        let cached = if kind == AccessKind::Read {
+            match &result {
+                Ok(bytes) => Some(bytes.clone()),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
         let state =
             gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked));
         match state {
@@ -174,12 +182,8 @@ where
                         return;
                     }
                     gate.pending = false;
-                    if let Err(unsent) = sender.send(result)
-                        && kind == AccessKind::Read
-                        && let Ok(bytes) = unsent.0
-                    {
-                        gate.cached = Some(bytes);
-                    }
+                    gate.cached = cached;
+                    drop(sender.send(result));
                 }
             }
             Err(error) => drop(sender.send(Err(error))),
@@ -206,6 +210,7 @@ where
             {
                 gate.pending = false;
                 gate.retry_at = Instant::now();
+                gate.cached = None;
             }
             return Ok(bytes);
         }

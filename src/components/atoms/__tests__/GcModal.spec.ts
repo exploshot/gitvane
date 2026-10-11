@@ -31,6 +31,20 @@ function press(key: string, shiftKey = false): KeyboardEvent {
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('GcModal', () => {
+  it('renders an inline consumer class on the dialog root and closes on outside press', async () => {
+    const wrapper = mount(GcModal, {
+      attachTo: document.body,
+      props: { open: true, inline: true, title: TITLE, panelClass: 'consumer-panel' },
+    })
+    await nextTick()
+    const panel = wrapper.get('section[role="dialog"]').element
+    expect(wrapper.element).toBe(panel)
+    expect(panel.classList.contains('consumer-panel')).toBe(true)
+    expect(panel.getAttribute('aria-modal')).toBe('true')
+    await wrapper.get('.gc-modal-inline-scrim').trigger('mousedown')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('renders a labelled modal dialog', async () => {
     open()
     await nextTick()

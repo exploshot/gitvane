@@ -7,6 +7,19 @@ enableAutoUnmount(afterEach)
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('GcPopover', () => {
+  it('renders an inline consumer class on the panel root', async () => {
+    const wrapper = mount(GcPopover, {
+      props: { label: 'Details', inline: true },
+      attrs: { class: 'consumer-panel' },
+      attachTo: document.body,
+    })
+    await nextTick()
+    const panel = wrapper.get('section[role="dialog"]').element
+    expect(wrapper.element).toBe(panel)
+    expect(panel.classList.contains('consumer-panel')).toBe(true)
+    expect(panel.classList.contains('gc-island')).toBe(true)
+  })
+
   it('renders an island dialog and exposes its DOM element', async () => {
     const wrapper = mount(GcPopover, {
       props: { label: 'Details', focusOnOpen: true },

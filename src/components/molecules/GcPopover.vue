@@ -78,7 +78,11 @@ defineExpose({ focus: () => panelElement.value?.focus() })
 </script>
 
 <template>
-  <Teleport to="body" :disabled="inline">
+  <GcIsland v-if="inline && open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
+    <span :id="headingId" class="sr-only">{{ label }}</span>
+    <slot />
+  </GcIsland>
+  <Teleport v-else-if="!inline" to="body">
     <GcIsland v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
       <span :id="headingId" class="sr-only">{{ label }}</span>
       <slot />

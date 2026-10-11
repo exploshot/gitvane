@@ -149,7 +149,7 @@ onBeforeUnmount(removeListeners)
       </GcButton>
     </GcTooltip>
   </div>
-  <GcPopover v-if="active !== null" :anchor="active === 'repositories' ? repositoryButton?.getElement() : branchButton?.getElement()"
+  <GcPopover v-if="active !== null" inline :anchor="active === 'repositories' ? repositoryButton?.getElement() : branchButton?.getElement()"
     :label="active === null ? copy.repositories : copy[active]" @element="panel = $event" @close="close(true)"
     :id="panelId" class="repository-switch-menu"
       :style="{ left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maxHeight}px` }" @keydown="move">

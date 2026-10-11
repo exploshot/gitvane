@@ -69,6 +69,7 @@ const panelWidth = ref<number>(REPOSITORY_COMMAND_PANEL.width)
 const panelHeight = ref(0)
 const positioned = ref(false)
 const panelStyle = computed(() => ({
+  position: 'fixed' as const,
   left: `${panelLeft.value}px`, top: `${panelTop.value}px`, width: `${panelWidth.value}px`,
   maxHeight: `${panelHeight.value}px`, visibility: positioned.value ? 'visible' as const : 'hidden' as const,
 }))
@@ -325,7 +326,7 @@ onBeforeUnmount(() => {
 .command-pending::before { content: ''; width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); background: var(--gc-amber); }
 .repository-commands > span { color: var(--gc-tx2); font-size: var(--gc-size-11); }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
-.command-panel { position: fixed; z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; white-space: normal; padding: var(--gc-size-12); }
+.command-panel { z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; white-space: normal; padding: var(--gc-size-12); }
 header { display: flex; align-items: center; justify-content: space-between; }
 form { display: flex; flex-direction: column; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 label { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; }

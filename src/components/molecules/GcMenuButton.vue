@@ -161,7 +161,7 @@ defineExpose({ close })
     <GcPopover
         :open="open" :anchor="trigger?.getElement()" :id="panelId" :label="label" role="menu" :aria-label="label"
         data-ui="menu-button.panel"
-        class="fixed overflow-auto rounded-gc-6 border border-bd bg-panel p-gc-4 text-tx shadow-lg"
+        class="fixed overflow-auto p-gc-4 text-tx"
         :class="panelClass"
         :style="{
           top: `${panelTop}px`,

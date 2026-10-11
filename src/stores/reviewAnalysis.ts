@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -121,6 +121,7 @@ class ReviewAnalysisLocalError extends Error {
 
 interface ReviewAnalysisFailureState extends ReviewAnalysisFailure {
   details: string
+  code: string | undefined
   repositoryRefusal: IpcReviewRepositoryRefusal | null
   repositoryUnavailable: boolean
 }
@@ -161,6 +162,7 @@ export interface ReviewAnalysisRecord {
   repositoryUnavailable: boolean
   error: string | null
   errorDetails: string | null
+  errorCode: string | null
   failures: Record<string, ReviewAnalysisFailureState>
   recovery: ReviewAnalysisRecovery | null
 }
@@ -286,6 +288,7 @@ function syncFailure(record: ReviewAnalysisRecord): void {
   const current = currentFailure(record)
   record.error = current?.message ?? null
   record.errorDetails = current?.details ?? null
+  record.errorCode = current?.code ?? null
   record.recovery = current?.recovery ?? null
   record.repositoryRefusal = current?.repositoryRefusal ?? null
   record.repositoryUnavailable = current?.repositoryUnavailable === true
@@ -304,6 +307,7 @@ function fail(record: ReviewAnalysisRecord, reason: unknown, source: string, ope
   record.failures[source] = {
     ...failure,
     details: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed),
+    code: ipcErrorCode(reason),
     repositoryRefusal: repositoryRefusal(reason),
     repositoryUnavailable: repositoryUnavailable(reason, operation),
   }
@@ -375,6 +379,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     repositoryUnavailable: false,
     error: null,
     errorDetails: null,
+    errorCode: null,
     failures: {},
     recovery: null,
   }
@@ -494,13 +499,16 @@ async function fetchReadyManifest(
   try {
     return await fetchManifest(review, onProgress)
   } catch (initialReason: unknown) {
-    if (!(initialReason instanceof ReviewAnalysisApiError) || initialReason.ipcError.code !== 'not_found' || headOid === null) throw initialReason
+    if (ipcErrorCode(initialReason) !== 'not_found') throw initialReason
+    if (headOid === null) return null
     while (current()) {
       const progress = await getReviewPrecomputeProgress(review, headOid)
       if (progress === null) {
-        const manifest = await fetchManifest(review, onProgress)
-        if (manifest === null) throw initialReason
-        return manifest
+        try { return await fetchManifest(review, onProgress) }
+        catch (reason: unknown) {
+          if (ipcErrorCode(reason) === 'not_found') return null
+          throw reason
+        }
       }
       onProgress(progress)
       await new Promise<void>(resolve => setTimeout(resolve, REVIEW_PRECOMPUTE_POLL_MS))
@@ -508,7 +516,7 @@ async function fetchReadyManifest(
       try {
         return await fetchManifest(review, onProgress)
       } catch (reason: unknown) {
-        if (!(reason instanceof ReviewAnalysisApiError) || reason.ipcError.code !== 'not_found') throw reason
+        if (ipcErrorCode(reason) !== 'not_found') throw reason
       }
     }
     return null
@@ -598,7 +606,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       toastId = useMessagesStore().add({
         key: activeToastKey,
         identity: { kind: 'review-analysis', subject: activeToastKey },
-        failure: { kind: 'review-analysis', provider: review.connectionId, repository: review.fullPath },
+        failure: { kind: 'review-analysis', code: record.errorCode ?? undefined,
+          provider: review.connectionId, repository: review.fullPath },
         severity: 'error',
         source: REVIEW_ANALYSIS_COPY.title,
         text: message,
@@ -647,7 +656,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (message !== null) tasks.fail(taskId, message, {
               available: () => this.activeReview !== null && sameReview(this.activeReview, review),
               run: () => { void this.retryTrackedAnalysis(review, headOid) },
-            }, false)
+            }, false, this.active.errorCode ?? undefined)
             else tasks.settle(taskId)
           }
         } finally {

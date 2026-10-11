@@ -33,6 +33,53 @@ const SCOPED_ADDED_PATH: &str = "selected-added.txt";
 const SCOPED_DELETED_PATH: &str = "selected-deleted.txt";
 const SECOND_SCOPED_ADDED_PATH: &str = "second-selected-added.txt";
 const UNRELATED_UNREADABLE_PATH: &str = "unrelated-unreadable.txt";
+const RENAME_CANDIDATE_LIMIT: usize = 64;
+const RENAME_DECOY_COUNT: usize = RENAME_CANDIDATE_LIMIT + 1;
+
+#[test]
+fn selected_staged_rename_ranks_same_name_beyond_candidate_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::create_dir_all(temp.path().join("a")).unwrap();
+    std::fs::create_dir_all(temp.path().join("z")).unwrap();
+    std::fs::create_dir_all(temp.path().join("new")).unwrap();
+    let old_path = "z/target.txt";
+    let new_path = "new/target.txt";
+    for number in 0..RENAME_DECOY_COUNT {
+        let path = format!("a/decoy-{number:03}.bin");
+        std::fs::write(temp.path().join(&path), format!("decoy body {number}\n")).unwrap();
+        stage(&repo, &path);
+    }
+    std::fs::write(temp.path().join(old_path), ORIGINAL).unwrap();
+    stage(&repo, old_path);
+    commit(&repo, None);
+    let mut index = repo.index().unwrap();
+    for number in 0..RENAME_DECOY_COUNT {
+        index.remove_path(Path::new(&format!("a/decoy-{number:03}.bin"))).unwrap();
+    }
+    index.remove_path(Path::new(old_path)).unwrap();
+    std::fs::write(temp.path().join(new_path), EDITED).unwrap();
+    index.add_path(Path::new(new_path)).unwrap();
+    index.write().unwrap();
+    let mut options = git2::StatusOptions::new();
+    let statuses = repo.statuses(Some(&mut options)).unwrap();
+    let deleted: Vec<_> = statuses
+        .iter()
+        .filter(|entry| entry.status().contains(git2::Status::INDEX_DELETED))
+        .map(|entry| entry.path().unwrap().to_owned())
+        .collect();
+    assert!(deleted.len() > RENAME_CANDIDATE_LIMIT);
+    assert!(deleted.iter().position(|path| path == old_path).unwrap() >= RENAME_CANDIDATE_LIMIT);
+    let selected = git_engine::get_diff_file(
+        temp.path().to_str().unwrap(),
+        &DiffTarget::IndexToHead,
+        new_path,
+    )
+    .unwrap();
+    assert_eq!(selected.status, DiffFileStatus::Renamed);
+    assert_eq!(selected.old_path.as_deref(), Some(old_path));
+    assert_eq!(selected.new_path.as_deref(), Some(new_path));
+}
 
 fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
@@ -276,6 +323,32 @@ fn first_selected_workdir_rename_crosses_directories() {
         assert_eq!(file.old_path.as_deref(), Some(SOURCE));
         assert_eq!(file.new_path.as_deref(), Some(DESTINATION));
     }
+}
+
+#[test]
+fn selected_deletion_becomes_cross_directory_rename_after_partner_appears() {
+    const SOURCE: &str = "src/source.txt";
+    const DESTINATION: &str = "docs/source.txt";
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::create_dir(temp.path().join("src")).unwrap();
+    std::fs::write(temp.path().join(SOURCE), ORIGINAL).unwrap();
+    stage(&repo, SOURCE);
+    let old = commit(&repo, None);
+    std::fs::remove_file(temp.path().join(SOURCE)).unwrap();
+    std::fs::create_dir(temp.path().join("docs")).unwrap();
+    std::fs::write(temp.path().join(DESTINATION), OTHER_ORIGINAL).unwrap();
+    stage(&repo, DESTINATION);
+    let target = DiffTarget::TreeToWorkdir { sha: old.to_string() };
+    let path = temp.path().to_str().unwrap();
+    let first = git_engine::get_diff_file(path, &target, SOURCE).unwrap();
+    assert_eq!(first.status, DiffFileStatus::Deleted);
+
+    std::fs::write(temp.path().join(DESTINATION), ORIGINAL).unwrap();
+    let second = git_engine::get_diff_file(path, &target, SOURCE).unwrap();
+    assert_eq!(second.status, DiffFileStatus::Renamed);
+    assert_eq!(second.new_path.as_deref(), Some(DESTINATION));
 }
 
 #[test]

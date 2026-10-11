@@ -845,7 +845,7 @@ async fn queued_change(change: Change) {
     let identity = enroll(&scope, &path);
     let admission = scope.admit(&path).unwrap();
     let common = admission.common().to_path_buf();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let held_scheduler = scheduler.clone();

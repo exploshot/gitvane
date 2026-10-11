@@ -31,7 +31,7 @@ async fn history_search_uses_the_repository_scheduler_and_reports_examined_commi
             GrantSource::UserDialog,
         )
         .unwrap();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let job = JobId { query_key: "history-search-test".into(), sequence: 1 };
     let result = execute_read(
         scope,

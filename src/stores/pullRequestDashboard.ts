@@ -8,6 +8,7 @@ import { remoteMatchesWebOrigin, repositoryPathFromSanitizedRemoteUrl } from '@/
 import { listSavedPrViewMatches } from '@/api/savedPrViews'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   DEFAULT_PR_FILTER,
@@ -439,7 +440,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       const run = (async (): Promise<void> => {
         try {
           const summary = await useBackgroundTasksStore().track(
-            { kind: 'pr-sync', repoPath, subject: repository.fullPath, identityKey: key },
+            { phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-sync', repoPath, subject: repository.fullPath, identityKey: key },
             () => syncPullRequests(repository),
             { outcome: summary => summary.kind === 'synced' && summary.status === 'failed'
               ? taskFailed(PR_DASHBOARD_COPY.syncError) : { kind: 'settled' } },

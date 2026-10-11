@@ -35,6 +35,7 @@ function activeGrantPaths(value: RepositoryGrantList): Set<string> | null {
 }
 
 export const useDashboardRepositoriesStore = defineStore('dashboardRepositories', () => {
+  const readOwner = {}
   const repository = useRepositoryStore()
   const workspace = useWorkspaceStore()
   const recent = useRecentRepositories()
@@ -116,7 +117,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     snapshots.value[path] = { phase: 'loading', status: previous?.status ?? null, branches: previous?.branches ?? null,
       checkedAt: previous?.checkedAt ?? null, message: WORKSPACE_COPY.checking, detail: null }
     try {
-      const status = await fetchRepositoryStatus(path)
+      const status = await fetchRepositoryStatus(path, null, readOwner)
       if (!current()) return
       if (status.status === 'error') {
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(status.error.code)) {

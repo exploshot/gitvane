@@ -50,6 +50,7 @@ import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
@@ -121,7 +122,7 @@ watch(() => branchIntegration.error, failure => {
 useBackgroundStatusTask({ kind: 'component-progress', active: () => repoPath.value !== null && repository.loadState === 'ready'
   && !repository.remoteEntriesLoaded && repository.remoteEntriesError === null,
   repoPath: () => repoPath.value, subject: () => copy.remoteLoading,
-  failure: () => repository.remoteEntriesError?.message ?? null })
+  failure: () => repository.remoteEntriesError?.code === 'scheduler_saturated' ? null : repository.remoteEntriesError?.message ?? null })
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
@@ -301,7 +302,7 @@ const { path: inspectionPath, operationPath: inspectionOperationPath, comparison
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
 useBackgroundStatusTask({ kind: 'component-progress', active: () => inspectionLoading.value,
   repoPath: () => repoPath.value, subject: () => copy.loading,
-  identityKey: () => inspectionPath.value, failure: () => inspectionError.value?.message ?? null })
+  identityKey: () => inspectionPath.value, failure: () => isSchedulerSaturated(inspectionError.value) ? null : inspectionError.value?.message ?? null })
 const toasts = useToastStore()
 const submodules = useSubmodules()
 const stashStore = useStashStore()
@@ -313,16 +314,16 @@ const { entries: submoduleEntries, issues: submoduleIssues, truncation: submodul
 const submoduleActionPending = computed(() => submodulePath.value !== null && submodules.isActionPending(submodulePath.value))
 useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleListState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loading,
-  failure: () => submoduleListError.value?.message ?? null })
+  failure: () => isSchedulerSaturated(submoduleListError.value) ? null : submoduleListError.value?.message ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleInspectState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loadingInspection,
-  identityKey: () => submodulePath.value, failure: () => submoduleInspectError.value?.message ?? null })
+  identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleInspectError.value) ? null : submoduleInspectError.value?.message ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleSubtreeState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.subtreesLoading,
-  failure: () => submoduleSubtreeError.value?.message ?? null })
+  failure: () => isSchedulerSaturated(submoduleSubtreeError.value) ? null : submoduleSubtreeError.value?.message ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleActionPending.value,
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.actionPending,
-  identityKey: () => submodulePath.value, failure: () => submoduleActionError.value?.message ?? null })
+  identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleActionError.value) ? null : submoduleActionError.value?.message ?? null })
 const isSubtreePullPending = (prefix: string): boolean => submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`)
 const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_ADD_ACTION_KEY))
 const inspectorContent = ref<HTMLElement | null>(null)
@@ -442,7 +443,7 @@ const paneError = computed(() => inspectionPath.value !== null ? inspectionError
   : selectedSha.value !== null ? commitDiffError.value : diffError.value)
 const hydrationStatus = computed(() => ({
   state: inspectionPath.value === null && filePath.value !== null && paneLoading.value && file.value === undefined,
-  error: inspectionPath.value === null ? paneError.value?.message ?? null : null,
+  error: inspectionPath.value === null && !isSchedulerSaturated(paneError.value) ? paneError.value?.message ?? null : null,
 }))
 const showDiff = computed(() => repoPath.value !== null && !diffClosed.value && (filePath.value !== null
   || (selectedSha.value !== null || inspectionPath.value !== null) && (paneLoading.value || paneError.value !== null)))

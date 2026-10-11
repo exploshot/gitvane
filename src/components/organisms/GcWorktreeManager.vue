@@ -28,6 +28,7 @@ import type { TabId } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { AgentWorktreeLease, IpcError } from '@/types/generated/bindings'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 
 const store = useRepositoryStore()
@@ -42,7 +43,7 @@ const {
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => worktreeLoadState.value === 'loading' && repoPath.value !== null,
   repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
-  failure: () => worktreeError.value?.message ?? null,
+  failure: () => isSchedulerSaturated(worktreeError.value) ? null : worktreeError.value?.message ?? null,
 })
 const actions = useWorktreeActions()
 const {

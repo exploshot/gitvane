@@ -12,7 +12,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const { grants, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
-  subject: () => copy.loading, failure: () => error.value?.message ?? null })
+  subject: () => copy.loading, failure: () => isSchedulerSaturated(error.value) ? null : error.value?.message ?? null })
 const pendingRevoke = ref<RepositoryGrantView | null>(null)
 const backgroundTasks = useBackgroundTasksStore()
 watch(staleIdentity, identity => {

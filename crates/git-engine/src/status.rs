@@ -9,7 +9,7 @@ use std::path::Path;
 
 use sha1::{Digest, Sha1};
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_repository, with_read_repository};
 
 const STATUSES_OPERATION: &str = "statuses";
 const STATUS_INDEX_OPERATION: &str = "status_index";
@@ -282,56 +282,57 @@ pub fn get_repository_status_with_retry(
     policy: &mut impl IndexLockWait,
     checkpoint: impl Fn() -> Result<(), Error>,
 ) -> Result<RepositoryStatus, Error> {
-    let repo = open_repository(repo_path)?;
-    retry_index_lock(repo_path, policy, &checkpoint, || {
-        let (head, head_sha, detached) = head_info(&repo)?;
-        let merge_state = merge_state(&repo)?;
-        let untracked_mode = untracked_files_mode(&repo)?;
+    with_read_repository(repo_path, |repo| {
+        retry_index_lock(repo_path, policy, &checkpoint, || {
+            let (head, head_sha, detached) = head_info(repo)?;
+            let merge_state = merge_state(&repo)?;
+            let untracked_mode = untracked_files_mode(&repo)?;
 
-        let mut options = StatusOptions::new();
-        options
-            .include_untracked(!matches!(untracked_mode, UntrackedFilesMode::No))
-            .recurse_untracked_dirs(matches!(untracked_mode, UntrackedFilesMode::All))
-            .renames_head_to_index(true)
-            .renames_index_to_workdir(true);
+            let mut options = StatusOptions::new();
+            options
+                .include_untracked(!matches!(untracked_mode, UntrackedFilesMode::No))
+                .recurse_untracked_dirs(matches!(untracked_mode, UntrackedFilesMode::All))
+                .renames_head_to_index(true)
+                .renames_index_to_workdir(true);
 
-        let statuses = match repo.statuses(Some(&mut options)) {
-            Ok(statuses) => statuses,
-            Err(error)
-                if error.code() == git2::ErrorCode::Locked
-                    && repo.path().join(INDEX_LOCK_FILE).exists() =>
-            {
-                return Ok(IndexAttempt::Locked);
+            let statuses = match repo.statuses(Some(&mut options)) {
+                Ok(statuses) => statuses,
+                Err(error)
+                    if error.code() == git2::ErrorCode::Locked
+                        && repo.path().join(INDEX_LOCK_FILE).exists() =>
+                {
+                    return Ok(IndexAttempt::Locked);
+                }
+                Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
+            };
+
+            let mut entries = Vec::with_capacity(statuses.len());
+            for entry in statuses.iter() {
+                let status = entry.status();
+                if status == Status::CURRENT {
+                    continue;
+                }
+
+                let path = crate::path_identity::encode(entry.path_bytes());
+
+                let orig_path = rename_source(&entry, &path);
+
+                entries.push(StatusEntry {
+                    path,
+                    orig_path,
+                    index_status: index_status(status),
+                    worktree_status: worktree_status(status),
+                });
             }
-            Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
-        };
 
-        let mut entries = Vec::with_capacity(statuses.len());
-        for entry in statuses.iter() {
-            let status = entry.status();
-            if status == Status::CURRENT {
-                continue;
-            }
-
-            let path = crate::path_identity::encode(entry.path_bytes());
-
-            let orig_path = rename_source(&entry, &path);
-
-            entries.push(StatusEntry {
-                path,
-                orig_path,
-                index_status: index_status(status),
-                worktree_status: worktree_status(status),
-            });
-        }
-
-        Ok(IndexAttempt::Complete(RepositoryStatus {
-            head,
-            head_sha,
-            detached,
-            merge_state,
-            entries,
-        }))
+            Ok(IndexAttempt::Complete(RepositoryStatus {
+                head,
+                head_sha,
+                detached,
+                merge_state,
+                entries,
+            }))
+        })
     })
 }
 

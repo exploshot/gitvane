@@ -465,7 +465,7 @@ async fn another_gv_process_resolves_a_real_daemon_job_after_its_session_closes(
     let admission = Arc::new(scope.admit(&fixture.path).unwrap());
     let binding = DaemonReadBinding::with_repositories(
         scope,
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap()),
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],

@@ -10,7 +10,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import type { DiffFile, DiffFileSummary, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageHunk: vi.fn(),
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), cancelJob: vi.fn(), stageHunk: vi.fn(),
   getRepositoryStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryChangeToken: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -34,6 +34,7 @@ function openStore() {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  commands.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
   commands.getDiffFile.mockImplementation(async (_repo, _target, path: string) => ({ status: 'ok', data: body(path) }))
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
@@ -96,6 +97,7 @@ describe('NGG-135 selected-file diff loading', () => {
     const old = deferred<Result<DiffFile, IpcError>>()
     commands.getDiffFile.mockReturnValueOnce(old.promise)
     const pending = store.selectDiffPath('first')
+    await flushPromises()
     const current = store.selectDiffPath('second')
     if (outcome === 'success') old.resolve({ status: 'ok', data: body('first') })
     else if (outcome === 'error') old.resolve({ status: 'error', error: { code: 'diff', message: 'obsolete' } })

@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     future::{Future, poll_fn},
     path::Path,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     task::Poll,
     time::Duration,
 };
@@ -13,24 +13,201 @@ use ngg::{
 };
 use proc_macro2::TokenTree;
 use shared_types::BranchRef;
+use shared_types::DiffTarget;
 use syn::visit::Visit;
+use tauri::Manager;
+use workspace_runtime::graph_cache::GraphCacheService;
+use workspace_runtime::jobs::INTERACTIVE_READ_BUDGET;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
-async fn read(repo_path: String, operation: ReadOperation) -> Result<ReadResult, IpcError> {
-    run_repository_read(None, repo_path, operation, ReadServices::default(), None).await
+#[tauri::command]
+async fn repository_open_read(
+    repo_path: String,
+    operation: ReadOperation,
+    graph_cache: tauri::State<'_, Arc<GraphCacheService>>,
+) -> Result<ReadResult, IpcError> {
+    run_repository_read(
+        None,
+        repo_path,
+        operation,
+        ReadServices {
+            graph_cache: Some(Arc::clone(graph_cache.inner())),
+            ..ReadServices::default()
+        },
+        None,
+    )
+    .await
 }
 
 async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
-    Ok(read(repo_path, ReadOperation::Branches {}).await?.into_branches()?)
+    Ok(run_repository_read(
+        None,
+        repo_path,
+        ReadOperation::Branches {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_branches()?)
 }
 
 async fn get_repository_change_token(repo_path: String) -> Result<String, IpcError> {
-    Ok(read(repo_path, ReadOperation::ChangeToken {}).await?.into_change_token()?)
+    Ok(run_repository_read(
+        None,
+        repo_path,
+        ReadOperation::ChangeToken {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_change_token()?)
+}
+
+fn invoke_read(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    repo_path: &str,
+    operation: ReadOperation,
+) -> Result<ReadResult, serde_json::Value> {
+    let request = tauri::webview::InvokeRequest {
+        cmd: "repository_open_read".into(),
+        callback: tauri::ipc::CallbackFn(0),
+        error: tauri::ipc::CallbackFn(1),
+        url: "tauri://localhost".parse().expect("IPC URL"),
+        body: tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "repoPath": repo_path,
+            "operation": operation,
+        })),
+        headers: Default::default(),
+        invoke_key: tauri::test::INVOKE_KEY.to_owned(),
+    };
+    tauri::test::get_ipc_response(webview, request).and_then(|body| {
+        body.deserialize::<ReadResult>()
+            .map_err(|error| serde_json::Value::String(error.to_string()))
+    })
 }
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
 const WORKER_DEADLINE: Duration = Duration::from_secs(20);
 const HEAVY_READ_SLOTS: usize = 2;
+const READ_REMOTE_COUNT: usize = 53;
+const READ_BRANCH_COUNT: usize = 64;
+const READ_TRACKED_FILE_COUNT: usize = 5_000;
+const READ_NESTED_DIRECTORY_COUNT: usize = 50;
+const WARM_READ_COUNT: usize = 9;
+const TIMED_READ_COUNT: usize = WARM_READ_COUNT;
+const READ_FIXTURE_FILE: &str = "dirty.txt";
+const READ_REMOTE_URL: &str = "https://example.test/fixture";
+
+#[tokio::test]
+async fn warm_registered_ipc_reads_serialize_under_budget_while_background_analysis_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    let repo = git2::Repository::init(&path).unwrap();
+    std::fs::write(path.join(READ_FIXTURE_FILE), "original\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(READ_FIXTURE_FILE)).unwrap();
+    for number in 0..READ_TRACKED_FILE_COUNT {
+        let directory = path.join(format!("nested-{}", number % READ_NESTED_DIRECTORY_COUNT));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = format!("tracked-{number}.txt");
+        std::fs::write(directory.join(&file), "unchanged\n").unwrap();
+        index
+            .add_path(Path::new(&format!(
+                "nested-{}/{}",
+                number % READ_NESTED_DIRECTORY_COUNT,
+                file
+            )))
+            .unwrap();
+    }
+    assert_eq!(index.len(), READ_TRACKED_FILE_COUNT + 1);
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let head = repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    for number in 0..READ_REMOTE_COUNT {
+        repo.remote(&format!("remote-{number}"), READ_REMOTE_URL).unwrap();
+    }
+    for number in 0..READ_BRANCH_COUNT {
+        repo.reference(&format!("refs/heads/branch-{number}"), head, false, "fixture").unwrap();
+    }
+    assert_eq!(repo.remotes().unwrap().len(), READ_REMOTE_COUNT);
+    assert!(repo.branches(Some(git2::BranchType::Local)).unwrap().count() >= READ_BRANCH_COUNT);
+    std::fs::write(path.join(READ_FIXTURE_FILE), "changed\n").unwrap();
+    let identity = ngg::ipc::dispatch::repository_identity_from_directory(&path).unwrap();
+    ngg::ipc::dispatch::grant_repository_to_scope(
+        identity,
+        &path,
+        ngg::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let background = tokio::spawn(run_git_operation(GitOperationKind::BackgroundRead, move || {
+        entered.send(()).unwrap();
+        waiting.recv_timeout(WORKER_DEADLINE).unwrap();
+        Ok(())
+    }));
+    started.await.unwrap();
+    let operations = [
+        ReadOperation::ChangeToken {},
+        ReadOperation::Branches {},
+        ReadOperation::Remotes {},
+        ReadOperation::Worktrees {},
+        ReadOperation::CommitGraph { seed_filter: None },
+        ReadOperation::Status {},
+        ReadOperation::Diff { target: DiffTarget::WorkdirToIndex },
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+        ReadOperation::DiffFile {
+            target: DiffTarget::WorkdirToIndex,
+            path: READ_FIXTURE_FILE.to_owned(),
+        },
+    ];
+    assert_eq!(operations.len(), WARM_READ_COUNT);
+    let repo_path = path.to_str().unwrap().to_owned();
+    let cache = Arc::new(store::open_in_memory().unwrap());
+    let app = tauri::test::mock_builder()
+        .invoke_handler(tauri::generate_handler![repository_open_read])
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    assert!(app.manage(Arc::new(GraphCacheService::new(cache).unwrap())));
+    let webview =
+        tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+    for operation in &operations {
+        let view = webview.clone();
+        let path = repo_path.clone();
+        let operation = operation.clone();
+        let result = tokio::task::spawn_blocking(move || invoke_read(&view, &path, operation))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!serde_json::to_vec(&result).unwrap().is_empty());
+    }
+    let timed = operations;
+    assert_eq!(timed.len(), TIMED_READ_COUNT);
+    let mut reads = tokio::task::JoinSet::new();
+    for operation in timed {
+        let label = format!("{operation:?}");
+        let started = std::time::Instant::now();
+        let path = repo_path.clone();
+        let view = webview.clone();
+        reads.spawn(async move {
+            let result =
+                tokio::task::spawn_blocking(move || invoke_read(&view, &path, operation)).await;
+            let result = result.unwrap();
+            let serialized = serde_json::to_vec(&result);
+            (label, started.elapsed(), result, serialized)
+        });
+    }
+    assert_eq!(reads.len(), TIMED_READ_COUNT);
+    while let Some(completed) = reads.join_next().await {
+        let (label, elapsed, result, serialized) = completed.unwrap();
+        result.unwrap();
+        assert!(!serialized.unwrap().is_empty());
+        assert!(elapsed <= INTERACTIVE_READ_BUDGET, "{label}: {elapsed:?}");
+    }
+    release.send(()).unwrap();
+    background.await.unwrap().unwrap();
+}
 
 const LIB_MODULE: &str = "src/lib.rs";
 const COLLECT_COMMANDS_MACRO: &str = "collect_commands";

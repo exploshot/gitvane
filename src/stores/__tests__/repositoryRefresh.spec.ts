@@ -419,7 +419,7 @@ describe('repository refresh reconciliation', () => {
     await store.selectCommit(rootCommit.sha)
     expect(commands.listDiffFiles).toHaveBeenCalledWith(repoPath, {
       kind: 'emptyTreeToTree', newSha: rootCommit.sha,
-    })
+    }, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(store.commitDiffLoadState).toBe('ready')
   })
 

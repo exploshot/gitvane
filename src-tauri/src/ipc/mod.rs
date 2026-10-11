@@ -253,6 +253,7 @@ pub async fn checkout_commit(
 #[specta::specta]
 pub async fn get_repository_status(
     repo_path: String,
+    job: Option<JobId>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -262,7 +263,7 @@ pub async fn get_repository_status(
         repo_path,
         ReadOperation::Status {},
         ReadServices::default(),
-        None,
+        job,
     )
     .await?
     .into_status()
@@ -356,6 +357,7 @@ pub async fn get_worktree_wip_diff(
 pub async fn list_diff_files(
     repo_path: String,
     target: DiffTarget,
+    job: Option<JobId>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -365,7 +367,7 @@ pub async fn list_diff_files(
         repo_path,
         ReadOperation::DiffFiles { target, tracked_only: false },
         ReadServices::default(),
-        None,
+        job,
     )
     .await?
     .into_diff_files()
@@ -422,6 +424,7 @@ pub async fn get_diff_file(
     repo_path: String,
     target: DiffTarget,
     path: String,
+    job: Option<JobId>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -431,7 +434,7 @@ pub async fn get_diff_file(
         repo_path,
         ReadOperation::DiffFile { target, path },
         ReadServices::default(),
-        None,
+        job,
     )
     .await?
     .into_diff_file()
@@ -495,6 +498,7 @@ pub async fn get_file_blame(
 pub async fn get_diff_context(
     repo_path: String,
     request: DiffContextRequest,
+    job: JobId,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -504,7 +508,7 @@ pub async fn get_diff_context(
         repo_path,
         ReadOperation::DiffContext { request },
         ReadServices::default(),
-        None,
+        Some(job),
     )
     .await?
     .into_diff_context()
@@ -1444,6 +1448,7 @@ pub async fn list_remotes(
 pub async fn fetch_remote(
     repo_path: String,
     request: FetchRequest,
+    job: JobId,
     credentials: State<'_, Arc<dyn git_engine::RepositoryCredentials>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -1454,7 +1459,7 @@ pub async fn fetch_remote(
         repo_path,
         TransportOperation::Fetch { request },
         Arc::clone(credentials.inner()),
-        None,
+        Some(job),
     )
     .await?
     .into_fetch_remote()
@@ -1489,6 +1494,7 @@ pub async fn pull_branch(
 pub async fn push_branch(
     repo_path: String,
     request: PushRequest,
+    job: JobId,
     credentials: State<'_, Arc<dyn git_engine::RepositoryCredentials>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -1499,7 +1505,7 @@ pub async fn push_branch(
         repo_path,
         TransportOperation::Push { request },
         Arc::clone(credentials.inner()),
-        None,
+        Some(job),
     )
     .await?
     .into_push_branch()
@@ -2757,6 +2763,7 @@ pub async fn get_commit_range(
 pub async fn get_graph_date_map(
     repo_path: String,
     snapshot: String,
+    job: JobId,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -2764,21 +2771,29 @@ pub async fn get_graph_date_map(
 ) -> Result<GraphDateMapOutcome, IpcError> {
     if remote_routing::is_remote(&repo_path)? {
         let operation = ReadOperation::GraphDateMap { snapshot };
-        let result =
-            remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
-                .await
-                .and_then(|result| {
-                    result.validate_indexed_history(&operation).map_err(IpcError::from)?;
-                    result.into_graph_date_map().map_err(IpcError::from)
-                });
+        let result = remote_routing::read_job(
+            route(&window, &remote, &windows),
+            &repo_path,
+            operation.clone(),
+            Some(job),
+        )
+        .await
+        .and_then(|result| {
+            result.validate_indexed_history(&operation).map_err(IpcError::from)?;
+            result.into_graph_date_map().map_err(IpcError::from)
+        });
         return classify_graph_date_map_read(result);
     }
     let service = Arc::clone(history.inner());
-    let result =
-        dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+    let result = dispatch::run_history_query_job(
+        repo_path,
+        GitOperationKind::IndexedRead,
+        Some(job),
+        move |admission| {
             service.runtime_service().graph_date_map(&admission.runtime_admission()?, &snapshot)
-        })
-        .await;
+        },
+    )
+    .await;
     classify_graph_date_map_read(result)
 }
 
@@ -2799,6 +2814,7 @@ pub fn classify_graph_date_map_read(
 pub async fn get_graph_date_selection(
     repo_path: String,
     request: GraphDateSelectionRequest,
+    job: JobId,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -2808,26 +2824,34 @@ pub async fn get_graph_date_selection(
     if remote_routing::is_remote(&repo_path)? {
         let operation =
             ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp };
-        let result =
-            remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
-                .await
-                .and_then(|result| {
-                    result.validate_indexed_history(&operation).map_err(IpcError::from)?;
-                    result.into_graph_date_selection().map_err(IpcError::from)
-                });
+        let result = remote_routing::read_job(
+            route(&window, &remote, &windows),
+            &repo_path,
+            operation.clone(),
+            Some(job),
+        )
+        .await
+        .and_then(|result| {
+            result.validate_indexed_history(&operation).map_err(IpcError::from)?;
+            result.into_graph_date_selection().map_err(IpcError::from)
+        });
         return classify_graph_date_selection_read(result);
     }
     let service = Arc::clone(history.inner());
-    let result =
-        dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+    let result = dispatch::run_history_query_job(
+        repo_path,
+        GitOperationKind::IndexedRead,
+        Some(job),
+        move |admission| {
             service.runtime_service().graph_date_selection(
                 &admission.runtime_admission()?,
                 &snapshot,
                 from_timestamp,
                 to_timestamp,
             )
-        })
-        .await;
+        },
+    )
+    .await;
     classify_graph_date_selection_read(result)
 }
 
@@ -2848,6 +2872,7 @@ pub fn classify_graph_date_selection_read(
 pub async fn get_graph_heat_range(
     repo_path: String,
     request: GraphHeatRangeRequest,
+    job: JobId,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -2856,18 +2881,25 @@ pub async fn get_graph_heat_range(
     let GraphHeatRangeRequest { snapshot, start, count, metric } = request;
     if remote_routing::is_remote(&repo_path)? {
         let operation = ReadOperation::GraphHeatRange { snapshot, start, count, metric };
-        let result =
-            remote_routing::read(route(&window, &remote, &windows), &repo_path, operation.clone())
-                .await
-                .and_then(|result| {
-                    result.validate_indexed_history(&operation).map_err(IpcError::from)?;
-                    result.into_graph_heat_range().map_err(IpcError::from)
-                });
+        let result = remote_routing::read_job(
+            route(&window, &remote, &windows),
+            &repo_path,
+            operation.clone(),
+            Some(job),
+        )
+        .await
+        .and_then(|result| {
+            result.validate_indexed_history(&operation).map_err(IpcError::from)?;
+            result.into_graph_heat_range().map_err(IpcError::from)
+        });
         return classify_graph_heat_read(result);
     }
     let service = Arc::clone(history.inner());
-    let result =
-        dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+    let result = dispatch::run_history_query_job(
+        repo_path,
+        GitOperationKind::IndexedRead,
+        Some(job),
+        move |admission| {
             let runtime_admission = admission.runtime_admission()?;
             service.runtime_service().graph_heat_range(
                 &runtime_admission,
@@ -2877,8 +2909,9 @@ pub async fn get_graph_heat_range(
                 metric,
                 &|| runtime_admission.checkpoint(),
             )
-        })
-        .await;
+        },
+    )
+    .await;
     classify_graph_heat_read(result)
 }
 

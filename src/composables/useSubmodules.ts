@@ -37,6 +37,7 @@ import {
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import type {
   IpcError,
   JobId,
@@ -249,6 +250,7 @@ export function useSubmodules() {
   })
 
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
+  const readOwner = {}
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
   const subtreeQueryKey = `${SUBTREE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   let listGeneration = 0
@@ -350,7 +352,7 @@ export function useSubmodules() {
     const superseded = listJob
     listJob = null
     listError.value = null
-    void releaseJob(superseded, error => { listError.value = error; listState.value = 'error' })
+    void releaseJob(superseded, () => undefined)
     if (path === null) {
       entries.value = []
       issues.value = []
@@ -379,8 +381,9 @@ export function useSubmodules() {
       listState.value = 'loading'
     }
     try {
-      const result = await fetchSubmodules(path, job)
+      const result = await fetchSubmodules(path, job, readOwner)
       if (!current()) return
+      if (isSuperseded(result)) { if (listState.value === 'loading') listState.value = 'idle'; return }
       if (result.status === 'error') {
         listError.value = result.error
         listState.value = 'error'
@@ -433,7 +436,7 @@ export function useSubmodules() {
     const request = ++inspectGeneration
     const superseded = inspectJob
     inspectJob = null
-    void releaseJob(superseded, error => { inspectError.value = error; inspectState.value = 'error' })
+    void releaseJob(superseded, () => undefined)
     selectedPath.value = path
     if (!preserve || inspection.value?.entry.path !== path) inspection.value = null
     inspectError.value = null
@@ -456,8 +459,9 @@ export function useSubmodules() {
     inspectJob = job
     inspectState.value = 'loading'
     try {
-      const result = await fetchSubmoduleInspection(repoPath, path, job)
+      const result = await fetchSubmoduleInspection(repoPath, path, job, readOwner)
       if (!current()) return
+      if (isSuperseded(result)) { inspectState.value = 'idle'; return }
       if (result.status === 'error') {
         inspectError.value = result.error
         inspectState.value = 'error'
@@ -496,7 +500,7 @@ export function useSubmodules() {
     const request = ++subtreeGeneration
     const superseded = subtreeJob
     subtreeJob = null
-    void releaseJob(superseded, error => { subtreeError.value = error; subtreeState.value = 'error' })
+    void releaseJob(superseded, () => undefined)
     if (path === null) {
       subtrees.value = []
       subtreeError.value = null
@@ -521,8 +525,9 @@ export function useSubmodules() {
       subtreeError.value = null
     }
     try {
-      const result = await fetchSubtrees(path, job)
+      const result = await fetchSubtrees(path, job, readOwner)
       if (!current()) return
+      if (isSuperseded(result)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
       if (result.status === 'error') {
         subtreeError.value = result.error
         subtreeState.value = 'error'

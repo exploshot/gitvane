@@ -14,6 +14,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const emit = defineEmits<{ switched: [sha: string | null] }>()
 const repository = useRepositoryStore()
@@ -25,7 +26,7 @@ const workspace = useWorkspaceStore()
 const active = ref<'repositories' | 'branches' | null>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => repository.branchCheckoutPending,
   repoPath: () => repository.repoPath, subject: () => copy.switching,
-  failure: () => repository.branchCheckoutError?.message ?? null })
+  failure: () => isSchedulerSaturated(repository.branchCheckoutError) ? null : repository.branchCheckoutError?.message ?? null })
 const query = ref('')
 const worktreeOpenError = ref<string | null>(null)
 const panel = ref<HTMLElement | null>(null)

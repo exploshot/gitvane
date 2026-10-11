@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { BranchHygieneEntry, BranchHygieneReport } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 

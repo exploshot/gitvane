@@ -25,6 +25,7 @@ import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { errorMessage } from '@/utils/ipcError'
 
@@ -88,6 +89,10 @@ const selectedCommitTarget = computed(() => selectedCommit.value === undefined
   ? undefined : commitDiffTarget(selectedCommit.value))
 
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
+const messages = useMessagesStore()
+watch(() => workdirFileError.value?.message, failure => {
+  if (failure) messages.add({ key: `${store.repoPath}:${failure}`, severity: 'error', source: REPOSITORY_INSPECTOR_COPY.changedFiles, text: failure, detail: workdirFileError.value?.code })
+})
 
 const { labels, unavailable } = CONTEXT_MENU_COPY
 
@@ -216,7 +221,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
       <div v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0" />
       <p
         v-else-if="commitDiffError !== null && pathedFiles.length === 0"
-        class="px-gc-16 py-gc-12 text-gc-12 text-red"
+        class="px-gc-16 py-gc-12 text-gc-12"
       >
         <button type="button" data-commit-diff-retry class="ml-gc-8 underline" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</button>
       </p>
@@ -239,14 +244,9 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         </p>
         <p
           v-if="commitDiffError !== null"
-          class="px-gc-16 text-gc-12 text-red"
+          class="px-gc-16 text-gc-12"
         >
           <button type="button" data-commit-diff-retry class="ml-gc-8 underline" :disabled="commitDiffLoadState === 'loading'" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</button>
-        </p>
-        <p
-          v-if="workdirFileError"
-          class="px-gc-16 text-gc-12 text-red"
-        >
         </p>
         <div class="py-gc-6" data-diff-stats-list>
           <GcContextMenu

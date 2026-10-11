@@ -13,6 +13,7 @@ import { findDiffAnchorIndex, useDiffViewport, visibleDiffRows } from '@/composa
 import { useDiffLineSelection } from '@/composables/useDiffLineSelection'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { diffSyntaxLanguage, visibleWordEmphasis } from '@/composables/diffPresentation'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
@@ -38,7 +39,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => preparing.va
   subject: () => DIFF_VIEWPORT_COPY.preparing, identityKey: () => props.contextKey })
 const backgroundTasks = useBackgroundTasksStore()
 const gapTasks = new Map<string, BackgroundTaskId>()
-watch(() => props.gaps.map(gap => ({ key: JSON.stringify([props.contextKey, gap.id]), loading: gap.loading, error: gap.error })), gaps => {
+watch(() => props.gaps.map(gap => ({ key: JSON.stringify([props.contextKey, gap.id]), loading: gap.loading, error: gap.error, job: gap.job ?? null })), gaps => {
   const current = new Map(gaps.map(gap => [gap.key, gap]))
   for (const [key, id] of gapTasks) {
     const gap = current.get(key)
@@ -50,7 +51,8 @@ watch(() => props.gaps.map(gap => ({ key: JSON.stringify([props.contextKey, gap.
   }
   for (const gap of gaps) {
     if (gap.loading && !gapTasks.has(gap.key)) {
-      gapTasks.set(gap.key, backgroundTasks.begin({ kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading,
+      gapTasks.set(gap.key, backgroundTasks.begin({ phase: gap.job === null ? BACKGROUND_TASK_UNSCHEDULED_PHASE : 'queued', job: gap.job ?? undefined,
+        kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading,
         identityKey: gap.key }))
     }
   }

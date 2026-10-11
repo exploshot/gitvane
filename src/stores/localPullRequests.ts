@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
+import { ephemeralJobId } from '@/utils/jobId'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -22,7 +23,8 @@ import {
   localCheckStatusCopy,
 } from '@/constants/localPullRequests'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
-import { commands } from '@/api/ipcCommands'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import type {
   DiffFile,
   LocalCheckRun,
@@ -33,6 +35,10 @@ import type {
   LocalPullRequestSource,
   LocalReviewThread,
 } from '@/types/generated/bindings'
+
+const LOCAL_PULL_REQUEST_LIST_JOB_PREFIX = 'local-pull-request-list:'
+const LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX = 'local-pull-request-open:'
+const LOCAL_REVIEW_THREADS_JOB_PREFIX = 'local-review-threads:'
 
 export interface LocalPullRequestIdentity {
   repoPath: string
@@ -175,7 +181,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       const tasks = useBackgroundTasksStore()
       const toasts = useToastStore()
       if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
-      const taskId = tasks.begin({ kind: 'localPullRequests', repoPath })
+      const job = await ephemeralJobId(LOCAL_PULL_REQUEST_LIST_JOB_PREFIX, [repoPath])
+      const taskId = tasks.begin({ kind: 'localPullRequests', repoPath, job })
       this.activeTaskId = taskId
       const toastKey = `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${repoPath}`
       const fail = (message: string, details: string): void => {
@@ -195,11 +202,12 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       this.error = null
       toasts.remove(toastKey)
       try {
-        const result = await commands.listLocalPullRequests({ repository_path: repoPath })
+        const result = await commandsForOwner(this).listLocalPullRequests({ repository_path: repoPath }, job)
         if (generation !== this.generation || repoPath !== this.repoPath) {
           tasks.abandon(taskId)
           return false
         }
+        if (isSuperseded(result)) { tasks.abandon(taskId); return false }
         if (result.status === 'error') {
           fail(localPullRequestLoadError(result.error), result.error.message)
           return false
@@ -316,10 +324,11 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       }
       const tasks = useBackgroundTasksStore()
       const identityKey = reviewTaskKey(tabId, review.identity)
-      const taskId = tasks.begin({ kind: 'pr-load', repoPath: review.identity.repoPath,
+      const job = await ephemeralJobId(LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX, [request])
+      const taskId = tasks.begin({ kind: 'pr-load', repoPath: review.identity.repoPath, job,
         subject: review.identity.localPullRequestId, identityKey })
       try {
-        const opened = await commands.openLocalPullRequest(request)
+        const opened = await commands.openLocalPullRequest(request, job)
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (opened.status === 'error') {
           const message = opened.error.message
@@ -390,17 +399,19 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       const review = this.reviews[tabId]
       if (review === undefined || review.record === null || review.threadsLoading) return false
       const threadsBeforeLoad = review.threads
+      const revisionOid = review.record.revision_oid
       review.threadsLoading = true
       review.threadsError = null
       const tasks = useBackgroundTasksStore()
-      const taskId = tasks.begin({ kind: 'pr-comments', repoPath: review.identity.repoPath,
+      const job = await ephemeralJobId(LOCAL_REVIEW_THREADS_JOB_PREFIX, [review.identity.repoPath, review.identity.localPullRequestId, revisionOid])
+      const taskId = tasks.begin({ kind: 'pr-comments', repoPath: review.identity.repoPath, job,
         subject: review.identity.localPullRequestId, identityKey: reviewTaskKey(tabId, review.identity) })
       try {
         const result = await commands.listLocalReviewThreads({
           repositoryPath: review.identity.repoPath,
           localPullRequestId: review.identity.localPullRequestId,
-          expectedRevisionOid: review.record.revision_oid,
-        })
+          expectedRevisionOid: revisionOid,
+        }, job)
         if (this.reviews[tabId] !== review || review.threads !== threadsBeforeLoad) return false
         if (result.status === 'error') {
           const message = result.error.message

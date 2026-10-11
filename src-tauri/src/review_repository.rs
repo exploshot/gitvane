@@ -308,7 +308,7 @@ impl ResolvedReviewRepository {
             Self::Linked { admission, .. } => admission.common().to_path_buf(),
             Self::Managed { lease, .. } => lease.path().to_path_buf(),
         };
-        scheduler()
+        scheduler()?
             .run(GitOperationKind::Read, Some(repository_key), None, move |context| {
                 context.checkpoint()?;
                 let result = match repository.as_ref() {

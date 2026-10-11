@@ -638,7 +638,7 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
         RunServices::new_isolated_no_accounts(
             Arc::clone(&scope),
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&leases),
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::default(),
@@ -648,7 +648,7 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
     let history = Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
         Arc::new(store::open_in_memory().unwrap()),
         Arc::clone(&scope),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     ));
@@ -747,7 +747,7 @@ async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
         RunServices::new_isolated_no_accounts(
             local.scope(),
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::default(),
@@ -862,7 +862,7 @@ async fn assert_suspended_settlement(state: RunState, seed: u8, failure: Option<
     let services = RunServices::new_isolated_no_accounts(
         local.scope(),
         Arc::clone(&store),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         DEFAULT_RUN_CAPACITY,
         RunLaunchConfig::default(),

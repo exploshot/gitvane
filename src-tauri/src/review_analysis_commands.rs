@@ -1492,7 +1492,7 @@ pub(crate) async fn get_review_file_diff_impl(
     provider: &ProviderService,
     service: &ReviewRepositoryService,
 ) -> Result<Option<shared_types::DiffFile>, IpcError> {
-    scheduler()
+    scheduler()?
         .run_read_async(job, |context| async move {
             get_review_file_diff_within(scope, file_id, store, provider, service, context).await
         })

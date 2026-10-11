@@ -1,6 +1,7 @@
 import { onScopeDispose, watch } from 'vue'
 
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 
@@ -35,7 +36,7 @@ export function useBackgroundStatusTask(source: StatusTaskSource): void {
       active = null
     }
     if (status.state) {
-      if (active === null) active = { id: tasks.begin({ kind: source.kind, repoPath, subject, identityKey }), key }
+      if (active === null) active = { id: tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: source.kind, repoPath, subject, identityKey }), key }
     } else if (active !== null) {
       if (status.cancelled === true) tasks.abandon(active.id)
       else if (status.error === null) tasks.settle(active.id)

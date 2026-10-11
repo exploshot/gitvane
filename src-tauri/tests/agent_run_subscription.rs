@@ -42,7 +42,7 @@ async fn subscription_delivers_typed_gap_and_exits_at_its_lifetime() {
         RunServices::new(
             scope,
             store,
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             DEFAULT_RUN_CAPACITY,
             workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
@@ -111,7 +111,7 @@ async fn ownership_command_reports_vanished_repository_as_unavailable() {
     let services = RunServices::new(
         scope,
         store,
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         DEFAULT_RUN_CAPACITY,
         workspace_runtime::agent_run_launch::RunLaunchConfig::default(),

@@ -370,6 +370,7 @@ define_error_codes! {
     Error::PeerDatabaseNewer { .. } => "peer_database_newer", Refused,
     Error::Agent { .. } => "agent", Internal,
     Error::Ipc { .. } => "ipc", Internal,
+    Error::SchedulerParallelismUnavailable { .. } => "scheduler_parallelism_unavailable", Internal,
     Error::CheckoutRefused { .. } => "checkout_refused", Refused,
     Error::Commit { .. } => "commit", Internal,
     Error::PushNonFastForward { .. } => "push_non_fast_forward", Conflict,

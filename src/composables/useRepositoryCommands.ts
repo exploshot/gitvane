@@ -14,7 +14,10 @@ import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/api/ipcCommands'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
-import { issueJobId } from '@/utils/jobId'
+import { ephemeralJobId, issueJobId } from '@/utils/jobId'
+
+const FETCH_JOB_PREFIX = 'fetch:'
+const PUSH_JOB_PREFIX = 'push:'
 
 const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
 const isRefUpdate = (value: unknown): boolean => record(value)
@@ -201,14 +204,15 @@ export function useRepositoryCommands() {
     if (!deletableBranches.value.some(branch => branch.name === branchName)) return invalid()
     return execute(path => commands.deleteBranch(path, { branchName, expectedTipOid: null }), data => data === null)
   }
-  function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
+  async function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
     const remote = remotes.value.find(item => item.name === remoteName)
     if (remote === undefined) return invalid()
     const requestEpoch = epoch
     const repoPath = repository.repoPath
     fetchOutcome.value = null
-    return execute(tracked({ kind: 'fetch', subject: remoteName },
-      path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }),
+    const job = await ephemeralJobId(FETCH_JOB_PREFIX, [repoPath, remoteName, prune, downloadTags])
+    return execute(tracked({ kind: 'fetch', subject: remoteName, job },
+      path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }, job),
       () => { void fetch(remoteName, prune, downloadTags) }), data => {
       if (!isFetchOutcome(data, remoteName)) return false
       if (requestEpoch === epoch) fetchOutcome.value = data
@@ -218,7 +222,7 @@ export function useRepositoryCommands() {
       return success
     })
   }
-  function push(remoteName: string): Promise<boolean> {
+  async function push(remoteName: string): Promise<boolean> {
     const branchName = repository.currentBranch?.name
     const remote = remotes.value.find(item => item.name === remoteName)
     if (branchName === undefined || remote === undefined) return invalid()
@@ -226,8 +230,9 @@ export function useRepositoryCommands() {
     const repoPath = repository.repoPath
     pushOutcome.value = null
     pushWarnings.value = []
-    return execute(tracked({ kind: 'push', subject: remoteName },
-      path => commands.pushBranch(path, { remoteName, branchName, force: false }),
+    const job = await ephemeralJobId(PUSH_JOB_PREFIX, [repoPath, remoteName, branchName])
+    return execute(tracked({ kind: 'push', subject: remoteName, job },
+      path => commands.pushBranch(path, { remoteName, branchName, force: false }, job),
       () => { void push(remoteName) }), data => {
       const warnings = pushWarningMessages(data)
       if (!isPushOutcome(data, remoteName, branchName) || warnings === null) return false
@@ -249,10 +254,10 @@ export function useRepositoryCommands() {
     const requestEpoch = epoch
     pullOutcome.value = null
     try {
-      const completed = await execute(tracked({ kind: 'pull', subject: repository.currentBranch?.name ?? null, cancel: () => { void cancelPull() } },
+      const job = await issueJobId(pullQueryKey)
+      pullJob.value = job
+      const completed = await execute(tracked({ kind: 'pull', subject: repository.currentBranch?.name ?? null, job, cancel: () => { void cancelPull() } },
         async path => {
-          const job = await issueJobId(pullQueryKey)
-          pullJob.value = job
           return commands.pullBranch(path, { policy }, job)
         },
         () => { void pull(policy) }, pullOutcomeOf), data => {

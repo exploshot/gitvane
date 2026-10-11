@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::Error;
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
+    AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest, JobId,
     ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestListOutcome, LocalPullRequestOpenOutcome, LocalPullRequestProjection,
@@ -14,7 +14,8 @@ use tauri::Window;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    GitOperationKind, run_custom_repository_mutation, run_repository_workdir_operation,
+    GitOperationKind, run_custom_repository_mutation, run_repository_workdir_job_operation,
+    run_repository_workdir_operation,
 };
 use crate::local_command_support::{
     CLOCK_UNREPRESENTABLE, repository_identity, store, unix_timestamp_secs,
@@ -299,13 +300,17 @@ pub async fn advance_local_pull_request(
 #[specta::specta]
 pub async fn open_local_pull_request(
     request: OpenLocalPullRequestRequest,
+    job: JobId,
     window: Window,
 ) -> Result<LocalPullRequestOpenOutcome, IpcError> {
     let projection_store = store(&window)?;
     let repo_path = request.repository_path.clone();
-    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
-        open_local_pull_request_impl(path, request, projection_store.as_ref())
-    })
+    run_repository_workdir_job_operation(
+        repo_path,
+        GitOperationKind::Read,
+        Some(job),
+        move |path| open_local_pull_request_impl(path, request, projection_store.as_ref()),
+    )
     .await
 }
 
@@ -313,13 +318,17 @@ pub async fn open_local_pull_request(
 #[specta::specta]
 pub async fn list_local_pull_requests(
     request: ListLocalPullRequestsRequest,
+    job: JobId,
     window: Window,
 ) -> Result<LocalPullRequestListOutcome, IpcError> {
     let projection_store = store(&window)?;
     let repo_path = request.repository_path.clone();
-    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
-        list_local_pull_requests_impl(path, projection_store.as_ref())
-    })
+    run_repository_workdir_job_operation(
+        repo_path,
+        GitOperationKind::Read,
+        Some(job),
+        move |path| list_local_pull_requests_impl(path, projection_store.as_ref()),
+    )
     .await
 }
 

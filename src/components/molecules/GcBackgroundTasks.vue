@@ -14,7 +14,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTask } from '@/stores/backgroundTasks'
 
 const store = useBackgroundTasksStore()
-const { running } = storeToRefs(store)
+const { running, queued } = storeToRefs(store)
 const open = ref(false)
 const trigger = ref<HTMLButtonElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -28,10 +28,14 @@ let tick: ReturnType<typeof setInterval> | undefined
 let announceTimer: ReturnType<typeof setTimeout> | undefined
 let lastAnnouncedAt: number | null = null
 
-const current = computed(() => running.value[0] ?? null)
-const others = computed(() => Math.max(0, running.value.length - 1))
-const visible = computed(() => open.value || running.value.length > 0)
-const summary = computed(() => current.value === null ? copy.idle : copy.announceRunning(label(current.value), others.value))
+const current = computed(() => running.value[0] ?? queued.value[0] ?? null)
+const others = computed(() => Math.max(0, running.value.length + queued.value.length - 1))
+const visible = computed(() => open.value || running.value.length > 0 || queued.value.length > 0)
+const summary = computed(() => {
+  const task = current.value
+  if (task === null) return copy.idle
+  return task.phase === 'queued' ? copy.announceQueued(label(task), others.value) : copy.announceRunning(label(task), others.value)
+})
 
 function label(task: { kind: BackgroundTaskKind; subject: string | null }): string {
   return copy.label(task.kind, task.subject)
@@ -141,7 +145,8 @@ onBeforeUnmount(() => {
       @click="toggle" @keydown="onTriggerKeydown"
     >
       <template v-if="current !== null">
-        <GcIcon name="spinner" size="tiny" class="motion-safe:animate-spin" aria-hidden="true" />
+        <GcIcon v-if="current.phase === 'running'" name="spinner" size="tiny" class="motion-safe:animate-spin" aria-hidden="true" />
+        <span v-else class="font-mono text-tx3" aria-hidden="true">{{ copy.queued }}</span>
         <span class="truncate" data-ui="background-tasks.label">{{ label(current) }}</span>
         <span v-if="percent(current) !== null" data-ui="background-tasks.status-progress"
           class="h-1 w-gc-48 shrink-0 overflow-hidden rounded-full bg-bd" aria-hidden="true">
@@ -167,13 +172,14 @@ onBeforeUnmount(() => {
         @keydown="onPanelKeydown"
       >
         <h2 :id="headingId" class="px-gc-4 pb-gc-6 text-gc-11 font-semibold uppercase text-tx3">{{ copy.heading }}</h2>
-        <p v-if="running.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="background-tasks.idle">{{ copy.idle }}</p>
+        <p v-if="running.length === 0 && queued.length === 0" class="px-gc-4 py-gc-6 text-tx3" data-ui="background-tasks.idle">{{ copy.idle }}</p>
         <ul v-if="running.length > 0" :aria-label="copy.running" class="flex flex-col gap-gc-2">
           <li v-for="task in running" :key="task.id" data-ui="background-tasks.task" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
             <div class="flex min-w-0 items-center gap-gc-6">
               <GcIcon name="spinner" size="tiny" class="motion-safe:animate-spin text-ac" aria-hidden="true" />
               <span class="min-w-0 flex-1 truncate" data-ui="background-tasks.task-label">{{ label(task) }}</span>
               <span class="shrink-0 font-mono text-tx3" data-ui="background-tasks.elapsed">{{ copy.elapsed(now - task.startedAt) }}</span>
+              <span v-if="task.queuedWaitMs !== null" class="shrink-0 font-mono text-tx3" data-ui="background-tasks.queued-wait">{{ copy.waited(task.queuedWaitMs) }}</span>
               <button
                 v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="gc-settings-button shrink-0"
                 :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
@@ -196,6 +202,19 @@ onBeforeUnmount(() => {
             </span>
           </li>
         </ul>
+        <template v-if="queued.length > 0">
+          <h3 class="px-gc-4 pb-gc-4 pt-gc-8 text-gc-11 font-semibold uppercase text-tx3">{{ copy.queued }}</h3>
+          <ul :aria-label="copy.queued" class="flex flex-col gap-gc-2">
+            <li v-for="task in queued" :key="task.id" data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
+              <span class="min-w-0 flex-1 truncate">{{ label(task) }}</span>
+              <span class="shrink-0 font-mono text-tx3">{{ copy.elapsed(now - task.queuedAt) }}</span>
+              <button
+                v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="gc-settings-button shrink-0"
+                :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
+              >{{ task.cancelling ? copy.cancelling : copy.cancel }}</button>
+            </li>
+          </ul>
+        </template>
       </section>
     </Teleport>
   </span>

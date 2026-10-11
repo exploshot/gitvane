@@ -1,17 +1,21 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
-import type { ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
+import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
+import { supersededJob } from '@/utils/jobSupersession'
 
 export type BackgroundTaskId = number
 export type BackgroundFailureId = number
 
 export interface BackgroundTaskStart {
+  phase?: 'queued' | 'running'
+  job?: JobId
   kind: BackgroundTaskKind
   repoPath?: string | null
   subject?: string | null
@@ -26,6 +30,8 @@ export interface BackgroundTaskProgress {
 }
 
 export interface BackgroundTask {
+  phase: 'queued' | 'running'
+  job: JobId | null
   id: BackgroundTaskId
   kind: BackgroundTaskKind
   repoPath: string | null
@@ -33,10 +39,14 @@ export interface BackgroundTask {
   identityKey: string | null
   detail: string | null
   startedAt: number
+  queuedAt: number
+  queuedWaitMs: number | null
   revealed: boolean
   progress: BackgroundTaskProgress | null
   cancel: (() => void) | null
   cancelling: boolean
+  pollSequence: number
+  appliedPollSequence: number
 }
 
 export interface BackgroundTaskFailure {
@@ -90,40 +100,132 @@ function sameSource(left: { kind: BackgroundTaskKind; repoPath: string | null; s
     && left.identityKey === right.identityKey
 }
 
+function sameTask(left: BackgroundTask, right: BackgroundTaskStart): boolean {
+  if (left.job !== null || right.job !== undefined) {
+    return left.job !== null && right.job !== undefined
+      && left.job.queryKey === right.job.queryKey && left.job.sequence === right.job.sequence
+  }
+  return sameSource(left, { kind: right.kind, repoPath: right.repoPath ?? null,
+    subject: right.subject ?? null, identityKey: right.identityKey ?? null })
+    && left.detail === (right.detail ?? null)
+}
+
+
 export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const tasks = ref<BackgroundTask[]>([])
   const failures = ref<BackgroundTaskFailure[]>([])
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
+  const jobTimers = new Map<BackgroundTaskId, ReturnType<typeof setInterval>>()
+  const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
+  const failedRows = new Set<BackgroundTaskId>()
   let nextId = 0
 
-  const running = computed(() => tasks.value.filter(task => task.revealed))
+  const running = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'running'))
+  const queued = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'queued'))
+
+  watch(supersededJob, job => {
+    if (job === null) return
+    for (const task of tasks.value.filter(task => task.job?.queryKey === job.queryKey && task.job.sequence === job.sequence)) {
+      remove(task.id)
+    }
+  }, { flush: 'sync' })
 
   function find(id: BackgroundTaskId): BackgroundTask | undefined {
-    return tasks.value.find(task => task.id === id)
+    const rowId = owners.get(id)?.rowId ?? id
+    return tasks.value.find(task => task.id === rowId)
   }
 
   function remove(id: BackgroundTaskId): BackgroundTask | undefined {
     const timer = revealTimers.get(id)
     if (timer !== undefined) clearTimeout(timer)
     revealTimers.delete(id)
+    const jobTimer = jobTimers.get(id)
+    if (jobTimer !== undefined) clearInterval(jobTimer)
+    jobTimers.delete(id)
+    for (const [owner, value] of owners) {
+      if (value.rowId === id) {
+        owners.delete(owner)
+        const timer = jobTimers.get(owner)
+        if (timer !== undefined) clearInterval(timer)
+        jobTimers.delete(owner)
+      }
+    }
     const task = find(id)
     if (task !== undefined) tasks.value = tasks.value.filter(candidate => candidate.id !== id)
     return task
   }
 
+  function watchJob(id: BackgroundTaskId, job: JobId): void {
+    if (!owners.has(id)) return
+    const previous = jobTimers.get(id)
+    if (previous !== undefined) clearInterval(previous)
+    const poll = async (): Promise<void> => {
+      const task = find(id)
+      if (task === undefined) return
+      const sequence = ++task.pollSequence
+      const result = await commands.getJobProgress(job)
+      if (!jobTimers.has(id) || result.status === 'error'
+        || result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
+      const current = find(id)
+      if (current === undefined || sequence <= current.appliedPollSequence) return
+      current.appliedPollSequence = sequence
+      if (result.data.phase.kind === 'queued' || result.data.phase.kind === 'running') {
+        setPhase(id, result.data.phase.kind)
+      }
+      report(id, result.data.completedUnits, result.data.totalUnits)
+    }
+    jobTimers.set(id, setInterval(() => { void poll().catch(() => undefined) }, BACKGROUND_TASK_JOB_POLL_MS))
+    void poll().catch(() => undefined)
+  }
+
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
+    const existing = tasks.value.find(task => sameTask(task, start))
+    if (existing !== undefined) {
+      const id = ++nextId
+      owners.set(id, { rowId: existing.id, cancel: start.cancel ?? null })
+      if (existing.cancel === null) existing.cancel = start.cancel ?? null
+      return id
+    }
     const id = ++nextId
+    owners.set(id, { rowId: id, cancel: start.cancel ?? null })
+    const queuedAt = Date.now()
     tasks.value = [...tasks.value, {
-      id, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
+      id, phase: start.phase ?? 'queued', job: start.job ?? null, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
-      startedAt: Date.now(), revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
+      startedAt: queuedAt, queuedAt, queuedWaitMs: null,
+      revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
+      pollSequence: 0, appliedPollSequence: 0,
     }]
     revealTimers.set(id, setTimeout(() => {
       revealTimers.delete(id)
       const task = find(id)
       if (task !== undefined) task.revealed = true
     }, BACKGROUND_TASK_REVEAL_MS))
+    if (start.job !== undefined) watchJob(id, start.job)
     return id
+  }
+
+  function setPhase(id: BackgroundTaskId, phase: 'queued' | 'running'): void {
+    const task = find(id)
+    if (task === undefined || task.phase === phase || task.phase === 'running') return
+    task.phase = phase
+    if (phase === 'running') {
+      task.startedAt = Date.now()
+      task.queuedWaitMs = task.startedAt - task.queuedAt
+    }
+  }
+
+  function release(id: BackgroundTaskId): BackgroundTask | undefined {
+    const owner = owners.get(id)
+    if (owner === undefined) return undefined
+    owners.delete(id)
+    const remaining = [...owners.values()].filter(value => value.rowId === owner.rowId)
+    if (remaining.length > 0) {
+      const task = find(owner.rowId)
+      if (task !== undefined) task.cancel = remaining.find(value => value.cancel !== null)?.cancel ?? null
+      return undefined
+    }
+    return remove(owner.rowId)
   }
 
   function report(id: BackgroundTaskId, completed: number, total: number | null): void {
@@ -143,23 +245,27 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function settle(id: BackgroundTaskId): void {
-    const task = remove(id)
-    if (task !== undefined) clearFailures(task)
+    const task = release(id)
+    if (task !== undefined && !failedRows.delete(task.id)) clearFailures(task)
   }
 
   function abandon(id: BackgroundTaskId): void {
-    remove(id)
+    const task = release(id)
+    if (task !== undefined) failedRows.delete(task.id)
   }
 
   function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[], clearFailures = true): void {
     const owns = (entry: { identityKey: string | null; kind: BackgroundTaskKind }): boolean =>
       entry.identityKey === identityKey && (kinds === undefined || kinds.includes(entry.kind))
     const owned = tasks.value.filter(owns)
-    for (const task of owned) remove(task.id)
+    for (const task of owned) {
+      remove(task.id)
+      failedRows.delete(task.id)
+    }
     if (clearFailures) failures.value = failures.value.filter(failure => !owns(failure))
   }
 
-  function recordFailure(start: BackgroundTaskStart, message: string, retry: BackgroundTaskRetry | null,
+  function recordFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true): BackgroundFailureId {
     if (publishMessage) useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey]),
       identity: { kind: start.kind,
@@ -187,17 +293,22 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       source: MESSAGE_COPY.backgroundSource, text: message, detail: start.detail ?? undefined })
   }
 
-  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true): BackgroundFailureId | null {
-    const task = remove(id)
-    return task === undefined ? null : recordFailure(task, message, retry, publishMessage)
+  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {
+    const task = find(id)
+    if (task === undefined) return null
+    failedRows.add(task.id)
+    if (release(id) !== undefined) failedRows.delete(task.id)
+    const failureId = recordFailure(task, message, retry)
+    return failureId
   }
 
   function cancel(id: BackgroundTaskId): void {
     const task = find(id)
     if (task === undefined || task.cancel === null || task.cancelling) return
     task.cancelling = true
-    task.cancel()
+    const callbacks = [...owners.values()].filter(owner => owner.rowId === task.id)
+      .flatMap(owner => owner.cancel === null ? [] : [owner.cancel])
+    for (const callback of callbacks) callback()
   }
 
   function dismiss(id: BackgroundFailureId): void {
@@ -226,5 +337,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, begin, report, describe, settle, abandon, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, queued, begin, setPhase, report, describe, settle, abandon, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
 })

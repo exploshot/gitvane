@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import { isRecord } from '@/composables/validation'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
@@ -71,13 +72,13 @@ watch(() => [props.repoPath, stack.value?.id ?? null,
 }, { immediate: true, flush: 'sync' })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.loadState === 'loading',
   repoPath: () => props.repoPath, subject: () => STACK_COPY.loading,
-  failure: () => state.value.loadError?.message ?? null })
+  failure: () => isSchedulerSaturated(state.value.loadError) ? null : state.value.loadError?.message ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.adoptionBusy,
   repoPath: () => props.repoPath, subject: () => STACK_COPY.discoveryAdopt,
-  failure: () => state.value.adoptionError?.message ?? null })
+  failure: () => isSchedulerSaturated(state.value.adoptionError) ? null : state.value.adoptionError?.message ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.branchSummaryState === 'loading',
   repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.branchDetailsLoading,
-  identityKey: () => stack.value?.id ?? null, failure: () => state.value.branchSummaryError?.message ?? null })
+  identityKey: () => stack.value?.id ?? null, failure: () => isSchedulerSaturated(state.value.branchSummaryError) ? null : state.value.branchSummaryError?.message ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.restorePointLoadState === 'loading',
   repoPath: () => props.repoPath, subject: () => STACK_COPY.restorePointsLoading })
 const branchSummaries = computed(() => new Map(state.value.branchSummaries.map((row) => [row.branchName, row])))
@@ -96,7 +97,7 @@ useBackgroundStatusTask({ kind: 'component-progress',
     && state.value.reconciliationPending[stack.value.id] === true,
   repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.checkingStates,
   identityKey: () => stack.value?.id ?? null,
-  failure: () => stack.value === null ? null : state.value.reconciliationErrors[stack.value.id]?.message ?? null })
+  failure: () => stack.value === null || isSchedulerSaturated(state.value.reconciliationErrors[stack.value.id]) ? null : state.value.reconciliationErrors[stack.value.id]?.message ?? null })
 watch([() => props.repoPath, () => stack.value?.id, () => props.repoPath === null ? null : stacks.revisions[props.repoPath],
   () => state.value.repositoryLoadGeneration], ([repoPath]) => {
   expandedCommits.value = []
@@ -250,7 +251,7 @@ watch(createStackTrunk, () => {
 })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.createBusy,
   repoPath: () => props.repoPath, subject: () => STACK_VIEW_COPY.createStackProgress,
-  failure: () => state.value.createError?.message ?? null })
+  failure: () => isSchedulerSaturated(state.value.createError) ? null : state.value.createError?.message ?? null })
 
 function openCreateStack(): void {
   createStackOpen.value = true

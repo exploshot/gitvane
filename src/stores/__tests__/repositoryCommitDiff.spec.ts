@@ -7,10 +7,12 @@ import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__te
 import { diffFilePath } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
+import { SCHEDULER_SATURATED_TOAST_KEY } from '@/constants/toasts'
 import type { DiffFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), cancelJob: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -37,11 +39,23 @@ function openStore() {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  commands.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
 })
 
 describe('repository store commit selection', () => {
+  it('routes commit diff scheduler saturation to the shared toast', async () => {
+    const store = openStore()
+    store.registerTab('commit-diff-test')
+    const saturated = { code: 'scheduler_saturated', message: 'scheduler saturated' }
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: saturated })
+    await store.selectCommit(childCommit.sha)
+    expect(store.commitDiffError).toEqual(saturated)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useToastStore().items.filter(toast => toast.key === SCHEDULER_SATURATED_TOAST_KEY)).toHaveLength(1)
+  })
+
   it('retries a failed historical list once while excluding concurrent or successful retries', async () => {
     const store = openStore()
     commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'List unavailable' } })
@@ -83,7 +97,7 @@ describe('repository store commit selection', () => {
     expect(store.selectedPath).toBe(firstPath)
     expect(store.pendingCommitPath).toBeNull()
     expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH,
-      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, firstPath)
+      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, firstPath, expect.objectContaining({ queryKey: expect.any(String) }))
   })
 
   it('keeps the saved commit path while its retry runs as one background diff task', async () => {
@@ -119,7 +133,7 @@ describe('repository store commit selection', () => {
     expect(store.selectedPath).toBe(firstPath)
     expect(store.pendingCommitPath).toBeNull()
     expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH,
-      { kind: 'emptyTreeToTree', newSha: rootCommit.sha }, firstPath)
+      { kind: 'emptyTreeToTree', newSha: rootCommit.sha }, firstPath, expect.objectContaining({ queryKey: expect.any(String) }))
   })
 
   it('retries only the failed historical file and ignores completion after changing context', async () => {
@@ -174,7 +188,7 @@ describe('repository store commit selection', () => {
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
     expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
       kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
-    })
+    }, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(store.selectedCommit).toEqual(childCommit)
     expect(store.selectedParentSha).toBe(rootCommit.sha)
     expect(store.commitDiffFileSummaries).toHaveLength(2)
@@ -201,9 +215,9 @@ describe('repository store commit selection', () => {
     const target = { kind: 'emptyTreeToTree', newSha: rootCommit.sha }
 
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, target)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, target, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
-    expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH, target, firstPath)
+    expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH, target, firstPath, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(store.selectedSha).toBe(rootCommit.sha)
     expect(store.selectedParentSha).toBeNull()
     expect(store.commitDiffLoadState).toBe('ready')
@@ -211,7 +225,7 @@ describe('repository store commit selection', () => {
     expect(store.commitDiffFileSummaries).toHaveLength(2)
     expect(store.commitDiffFiles).toHaveLength(1)
     await store.selectPath(SECOND_PATH)
-    expect(commands.getDiffFile).toHaveBeenLastCalledWith(REPO_PATH, target, SECOND_PATH)
+    expect(commands.getDiffFile).toHaveBeenLastCalledWith(REPO_PATH, target, SECOND_PATH, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(store.commitDiffFiles).toEqual([secondFile])
   })
 
@@ -223,7 +237,7 @@ describe('repository store commit selection', () => {
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
     expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
       kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
-    })
+    }, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(store.commitDiffFileSummaries).toHaveLength(0)
     expect(store.commitDiffError).toBeNull()
   })

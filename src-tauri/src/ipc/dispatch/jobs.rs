@@ -10,7 +10,7 @@ use workspace_runtime::jobs::JobLane;
 
 pub use workspace_runtime::jobs::{JobContext, MutationInterruption, SchedulerLimits};
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct GitScheduler(workspace_runtime::jobs::GitScheduler);
 
 impl GitScheduler {
@@ -27,10 +27,6 @@ impl GitScheduler {
 
     pub fn cancel(&self, request: &JobCancelRequest) -> Result<JobProgress, Error> {
         self.0.cancel(request)
-    }
-
-    pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
-        self.0.supersede_reads(job)
     }
 
     pub fn shutdown(&self) -> Result<(), Error> {

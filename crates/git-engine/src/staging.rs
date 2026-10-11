@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
@@ -617,7 +617,7 @@ fn apply_selection(
     let repo = open_repository(repo_path)?;
     let before = snapshot(&repo)?;
     let diff = live_diff(&repo, staged, false)?;
-    let (file_index, hunk_index) = find_selection(&before, &diff, selection, staged)?;
+    let (file_index, hunk_index) = find_selection(&repo, &before, &diff, selection, staged)?;
     let delta = diff.get_delta(file_index).ok_or_else(selection_error)?;
     if delta.status() != Delta::Modified
         || delta.old_file().path_bytes() != delta.new_file().path_bytes()
@@ -1039,6 +1039,7 @@ fn publish_partial_workdir(
 }
 
 fn find_selection(
+    repo: &Repository,
     snapshot: &Oid,
     diff: &Diff<'_>,
     selection: &HunkSelection,
@@ -1049,8 +1050,33 @@ fn find_selection(
             .map_err(|err| staging_err("selection_patch", err))?;
         if let Some(mut patch) = patch {
             let patch_oid = patch_identity(&mut patch)?;
+            let delta = diff.get_delta(file_index).ok_or_else(selection_error)?;
+            let path_snapshot = match delta.status() {
+                Delta::Modified
+                    if matches!(
+                        delta.old_file().mode(),
+                        FileMode::Blob | FileMode::BlobExecutable
+                    ) && delta.old_file().path_bytes() == delta.new_file().path_bytes() =>
+                {
+                    match delta.new_file().path_bytes() {
+                        Some(path) => {
+                            Some(snapshot_path(repo, &crate::path_identity::encode(path))?)
+                        }
+                        None => None,
+                    }
+                }
+                _ => None,
+            };
             for hunk_index in 0..patch.num_hunks() {
-                if selection_id(snapshot, &patch_oid, hunk_index, staged)? == selection.id {
+                let full_match =
+                    selection_id(snapshot, &patch_oid, hunk_index, staged)? == selection.id;
+                let path_match = match &path_snapshot {
+                    Some(path_snapshot) => {
+                        selection_id(path_snapshot, &patch_oid, hunk_index, staged)? == selection.id
+                    }
+                    None => false,
+                };
+                if full_match || path_match {
                     return Ok((file_index, hunk_index));
                 }
             }
@@ -1061,6 +1087,54 @@ fn find_selection(
 
 pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {
     snapshot_with_mode(repo, SnapshotMode::Content)
+}
+
+pub(crate) fn snapshot_path(repo: &Repository, path: &str) -> Result<Oid, Error> {
+    let relative = crate::validation::validated_diff_path(path)?;
+    let target = validated_index_entry_path(repo, path)?;
+    let mut bytes = Vec::new();
+    append_digest(&mut bytes, relative.as_os_str().as_bytes())?;
+    let mut index = repo.index().map_err(|err| staging_err("snapshot_index", err))?;
+    index.read(true).map_err(|err| staging_err("snapshot_index_read", err))?;
+    if let Some(entry) = index.get_path(&relative, 0) {
+        bytes.push(1);
+        bytes.extend_from_slice(entry.id.as_bytes());
+        bytes.extend_from_slice(&entry.mode.to_le_bytes());
+    } else {
+        bytes.push(0);
+    }
+    if let Some(commit) = head_commit(repo)? {
+        let tree = commit.tree().map_err(|err| staging_err("snapshot_head_tree", err))?;
+        match tree.get_path(&relative) {
+            Ok(entry) => {
+                bytes.push(1);
+                bytes.extend_from_slice(entry.id().as_bytes());
+                bytes.extend_from_slice(&entry.filemode().to_le_bytes());
+            }
+            Err(error) if error.code() == git2::ErrorCode::NotFound => bytes.push(0),
+            Err(error) => return Err(staging_err("snapshot_head_path", error)),
+        }
+    } else {
+        bytes.push(0);
+    }
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            bytes.push(1);
+            bytes.extend_from_slice(&metadata.permissions().mode().to_le_bytes());
+            if metadata.file_type().is_symlink() {
+                let link = std::fs::read_link(&target).map_err(snapshot_io)?;
+                append_digest(&mut bytes, link.as_os_str().as_bytes())?;
+            } else if metadata.is_file() {
+                append_digest(&mut bytes, &std::fs::read(&target).map_err(snapshot_io)?)?;
+            } else {
+                bytes.push(0);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => bytes.push(0),
+        Err(error) => return Err(snapshot_io(error)),
+    }
+    Oid::hash_object(git2::ObjectType::Blob, &bytes)
+        .map_err(|error| staging_err(SNAPSHOT_IO, error))
 }
 
 pub(crate) fn rename_snapshot(repo: &Repository) -> Result<Oid, Error> {

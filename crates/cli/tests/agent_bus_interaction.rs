@@ -729,7 +729,7 @@ async fn gv_process_mailbox_mode_and_send_wake_live_gui_run_services_recipient()
     let services = RunServices::new(
         scope,
         Arc::clone(&store),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         DEFAULT_RUN_CAPACITY,
         launch,

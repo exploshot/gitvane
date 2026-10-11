@@ -111,7 +111,8 @@ it('loads optional heat only for visible indexed rows and brushes dates without 
   expect(insights.dateMap).not.toHaveBeenCalled()
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect(insights.dateMap).toHaveBeenCalledWith('/repo', 'snapshot')
+  expect(insights.dateMap).toHaveBeenCalledWith('/repo', 'snapshot',
+    expect.objectContaining({ queryKey: expect.stringMatching(/^graph-date-map:/), sequence: 1 }))
   expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(true)
   await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
   await vi.advanceTimersByTimeAsync(100)
@@ -121,7 +122,8 @@ it('loads optional heat only for visible indexed rows and brushes dates without 
   await vi.advanceTimersByTimeAsync(100)
   await nextTick()
   expect(MIDDLE_TO_END).toEqual([198, 300])
-  expect(insights.dateSelection).toHaveBeenCalledWith('/repo', 'snapshot', 198, 300)
+  expect(insights.dateSelection).toHaveBeenCalledWith('/repo', 'snapshot', 198, 300,
+    expect.objectContaining({ queryKey: expect.stringMatching(/^graph-date-selection:/), sequence: 1 }))
   expect(wrapper.get('[data-ui="indexed-history-track"]').attributes('style')).toContain(`height: ${2 * INDEX_ROW_HEIGHT}px`)
   expect(wrapper.find('[data-commit-sha="0000000000000000000000000000000000000000"]').exists()).toBe(false)
 })

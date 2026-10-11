@@ -701,14 +701,14 @@ async fn graph_index_progress_reads_gui_host_owned_snapshot_with_bounded_polls()
         RunServices::new_isolated_no_accounts(
             Arc::clone(&scope),
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&leases),
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::default(),
         )
         .unwrap(),
     );
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let history = Arc::new(HistoryIndexService::new(
         Arc::new(store::open_in_memory().unwrap()),
         Arc::clone(&scope),
@@ -812,7 +812,7 @@ async fn graph_index_progress_preserves_gui_index_failure() {
         RunServices::new_isolated_no_accounts(
             Arc::clone(&scope),
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             Arc::clone(&leases),
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::default(),
@@ -822,7 +822,7 @@ async fn graph_index_progress_preserves_gui_index_failure() {
     let history = Arc::new(HistoryIndexService::new(
         Arc::new(store::open_in_memory().unwrap()),
         Arc::clone(&scope),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Err(shared_errors::Error::Validation { reason: INDEX_FAILURE.to_owned() })),
     ));

@@ -5,9 +5,14 @@ import { isByteArray, isRecord as record } from '@/composables/validation'
 import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
-import { commands } from '@/api/ipcCommands'
+import { commandsForOwner } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { isSchedulerSaturated } from '@/utils/ipcError'
+import { isSuperseded } from '@/utils/superseded'
+import { ephemeralJobId } from '@/utils/jobId'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
+
+const DIFF_CONTEXT_JOB_PREFIX = 'diff-context:'
 
 function lineNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_LINE_NUMBER
@@ -77,7 +82,9 @@ function failure(reason: unknown): string {
 export function useDiffContext(
   file: Readonly<Ref<DiffFile | null | undefined>>,
   repoPath: Readonly<Ref<string | null>>,
+  owner: object,
 ) {
+  const commands = commandsForOwner(owner)
   const gaps = shallowRef<readonly DiffContextGap[]>([])
   const unavailableReason = shallowRef<string | null>(null)
   const backgroundTasks = useBackgroundTasksStore()
@@ -139,15 +146,20 @@ export function useDiffContext(
     const request = { cancelled: false }
     requests.set(id, request)
     const current = () => currentGeneration === generation && requests.get(id) === request && !request.cancelled
-    replace(id, item => ({ ...item, loading: true, error: null }))
     const count = Math.min(DIFF_CONTEXT.linesPerRequest, gap.count)
     const offset = direction === 'up' ? gap.count - count : 0
     const oldStart = gap.oldStart + offset
     const newStart = gap.newStart + offset
     try {
-      const result = await commands.getDiffContext(path, { context, oldStart, newStart, count })
+      const job = await ephemeralJobId(DIFF_CONTEXT_JOB_PREFIX, [path, context, oldStart, newStart, count])
       if (!current()) return
-      if (result.status === 'error') { replace(id, item => ({ ...item, error: failure(result.error) })); return }
+      replace(id, item => ({ ...item, loading: true, job, error: null }))
+      const result = await commands.getDiffContext(path, { context, oldStart, newStart, count }, job)
+      if (!current() || isSuperseded(result)) return
+      if (result.status === 'error') {
+        if (!isSchedulerSaturated(result.error)) replace(id, item => ({ ...item, error: failure(result.error) }))
+        return
+      }
       if (result.status !== 'ok' || !contextLines(result.data, oldStart, newStart, count)) {
         replace(id, item => ({ ...item, error: DIFF_CONTEXT_COPY.invalid }))
         return
@@ -158,11 +170,11 @@ export function useDiffContext(
         head: direction === 'down' ? [...item.head, ...result.data] : item.head,
         tail: direction === 'up' ? [...result.data, ...item.tail] : item.tail }))
     } catch (reason: unknown) {
-      if (current()) replace(id, item => ({ ...item, error: failure(reason) }))
+      if (current() && !isSchedulerSaturated(reason)) replace(id, item => ({ ...item, error: failure(reason) }))
     } finally {
       if (currentGeneration === generation && requests.get(id) === request) {
         requests.delete(id)
-        replace(id, item => ({ ...item, loading: false }))
+        replace(id, item => ({ ...item, loading: false, job: null }))
       }
     }
   }

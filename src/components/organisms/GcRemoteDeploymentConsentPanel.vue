@@ -15,7 +15,7 @@ const {
   grants, listing, listError, list, revokingKey, staleKey, revoke,
 } = useRemoteDeploymentConsent()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => listing.value,
-  subject: () => copy.loading, failure: () => listError.value?.message ?? null })
+  subject: () => copy.loading, failure: () => isSchedulerSaturated(listError.value) ? null : listError.value?.message ?? null })
 const pendingRevoke = ref<RemoteDeploymentConsentGrant | null>(null)
 const revocationPending = ref(false)
 const backgroundTasks = useBackgroundTasksStore()

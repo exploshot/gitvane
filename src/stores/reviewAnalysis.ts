@@ -1,3 +1,4 @@
+import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
@@ -21,7 +22,7 @@ import {
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_PERCENT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import {
@@ -634,7 +635,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (existing?.headOid === headOid) { await existing.promise; return }
       const tasks = useBackgroundTasksStore()
       if (existing !== undefined) tasks.abandon(existing.taskId)
-      const taskId = tasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
+      const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
         identityKey: ownerKey })
       const promise = (async (): Promise<void> => {
         try {
@@ -703,8 +704,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (!current()) return state
           const job = await issueJobId(this.diffQueryKey)
           if (!current()) return state
-          const diff = await getReviewFileDiff(scope, fileId, job)
-          if (!current()) return state
+          const diff = await getReviewFileDiff(scope, fileId, job, toRaw(this))
+          if (!current() || isSuperseded(diff)) return state
           if (diff === null) {
             const reason = new ReviewAnalysisLocalError('anchorDiffMissing')
             state.error = reason.message
@@ -908,7 +909,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const ownerKey = providerReviewTaskKey(review, account)
       record.pageTaskOwnerKeys.add(ownerKey)
-      const startedTaskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
+      const startedTaskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
         identityKey: ownerKey,
         detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
       record.pageTaskIds[ordinal] = startedTaskId

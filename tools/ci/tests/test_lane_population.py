@@ -354,10 +354,12 @@ pub(crate) fn conditional() {}
         empty_digest = hashlib.sha256(b'').hexdigest()
         with mock.patch.object(module, 'cargo', return_value=listing):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'workspace-runtime': empty_digest}):
-                with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
-                    module.assert_discovered(
-                        'workspace-runtime', 'workspace_runtime_integration', 1,
-                    )
+                with mock.patch.dict(module.MACOS_CONSOLIDATED_TESTS, {'workspace-runtime': 1}):
+                    with mock.patch.dict(module.MACOS_NAME_DIGESTS, {'workspace-runtime': empty_digest}):
+                        with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                            module.assert_discovered(
+                                'workspace-runtime', 'workspace_runtime_integration', 1,
+                            )
 
     def test_renamed_push_test_is_approved_by_the_inventory_digest(self):
         name = 'help::push_help_describes_source_and_destination'

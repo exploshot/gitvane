@@ -43,7 +43,7 @@ async fn local_transport_rejects_oversized_fetch_refspec_vectors_before_dispatch
             download_tags: false,
         },
     };
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let result = execute_transport(
         scope,
         &scheduler,
@@ -109,7 +109,7 @@ async fn transport_uses_injected_credentials_and_real_bare_remote_effects() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let credentials = Arc::new(Credentials::default());
     let entries = execute_read(
         scope.clone(),

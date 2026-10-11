@@ -8,18 +8,19 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 it('routes graph insight reads through typed IPC requests and propagates unavailability', async () => {
+  const job = { queryKey: 'graph-insight-test', sequence: 1 }
   const map = { snapshot: 'snapshot', indexedCount: 0, earliestTimestamp: 0, latestTimestamp: 0, bins: [] }
   commands.getGraphDateMap.mockResolvedValueOnce({ status: 'ok', data: { status: 'ready', data: map } })
   commands.getGraphDateSelection.mockResolvedValueOnce({ status: 'ok', data: { status: 'ready', data: { snapshot: 'snapshot' } } })
   commands.getGraphHeatRange.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'unavailable' } })
-  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot')).toEqual({ status: 'ready', data: map })
-  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2)).toEqual({ status: 'ready', data: { snapshot: 'snapshot' } })
-  await expect(graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn')).rejects.toMatchObject({
+  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot', job, {})).toEqual({ status: 'ready', data: map })
+  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {})).toEqual({ status: 'ready', data: { snapshot: 'snapshot' } })
+  await expect(graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {})).rejects.toMatchObject({
     ipcError: { code: 'ipc', message: 'unavailable' },
   })
-  expect(commands.getGraphDateMap).toHaveBeenCalledWith('/repo', 'snapshot')
-  expect(commands.getGraphDateSelection).toHaveBeenCalledWith('/repo', { snapshot: 'snapshot', fromTimestamp: 1, toTimestamp: 2 })
-  expect(commands.getGraphHeatRange).toHaveBeenCalledWith('/repo', { snapshot: 'snapshot', start: 0, count: 1, metric: 'churn' })
+  expect(commands.getGraphDateMap).toHaveBeenCalledWith('/repo', 'snapshot', job)
+  expect(commands.getGraphDateSelection).toHaveBeenCalledWith('/repo', { snapshot: 'snapshot', fromTimestamp: 1, toTimestamp: 2 }, job)
+  expect(commands.getGraphHeatRange).toHaveBeenCalledWith('/repo', { snapshot: 'snapshot', start: 0, count: 1, metric: 'churn' }, job)
 })
 
 it('maps minimap bins to an inclusive date interval and handles an empty brush', () => {

@@ -8,17 +8,17 @@ const PROGRESS_EVENT: &str = "history-index-progress";
 
 pub struct HistoryIndexService(Arc<workspace_runtime::history_index::HistoryIndexService>);
 impl HistoryIndexService {
-    pub fn new(db: Arc<store::StoreHandle>, app: tauri::AppHandle) -> Self {
-        Self(Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
+    pub fn new(db: Arc<store::StoreHandle>, app: tauri::AppHandle) -> Result<Self> {
+        Ok(Self(Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
             db,
             crate::ipc::dispatch::repository_scope_handle(),
-            crate::ipc::dispatch::history_scheduler(),
+            crate::ipc::dispatch::history_scheduler()?,
             tauri::async_runtime::handle().inner().clone(),
             Arc::new(move |progress| {
                 app.emit(PROGRESS_EVENT, progress)
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             }),
-        )))
+        ))))
     }
     pub fn runtime_service(&self) -> Arc<workspace_runtime::history_index::HistoryIndexService> {
         Arc::clone(&self.0)

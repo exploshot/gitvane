@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
@@ -11,6 +12,8 @@ use super::Session;
 
 pub(super) const READ_JOB_CAPACITY: usize = 128;
 pub(super) const READ_SEQUENCE_CAPACITY: usize = 512;
+const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
+const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
 const QUERY_KEY_BYTES: usize = 256;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -50,6 +53,11 @@ pub(super) struct ReadJob {
     cancellation: Option<JobCancellationReason>,
     progress: JobProgress,
 }
+struct CancellationTombstone {
+    job: JobId,
+    owner: Arc<()>,
+    created_at: Instant,
+}
 impl ReadJob {
     fn request(&mut self, reason: JobCancellationReason) {
         if terminal(&self.progress.phase) {
@@ -71,6 +79,7 @@ pub(super) struct ReadJobs {
     pub(super) jobs: HashMap<JobId, ReadJob>,
     order: VecDeque<JobId>,
     local: HashMap<JobId, usize>,
+    cancellation_tombstones: VecDeque<CancellationTombstone>,
     pub(super) sequences: HashMap<String, u32>,
     pub(super) sequence_order: VecDeque<String>,
     registrations: u64,
@@ -105,6 +114,16 @@ impl ReadJobs {
         let watermark = self.sequences.get(&job.query_key).copied();
         if watermark.is_some_and(|sequence| sequence >= job.sequence) {
             return Err(invalid(STALE_SEQUENCE));
+        }
+        self.cancellation_tombstones
+            .retain(|entry| entry.created_at.elapsed() < CANCELLATION_TOMBSTONE_EXPIRY);
+        let tombstoned = self
+            .cancellation_tombstones
+            .iter()
+            .position(|entry| entry.job == *job && Arc::ptr_eq(&entry.owner, owner));
+        if let Some(index) = tombstoned {
+            self.cancellation_tombstones.remove(index);
+            return Err(cancelled(job, JobCancellationReason::RequestedByUser));
         }
         while self.jobs.len() >= READ_JOB_CAPACITY {
             let mut removable = None;
@@ -262,14 +281,38 @@ impl ReadJobs {
         if request.reason != JobCancellationReason::RequestedByUser {
             return Err(invalid(USER_CANCEL_ONLY));
         }
-        self.jobs
+        validate(&request.job)?;
+        let existing = self
+            .jobs
             .get_mut(&request.job)
             .map(|entry| {
                 entry.owned_by(owner)?;
                 entry.request(JobCancellationReason::RequestedByUser);
                 Ok(entry.progress.clone())
             })
-            .transpose()
+            .transpose()?;
+        if existing.is_some() {
+            return Ok(existing);
+        }
+        if let Some(owner) = owner {
+            self.cancellation_tombstones
+                .retain(|entry| entry.created_at.elapsed() < CANCELLATION_TOMBSTONE_EXPIRY);
+            if let Some(index) = self
+                .cancellation_tombstones
+                .iter()
+                .position(|entry| entry.job == request.job && Arc::ptr_eq(&entry.owner, owner))
+            {
+                self.cancellation_tombstones.remove(index);
+            } else if self.cancellation_tombstones.len() == CANCELLATION_TOMBSTONE_CAPACITY {
+                self.cancellation_tombstones.pop_front();
+            }
+            self.cancellation_tombstones.push_back(CancellationTombstone {
+                job: request.job.clone(),
+                owner: Arc::clone(owner),
+                created_at: Instant::now(),
+            });
+        }
+        Ok(None)
     }
 
     pub(super) fn stop_owner(&mut self, owner: Option<&Arc<()>>) {

@@ -474,6 +474,7 @@ define_ipc_error_codes! {
     shared_errors::Error::PeerDatabaseNewer { .. } => Migration,
     shared_errors::Error::Agent { .. } => Agent,
     shared_errors::Error::Ipc { .. } => Ipc,
+    shared_errors::Error::SchedulerParallelismUnavailable { .. } => Ipc,
     shared_errors::Error::CheckoutRefused { .. } => Checkout,
     shared_errors::Error::Commit { .. } => Commit,
     shared_errors::Error::PushNonFastForward { .. } => PushNonFastForward,

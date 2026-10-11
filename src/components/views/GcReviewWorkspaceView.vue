@@ -36,7 +36,7 @@ import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositor
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
-import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_PERCENT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { PREVIEW_COMPARISON_WIDTH_PX } from '@/constants/preview'
 import { reviewProgressFraction, reviewProgressTaskDetail, REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
@@ -227,7 +227,7 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
     return
   }
   if (existing !== undefined) backgroundTasks.abandon(existing.taskId)
-  const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
+  const taskId = backgroundTasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
     identityKey: ownerKey })
   const isCurrentReview = (): boolean => {
     const current = analysis.activeReview

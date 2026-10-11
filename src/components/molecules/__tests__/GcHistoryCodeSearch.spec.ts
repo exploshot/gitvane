@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcHistoryCodeSearch from '@/components/molecules/GcHistoryCodeSearch.vue'
-import { HISTORY_SEARCH_COPY } from '@/constants/historySearch'
+import { HISTORY_SEARCH_COPY, HISTORY_SEARCH_POLL_MS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -15,9 +15,10 @@ vi.mock('@/api/historySearch', () => api)
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000')
   commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
-  commands.getJobProgress.mockResolvedValue({ status: 'ok', data: { completedUnits: 1, totalUnits: null } })
+  commands.getJobProgress.mockResolvedValue({ status: 'ok', data: { job: { queryKey: 'history-search:00000000-0000-4000-8000-000000000000', sequence: 1 }, phase: { kind: 'running' }, completedUnits: 1, totalUnits: null } })
 })
 
 it('searches code history and opens a hit in the graph', async () => {
@@ -29,7 +30,7 @@ it('searches code history and opens a hit in the graph', async () => {
   await wrapper.get('[data-ui="history-search.path"]').setValue('src/code.rs')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(api.searchHistory).toHaveBeenCalledWith('/repo', { mode: 'occurrences', pattern: 'code', path: 'src/code.rs' }, { queryKey: 'history-search', sequence: 1 })
+  expect(api.searchHistory).toHaveBeenCalledWith('/repo', { mode: 'occurrences', pattern: 'code', path: 'src/code.rs' }, { queryKey: 'history-search:00000000-0000-4000-8000-000000000000', sequence: 1 }, expect.any(Object))
   expect(wrapper.find(`[data-history-hit="${sha}"]`).exists()).toBe(true)
   await wrapper.get(`[data-history-hit="${sha}"]`).trigger('click')
   expect(wrapper.emitted('reveal')).toEqual([[sha]])
@@ -42,7 +43,7 @@ it('searches for a whitespace-only literal pattern', async () => {
   await wrapper.get('[data-ui="history-search.pattern"]').setValue(' ')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(api.searchHistory).toHaveBeenCalledWith('/repo', { mode: 'occurrences', pattern: ' ', path: null }, { queryKey: 'history-search', sequence: 1 })
+  expect(api.searchHistory).toHaveBeenCalledWith('/repo', { mode: 'occurrences', pattern: ' ', path: null }, { queryKey: 'history-search:00000000-0000-4000-8000-000000000000', sequence: 1 }, expect.any(Object))
   expect(wrapper.get('[role="status"]').text()).toBe(HISTORY_SEARCH_COPY.empty)
 })
 
@@ -53,7 +54,7 @@ it('preserves a trailing space in the repository path', async () => {
   await wrapper.get('[data-ui="history-search.path"]').setValue('src/code.rs ')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(api.searchHistory).toHaveBeenCalledWith('/repo', { mode: 'occurrences', pattern: 'code', path: 'src/code.rs ' }, { queryKey: 'history-search', sequence: 1 })
+  expect(api.searchHistory).toHaveBeenCalledWith('/repo', { mode: 'occurrences', pattern: 'code', path: 'src/code.rs ' }, { queryKey: 'history-search:00000000-0000-4000-8000-000000000000', sequence: 1 }, expect.any(Object))
   expect(wrapper.get('[role="status"]').text()).toBe(HISTORY_SEARCH_COPY.empty)
 })
 
@@ -95,9 +96,77 @@ it('cancels a running job and ignores its late result', async () => {
   expect(tasks.tasks.length).toBe(1)
   tasks.tasks[0]?.cancel?.()
   await flushPromises()
-  expect(commands.cancelJob).toHaveBeenCalledWith({ job: { queryKey: 'history-search', sequence: 1 }, reason: 'requestedByUser' })
+  expect(commands.cancelJob).toHaveBeenCalledWith({ job: { queryKey: 'history-search:00000000-0000-4000-8000-000000000000', sequence: 1 }, reason: 'requestedByUser' })
   resolveResult({ status: 'ok', data: { hits: [{ sha, summary: 'Late' }], examined: 1, truncated: false } })
   await flushPromises()
   expect(wrapper.find('[data-history-hit]').exists()).toBe(false)
   expect(tasks.tasks.length).toBe(0)
+})
+
+it('clears running state and task when a search is superseded', async () => {
+  api.searchHistory.mockResolvedValue({ status: 'superseded' })
+  const pinia = createPinia()
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [pinia] } })
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('code')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('[data-ui="history-search.submit"]').attributes('disabled')).toBeUndefined()
+  expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(0)
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
+})
+
+it('lets a newer search retain its running state after the old result is superseded', async () => {
+  let finishFirst: (value: unknown) => void = () => undefined
+  let finishSecond: (value: unknown) => void = () => undefined
+  api.searchHistory
+    .mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishSecond = resolve }))
+  commands.issueJobSequence.mockResolvedValueOnce({ status: 'ok', data: 1 })
+    .mockResolvedValueOnce({ status: 'ok', data: 2 })
+  const pinia = createPinia()
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [pinia] } })
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('first')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('second')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  finishFirst({ status: 'superseded' })
+  await flushPromises()
+  expect(wrapper.get('[data-ui="history-search.submit"]').attributes('disabled')).toBeDefined()
+  expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(1)
+  finishSecond({ status: 'ok', data: { hits: [], examined: 1, truncated: false } })
+  await flushPromises()
+  expect(wrapper.get('[data-ui="history-search.submit"]').attributes('disabled')).toBeUndefined()
+  expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(0)
+})
+
+it('moves a production history search from queued to running from its job snapshot', async () => {
+  vi.useFakeTimers()
+  try {
+    let resolveResult: (value: unknown) => void = () => undefined
+    api.searchHistory.mockReturnValue(new Promise(resolve => { resolveResult = resolve }))
+    commands.getJobProgress
+      .mockResolvedValueOnce({ status: 'ok', data: { job: { queryKey: 'history-search:00000000-0000-4000-8000-000000000000', sequence: 1 }, phase: { kind: 'queued' }, completedUnits: 0, totalUnits: null } })
+      .mockResolvedValueOnce({ status: 'ok', data: { job: { queryKey: 'history-search:00000000-0000-4000-8000-000000000000', sequence: 1 }, phase: { kind: 'running' }, completedUnits: 1, totalUnits: null } })
+    const pinia = createPinia()
+    const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [pinia] } })
+    await wrapper.get('[data-ui="history-search.pattern"]').setValue('code')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(HISTORY_SEARCH_POLL_MS)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(HISTORY_SEARCH_POLL_MS)
+    expect(tasks.tasks[0]?.phase).toBe('running')
+    expect(tasks.tasks[0]?.queuedWaitMs).toBe(2 * HISTORY_SEARCH_POLL_MS)
+    resolveResult({ status: 'ok', data: { hits: [], examined: 1, truncated: false } })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+    wrapper.unmount()
+  } finally {
+    vi.useRealTimers()
+  }
 })

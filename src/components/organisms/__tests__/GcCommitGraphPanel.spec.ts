@@ -177,7 +177,7 @@ describe('GcCommitGraphPanel', () => {
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
     expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
       kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
-    })
+    }, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(wrapper.getComponent({ name: INDEXED_NAME }).props('selectedSha')).toBe(childCommit.sha)
   })
 
@@ -587,7 +587,7 @@ describe('graph commit actions', () => {
     await flushPromises()
     expect(store.selectedSha).toBeNull()
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, { kind: 'treeToWorkdir', sha: childCommit.sha })
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, { kind: 'treeToWorkdir', sha: childCommit.sha }, expect.objectContaining({ queryKey: expect.any(String) }))
   })
 
   it('pins and unpins the ref on the row without mutating it, and feeds the pin to the list', async () => {

@@ -33,6 +33,19 @@ function mountViewer() {
 }
 
 describe('GcDiffViewer', () => {
+  it('does not render scheduler saturation as a diff error', async () => {
+    const { store, wrapper } = mountViewer()
+    store.repoPath = '/repo'
+    store.diffLoadState = 'error'
+    store.diffError = { code: 'scheduler_saturated', message: 'scheduler saturated' }
+    await nextTick()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('scheduler saturated')
+    store.diffFileSummaries = summaries([diffFile])
+    await nextTick()
+    expect(wrapper.text()).not.toContain('scheduler saturated')
+  })
+
   it('keeps the selected viewport mounted and scrolled throughout a background comparison refresh', async () => {
     const source = diffFile.hunks[0]!
     const file = { ...diffFile, hunks: [{ ...source, lines: Array.from({ length: 2_000 }, (_, index) => ({ ...source.lines[0]!, oldLineno: index + 1, newLineno: index + 1 })) }] }

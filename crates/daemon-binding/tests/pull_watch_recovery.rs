@@ -91,7 +91,7 @@ fn build_binding(target_root: &Path) -> Result<DaemonReadBinding, Box<dyn std::e
         target_root,
         GrantSource::UserDialog,
     )?;
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let binding = DaemonReadBinding::with_repositories_and_watches(
         Arc::clone(&scope),
         scheduler,

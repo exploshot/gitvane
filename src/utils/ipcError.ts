@@ -10,6 +10,9 @@ export function errorMessage(reason: unknown, fallback: string | null): string |
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {
+  if (isSchedulerSaturated(reason) && typeof reason.message === 'string') {
+    return { code: 'scheduler_saturated', message: reason.message }
+  }
   const message = errorMessage(reason, fallback)
   const contractMessage = typeof reason === 'string' ? reason : message
   if ((reason instanceof Error || typeof reason === 'string')
@@ -21,4 +24,8 @@ export function toIpcError(reason: unknown, fallback: string): IpcError {
 
 export function isBindingsOutOfDate(error: IpcError): boolean {
   return error.code === 'ipc' && error.message === IPC_CONTRACT_COPY.recovery
+}
+
+export function isSchedulerSaturated(error: unknown): error is IpcError {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'scheduler_saturated'
 }

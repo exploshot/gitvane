@@ -213,6 +213,31 @@ fn round_trip(name: &str, old: &[u8], new: &[u8]) {
 }
 
 #[test]
+fn single_file_diff_selection_round_trips_through_partial_staging() {
+    let fixture = Fixture::new("selected.txt", b"before\n", b"after\n");
+    let workdir = git_engine::get_diff_file(
+        fixture.path(),
+        &shared_types::DiffTarget::WorkdirToIndex,
+        "selected.txt",
+    )
+    .unwrap();
+    assert!(!workdir.hunks.is_empty());
+    let selection = workdir.hunks[0].selection.as_ref().unwrap();
+    git_engine::stage_hunk(fixture.path(), selection).unwrap();
+    assert_eq!(fixture.index_content("selected.txt"), b"after\n");
+    let staged = git_engine::get_diff_file(
+        fixture.path(),
+        &shared_types::DiffTarget::IndexToHead,
+        "selected.txt",
+    )
+    .unwrap();
+    assert!(!staged.hunks.is_empty());
+    let selection = staged.hunks[0].selection.as_ref().unwrap();
+    git_engine::unstage_hunk(fixture.path(), selection).unwrap();
+    assert_eq!(fixture.index_content("selected.txt"), b"before\n");
+}
+
+#[test]
 fn selection_preserves_non_utf8_bytes() {
     round_trip("bytes.txt", b"before\xff\n", b"after\xfe\n");
 }

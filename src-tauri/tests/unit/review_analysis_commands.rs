@@ -3289,7 +3289,7 @@ async fn disconnected_account_card_read_is_recorded_as_failed() {
         reason: gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
     };
     assert_eq!(error, IpcError::from(&expected));
-    match scheduler().poll(&job).unwrap().phase {
+    match scheduler().unwrap().poll(&job).unwrap().phase {
         shared_types::JobPhase::Failed { detail } => assert_eq!(detail, expected.to_string()),
         phase => panic!("failed card read was recorded as {phase:?}"),
     }

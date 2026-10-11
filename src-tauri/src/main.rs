@@ -510,7 +510,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         tooling_service.as_ref(),
         Arc::clone(&sql_store),
         bus_service.clone(),
-    ));
+    )?);
     sql_store.load_pool_history_retention()?;
     let (run_services, local_check_vm) = ngg::agent_run_commands::initialize(
         Arc::clone(&sql_store),
@@ -522,7 +522,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let history_index = Arc::new(ngg::history_index::HistoryIndexService::new(
         Arc::clone(&store_handle),
         app.handle().clone(),
-    ));
+    )?);
     match gitvane_core::conflict_host::start(
         tauri::async_runtime::handle().inner(),
         &app_data_dir,

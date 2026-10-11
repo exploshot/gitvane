@@ -196,7 +196,7 @@ pub async fn run_scoped(
     let runs = RunServices::new_isolated_no_accounts(
         local.scope(),
         store,
-        GitScheduler::default(),
+        GitScheduler::new(Default::default())?,
         Arc::new(leases),
         DEFAULT_RUN_CAPACITY,
         RunLaunchConfig::from_host_environment(),

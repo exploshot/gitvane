@@ -12,8 +12,10 @@ import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
 import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_INSIGHTS_COPY, GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES, GRAPH_HEAT_ALPHA_BASE, GRAPH_HEAT_ALPHA_RANGE, GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_HEAT_RGB, GRAPH_HEAT_SATURATION, GRAPH_HEAT_STRIPE_WIDTH_PX, GRAPH_MINIMAP_BAR_MAX_PERCENT, GRAPH_MINIMAP_BAR_MIN_PERCENT, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBinCount, graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
+import { isSuperseded } from '@/utils/superseded'
 import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { ephemeralJobId } from '@/utils/jobId'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
@@ -36,6 +38,10 @@ import { useIndexedHistory, anchoredPhysicalScroll, logicalScroll, physicalScrol
 import type { BranchRef, CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
 
 const COMMIT_RANGE_BATCH_SIZE = 1024
+const GRAPH_DATE_MAP_JOB_PREFIX = 'graph-date-map:'
+const GRAPH_DATE_SELECTION_JOB_PREFIX = 'graph-date-selection:'
+const GRAPH_HEAT_RANGE_JOB_PREFIX = 'graph-heat-range:'
+const graphReadOwner = {}
 
 const props = defineProps<{
   revealTarget?: GraphRevealTarget | null
@@ -111,10 +117,12 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, his
     return
   }
   insightsState.value = 'loading'
-  const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading })
+  const job = await ephemeralJobId(GRAPH_DATE_MAP_JOB_PREFIX, [repository, snapshot])
+  const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading, job })
   try {
-    const outcome = await graphInsightsIpc.dateMap(repository, snapshot)
+    const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job, graphReadOwner)
     if (cancelled || generation !== insightsGeneration) return
+    if (isSuperseded(outcome)) { insightsState.value = 'off'; return }
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const map = outcome.data
     const binnedCount = map.bins.reduce((total, bin) => total + bin.count, 0)
@@ -153,10 +161,11 @@ async function applyDateBrush(): Promise<void> {
   const bounds = graphDateBounds(map, dateFromBin.value, dateToBin.value)
   if (bounds === null) return
   const generation = ++insightsGeneration
-  const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing })
+  const job = await ephemeralJobId(GRAPH_DATE_SELECTION_JOB_PREFIX, [repository, snapshot, bounds[0], bounds[1]])
+  const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing, job })
   try {
-    const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1])
-    if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value) return
+    const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job, graphReadOwner)
+    if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value || isSuperseded(outcome)) return
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const selection = outcome.data
     if (selection.snapshot !== snapshot || selection.indexedCount !== history.indexedCount.value
@@ -493,11 +502,12 @@ watch([first, visibleCount, heatMetric, heatValues, insightsState, history.snaps
   const metric = heatMetric.value
   const generation = insightsGeneration
   const timer = setTimeout(async () => {
-    const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.overlay })
+    const job = await ephemeralJobId(GRAPH_HEAT_RANGE_JOB_PREFIX, [repository, snapshot, start, count, metric])
+    const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.overlay, job })
     try {
-      const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric)
+      const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job, graphReadOwner)
       if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value
-        || metric !== heatMetric.value || insightsState.value !== 'ready') return
+        || metric !== heatMetric.value || insightsState.value !== 'ready' || isSuperseded(outcome)) return
       if (outcome.status === 'unavailable') {
         setInsightsUnavailable()
         return

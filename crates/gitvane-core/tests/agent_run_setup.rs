@@ -358,7 +358,7 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
         directory.path(),
         Ok(Some(missing_resources)),
         Arc::new(RepositoryScope::default()),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: Some(bus) },
     )
@@ -434,7 +434,7 @@ async fn unusable_packaged_resources_disable_isolation_like_an_explicit_resource
             data.path(),
             discovery,
             Arc::new(RepositoryScope::default()),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default()).unwrap(),
             leases,
             RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: Some(bus) },
         )

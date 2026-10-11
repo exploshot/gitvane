@@ -239,7 +239,7 @@ async fn serve_claimed(
             )?;
             repositories.push((label, Arc::new(scope.admit(&repository.path)?)));
         }
-        let scheduler = GitScheduler::default();
+        let scheduler = GitScheduler::new(Default::default())?;
         let cache_database = if owned {
             Arc::new(store::open_in_memory()?)
         } else {

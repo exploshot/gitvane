@@ -295,7 +295,7 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
     let services = RunServices::new_isolated(
         scope,
         store,
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         DEFAULT_RUN_CAPACITY,
         launch,
@@ -368,7 +368,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
     let services = RunServices::new(
         scope,
         Arc::clone(&store),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         leases,
         DEFAULT_RUN_CAPACITY,
         launch,

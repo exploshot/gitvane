@@ -5,7 +5,8 @@ use flate2::{Compression, write::ZlibEncoder};
 use git2::RepositoryOpenFlags;
 use git2::{ErrorCode, ObjectType, Oid, Repository, Worktree};
 use shared_errors::Error;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 #[cfg(unix)]
 use std::io::Write;
@@ -15,7 +16,9 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 const DISCOVER_OPERATION: &str = "discover";
 const GIT_DIR_ENV: &str = "GIT_DIR";
@@ -510,6 +513,8 @@ impl RepositoryMetadata {
 
 thread_local! {
     static REPOSITORY_BINDING: RefCell<Option<RepositoryBinding>> = const { RefCell::new(None) };
+    static READ_REPOSITORIES: RefCell<HashMap<PathBuf, Rc<Repository>>> = RefCell::new(HashMap::new());
+    static READ_OPEN_TIME: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
 
 pub fn with_repository_binding<T>(
@@ -830,12 +835,111 @@ pub fn configure_repository_selection(
     }
 }
 
+const READ_REPOSITORY_CACHE_CAPACITY: usize = 32;
+const READ_REPOSITORY_CACHE_UNAVAILABLE: &str = "read repository cache is unavailable";
+
+pub(crate) fn with_read_repository<T>(
+    repo_path: &str,
+    operation: impl FnOnce(&Repository) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let path = canonical_input_path(repo_path)?;
+    with_admitted_worktree(Path::new(repo_path), OPEN_OPERATION, || {
+        let bound = REPOSITORY_BINDING.with(|binding| binding.borrow().is_some());
+        if !bound {
+            let repository = open_repository_at(&path)?;
+            return operation(&repository);
+        }
+        let cached = READ_REPOSITORIES.with(|repositories| {
+            let repositories = repositories.try_borrow().map_err(|_| Error::Repo {
+                operation: OPEN_OPERATION,
+                path: Some(path.clone()),
+                detail: READ_REPOSITORY_CACHE_UNAVAILABLE.to_owned(),
+            })?;
+            Ok::<_, Error>(repositories.get(&path).cloned())
+        })?;
+        let cached = match cached {
+            Some(repository) => {
+                let head_path = repository.path().join("HEAD");
+                let validation = std::fs::metadata(&head_path)
+                    .map_err(|error| Error::Repo {
+                        operation: OPEN_OPERATION,
+                        path: Some(head_path),
+                        detail: error.to_string(),
+                    })
+                    .and_then(|_| {
+                        REPOSITORY_BINDING.with(|binding| {
+                            let binding = binding.borrow();
+                            let binding = binding.as_ref().ok_or_else(|| Error::Validation {
+                                reason: "read repository binding is missing".to_owned(),
+                            })?;
+                            validate_bound_repository(&repository, binding, &path)
+                        })
+                    });
+                if validation.is_err() {
+                    READ_REPOSITORIES.with(|repositories| {
+                        let mut repositories =
+                            repositories.try_borrow_mut().map_err(|_| Error::Repo {
+                                operation: OPEN_OPERATION,
+                                path: Some(path.clone()),
+                                detail: READ_REPOSITORY_CACHE_UNAVAILABLE.to_owned(),
+                            })?;
+                        repositories.remove(&path);
+                        Ok::<_, Error>(())
+                    })?;
+                    None
+                } else {
+                    Some(repository)
+                }
+            }
+            None => None,
+        };
+        let repository = match cached {
+            Some(repository) => repository,
+            None => {
+                let repository = Rc::new(open_repository_at(&path)?);
+                READ_REPOSITORIES.with(|repositories| {
+                    let mut repositories =
+                        repositories.try_borrow_mut().map_err(|_| Error::Repo {
+                            operation: OPEN_OPERATION,
+                            path: Some(path.clone()),
+                            detail: READ_REPOSITORY_CACHE_UNAVAILABLE.to_owned(),
+                        })?;
+                    if repositories.len() >= READ_REPOSITORY_CACHE_CAPACITY {
+                        let expired =
+                            repositories.keys().next().cloned().ok_or_else(|| Error::Repo {
+                                operation: OPEN_OPERATION,
+                                path: Some(path.clone()),
+                                detail: READ_REPOSITORY_CACHE_UNAVAILABLE.to_owned(),
+                            })?;
+                        repositories.remove(&expired);
+                    }
+                    repositories.insert(path.clone(), Rc::clone(&repository));
+                    Ok::<_, Error>(())
+                })?;
+                repository
+            }
+        };
+        operation(&repository)
+    })
+}
+
 pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
     with_admitted_worktree(Path::new(repo_path), OPEN_OPERATION, || open_repository_at(&path))
 }
 
 fn open_repository_at(path: &Path) -> Result<Repository, Error> {
+    let started = Instant::now();
+    let result = open_repository_at_inner(path);
+    READ_OPEN_TIME.with(|time| time.set(time.get() + started.elapsed()));
+    result
+}
+
+pub fn take_read_open_time() -> Duration {
+    READ_OPEN_TIME.with(Cell::take)
+}
+
+fn open_repository_at_inner(path: &Path) -> Result<Repository, Error> {
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         if binding.borrow().as_ref().is_some_and(|bound| bound.resolved_workdir != path) {
             return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });

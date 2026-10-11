@@ -2,9 +2,10 @@
 import { ref, watch } from 'vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import { FILE_INSPECTION_COPY as COPY, FILE_INSPECTION_SHA_PREFIX_LENGTH, SECONDS_TO_MILLISECONDS } from '@/constants/fileInspection'
-import { commands } from '@/types/generated/bindings'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry } from '@/types/generated/bindings'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null; path: string | null; revision: string | null }>()
 const emit = defineEmits<{ navigate: [sha: string] }>()
@@ -17,6 +18,7 @@ const diffTarget = ref<DiffTarget | null>(null)
 const busy = ref(false)
 const failure = ref<string | null>(null)
 let generation = 0
+const readCommands = commandsForOwner({})
 
 watch(() => [props.repoPath, props.path, props.revision], () => {
   generation += 1
@@ -48,16 +50,16 @@ async function open(modeName: 'history' | 'blame', revision = props.revision, pa
     if (modeName === 'history') {
       const result = await commands.getFileHistory(repo, path, revision)
       if (request !== generation) return
-      if (result.status === 'error') { failure.value = result.error.message; return }
+      if (result.status === 'error') { failure.value = isSchedulerSaturated(result.error) ? null : result.error.message; return }
       history.value = result.data
     } else {
       const result = await commands.getFileBlame(repo, path, revision)
       if (request !== generation) return
-      if (result.status === 'error') { failure.value = result.error.message; return }
+      if (result.status === 'error') { failure.value = isSchedulerSaturated(result.error) ? null : result.error.message; return }
       blame.value = result.data
     }
   } catch (reason: unknown) {
-    if (request === generation) failure.value = errorMessage(reason, COPY.unavailable)
+    if (request === generation) failure.value = isSchedulerSaturated(reason) ? null : errorMessage(reason, COPY.unavailable)
   } finally {
     if (request === generation) busy.value = false
   }
@@ -75,14 +77,14 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
   diff.value = null
   diffPath.value = null
   try {
-    const result = await commands.getDiffFile(repo, target, entry.path)
-    if (request !== generation) return
-    if (result.status === 'error') { failure.value = result.error.message; return }
+    const result = await readCommands.getDiffFile(repo, target, entry.path, null)
+    if (request !== generation || isSuperseded(result)) return
+    if (result.status === 'error') { failure.value = isSchedulerSaturated(result.error) ? null : result.error.message; return }
     diff.value = result.data
     diffPath.value = entry.path
     diffTarget.value = target
   } catch (reason: unknown) {
-    if (request === generation) failure.value = errorMessage(reason, COPY.unavailable)
+    if (request === generation) failure.value = isSchedulerSaturated(reason) ? null : errorMessage(reason, COPY.unavailable)
   } finally {
     if (request === generation) busy.value = false
   }

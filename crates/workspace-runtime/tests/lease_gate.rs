@@ -395,7 +395,7 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
     let _permit = backend.try_acquire(lease_request).unwrap();
     let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases));
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let request = PurgeRequest {
         paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
         refs: RefScope::All,
@@ -559,7 +559,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
     let owner = leases.open_session("worker").unwrap();
     let worker = leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
     let permit = worker.begin_mutation().unwrap();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     for broken in [false, true] {
         if broken {
             leases.break_lease(worker.id()).unwrap();
@@ -645,7 +645,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         guard.checkpoint(),
         Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == path
     ));
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let mut refused = Vec::new();
     for regranted in [false, true] {
         if regranted {

@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 import { searchHistory } from '@/api/historySearch'
+import { isSuperseded } from '@/utils/superseded'
 import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS, HISTORY_SEARCH_SHORT_SHA_CHARS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/types/generated/bindings'
@@ -11,6 +12,8 @@ import { issueJobId } from '@/utils/jobId'
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string] }>()
 const tasks = useBackgroundTasksStore()
+const requestOwner = {}
+const queryKey = `${HISTORY_SEARCH_JOB_KEY}:${crypto.randomUUID()}`
 const mode = ref<'occurrences' | 'changedLines'>('occurrences')
 const pattern = ref('')
 const path = ref('')
@@ -51,8 +54,15 @@ onBeforeUnmount(() => { generation += 1; clear() })
 async function poll(job: JobId, task: number, run: number): Promise<void> {
   try {
     const result = await commands.getJobProgress(job)
-    if (generation !== run) return
-    if (result.status === 'error') { if (timer !== null) clearInterval(timer); timer = null; return }
+    if (generation !== run || isSuperseded(result)) return
+    if (result.status === 'error') {
+      if (result.error.code !== 'job_not_found') { if (timer !== null) clearInterval(timer); timer = null }
+      return
+    }
+    if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
+    if (result.data.phase.kind === 'queued' || result.data.phase.kind === 'running') {
+      tasks.setPhase(task, result.data.phase.kind)
+    }
     tasks.report(task, result.data.completedUnits, result.data.totalUnits)
   } catch {
     if (generation === run && timer !== null) { clearInterval(timer); timer = null }
@@ -78,14 +88,15 @@ async function submit(): Promise<void> {
   hits.value = []
   state.value = 'running'
   try {
-    const job = await issueJobId(HISTORY_SEARCH_JOB_KEY)
+    const job = await issueJobId(queryKey)
     if (generation !== run) { void commands.cancelJob({ job, reason: 'requestedByUser' }).catch(() => undefined); return }
     activeJob = job
-    const task = tasks.begin({ kind: 'history-search', repoPath, cancel: () => { generation += 1; clear(); state.value = 'idle' } })
+    const task = tasks.begin({ kind: 'history-search', repoPath, phase: 'queued', cancel: () => { generation += 1; clear(); state.value = 'idle' } })
     taskId = task
     timer = setInterval(() => { void poll(job, task, run) }, HISTORY_SEARCH_POLL_MS)
-    const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job)
+    const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job, requestOwner)
     if (generation !== run) return
+    if (isSuperseded(result)) { clear(); state.value = 'idle'; return }
     if (result.status === 'error' || !valid(result.data)) {
       state.value = 'unavailable'
       tasks.fail(task, result.status === 'error' ? result.error.message : copy.invalidResult, null)

@@ -71,7 +71,7 @@ describe('branch checkout store action', () => {
     expect(commands.listBranches).toHaveBeenCalledTimes(1)
     expect(commands.listBranches).toHaveBeenCalledWith(repoPath)
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
-    expect(commands.getRepositoryStatus).toHaveBeenCalledWith(repoPath)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledWith(repoPath, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(store.loadGeneration).toBeGreaterThan(generation)
     expect(store.currentBranch?.name).toBe('topic')
     expect(store.status?.headSha).toBe(childCommit.sha)

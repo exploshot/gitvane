@@ -8,12 +8,15 @@ import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPa
 import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
+import { SCHEDULER_SATURATED_TOAST_KEY, TOAST_COPY } from '@/constants/toasts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { commands as observedCommands } from '@/api/ipcCommands'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 afterEach(() => clearGraphPins())
@@ -33,6 +36,32 @@ const startupCommands = [
 
 it('has startup IPC coverage', () => {
   expect(new Set(startupCommands).size).toBeGreaterThan(0)
+})
+
+it('routes scheduler capacity to one toast without inline errors', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const saturated = { code: 'scheduler_saturated', message: 'scheduler saturated: 32 queued jobs at capacity 32' }
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'error', error: saturated })
+  commands.listBranches.mockResolvedValue({ status: 'error', error: saturated })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: saturated })
+  commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'error', error: saturated })
+  const graph = mount(GcCommitGraphView, { global: { plugins: [pinia] } })
+
+  await store.loadRepository('/repo')
+  await useBranchIntegrationStore().recover('/repo')
+  await flushPromises()
+
+  const tasks = useBackgroundTasksStore()
+  expect(useToastStore().items.filter(toast => toast.key === SCHEDULER_SATURATED_TOAST_KEY))
+    .toEqual([{ id: expect.any(Number), key: SCHEDULER_SATURATED_TOAST_KEY, kind: 'warning', message: TOAST_COPY.schedulerBusy, busy: false }])
+  expect(tasks.failures.some(failure => failure.message === saturated.message)).toBe(false)
+  expect(graph.find('[role="alert"]').exists()).toBe(false)
+  expect(useBranchIntegrationStore().recoveryError).toBeNull()
+  graph.unmount()
 })
 
 it('keeps a loaded repository available when a linked worktree path becomes unavailable', async () => {

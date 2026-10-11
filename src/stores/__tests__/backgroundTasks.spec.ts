@@ -1,13 +1,19 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
+import { supersededJob } from '@/utils/jobSupersession'
 
 const REPO = '/repo'
+const getJobProgress = vi.hoisted(() => vi.fn())
+
+vi.mock('@/api/ipcCommands', () => ({ commands: { getJobProgress } }))
 
 beforeEach(() => {
   vi.useFakeTimers()
+  getJobProgress.mockReset()
   setActivePinia(createPinia())
 })
 afterEach(() => {
@@ -21,11 +27,147 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.running).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
-    expect(tasks.running.map(task => task.id)).toEqual([id])
+    expect(tasks.queued.map(task => task.id)).toEqual([id])
     tasks.report(id, 3, 10)
-    expect(tasks.running[0]?.progress).toEqual({ completed: 3, total: 10 })
+    expect(tasks.queued[0]?.progress).toEqual({ completed: 3, total: 10 })
     tasks.settle(id)
     expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('keeps one visible row until both identical requests settle', async () => {
+    const tasks = useBackgroundTasksStore()
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, detail: 'dirty.txt' })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, detail: 'dirty.txt' })
+    expect(second).not.toBe(first)
+    expect(tasks.tasks[0]?.id).toBe(first)
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.queued).toHaveLength(1)
+    tasks.settle(first)
+    expect(tasks.queued).toHaveLength(1)
+    tasks.settle(second)
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('keeps queued and running jobs in separate snapshots', async () => {
+    const tasks = useBackgroundTasksStore()
+    const queued = tasks.begin({ kind: 'diff', repoPath: REPO, phase: 'queued' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.queued.map(task => task.id)).toEqual([queued])
+    expect(tasks.running).toHaveLength(0)
+    tasks.setPhase(queued, 'running')
+    expect(tasks.queued).toHaveLength(0)
+    expect(tasks.running.map(task => task.id)).toEqual([queued])
+    const runningTask = tasks.running[0]!
+    expect(runningTask.queuedWaitMs).toBe(BACKGROUND_TASK_REVEAL_MS)
+    expect(runningTask.startedAt - runningTask.queuedAt).toBe(BACKGROUND_TASK_REVEAL_MS)
+  })
+
+  it('keeps status and diff queued through admission and runs them from their JobId snapshots', async () => {
+    const tasks = useBackgroundTasksStore()
+    let phase: 'queued' | 'running' = 'queued'
+    getJobProgress.mockImplementation(async (job: { queryKey: string; sequence: number }) => ({
+      status: 'ok', data: { job, phase: { kind: phase }, completedUnits: 0, totalUnits: null },
+    }))
+    const status = tasks.begin({ kind: 'refresh', repoPath: REPO,
+      job: { queryKey: 'status', sequence: 1 } })
+    const diff = tasks.begin({ kind: 'diff', repoPath: REPO,
+      job: { queryKey: 'diff', sequence: 2 } })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.queued.map(task => task.id)).toEqual([status, diff])
+    expect(tasks.running).toHaveLength(0)
+    phase = 'running'
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.queued).toHaveLength(0)
+    expect(tasks.running.map(task => task.id)).toEqual([status, diff])
+    tasks.settle(status)
+    tasks.settle(diff)
+  })
+
+  it('tracks each backend job in its own row and phase', async () => {
+    const tasks = useBackgroundTasksStore()
+    const firstJob = { queryKey: 'first', sequence: 1 }
+    const secondJob = { queryKey: 'second', sequence: 2 }
+    getJobProgress.mockImplementation(async (job: typeof firstJob) => ({
+      status: 'ok', data: {
+        job, phase: { kind: job.queryKey === firstJob.queryKey ? 'running' : 'queued' },
+        completedUnits: 0, totalUnits: null,
+      },
+    }))
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(tasks.tasks).toHaveLength(2)
+    expect(tasks.running).toHaveLength(1)
+    expect(tasks.queued).toHaveLength(1)
+    expect(tasks.running[0]?.job).toEqual(firstJob)
+    expect(tasks.queued[0]?.job).toEqual(secondJob)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.queued).toHaveLength(1)
+    expect(tasks.running).toHaveLength(1)
+    tasks.settle(first)
+    expect(tasks.queued).toHaveLength(1)
+    tasks.settle(second)
+  })
+
+  it('ignores a late queued poll after the running poll', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'ordered-polls', sequence: 1 }
+    const responses: Array<(value: unknown) => void> = []
+    getJobProgress.mockImplementation(() => new Promise(resolve => { responses.push(resolve) }))
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    expect(responses).toHaveLength(1)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(2)
+    responses[1]?.({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 2, totalUnits: 4,
+    } })
+    await Promise.resolve()
+    const running = tasks.tasks[0]!
+    const startedAt = running.startedAt
+    const queuedWaitMs = running.queuedWaitMs
+    expect(running.phase).toBe('running')
+    responses[0]?.({ status: 'ok', data: {
+      job, phase: { kind: 'queued' }, completedUnits: 0, totalUnits: null,
+    } })
+    await Promise.resolve()
+    expect(tasks.tasks[0]).toMatchObject({
+      phase: 'running', startedAt, queuedWaitMs, progress: { completed: 2, total: 4 },
+    })
+    tasks.settle(id)
+  })
+
+  it('keeps one row and one cancel action for callers sharing a JobId', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'shared-diff', sequence: 1 }
+    const firstCancel = vi.fn()
+    const secondCancel = vi.fn()
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, job, cancel: firstCancel })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, job, cancel: secondCancel })
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    tasks.setPhase(first, 'running')
+    expect(tasks.tasks[0]?.phase).toBe('running')
+    tasks.cancel(first)
+    expect(firstCancel).toHaveBeenCalledOnce()
+    expect(secondCancel).toHaveBeenCalledOnce()
+    tasks.settle(first)
+    expect(tasks.tasks).toHaveLength(1)
+    tasks.settle(second)
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('removes the superseded JobId row without a failure', async () => {
+    const tasks = useBackgroundTasksStore()
+    const firstJob = { queryKey: 'first-diff', sequence: 1 }
+    const secondJob = { queryKey: 'second-diff', sequence: 2 }
+    tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
+    tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
+    supersededJob.value = firstJob
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.job).toEqual(secondJob)
     expect(tasks.failures).toHaveLength(0)
   })
 
@@ -87,6 +229,25 @@ describe('background tasks store', () => {
     expect(tasks.tasks[0]?.cancelling).toBe(true)
   })
 
+  it('cancels every live owner of a deduplicated row and drops finished owners', () => {
+    const tasks = useBackgroundTasksStore()
+    const finished = vi.fn()
+    const active = vi.fn()
+    const latest = vi.fn()
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, cancel: active })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, cancel: finished })
+    const third = tasks.begin({ kind: 'diff', repoPath: REPO, cancel: latest })
+    expect(tasks.tasks).toHaveLength(1)
+    tasks.settle(second)
+    tasks.cancel(tasks.tasks[0]!.id)
+    expect(finished).not.toHaveBeenCalled()
+    expect(active).toHaveBeenCalledOnce()
+    expect(latest).toHaveBeenCalledOnce()
+    tasks.settle(first)
+    tasks.settle(third)
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
   it('tracks an async run, settling on success and failing on a reported failure', async () => {
     const tasks = useBackgroundTasksStore()
     await expect(tasks.track({ kind: 'fetch', repoPath: REPO, subject: 'origin' }, async () => 'ok')).resolves.toBe('ok')
@@ -130,6 +291,21 @@ describe('background tasks store', () => {
     tasks.retry(id)
     expect(run).toHaveBeenCalledOnce()
     expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('surfaces a failed request while an identical request is pending', () => {
+    const tasks = useBackgroundTasksStore()
+    const toasts = useToastStore()
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, detail: 'dirty.txt' })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, detail: 'dirty.txt' })
+    expect(second).not.toBe(first)
+    tasks.fail(first, 'first request failed', null)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures.map(failure => failure.message)).toEqual(['first request failed'])
+    expect(toasts.items.map(toast => toast.message)).toEqual(['first request failed'])
+    tasks.settle(second)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.message)).toEqual(['first request failed'])
   })
 
   it('abandons a tracked run whose outcome is abandoned without clearing an earlier failure', async () => {

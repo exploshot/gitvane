@@ -19,10 +19,9 @@ use workspace_runtime::repository_scope::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
-const ORDINARY_POOL_CAPACITY: usize = 2;
 const CHANGE_TOKEN_HEX_LEN: usize = 40;
 const ISOLATED_ADMISSION_CAPACITY: usize = 1;
-const ISOLATED_RECORD_CAPACITY: usize = 1;
+const ISOLATED_RECORD_CAPACITY: usize = 2;
 const ISOLATED_RESULT_BYTES: usize = 32 * 1024 * 1024;
 const CONCURRENT_ADMISSION_CAPACITY: usize = 2;
 
@@ -287,11 +286,6 @@ async fn background_overlap_does_not_hold_worktree_state_diff_list_or_refresh_ad
     let (overlap, release) =
         hold_started(&scheduler, GitOperationKind::BackgroundRead, Some(common.to_str().unwrap()))
             .await;
-    let background = scheduler
-        .run(GitOperationKind::BackgroundRead, None, Some(job("next-background")), |_| Ok(()))
-        .await;
-    assert!(matches!(background, Err(Error::SchedulerSaturated { queued: 1, capacity: 1 })));
-
     let state = tokio::time::timeout(
         DEADLINE,
         execute_read(
@@ -477,10 +471,12 @@ async fn change_token_and_initial_commit_graph_execute_while_ordinary_reads_satu
     };
 
     let mut holders = Vec::new();
-    for name in ["scan-a", "scan-b"] {
-        holders.push(hold_started(&scheduler, GitOperationKind::Read, Some(name)).await);
+    let capacity = scheduler.interactive_read_capacity();
+    for index in 0..capacity {
+        let name = format!("scan-{index}");
+        holders.push(hold_started(&scheduler, GitOperationKind::Read, Some(&name)).await);
     }
-    assert_eq!(holders.len(), ORDINARY_POOL_CAPACITY);
+    assert_eq!(holders.len(), capacity);
     let mut status = Box::pin(execute_read(
         scope.clone(),
         &scheduler,
@@ -597,7 +593,7 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
 
 #[tokio::test]
 async fn refresh_lane_shutdown_cancels_queued_waiters_and_rejects_new_refreshes() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, release_first) =
         hold_started(&scheduler, GitOperationKind::Refresh, Some("a")).await;
     let (second, release_second) =
@@ -641,7 +637,7 @@ async fn refresh_lane_shutdown_cancels_queued_waiters_and_rejects_new_refreshes(
 
 #[tokio::test]
 async fn refresh_without_repository_never_enters_the_legacy_mutation_slot() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (legacy, release) = hold_started(&scheduler, GitOperationKind::Mutation, None).await;
     let queued = job("legacy-queued");
     let mut fenced = Box::pin(scheduler.run(
@@ -672,7 +668,7 @@ async fn refresh_without_repository_never_enters_the_legacy_mutation_slot() {
 
 #[tokio::test]
 async fn refresh_lane_is_bounded_per_repository_and_globally_with_queued_cancellation() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, release_first) =
         hold_started(&scheduler, GitOperationKind::Refresh, Some("a")).await;
     let same = job("refresh-a-queued");

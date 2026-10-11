@@ -111,7 +111,8 @@ describe('local pull requests', () => {
     const store = useLocalPullRequestsStore()
 
     expect(await store.load(REPO_PATH)).toBe(false)
-    expect(commands.listLocalPullRequests).toHaveBeenCalledWith({ repository_path: REPO_PATH })
+    expect(commands.listLocalPullRequests).toHaveBeenCalledWith({ repository_path: REPO_PATH },
+      expect.objectContaining({ queryKey: expect.stringMatching(/^local-pull-request-list:/), sequence: 1 }))
     expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.invalidRepository)
     expect(store.error).not.toContain(raw)
     expect(useToastStore().items).toEqual([expect.objectContaining({

@@ -432,7 +432,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
     let store = Arc::new(store::open_cli_bus_sql_store(&root)?);
     let repository_id = local.common_directory().to_str().ok_or_else(host_unavailable)?;
     let scope = local.scope();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default())?;
     let leases = Arc::new(
         agents::LeaseService::new(
             DEFAULT_RUN_CAPACITY,
@@ -500,7 +500,7 @@ fn isolated_services(local: &Local, store: Arc<SqlStore>) -> Result<RunServices,
     Ok(RunServices::new_isolated_no_accounts(
         local.scope(),
         store,
-        GitScheduler::default(),
+        GitScheduler::new(Default::default())?,
         Arc::new(leases),
         DEFAULT_RUN_CAPACITY,
         RunLaunchConfig::from_host_environment(),

@@ -5,6 +5,7 @@ import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
@@ -89,7 +90,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function trackProgress(repo: string, indexed: number, total: number | null, complete: boolean): void {
     if (progressFailure !== null) tasks.dismiss(progressFailure)
     progressFailure = null
-    progressTask ??= tasks.begin({ kind: 'indexing', repoPath: repo })
+    progressTask ??= tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: repo })
     tasks.report(progressTask, indexed, total)
     if (!complete) return
     tasks.settle(progressTask)
@@ -249,7 +250,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (progressPath === path.value) retire()
     else clearRetired()
     progressPath = path.value
-    if (progressPath !== null) progressTask = tasks.begin({ kind: 'indexing', repoPath: progressPath })
+    if (progressPath !== null) progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath })
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null
     if (timer !== null) clearTimeout(timer)

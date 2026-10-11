@@ -14,6 +14,11 @@ import type { RemoteHostSpecsState } from '@/stores/remoteConnections'
 import type { RepositoryLoadState } from '@/stores/repository'
 import type { StashLoadState } from '@/stores/stash'
 import type { BranchRef, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
+
+function inlineError(error: IpcError | null): IpcError | null {
+  return isSchedulerSaturated(error) ? null : error
+}
 
 export interface ExplorerRemoteHost {
   daemonVersion: string
@@ -102,7 +107,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
   }
 
   function localSection(): ExplorerTreeSection {
-    const error = sources.branchLoadError()
+    const error = inlineError(sources.branchLoadError())
     const unavailable = sources.repositoryUnavailable() || error !== null
     const loading = sources.repoPath() !== null && !unavailable && !sources.branchesLoaded()
     const count = unavailable || loading ? null : sources.branches().length
@@ -119,9 +124,9 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
   }
 
   function remotesSection(): ExplorerTreeSection {
-    const metadataError = sources.remoteEntriesError()
+    const metadataError = inlineError(sources.remoteEntriesError())
     const open = sources.repoPath() !== null
-    const unavailable = sources.repositoryUnavailable() || sources.branchLoadError() !== null
+    const unavailable = sources.repositoryUnavailable() || inlineError(sources.branchLoadError()) !== null
     const ready = sources.branchesLoaded() && sources.remoteEntriesLoaded()
     const loading = open && !unavailable && !ready && metadataError === null
     const count = !open ? 0 : unavailable || !sources.branchesLoaded() ? null : sources.remotes().reduce((total, remote) => total + remote.branches.length, 0)
@@ -141,7 +146,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
 
   function tagsSection(): ExplorerTreeSection {
     const open = sources.repoPath() !== null
-    const failed = open && (sources.repositoryUnavailable() || sources.branchLoadError() !== null)
+    const failed = open && (sources.repositoryUnavailable() || inlineError(sources.branchLoadError()) !== null)
     const loading = open && !sources.branchesLoaded() && !failed
     const count = loading || failed ? null : sources.filteredTags().length
     return {
@@ -171,7 +176,8 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
 
   function worktreeRows(key: string, tree: ExplorerWorktree): ExplorerTreeRow[] {
     const row: ExplorerTreeRow = { kind: 'worktree', key: `worktree:${tree.row.worktree.path}`, parentKey: key, depth: 0, tree }
-    return tree.row.error === null ? [row] : [row, note(key, `worktree-error:${tree.row.worktree.path}`, 'failure', tree.row.error.message)]
+    const error = inlineError(tree.row.error)
+    return error === null ? [row] : [row, note(key, `worktree-error:${tree.row.worktree.path}`, 'failure', error.message)]
   }
 
   function worktreesSection(): ExplorerTreeSection {
@@ -242,19 +248,19 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
   ], sources.expansion()))
 
   const messages = computed<ExplorerMessage[]>(() => {
-    const branchError = sources.branchLoadError()
-    const metadataError = sources.remoteEntriesError()
+    const branchError = inlineError(sources.branchLoadError())
+    const metadataError = inlineError(sources.remoteEntriesError())
     const fetchError = sources.fetchError()
-    const stashError = sources.stashState() === 'error' ? sources.stashError() : null
-    const stashActionError = sources.stashActionError()
-    const listError = sources.worktreeError()
+    const stashError = sources.stashState() === 'error' ? inlineError(sources.stashError()) : null
+    const stashActionError = inlineError(sources.stashActionError())
+    const listError = inlineError(sources.worktreeError())
     const openFailure = sources.worktreeOpenFailure()
-    const actionError = sources.worktreeActionError()
+    const actionError = inlineError(sources.worktreeActionError())
     const partial = sources.worktreePartialRemoval()
     const notice = sources.worktreeNotice()
-    const submoduleError = sources.submoduleState() === 'loading' ? null : sources.submoduleError()
-    const subtreeError = sources.subtreeState() === 'error' ? sources.subtreeError() : null
-    const subtreeActionError = sources.subtreeActionError()
+    const submoduleError = sources.submoduleState() === 'loading' ? null : inlineError(sources.submoduleError())
+    const subtreeError = sources.subtreeState() === 'error' ? inlineError(sources.subtreeError()) : null
+    const subtreeActionError = inlineError(sources.subtreeActionError())
     return [
       ...(branchError === null ? [] : [message('explorer-branches-error', 'alert', REPOSITORY_COPY.branchErrorHeading,
         { detail: branchError.message, action: sources.repoPath() === null ? null : 'retry-branches' })]),

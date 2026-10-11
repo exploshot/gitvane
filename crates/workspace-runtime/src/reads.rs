@@ -16,6 +16,7 @@ use shared_types::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use git_engine::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
@@ -435,7 +436,7 @@ impl ReadOperation {
             Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => {
                 GitOperationKind::HeavyRead
             }
-            Self::Coupling { .. } => GitOperationKind::HeavyRead,
+            Self::Coupling { .. } => GitOperationKind::BackgroundRead,
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. }
             | Self::CommitRange { .. }
@@ -467,7 +468,7 @@ impl ReadOperation {
             Self::WorktreeStates { .. } => GitOperationKind::Read,
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
-            Self::Subtrees { .. } => GitOperationKind::HeavyRead,
+            Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
             Self::Stashes { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::HistorySize { .. } => GitOperationKind::HeavyRead,
@@ -486,12 +487,12 @@ impl ReadOperation {
             Self::Status { .. } => GitOperationKind::Read,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
-            Self::Diff { .. } => GitOperationKind::HeavyRead,
+            Self::Diff { .. } => GitOperationKind::Read,
             Self::WorktreeWipDiff { .. } => GitOperationKind::HeavyRead,
-            Self::DiffFiles { .. } => GitOperationKind::HeavyRead,
+            Self::DiffFiles { .. } => GitOperationKind::Read,
             Self::DiffStats { .. } => GitOperationKind::Read,
-            Self::DiffFile { .. } => GitOperationKind::HeavyRead,
-            Self::DiffPath { .. } => GitOperationKind::HeavyRead,
+            Self::DiffFile { .. } => GitOperationKind::Read,
+            Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::FileHistory { .. } | Self::FileAtRevision { .. } | Self::FileBlame { .. } => {
@@ -684,13 +685,6 @@ pub struct ReadServices {
     pub history_index: Option<Arc<HistoryIndexService>>,
 }
 
-#[derive(Serialize)]
-struct AdmittedRepository {
-    canonical: PathBuf,
-    #[serde(skip)]
-    admission: Arc<RepositoryAdmission>,
-}
-
 pub struct ReadAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -716,19 +710,6 @@ impl ReadAuthority {
             Arc::clone(&self.admission),
             self.owner.clone(),
         )
-    }
-}
-
-fn admission_kind(kind: GitOperationKind) -> GitOperationKind {
-    match kind {
-        GitOperationKind::IndexedRead => GitOperationKind::IndexedRead,
-        GitOperationKind::Refresh => GitOperationKind::Refresh,
-        GitOperationKind::HeavyRead => GitOperationKind::HeavyRead,
-        GitOperationKind::BackgroundRead => GitOperationKind::BackgroundRead,
-        GitOperationKind::Read
-        | GitOperationKind::Mutation
-        | GitOperationKind::TransportMutation
-        | GitOperationKind::BackgroundTransportMutation => GitOperationKind::Read,
     }
 }
 
@@ -766,41 +747,40 @@ pub async fn execute_read_in_lane(
     path: PathBuf,
     request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
+    let issued_at = Instant::now();
     let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
-    let admission_scope = Arc::clone(&scope);
-    let admitted = scheduler
-        .run_read_in_lane(admission_kind(operation.kind()), lane, None, None, move |_| {
-            let admission = admission_scope.admit(&path)?;
-            Ok(AdmittedRepository {
-                canonical: admission.canonical().to_path_buf(),
-                admission: Arc::new(admission),
-            })
-        })
-        .await?;
-    let common = admitted.admission.common().to_path_buf();
-    let authority =
-        ReadAuthority::new(scope, Arc::clone(&admitted.admission), HistoryOwner::in_process());
     scheduler
-        .run_read_in_lane(operation.kind(), lane, Some(common), job, move |context| {
-            authority.scope.validate_repository_admission(&authority.admission)?;
-            context.checkpoint()?;
-            let path = authority.canonical_path()?;
-            let result = authority.admission.with_binding(|| {
-                dispatch_read(
-                    path,
-                    operation,
-                    &services,
-                    &authority,
-                    environment,
-                    &|| context.checkpoint(),
-                    &|completed| context.report(completed, None),
-                )
-            })?;
-            authority.scope.validate_repository_admission(&authority.admission)?;
-            context.checkpoint()?;
-            Ok(result)
-        })
+        .run_read_in_lane_started(
+            operation.kind(),
+            lane,
+            Some(path.clone()),
+            job,
+            issued_at,
+            false,
+            move |context| {
+                context.checkpoint()?;
+                let admission = Arc::new(scope.admit(&path)?);
+                let authority = ReadAuthority::new(scope, admission, HistoryOwner::in_process());
+                authority.scope.validate_repository_admission(&authority.admission)?;
+                context.checkpoint()?;
+                let path = authority.canonical_path()?;
+                let result = authority.admission.with_binding(|| {
+                    dispatch_read(
+                        path,
+                        operation,
+                        &services,
+                        &authority,
+                        environment,
+                        &|| context.checkpoint(),
+                        &|completed| context.report(completed, None),
+                    )
+                })?;
+                authority.scope.validate_repository_admission(&authority.admission)?;
+                context.checkpoint()?;
+                Ok(result)
+            },
+        )
         .await
 }
 

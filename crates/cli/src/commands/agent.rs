@@ -531,7 +531,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         RunServices::new_isolated_no_accounts(
             local.scope(),
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::from_host_environment(),
@@ -540,7 +540,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         RunServices::new_isolated(
             local.scope(),
             Arc::clone(&store),
-            GitScheduler::default(),
+            GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
             RunLaunchConfig::from_host_environment(),

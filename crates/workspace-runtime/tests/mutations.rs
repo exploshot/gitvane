@@ -50,7 +50,7 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
     subtree_commit(&source, SUBTREE_FILE, "first\n");
     let source_path = source_dir.path().canonicalize().unwrap();
     let source_url = source_path.to_str().unwrap().to_owned();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
 
     for pull in [false, true] {
         let destination_dir = tempfile::tempdir().unwrap();
@@ -917,7 +917,7 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, Gi
             GrantSource::UserDialog,
         )
         .unwrap();
-    (root, path, scope, GitScheduler::default())
+    (root, path, scope, GitScheduler::new(Default::default()).unwrap())
 }
 fn commit(message: &str) -> CommitRequest {
     CommitRequest {

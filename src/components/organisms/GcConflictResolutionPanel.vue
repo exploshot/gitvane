@@ -21,6 +21,7 @@ import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
 import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = withDefaults(defineProps<{
   repoPath: string | null
@@ -46,7 +47,7 @@ watch(() => submitError.value?.message, failure => {
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => loadState.value === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => CONFLICT_COPY.loading,
-  failure: () => error.value?.message ?? null,
+  failure: () => isSchedulerSaturated(error.value) ? null : error.value?.message ?? null,
 })
 
 const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT

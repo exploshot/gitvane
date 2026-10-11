@@ -143,16 +143,23 @@ fn unix_only() {}
 
     def test_preview_platform_pins_cover_linux_and_macos_inventories(self):
         source = repin.LANE_PATH.read_text()
-        target = repin.ROOT / 'src-tauri/tests/ngg/main.rs'
-        linux = repin.target_tests(target, 'x86_64-unknown-linux-gnu')
-        macos = repin.target_tests(target, 'aarch64-apple-darwin')
-        self.assertGreater(len(linux), 0)
-        self.assertGreater(len(macos), 0)
-        self.assertNotEqual(linux, macos)
-        self.assertEqual(repin.assignment_value(source, 'CONSOLIDATED_TESTS')['ngg'][1], len(linux))
-        self.assertEqual(repin.assignment_value(source, 'MACOS_CONSOLIDATED_TESTS')['ngg'], len(macos))
-        self.assertEqual(repin.assignment_value(source, 'EXPECTED_NAME_DIGESTS')['ngg'], repin.digest(linux, 'ngg'))
-        self.assertEqual(repin.assignment_value(source, 'MACOS_NAME_DIGESTS')['ngg'], repin.digest(macos, 'ngg'))
+        targets = {
+            'ngg': (repin.ROOT / 'src-tauri', repin.ROOT / 'src-tauri/tests/ngg/main.rs'),
+            'workspace-runtime': (repin.ROOT / 'crates/workspace-runtime', repin.ROOT / 'crates/workspace-runtime/tests/workspace-runtime/main.rs'),
+        }
+        self.assertEqual(len(targets), 2)
+        for package, (crate, target) in targets.items():
+            with self.subTest(package=package):
+                features = repin.dev_features(crate)
+                linux = repin.target_tests(target, 'x86_64-unknown-linux-gnu', features)
+                macos = repin.target_tests(target, 'aarch64-apple-darwin', features)
+                self.assertGreater(len(linux), 0)
+                self.assertGreater(len(macos), 0)
+                self.assertNotEqual(linux, macos)
+                self.assertEqual(repin.assignment_value(source, 'CONSOLIDATED_TESTS')[package][1], len(linux))
+                self.assertEqual(repin.assignment_value(source, 'MACOS_CONSOLIDATED_TESTS')[package], len(macos))
+                self.assertEqual(repin.assignment_value(source, 'EXPECTED_NAME_DIGESTS')[package], repin.digest(linux, package))
+                self.assertEqual(repin.assignment_value(source, 'MACOS_NAME_DIGESTS')[package], repin.digest(macos, package))
 
     def test_unsupported_target_triple_is_refused(self):
         with self.assertRaises(ValueError):

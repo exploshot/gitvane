@@ -33,7 +33,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
 const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))
 const emit = defineEmits<{ close: []; focus: []; retry: [] }>()
 const mode = ref<DiffMode>('unified')
-const context = useDiffContext(toRef(props, 'file'), computed(() => props.repoPath ?? null))
+const context = useDiffContext(toRef(props, 'file'), computed(() => props.repoPath ?? null), {})
 const { gaps, hasExpanded } = context
 defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown }>()
 

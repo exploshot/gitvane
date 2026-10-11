@@ -38,6 +38,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -245,7 +246,7 @@ watch([surface, () => repository.repoPath, () => agentRuns.phase, () => agentRun
     runStats.value = null
     runStatsFailed.value = false
     if (selectedSurface !== 'metrics' || path === null || phase !== 'ready') return
-    void backgroundTasks.track({ kind: 'agentRuns', repoPath: path, subject: AGENT_WORKBENCH_COPY.typeStatistics }, async () => {
+    void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'agentRuns', repoPath: path, subject: AGENT_WORKBENCH_COPY.typeStatistics }, async () => {
       try {
         const outcome = await getAgentRunStats(path)
         if (generation === runStatsGeneration && repository.repoPath === path) runStats.value = outcome
@@ -333,7 +334,7 @@ async function loadEgressDenials(value: AgentRunDetail | null): Promise<void> {
 
 function loadAgentRuns(path: string): void {
   if (agentRuns.repositoryPath === path && (agentRuns.phase === 'loading' || agentRuns.phase === 'ready')) return
-  void backgroundTasks.track({ kind: 'agentRuns', repoPath: path, subject: AGENT_RUN_COPY.loading }, () => agentRuns.open(path), {
+  void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'agentRuns', repoPath: path, subject: AGENT_RUN_COPY.loading }, () => agentRuns.open(path), {
     outcome: () => agentRuns.phase === 'error' ? taskFailed(AGENT_RUN_COPY.failed) : TASK_SETTLED,
   })
 }

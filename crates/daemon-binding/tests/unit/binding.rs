@@ -497,7 +497,7 @@ fn fixture() -> (tempfile::TempDir, Arc<RepositoryScope>, GitScheduler, DaemonRe
     git2::Repository::init(root.path()).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     enroll(&scope, root.path());
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let binding = DaemonReadBinding::new(
         Arc::clone(&scope),
         scheduler.clone(),
@@ -1890,7 +1890,7 @@ async fn queued_remote_mutation_cannot_inherit_a_reenrolled_original_grant() {
 
 #[tokio::test]
 async fn running_mutation_cancellation_preserves_its_actual_successful_completion() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let job = JobId { query_key: "running-mutation-fixture".to_owned(), sequence: 1 };
     let cancellation = Cancellation::default();
     let (entered, started) = tokio::sync::oneshot::channel();
@@ -1931,7 +1931,7 @@ async fn running_mutation_cancellation_preserves_its_actual_successful_completio
 
 #[tokio::test]
 async fn queued_mutation_cancellation_releases_only_the_cancelled_request() {
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let held_scheduler = scheduler.clone();

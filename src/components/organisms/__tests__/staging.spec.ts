@@ -12,7 +12,6 @@ import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPa
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
-import { MESSAGE_COPY } from '@/constants/messages'
 import { STAGING_COPY, hunkControlLabel } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -183,7 +182,7 @@ describe('NGG-80 staging surfaces', () => {
     await flushPromises()
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
     expect(useMessagesStore().items).toMatchObject([
-      { source: MESSAGE_COPY.backgroundSource, text: STAGING_COPY.failureDetail('new.ts', 'Locked'), count: 1 },
+      { source: STAGING_COPY.staging, text: STAGING_COPY.failureDetail('new.ts', 'Locked'), count: 1 },
     ])
   })
 

@@ -44,7 +44,6 @@ import {
   STACK_REFUSAL_COPY,
   STACK_IMPORT_VERIFICATION_REASON_LABELS,
   STACK_UNIMPORTABLE_REASON_LABELS,
-  STACK_RESTORE_POINT_REFUSAL_COPY,
   STACK_REFRESH_FAILURE_COPY,
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_SUBMISSION_RECOVERY_TOAST_PREFIX,
@@ -1339,12 +1338,6 @@ export const useStacksStore = defineStore('stacks', {
             return right.writtenAtUnixMs - left.writtenAtUnixMs
           }
           return left.operationId.localeCompare(right.operationId)
-        })
-        for (const point of result.data) if (point.status.kind === 'refused') useMessagesStore().add({
-          key: `stack-restore:${repoPath}:${point.operationId}`,
-          identity: { kind: 'stack-restore', subject: `${repoPath}:${point.operationId}` },
-          severity: 'warning', source: STACK_COPY.restorePointsHeading,
-          text: STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason], detail: point.operationId,
         })
         for (const operationId of new Set(result.data.map((point) => point.operationId))) {
           try {

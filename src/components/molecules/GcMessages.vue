@@ -104,7 +104,7 @@ onBeforeUnmount(removeListeners)
     <Teleport to="body">
       <section v-if="open" :id="panelId" ref="panel" role="dialog" tabindex="-1" :aria-labelledby="headingId"
         data-ui="messages.panel" @keydown="onKeydown"
-        class="fixed w-gc-392 overflow-auto rounded-gc-6 border border-bd bg-panel p-gc-8 text-gc-12 text-tx shadow-lg focus:outline-none"
+        class="fixed w-[32rem] overflow-auto rounded-gc-6 border border-bd bg-panel p-gc-8 text-gc-12 text-tx shadow-lg focus:outline-none"
         :style="{
           bottom: `${panelBottom}px`, left: `${panelLeft}px`,
           maxWidth: `calc(100vw - ${CONTEXT_MENU_GEOMETRY.viewportMargin * 2}px)`,

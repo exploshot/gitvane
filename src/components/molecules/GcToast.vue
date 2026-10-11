@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { TOAST_COPY, TOAST_SUCCESS_MS, useToastStore, type Toast } from '@/stores/toasts'
+import { TOAST_COPY, TOAST_NOTICE_MS, useToastStore, type Toast } from '@/stores/toasts'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import GcTechnicalDetails from '@/components/molecules/GcTechnicalDetails.vue'
@@ -9,10 +9,23 @@ const store = useToastStore()
 const hovered = ref(false)
 const focused = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
+let remainingMs = TOAST_NOTICE_MS
+let startedAt = 0
+let activeId = props.toast.id
+let activeKind = props.toast.kind
 function clear(): void { if (timer !== null) clearTimeout(timer); timer = null }
-watch([() => props.toast.id, () => props.toast.kind, hovered, focused], () => {
+watch([() => props.toast.id, () => props.toast.kind, hovered, focused], ([id, kind]) => {
+  if (timer !== null) remainingMs = Math.max(0, remainingMs - (Date.now() - startedAt))
   clear()
-  if (props.toast.kind === 'success' && !hovered.value && !focused.value) timer = setTimeout(() => store.dismiss(props.toast.id), TOAST_SUCCESS_MS)
+  if (id !== activeId || kind !== activeKind) {
+    remainingMs = TOAST_NOTICE_MS
+    activeId = id
+    activeKind = kind
+  }
+  if (kind !== 'error' && !hovered.value && !focused.value) {
+    startedAt = Date.now()
+    timer = setTimeout(() => store.dismiss(id), remainingMs)
+  }
 }, { immediate: true })
 function blur(event: FocusEvent): void {
   if (event.currentTarget instanceof HTMLElement && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
@@ -14,7 +14,6 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useShellStore } from '@/stores/shell'
 import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { errorMessage } from '@/utils/ipcError'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
@@ -24,18 +23,6 @@ const shell = useShellStore()
 const messages = useMessagesStore()
 const { repoPath, loadState } = storeToRefs(repository)
 const { groups, valid, empty, checking, incomplete } = useDashboardAttention()
-const backgroundTasks = useBackgroundTasksStore()
-watch(() => [checking.value, valid.value, incomplete.value] as const, ([pending, ready, missing]) => {
-  if (pending) return
-  if (!ready) backgroundTasks.warn({ kind: 'component-progress', subject: WORKSPACE_COPY.attention,
-    identityKey: DASHBOARD_ATTENTION_COPY.unavailable }, DASHBOARD_ATTENTION_COPY.unavailable)
-  if (missing > 0) backgroundTasks.warn({ kind: 'component-progress', subject: WORKSPACE_COPY.attention,
-    identityKey: DASHBOARD_ATTENTION_COPY.partialClear }, DASHBOARD_ATTENTION_COPY.incomplete(missing))
-}, { immediate: true })
-watch(() => groups.value.flatMap(group => group.items.filter(item => item.stale)), staleItems => {
-  for (const item of staleItems) backgroundTasks.warn({ kind: 'component-progress', repoPath: item.repoPath,
-    subject: WORKSPACE_COPY.attention, identityKey: item.id }, WORKSPACE_COPY.stale)
-}, { immediate: true })
 const { openPath } = useRepositoryNavigation()
 const pendingPath = ref<string | null>(null)
 const pendingAction = ref<DashboardAction | null>(null)
@@ -102,6 +89,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
               <div class="min-w-0 flex-1">
                 <p class="truncate text-gc-13 font-semibold" :title="visibleRepositoryText(item.repoPath)">{{ item.repositoryName }}</p>
                 <p class="mt-gc-2 text-gc-12" :class="item.actionId === 'conflicts' ? 'text-red' : 'text-tx2'">{{ item.title }}</p>
+                <p v-if="item.stale" class="text-gc-11 text-tx3">{{ WORKSPACE_COPY.stale }}</p>
               </div>
               <GcButton variant="ghost" size="row" class="attention-action !h-auto !min-h-gc-28 !whitespace-normal !py-gc-4 !text-gc-12" :disabled="pendingPath !== null || item.checking" :aria-label="DASHBOARD_ATTENTION_COPY.actionLabel(item.action, item.repositoryName)" @click="act(item.repoPath, item.actionId, item.stale)">
                 {{ pendingPath === item.repoPath && pendingAction === item.actionId ? DASHBOARD_ATTENTION_COPY.pending : item.action }}
@@ -112,8 +100,9 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       </div>
       <p v-else-if="empty" class="p-gc-14 text-gc-12 text-tx2">{{ DASHBOARD_ATTENTION_COPY.empty }}</p>
       <p v-else-if="caughtUp" class="flex items-start gap-gc-8 p-gc-14 text-gc-12 text-tx2"><GcIcon name="check" class="shrink-0 text-green" />{{ DASHBOARD_POLISH_COPY.caughtUp }}</p>
-      <div v-else-if="!checking" />
+      <p v-else-if="!checking" class="p-gc-14 text-gc-12 text-tx2">{{ DASHBOARD_ATTENTION_COPY.unavailable }}</p>
       <div v-if="!checking && incomplete > 0" class="px-gc-14 pb-gc-14 text-gc-12 text-tx2">
+        <span>{{ DASHBOARD_ATTENTION_COPY.incomplete(incomplete) }}</span>
         <button type="button" class="mt-gc-6 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="dashboard.showStatusIssues()">{{ DASHBOARD_ATTENTION_COPY.showIncomplete }}</button>
       </div>
     </div>

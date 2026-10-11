@@ -81,11 +81,11 @@ describe('Dashboard attention', () => {
     const { wrapper, repository } = attention()
     repository.status = null
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.unavailable)
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.unavailable)
     expect(wrapper.text()).not.toContain(DASHBOARD_POLISH_COPY.caughtUp)
     repository.status = { head: 'main', headSha: null, detached: false, entries: [null] as unknown as StatusEntry[] }
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.unavailable)
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.unavailable)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 

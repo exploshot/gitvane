@@ -11,7 +11,7 @@ import { fetchBranches, fetchRepositoryStatus } from '@/composables/useRepositor
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { isRecord } from '@/composables/validation'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -19,12 +19,24 @@ import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/api/ipcCommands'
 import type { RepositoryGrantList } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
+import { isSuperseded } from '@/utils/superseded'
+import type { IpcError, Result } from '@/types/generated/bindings'
 
 const FOCUS_REFRESH_TOAST_KEY = 'dashboard-focus-refresh'
 const disposeInstances = new Set<() => void>()
 
 function unavailable(message: string, detail: string | null = null): DashboardRepositorySnapshot {
   return { phase: 'unavailable', status: null, branches: null, checkedAt: null, message, detail }
+}
+
+async function retryRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<Result<T, IpcError> | null> {
+  for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+    const result = await read()
+    if (!isSuperseded(result) && (result.status !== 'error' || !TRANSIENT_READ_CODES.has(result.error.code))) return result
+    if (attempt + 1 === TRANSIENT_READ_RETRY.attempts) return null
+    await new Promise(resolve => setTimeout(resolve, TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt))
+  }
+  return null
 }
 
 function activeGrantPaths(value: RepositoryGrantList): Set<string> | null {
@@ -117,8 +129,12 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     snapshots.value[path] = { phase: 'loading', status: previous?.status ?? null, branches: previous?.branches ?? null,
       checkedAt: previous?.checkedAt ?? null, message: WORKSPACE_COPY.checking, detail: null }
     try {
-      const status = await fetchRepositoryStatus(path, null, readOwner)
+      const status = await retryRead(() => fetchRepositoryStatus(path, null, readOwner))
       if (!current()) return
+      if (status === null) {
+        fail(path, WORKSPACE_COPY.notChecked, null)
+        return
+      }
       if (status.status === 'error') {
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(status.error.code)) {
           snapshots.value[path] = unavailable(WORKSPACE_COPY.unavailable, status.error.message)
@@ -133,8 +149,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         checkedAt: Date.now(), message: WORKSPACE_COPY.branchUnavailable, detail: null }
       snapshots.value[path] = snapshot
       try {
-        const branches = await fetchBranches(path)
+        const branches = await retryRead(() => fetchBranches(path))
         if (!current()) return
+        if (branches === null) return
         if (branches.status === 'error') {
           snapshots.value[path] = { ...snapshot, detail: branches.error.message }
         } else if (!isDashboardBranches(branches.data)) {

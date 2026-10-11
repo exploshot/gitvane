@@ -34,9 +34,7 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { useToastStore } from '@/stores/toasts'
-import { SCHEDULER_SATURATED_TOAST_KEY, TOAST_COPY } from '@/constants/toasts'
-import { READ_LANE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { READ_LANE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -714,13 +712,7 @@ export const useRepositoryStore = defineStore('repository', {
           return [{ id, path: tab.state.repoPath, generation: tab.handles.loadGeneration }]
         })
         return error => {
-          if (error.code === 'scheduler_saturated') {
-            const toasts = useToastStore()
-            if (!toasts.items.some(toast => toast.key === SCHEDULER_SATURATED_TOAST_KEY)) {
-              toasts.show({ key: SCHEDULER_SATURATED_TOAST_KEY, kind: 'warning', message: TOAST_COPY.schedulerBusy })
-            }
-            return
-          }
+          if (TRANSIENT_READ_CODES.has(error.code)) return
           if (!isBindingsOutOfDate(error)) return
           for (const snapshot of snapshots) {
             const live = this.resolveTab(snapshot.id)
@@ -2054,7 +2046,16 @@ export const useRepositoryStore = defineStore('repository', {
       const previous = entries.get(scope)
       if (previous !== undefined) tasks.abandon(previous.task)
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'repository-load', repoPath })
-      const result = this.performRepositoryLoad(repoPath, scope, task).then((): RepositoryLoadResult => {
+      const result = (async () => {
+        for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+          await this.performRepositoryLoad(repoPath, scope, task)
+          const loaded = this.resolveTab(scope)
+          const failure = loaded?.state.error ?? loaded?.state.graphLoadError ?? null
+          if (loaded?.state.repoPath !== repoPath || failure === null || !TRANSIENT_READ_CODES.has(failure.code)) return
+          if (attempt + 1 === TRANSIENT_READ_RETRY.attempts) return
+          await new Promise(resolve => setTimeout(resolve, TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt))
+        }
+      })().then((): RepositoryLoadResult => {
         const loaded = this.resolveTab(scope)
         if (entries.get(scope)?.result !== result || loaded?.state.repoPath !== repoPath) {
           tasks.abandon(task)
@@ -2062,11 +2063,22 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (loaded.state.loadState === 'ready') {
           if (loaded.state.graphLoadError === null) tasks.settle(task)
-          else if (isSchedulerSaturated(loaded.state.graphLoadError)) tasks.abandon(task)
+          else if (TRANSIENT_READ_CODES.has(loaded.state.graphLoadError.code)) {
+            loaded.state.graphLoadError = null
+            loaded.handles.graphStale = true
+            tasks.abandon(task)
+          }
           else tasks.fail(task, loaded.state.graphLoadError.message, null)
           return { status: 'ready' }
         }
         const error = loaded.state.error ?? loaded.state.graphLoadError
+        if (error !== null && TRANSIENT_READ_CODES.has(error.code)) {
+          loaded.state.error = null
+          loaded.state.graphLoadError = null
+          loaded.state.loadState = 'idle'
+          tasks.abandon(task)
+          return { status: 'unavailable', error: null }
+        }
         if (error === null) tasks.abandon(task)
         else if (isSchedulerSaturated(error)) tasks.abandon(task)
         else tasks.fail(task, error.message, null)

@@ -40,6 +40,7 @@ import {
   STACK_OPERATION_STATE_TONES,
   STACK_OPERATION_HISTORY_LIMIT,
   STACK_RESTORE_POINT_CHECKOUT_STALE,
+  STACK_RESTORE_POINT_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
@@ -1100,6 +1101,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <strong data-stack-restore-title :title="`${point.stackId ?? STACK_COPY.restorePointUnknownStack} — ${point.operationId}`" class="text-gc-12 text-tx">{{ STACK_COPY.restorePointOperation }}</strong>
                   <span class="text-gc-11_5 text-tx3">{{ STACK_COPY.nodeCount(point.branches.length) }}</span>
                   <time v-if="point.writtenAtUnixMs !== null" :datetime="dateTime(point.writtenAtUnixMs)" class="text-gc-11_5 text-tx3">{{ relativeTimestamp(point.writtenAtUnixMs) }}</time>
+                  <span v-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-11 text-amber">{{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}</span>
                 </div>
                 <GcButton v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId !== point.operationId" data-stack-restore-action :disabled="mutationBusy" @click="confirmingRestorePointId = point.operationId">{{ STACK_COPY.undo }}</GcButton>
               </div>

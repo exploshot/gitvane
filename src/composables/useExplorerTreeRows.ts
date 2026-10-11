@@ -231,11 +231,9 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
         if (state === 'loading') return []
         if (state !== 'ready') return []
         if (subtrees.value.length > 0) {
-          const rows = subtrees.value.map((entry): ExplorerTreeRow => ({ kind: 'subtree', key: `subtree:${entry.prefix}`, parentKey: key, depth: 0, entry }))
-          if (!sources.subtreeComplete()) rows.push(note(key, 'incomplete', 'status', SUBMODULE_COPY.subtreesIncomplete, { ui: 'explorer-subtrees.incomplete' }))
-          return rows
+          return subtrees.value.map((entry): ExplorerTreeRow => ({ kind: 'subtree', key: `subtree:${entry.prefix}`, parentKey: key, depth: 0, entry }))
         }
-        if (!sources.subtreeComplete()) return [note(key, 'incomplete', 'status', SUBMODULE_COPY.subtreesIncomplete, { ui: 'explorer-subtrees.incomplete' })]
+        if (!sources.subtreeComplete()) return []
         return [note(key, 'empty', 'muted', noMatchesOr(SUBMODULE_COPY.subtreesSidebarEmpty), { ui: 'explorer-subtrees.empty' })]
       },
     }

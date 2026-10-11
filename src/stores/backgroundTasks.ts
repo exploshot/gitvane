@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
-import { MESSAGE_COPY } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
@@ -270,7 +269,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (publishMessage) useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey]),
       identity: { kind: start.kind,
         subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null]) },
-      severity: 'error', source: MESSAGE_COPY.backgroundSource, text: message,
+      severity: 'error', source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
       detail: start.detail ?? undefined,
       action: retry === null ? undefined : {
         label: BACKGROUND_TASK_COPY.retry,
@@ -295,7 +294,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       && item.text === message && item.detail === detail)) return
     messages.add({ key: JSON.stringify([start.kind, subject]),
       identity: { kind: start.kind, subject }, severity: 'warning',
-      source: MESSAGE_COPY.backgroundSource, text: message, detail })
+      source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message, detail })
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {

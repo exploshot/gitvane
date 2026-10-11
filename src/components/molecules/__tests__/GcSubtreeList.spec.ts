@@ -27,13 +27,13 @@ function mountList(overrides: Partial<InstanceType<typeof GcSubtreeList>['$props
 describe('GcSubtreeList', () => {
   it('shows incomplete history instead of a misleading empty state', () => {
     const wrapper = mountList({ subtrees: [], subtreeComplete: false })
-    expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees-incomplete"]`).exists()).toBe(false)
+    expect(wrapper.get(`[data-ui="${NAMESPACE}.subtrees-incomplete"]`).text()).toBe(SUBMODULE_COPY.subtreesIncomplete)
     expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees-empty"]`).exists()).toBe(false)
   })
 
   it('shows unreadable subtree metadata as incomplete rather than empty', () => {
     const wrapper = mountList({ subtrees: [], subtreeComplete: false })
-    expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees-incomplete"]`).exists()).toBe(false)
+    expect(wrapper.get(`[data-ui="${NAMESPACE}.subtrees-incomplete"]`).text()).toBe(SUBMODULE_COPY.subtreesIncomplete)
     expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees-empty"]`).exists()).toBe(false)
   })
 

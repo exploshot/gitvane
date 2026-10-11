@@ -40,7 +40,7 @@ export const useMessagesStore = defineStore('messages', {
       const key = input.key
       const identity = input.identity ?? { kind: 'message' as const, subject: key }
       const previous = this.items.find(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject
-        && timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+        && (input.identity !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
       if (previous !== undefined) {
         previous.count += 1
         previous.timestamp = timestamp

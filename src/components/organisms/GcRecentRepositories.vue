@@ -175,7 +175,7 @@ defineExpose({ showAllRepositories })
           <span v-else :aria-label="DASHBOARD_ROW_COPY.unknown" class="text-tx2">{{ DASHBOARD_ROW_COPY.unknown }}</span>
         </template>
         <template #status>
-          
+          <span v-if="recent.phase !== 'ready'">{{ recent.availability === 'missing' || recent.message === WORKSPACE_COPY.missingPath ? WORKSPACE_COPY.missingPath : recent.message }}</span>
         </template>
         <template #freshness>
           <time v-if="recent.checkedAt !== null" :datetime="new Date(recent.checkedAt).toISOString()" class="text-tx2">{{ WORKSPACE_COPY.checked(checkedFormatter.format(recent.checkedAt)) }}</time>

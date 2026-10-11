@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { TOAST_COPY, TOAST_LIMIT } from '@/constants/toasts'
 import { useMessagesStore } from '@/stores/messages'
-export { TOAST_COPY, TOAST_SUCCESS_MS, TOAST_LIMIT } from '@/constants/toasts'
+export { TOAST_COPY, TOAST_SUCCESS_MS, TOAST_NOTICE_MS, TOAST_VISIBLE_LIMIT, TOAST_LIMIT } from '@/constants/toasts'
 
 export type ToastKind = 'error' | 'warning' | 'success'
 export interface ToastInput {

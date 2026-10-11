@@ -2,11 +2,28 @@ import { commands as generatedCommands } from '@/types/generated/bindings'
 import { SHELL_COPY } from '@/constants/copy'
 import { isBindingsOutOfDate, toIpcError } from '@/utils/ipcError'
 import type { IpcError } from '@/types/generated/bindings'
+import type { JobId } from '@/types/generated/bindings'
+import { jobReadRevision } from '@/utils/jobReadRevision'
 
 type FailureHandler = (error: IpcError) => void
 type FailureObserver = (args: readonly unknown[]) => FailureHandler
 
 let observer: FailureObserver | null = null
+const JOB_READ_COMMANDS = new Set([
+  'getRepositoryStatus', 'listDiffFiles', 'getDiffFile', 'getDiffContext',
+  'getReviewFileDiff', 'getCommitGraphPage', 'searchHistory',
+  'listSubmodules', 'inspectSubmodule', 'listSubtrees', 'listStashes', 'getHistorySize',
+  'listLocalPullRequests', 'getGraphDateMap', 'getGraphDateSelection', 'getGraphHeatRange',
+])
+const jobReads = new Map<string, { job: JobId; promise: Promise<unknown> }>()
+
+function readJob(args: unknown[]): JobId | null {
+  const candidate = args.at(-1)
+  if (typeof candidate !== 'object' || candidate === null || !('queryKey' in candidate)
+    || !('sequence' in candidate) || typeof candidate.queryKey !== 'string'
+    || typeof candidate.sequence !== 'number') return null
+  return candidate as JobId
+}
 
 export function setIpcFailureObserver(next: FailureObserver): void {
   observer = next
@@ -35,6 +52,15 @@ export const commands: typeof generatedCommands = new Proxy(generatedCommands, {
     const command = Reflect.get(target, property, receiver)
     if (typeof command !== 'function') return command
     return (...args: unknown[]) => {
+      const job = typeof property === 'string' && JOB_READ_COMMANDS.has(property) ? readJob(args) : null
+      const key = job === null ? null : JSON.stringify([property, args.slice(0, -1)])
+      const existing = key === null ? undefined : jobReads.get(key)
+      if (existing !== undefined && job !== null) {
+        job.queryKey = existing.job.queryKey
+        job.sequence = existing.job.sequence
+        jobReadRevision.value += 1
+        return existing.promise
+      }
       const handler = observer?.(args) ?? null
       let result: Promise<unknown>
       try {
@@ -43,7 +69,7 @@ export const commands: typeof generatedCommands = new Proxy(generatedCommands, {
         notifyFailure(handler, reason)
         return Promise.reject(reason)
       }
-      return result.then(value => {
+      const observed = result.then(value => {
         if (typeof value === 'object' && value !== null && 'status' in value
           && value.status === 'error' && 'error' in value) notifyFailure(handler, value.error)
         return value
@@ -51,6 +77,11 @@ export const commands: typeof generatedCommands = new Proxy(generatedCommands, {
         notifyFailure(handler, reason)
         throw reason
       })
+      if (key !== null && job !== null) {
+        jobReads.set(key, { job, promise: observed })
+        void observed.finally(() => { if (jobReads.get(key)?.promise === observed) jobReads.delete(key) }).catch(() => undefined)
+      }
+      return observed
     }
   },
 })

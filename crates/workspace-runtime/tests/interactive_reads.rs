@@ -4,8 +4,10 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use shared_types::DiffTarget;
-use shared_types::{JobId, JobPhase};
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET};
+use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
+use workspace_runtime::jobs::{
+    GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET, SchedulerLimits,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -113,84 +115,62 @@ async fn identical_interactive_refreshes_share_one_execution() {
     );
     assert!(matches!(first, ReadResult::Status(_)));
     assert!(matches!(second, ReadResult::Status(_)));
-    assert_eq!(scheduler.submitted_job_count(), 2);
+    assert_eq!(scheduler.submitted_job_count(), 1);
 }
 
 #[tokio::test]
-async fn distinct_job_ids_join_a_queued_read_and_receive_the_same_result() {
+async fn cancelled_public_job_waiting_for_admission_never_reads_repository() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
     fixture(&path);
     let scope = scope(&path);
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let capacity = scheduler.interactive_read_capacity();
-    let mut holders = Vec::new();
-    let mut releases = Vec::new();
-    for _ in 0..capacity {
-        let (entered, started) = tokio::sync::oneshot::channel();
-        let (release, waiting) = mpsc::channel();
-        let held = scheduler.clone();
-        holders.push(tokio::spawn(async move {
-            held.run(GitOperationKind::Read, None, None, move |_| {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 1, records: 2, result_bytes: 1024 }).unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Read, None, None, move |_| {
                 entered.send(()).unwrap();
-                waiting.recv().unwrap();
+                waiting.recv_timeout(READ_DEADLINE).unwrap();
                 Ok(())
             })
             .await
-        }));
-        releases.push(release);
-        started.await.unwrap();
-    }
-    assert_eq!(holders.len(), capacity);
-    let first_id = JobId { query_key: "queued-shared-read".to_owned(), sequence: 1 };
-    let second_id = JobId { query_key: "queued-shared-read".to_owned(), sequence: 2 };
-    let first = {
-        let scope = Arc::clone(&scope);
-        let scheduler = scheduler.clone();
-        let path = path.clone();
-        let job = first_id.clone();
-        tokio::spawn(async move {
-            read_with_job(scope, &scheduler, path, ReadOperation::Status {}, job).await
-        })
-    };
+    });
+    started.await.unwrap();
+    let job = JobId { query_key: "cancel-during-admission".to_owned(), sequence: 1 };
+    let pending_scheduler = scheduler.clone();
+    let pending_job = job.clone();
+    let pending = tokio::spawn(async move {
+        execute_read(
+            scope,
+            &pending_scheduler,
+            ReadServices::default(),
+            path.join("missing"),
+            ReadOperation::Status {},
+            Some(pending_job),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+    });
     tokio::time::timeout(READ_DEADLINE, async {
-        while scheduler.submitted_job_count() == capacity {
+        while !matches!(scheduler.poll(&job), Ok(progress) if progress.phase == JobPhase::Queued) {
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
-    let second = {
-        let scheduler = scheduler.clone();
-        let path = path.clone();
-        let job = second_id.clone();
-        tokio::spawn(async move {
-            read_with_job(scope, &scheduler, path, ReadOperation::Status {}, job).await
+    let cancelled = scheduler
+        .cancel(&JobCancelRequest {
+            job: job.clone(),
+            reason: JobCancellationReason::RequestedByUser,
         })
-    };
-    tokio::time::timeout(READ_DEADLINE, async {
-        while !matches!(scheduler.poll(&second_id), Ok(progress) if progress.phase == JobPhase::Queued) {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(scheduler.submitted_job_count(), capacity + 1);
-    for release in releases {
-        release.send(()).unwrap();
-    }
-    for holder in holders {
-        holder.await.unwrap().unwrap();
-    }
-    let first_result = first.await.unwrap();
-    let second_result = second.await.unwrap();
-    assert_eq!(
-        serde_json::to_value(first_result).unwrap(),
-        serde_json::to_value(second_result).unwrap()
-    );
-    assert_eq!(scheduler.submitted_job_count(), capacity + 2);
-    assert_eq!(scheduler.poll(&first_id).unwrap().phase, JobPhase::Succeeded);
-    assert_eq!(scheduler.poll(&second_id).unwrap().phase, JobPhase::Succeeded);
+        .unwrap();
+    assert!(matches!(cancelled.phase, JobPhase::Cancelled { .. }));
+    assert!(matches!(pending.await.unwrap(), Err(shared_errors::Error::JobCancelled { .. })));
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -538,7 +518,7 @@ async fn a_read_issued_after_an_edit_does_not_join_an_executing_diff() {
     .into_diff_files()
     .unwrap();
     assert!(current.is_empty());
-    assert_eq!(scheduler.submitted_job_count(), 4);
+    assert_eq!(scheduler.submitted_job_count(), 2);
     first.await.unwrap();
 }
 
@@ -590,7 +570,7 @@ async fn identical_read_issued_after_execution_starts_runs_again() {
     .await;
     assert!(matches!(second, ReadResult::DiffFiles(_)));
     assert!(matches!(first.await.unwrap(), ReadResult::DiffFiles(_)));
-    assert_eq!(scheduler.submitted_job_count(), 4);
+    assert_eq!(scheduler.submitted_job_count(), 2);
     assert_eq!(scheduler.poll(&second_id).unwrap().phase, JobPhase::Succeeded);
 }
 

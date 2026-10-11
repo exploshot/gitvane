@@ -64,8 +64,6 @@ const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
 const ADMISSION_CAPACITY: usize = 128;
 const JOB_CAPACITY: usize = 512;
-pub const READ_FLIGHT_JOIN_CAPACITY: usize = 64;
-pub const READ_ALIAS_CAPACITY: usize = 4096;
 const INTERACTIVE_ADMISSION_RESERVE_DIVISOR: usize = 2;
 const BACKGROUND_ADMISSION_RESERVE: usize = 1;
 const SEQUENCE_MARKS_PER_RECORD: usize = 256;
@@ -115,7 +113,6 @@ struct State {
     sequence_order: VecDeque<String>,
     sequence_ledger: Option<JobSequenceLedger>,
     records: HashMap<JobId, Arc<Record>>,
-    read_aliases: HashMap<JobId, (JobId, PathBuf)>,
     order: VecDeque<JobId>,
     interactive_waiters: VecDeque<Arc<Record>>,
     background_waiters: VecDeque<Arc<Record>>,
@@ -358,7 +355,6 @@ impl GitScheduler {
                     sequence_order: VecDeque::new(),
                     sequence_ledger: None,
                     records: HashMap::new(),
-                    read_aliases: HashMap::new(),
                     order: VecDeque::new(),
                     interactive_waiters: VecDeque::new(),
                     background_waiters: VecDeque::new(),
@@ -373,21 +369,6 @@ impl GitScheduler {
     }
 
     pub fn poll(&self, job: &JobId) -> Result<JobProgress, Error> {
-        let pending_alias = {
-            let state = lock(&self.inner.state)?;
-            state
-                .read_aliases
-                .get(job)
-                .is_some_and(|(primary, _)| !state.records.contains_key(primary))
-        };
-        if pending_alias {
-            return Ok(JobProgress {
-                job: job.clone(),
-                phase: JobPhase::Queued,
-                completed_units: 0,
-                total_units: None,
-            });
-        }
         let record = self.record(job)?;
         let mut progress = lock(&record.state)?.progress.clone();
         progress.job = job.clone();
@@ -439,91 +420,15 @@ impl GitScheduler {
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
         validate_job(job)?;
         let state = lock(&self.inner.state)?;
-        let primary = match state.read_aliases.get(job) {
-            Some((primary, _)) => primary,
-            None => job,
-        };
-        state.records.get(primary).cloned().ok_or_else(|| Error::JobNotFound {
+        state.records.get(job).cloned().ok_or_else(|| Error::JobNotFound {
             query_key: job.query_key.clone(),
             sequence: job.sequence,
         })
     }
 
-    pub fn join_read_flight(
-        &self,
-        primary: &JobId,
-        joined: JobId,
-        repository: PathBuf,
-    ) -> Result<(), Error> {
-        validate_job(&joined)?;
-        if joined.query_key == ANONYMOUS_QUERY {
-            return Err(invalid("job query key is reserved"));
-        }
-        let mut state = lock(&self.inner.state)?;
-        if state.closed {
-            return Err(ipc(CLOSED));
-        }
-        if state.records.contains_key(&joined) || state.read_aliases.contains_key(&joined) {
-            return Err(invalid("job identity has already been submitted"));
-        }
-        if let Some(record) = state.records.get(primary)
-            && terminal(&lock(&record.state)?.progress.phase)
-        {
-            return Err(invalid("completed read flight cannot accept an alias"));
-        }
-        prune_waiters(&mut state.interactive_waiters)?;
-        prune_waiters(&mut state.background_waiters)?;
-        let pending_primaries = state
-            .read_aliases
-            .values()
-            .filter_map(|(target, _)| (!state.records.contains_key(target)).then_some(target))
-            .collect::<HashSet<_>>();
-        let queued = state.interactive_waiters.len()
-            + state.background_waiters.len()
-            + pending_primaries.len()
-            + usize::from(
-                !state.records.contains_key(primary) && !pending_primaries.contains(primary),
-            );
-        if !state.records.contains_key(primary)
-            && !pending_primaries.contains(primary)
-            && queued >= self.inner.limits.records
-        {
-            return Err(Error::SchedulerSaturated {
-                queued: queued as u32,
-                capacity: self.inner.limits.records as u32,
-            });
-        }
-        let flight_joins =
-            state.read_aliases.values().filter(|(target, _)| target == primary).count();
-        if flight_joins >= READ_FLIGHT_JOIN_CAPACITY {
-            return Err(Error::SchedulerSaturated {
-                queued: flight_joins as u32,
-                capacity: READ_FLIGHT_JOIN_CAPACITY as u32,
-            });
-        }
-        if state.read_aliases.len() >= READ_ALIAS_CAPACITY {
-            return Err(Error::SchedulerSaturated {
-                queued: state.read_aliases.len() as u32,
-                capacity: READ_ALIAS_CAPACITY as u32,
-            });
-        }
-        state.read_aliases.insert(joined, (primary.clone(), repository));
-        Ok(())
-    }
-
-    pub fn discard_unregistered_read_aliases(&self, primary: &JobId) -> Result<(), Error> {
-        let mut state = lock(&self.inner.state)?;
-        if !state.records.contains_key(primary) {
-            state.read_aliases.retain(|_, (target, _)| target != primary);
-        }
-        Ok(())
-    }
-
     fn record_for_repository(&self, job: &JobId, repository: &Path) -> Result<Arc<Record>, Error> {
         let record = self.record(job)?;
-        let alias_repository =
-            lock(&self.inner.state)?.read_aliases.get(job).map(|(_, path)| path.clone());
-        if alias_repository.as_deref().or(record.repository.as_deref()) != Some(repository) {
+        if record.repository.as_deref() != Some(repository) {
             return Err(Error::JobNotFound {
                 query_key: job.query_key.clone(),
                 sequence: job.sequence,
@@ -920,7 +825,7 @@ impl GitScheduler {
                 JobId { query_key: ANONYMOUS_QUERY.to_string(), sequence: state.anonymous_sequence }
             }
         };
-        if state.records.contains_key(&job) || state.read_aliases.contains_key(&job) {
+        if state.records.contains_key(&job) {
             return Err(invalid("job identity has already been submitted"));
         }
         if explicit {
@@ -956,13 +861,7 @@ impl GitScheduler {
                 }
             }
         }
-        let pending_primaries = state
-            .read_aliases
-            .values()
-            .filter_map(|(target, _)| (!state.records.contains_key(target)).then_some(target))
-            .collect::<HashSet<_>>();
-        let queued =
-            waiters.len() + pending_primaries.len() - usize::from(pending_primaries.contains(&job));
+        let queued = waiters.len();
         if queued >= self.inner.limits.records && !superseded_waiter {
             return Err(Error::SchedulerSaturated {
                 queued: queued as u32,
@@ -1017,7 +916,6 @@ impl GitScheduler {
         for id in removable {
             state.order.retain(|ordered| ordered != &id);
             state.records.remove(&id).ok_or_else(|| invalid("job registry is inconsistent"))?;
-            state.read_aliases.retain(|_, (primary, _)| primary != &id);
         }
         if explicit
             && !state.latest_sequences.contains(&job.query_key)

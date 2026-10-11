@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
+import { jobReadRevision } from '@/utils/jobReadRevision'
 
 const REPO = '/repo'
 const getJobProgress = vi.hoisted(() => vi.fn())
@@ -84,7 +85,7 @@ describe('background tasks store', () => {
     tasks.settle(diff)
   })
 
-  it('keeps a deduplicated row running when another owner still polls queued', async () => {
+  it('tracks each backend job in its own row and phase', async () => {
     const tasks = useBackgroundTasksStore()
     const firstJob = { queryKey: 'first', sequence: 1 }
     const secondJob = { queryKey: 'second', sequence: 2 }
@@ -97,14 +98,50 @@ describe('background tasks store', () => {
     const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
     const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
-    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks).toHaveLength(2)
     expect(tasks.running).toHaveLength(1)
-    const startedAt = tasks.running[0]!.startedAt
-    const queuedWaitMs = tasks.running[0]!.queuedWaitMs
+    expect(tasks.queued).toHaveLength(1)
+    expect(tasks.running[0]?.job).toEqual(firstJob)
+    expect(tasks.queued[0]?.job).toEqual(secondJob)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
-    expect(tasks.queued).toHaveLength(0)
-    expect(tasks.running[0]).toMatchObject({ startedAt, queuedWaitMs })
+    expect(tasks.queued).toHaveLength(1)
+    expect(tasks.running).toHaveLength(1)
     tasks.settle(first)
+    expect(tasks.queued).toHaveLength(1)
+    tasks.settle(second)
+  })
+
+  it('keeps one row and one cancel action for callers sharing a JobId', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'shared-diff', sequence: 1 }
+    const cancel = vi.fn()
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, job, cancel })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, job, cancel })
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    tasks.setPhase(first, 'running')
+    expect(tasks.tasks[0]?.phase).toBe('running')
+    tasks.cancel(first)
+    expect(cancel).toHaveBeenCalledOnce()
+    tasks.settle(first)
+    expect(tasks.tasks).toHaveLength(1)
+    tasks.settle(second)
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('shows one row when in-flight read callers converge on one JobId', () => {
+    const tasks = useBackgroundTasksStore()
+    const firstJob = { queryKey: 'first-diff', sequence: 1 }
+    const secondJob = { queryKey: 'second-diff', sequence: 2 }
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
+    expect(tasks.tasks).toHaveLength(2)
+    secondJob.queryKey = firstJob.queryKey
+    secondJob.sequence = firstJob.sequence
+    jobReadRevision.value += 1
+    expect(tasks.tasks).toHaveLength(1)
+    tasks.settle(first)
+    expect(tasks.tasks).toHaveLength(1)
     tasks.settle(second)
   })
 

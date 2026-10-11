@@ -2167,7 +2167,6 @@ export const useRepositoryStore = defineStore('repository', {
       })
       const statusTasks = useBackgroundTasksStore()
       const job = ephemeralJobId(STATUS_JOB_PREFIX)
-      statusTasks.watchJob(loadTask, job)
       const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath, job)).then(result => {

@@ -94,7 +94,7 @@ const READ_BRANCH_COUNT: usize = 64;
 const READ_TRACKED_FILE_COUNT: usize = 5_000;
 const READ_NESTED_DIRECTORY_COUNT: usize = 50;
 const WARM_READ_COUNT: usize = 9;
-const TIMED_READ_COUNT: usize = 2;
+const TIMED_READ_COUNT: usize = WARM_READ_COUNT;
 const READ_FIXTURE_FILE: &str = "dirty.txt";
 const READ_REMOTE_URL: &str = "https://example.test/fixture";
 
@@ -182,13 +182,7 @@ async fn warm_registered_ipc_reads_serialize_under_budget_while_background_analy
             .unwrap();
         assert!(!serde_json::to_vec(&result).unwrap().is_empty());
     }
-    let timed = [
-        ReadOperation::Status {},
-        ReadOperation::DiffFile {
-            target: DiffTarget::WorkdirToIndex,
-            path: READ_FIXTURE_FILE.to_owned(),
-        },
-    ];
+    let timed = operations;
     assert_eq!(timed.len(), TIMED_READ_COUNT);
     let mut reads = tokio::task::JoinSet::new();
     for operation in timed {

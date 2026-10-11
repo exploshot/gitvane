@@ -165,6 +165,26 @@ it.each(['repository_not_in_session', 'repository_not_found', 'repository_path_u
   expect(store.error).toEqual(refused)
 })
 
+it('keeps a missing tab unavailable without publishing messages and reloads on an explicit retry', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const missing = { code: 'repository_path_unavailable' as const, message: 'Repository path is unavailable.' }
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'error', error: missing })
+  commands.getCommitGraph.mockResolvedValue({ status: 'error', error: missing })
+  commands.listBranches.mockResolvedValue({ status: 'error', error: missing })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: missing })
+  expect(await store.loadRepository('/missing')).toEqual({ status: 'unavailable', error: missing })
+  await flushPromises()
+  const calls = commands.getCommitGraph.mock.calls.length
+  expect(calls).toBeGreaterThan(0)
+  expect(await store.loadRepository('/missing')).toEqual({ status: 'unavailable', error: missing })
+  expect(commands.getCommitGraph.mock.calls.length).toBeGreaterThan(calls)
+  expect(useToastStore().items).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+})
+
 it.each([
   ['status', 'repository_path_unavailable'],
   ['status', 'repository_not_in_session'],

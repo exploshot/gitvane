@@ -7,7 +7,7 @@ export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
   | 'message' | 'toast' | 'repository-open' | 'repository-provider-link' | 'remote-connect' | 'remote-disconnect' | 'agent-run' | 'agent-bus-delivery' | 'review-analysis' | 'review-ownership' | 'review-draft-submit' | 'provider-check' | 'stack-submission' | 'stack-submission-preview' | 'stack-discovery' | 'stack-import' | 'stack-restore' | 'stack-projection' | 'stack-branch-summary' | 'stack-reconciliation' | 'saved-pr-view' | 'rebase-recovery' | 'branch-integration-recovery' | 'submodule-inspection' | 'provider-account' | 'worktree-inspection' | 'pr-inbox-ranking' | 'pr-inbox-load' | 'pr-inbox-status-refresh' | 'pr-inbox-sync' | 'pr-inbox-account' | 'dependency-insight' | 'dependency-corpus' | 'dependency-popover' | 'history-purge' | 'branch-delete'
 export interface MessageIdentity { kind: MessageOperationKind; subject: string }
-export interface MessageFailure { kind: string; provider?: string | null; repository?: string | null }
+export interface MessageFailure { kind: string; code?: string; provider?: string | null; repository?: string | null }
 export interface MessageInput {
   key: string
   identity?: MessageIdentity
@@ -28,8 +28,10 @@ export interface Message extends MessageInput {
 }
 
 function failureIdentity(input: MessageInput): MessageIdentity {
-  if (input.failure === undefined) return input.identity ?? { kind: 'message', subject: input.key }
+  if (input.identity !== undefined) return input.identity
   const text = input.text.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
+  if (input.failure?.code !== undefined) return { kind: 'message', subject: JSON.stringify([input.failure.code, text]) }
+  if (input.failure === undefined) return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
   return { kind: 'message', subject: JSON.stringify([input.failure.kind, input.failure.provider ?? null,
     input.failure.repository ?? null, text]) }
 }
@@ -48,7 +50,7 @@ export const useMessagesStore = defineStore('messages', {
       const timestamp = Date.now()
       const key = input.key
       const identity = failureIdentity(input)
-      const previous = this.items.find(item => item.identity.kind === identity.kind && item.identity.subject === identity.subject
+      const previous = this.items.find(item => (item.key === key || item.identity.kind === identity.kind && item.identity.subject === identity.subject)
         && (input.identity !== undefined || input.failure !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
       if (previous !== undefined) {
         previous.count += 1

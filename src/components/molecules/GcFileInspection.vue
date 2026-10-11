@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import { FILE_INSPECTION_COPY as COPY, FILE_INSPECTION_SHA_PREFIX_LENGTH, SECONDS_TO_MILLISECONDS } from '@/constants/fileInspection'
 import { commands } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry } from '@/types/generated/bindings'
 import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 
@@ -76,7 +77,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
   diffPath.value = null
   try {
     const result = await commands.getDiffFile(repo, target, entry.path, null)
-    if (request !== generation) return
+    if (request !== generation || isSuperseded(result)) return
     if (result.status === 'error') { failure.value = isSchedulerSaturated(result.error) ? null : result.error.message; return }
     diff.value = result.data
     diffPath.value = entry.path

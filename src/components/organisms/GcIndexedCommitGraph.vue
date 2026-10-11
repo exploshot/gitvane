@@ -12,6 +12,7 @@ import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
 import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_INSIGHTS_COPY, GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES, GRAPH_HEAT_ALPHA_BASE, GRAPH_HEAT_ALPHA_RANGE, GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_HEAT_RGB, GRAPH_HEAT_SATURATION, GRAPH_HEAT_STRIPE_WIDTH_PX, GRAPH_MINIMAP_BAR_MAX_PERCENT, GRAPH_MINIMAP_BAR_MIN_PERCENT, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBinCount, graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
+import { isSuperseded } from '@/utils/superseded'
 import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
@@ -117,7 +118,7 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, his
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading, job })
   try {
     const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job)
-    if (cancelled || generation !== insightsGeneration) return
+    if (cancelled || generation !== insightsGeneration || isSuperseded(outcome)) return
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const map = outcome.data
     const binnedCount = map.bins.reduce((total, bin) => total + bin.count, 0)
@@ -160,7 +161,7 @@ async function applyDateBrush(): Promise<void> {
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing, job })
   try {
     const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job)
-    if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value) return
+    if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value || isSuperseded(outcome)) return
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const selection = outcome.data
     if (selection.snapshot !== snapshot || selection.indexedCount !== history.indexedCount.value
@@ -502,7 +503,7 @@ watch([first, visibleCount, heatMetric, heatValues, insightsState, history.snaps
     try {
       const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job)
       if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value
-        || metric !== heatMetric.value || insightsState.value !== 'ready') return
+        || metric !== heatMetric.value || insightsState.value !== 'ready' || isSuperseded(outcome)) return
       if (outcome.status === 'unavailable') {
         setInsightsUnavailable()
         return

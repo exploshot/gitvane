@@ -1676,3 +1676,136 @@ fn issued_job_sequences_advance_in_the_shared_runtime() {
     let next = workspace_runtime::jobs::issue_job_sequence().expect("next sequence");
     assert_eq!(next, first + 1);
 }
+
+#[tokio::test]
+async fn queued_interactive_read_precedes_background_stream_with_one_permit() {
+    use workspace_runtime::jobs::INTERACTIVE_READ_BUDGET;
+
+    const BACKGROUND_STREAM_JOBS: usize = 16;
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: 1,
+        records: BACKGROUND_STREAM_JOBS + 2,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let (held, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, "held", "held");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let interactive_started = Arc::new(AtomicBool::new(false));
+    let mut background = Vec::new();
+    for index in 0..BACKGROUND_STREAM_JOBS {
+        let runner = scheduler.clone();
+        let started = Arc::clone(&interactive_started);
+        background.push(tokio::spawn(async move {
+            runner
+                .run(
+                    GitOperationKind::BackgroundRead,
+                    None,
+                    Some(job(&format!("stream-{index}"))),
+                    move |_| {
+                        assert!(started.load(Ordering::SeqCst));
+                        Ok(())
+                    },
+                )
+                .await
+        }));
+    }
+    let interactive_id = job("interactive-after-stream");
+    let runner = scheduler.clone();
+    let pending_id = interactive_id.clone();
+    let started = Arc::clone(&interactive_started);
+    let interactive = tokio::spawn(async move {
+        runner
+            .run(GitOperationKind::Read, None, Some(pending_id), move |_| {
+                started.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&interactive_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let released = Instant::now();
+    release.send(()).unwrap();
+    tokio::time::timeout(INTERACTIVE_READ_BUDGET, interactive).await.unwrap().unwrap().unwrap();
+    assert!(released.elapsed() <= INTERACTIVE_READ_BUDGET);
+    held.await.unwrap().unwrap();
+    for task in background {
+        tokio::time::timeout(DEADLINE, task).await.unwrap().unwrap().unwrap();
+    }
+}
+
+#[test]
+fn blocking_pool_wait_remains_queued() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let scheduler = GitScheduler::new(Default::default()).unwrap();
+        let id = job("blocked-pool-waiter");
+        let (release, waiting) = mpsc::channel();
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            entered.send(()).unwrap();
+            waiting.recv_timeout(DEADLINE).unwrap();
+        });
+        started.await.unwrap();
+        let runner = scheduler.clone();
+        let pending_id = id.clone();
+        let pending = tokio::spawn(async move {
+            runner.run(GitOperationKind::Read, None, Some(pending_id), |_| Ok(())).await
+        });
+        tokio::time::timeout(DEADLINE, async {
+            while scheduler.admitted_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(scheduler.poll(&id).unwrap().phase, JobPhase::Queued);
+        release.send(()).unwrap();
+        blocker.await.unwrap();
+        tokio::time::timeout(DEADLINE, pending).await.unwrap().unwrap().unwrap();
+        assert_eq!(scheduler.poll(&id).unwrap().phase, JobPhase::Succeeded);
+    });
+}
+
+#[tokio::test]
+async fn cancelling_running_blocking_read_discards_result_and_releases_permit_on_return() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 1, ..SchedulerLimits::default() }).unwrap();
+    let id = job("cancel-running-blocking-read");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let runner = scheduler.clone();
+    let pending_id = id.clone();
+    let pending = tokio::spawn(async move {
+        runner
+            .run(GitOperationKind::Read, None, Some(pending_id), move |_| {
+                entered.send(()).unwrap();
+                waiting.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let progress = scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    assert!(matches!(progress.phase, JobPhase::Cancelled { .. }));
+    assert_eq!(scheduler.admitted_count(), 1);
+    release.send(()).unwrap();
+    assert!(matches!(pending.await.unwrap(), Err(Error::JobCancelled { .. })));
+    assert_eq!(scheduler.admitted_count(), 0);
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
+}

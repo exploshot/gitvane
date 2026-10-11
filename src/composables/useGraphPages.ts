@@ -7,6 +7,7 @@ import { graphPinFor } from '@/composables/graphPin'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import type { GraphCursor, GraphPage, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 
@@ -103,6 +104,7 @@ export function useGraphPages() {
         const result = await commands.getCommitGraphPage(path, { cursor: requestedCursor, limit: GRAPH_PAGES.size, seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job)
         if (!current()) return false
         activeJob = null
+        if (isSuperseded(result)) return false
         if (result.status === 'error') { error.value = result.error.message; return false }
         const page = result.data
         if (!isGraphPage(page) || snapshot !== null && snapshot !== page.snapshotId

@@ -394,10 +394,6 @@ impl GitScheduler {
         self.inner.submitted_jobs.load(Ordering::Acquire)
     }
 
-    pub fn registry_identity(&self) -> usize {
-        Arc::as_ptr(&self.inner) as usize
-    }
-
     pub fn interactive_read_capacity(&self) -> usize {
         self.inner.interactive_capacity
     }
@@ -744,7 +740,6 @@ impl GitScheduler {
             (_, GitOperationKind::BackgroundRead) => &self.inner.background,
         };
         acquire(Arc::clone(slots), &record).await?;
-        let queued = record.submitted_at.elapsed();
         let permits = {
             let mut state = lock(&record.state)?;
             if let Some(reason) = state.cancellation {
@@ -752,22 +747,32 @@ impl GitScheduler {
                     JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution };
                 return Err(cancelled_error(&state.progress.job, reason));
             }
-            if kind.is_mutation() {
-                self.inner.active_mutations.fetch_add(1, Ordering::AcqRel);
-            }
-            state.progress.phase = JobPhase::Running;
             let admission =
                 state.admission.take().ok_or_else(|| invalid("queued admission is missing"))?;
             (admission, std::mem::take(&mut state.acquired_slots))
         };
-        let mutation =
-            MutationCompletion { inner: Arc::clone(&self.inner), active: kind.is_mutation() };
         guard.started = true;
         let result_bytes = self.inner.limits.result_bytes;
         let inner = Arc::clone(&self.inner);
         runtime
             .spawn_blocking(move || {
-                let _mutation = mutation;
+                let queued = record.submitted_at.elapsed();
+                {
+                    let mut state = lock(&record.state)?;
+                    if let Some(reason) = state.cancellation {
+                        state.progress.phase = JobPhase::Cancelled {
+                            reason,
+                            point: JobCancellationPoint::BeforeExecution,
+                        };
+                        return Err(cancelled_error(&state.progress.job, reason));
+                    }
+                    state.progress.phase = JobPhase::Running;
+                }
+                if kind.is_mutation() {
+                    inner.active_mutations.fetch_add(1, Ordering::AcqRel);
+                }
+                let _mutation =
+                    MutationCompletion { inner: Arc::clone(&inner), active: kind.is_mutation() };
                 let _permits = permits;
                 let context = JobContext { record: Arc::clone(&record) };
                 git_engine::take_read_open_time();
@@ -1190,15 +1195,12 @@ async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> 
             let available = inner.admission.available_permits();
             let interactive_reserved = (inner.limits.admitted
                 / INTERACTIVE_ADMISSION_RESERVE_DIVISOR)
+                .max(1)
                 .min(inner.limits.admitted.saturating_sub(BACKGROUND_ADMISSION_RESERVE));
-            let background_admitted =
-                BACKGROUND_ADMISSION_CAPACITY - inner.background_admission.available_permits();
-            if (record.lane == JobLane::Interactive
-                && (registry.background_waiters.is_empty()
-                    || background_admitted > 0
-                    || available > BACKGROUND_ADMISSION_RESERVE))
+            let interactive_waiting = !registry.interactive_waiters.is_empty();
+            if record.lane == JobLane::Interactive
                 || (background.is_some()
-                    && background_admitted <= inner.limits.admitted - interactive_reserved)
+                    && (!interactive_waiting || available > interactive_reserved.max(1)))
             {
                 let shared = match Arc::clone(&inner.admission).try_acquire_owned() {
                     Ok(permit) => Some(permit),
@@ -1292,6 +1294,10 @@ fn request_cancellation(
     }
     if state.cancellation.is_none() {
         state.cancellation = Some(reason);
+    }
+    if matches!(state.progress.phase, JobPhase::Running) && !record.kind.is_mutation() {
+        state.progress.phase =
+            JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
     }
     if matches!(state.progress.phase, JobPhase::Queued) {
         state.slot_acquisition.take();

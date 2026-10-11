@@ -2,34 +2,43 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getRepositoryStatus = vi.hoisted(() => vi.fn())
 const listDiffFiles = vi.hoisted(() => vi.fn())
+const cancelJob = vi.hoisted(() => vi.fn())
 
 vi.mock('@/types/generated/bindings', () => ({
-  commands: { getRepositoryStatus, listDiffFiles },
+  commands: { getRepositoryStatus, listDiffFiles, cancelJob },
 }))
 
 import { commands } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 
 beforeEach(() => {
   getRepositoryStatus.mockReset()
   listDiffFiles.mockReset()
+  cancelJob.mockReset()
+  cancelJob.mockResolvedValue({ status: 'ok', data: {} })
 })
 
 describe('JobId read dispatch', () => {
-  it('shares one promise and JobId for concurrent identical repository reads', async () => {
-    let resolve: (value: unknown) => void = () => undefined
-    getRepositoryStatus.mockImplementation(() => new Promise(value => { resolve = value }))
-    const first = { queryKey: 'first', sequence: 1 }
-    const second = { queryKey: 'second', sequence: 2 }
+  it('refresh after staging uses the new result and supersedes the prior caller', async () => {
+    const resolutions: Array<(value: unknown) => void> = []
+    getRepositoryStatus.mockImplementation(() => new Promise(value => { resolutions.push(value) }))
+    const first = { queryKey: 'status', sequence: 1 }
+    const second = { queryKey: 'status', sequence: 2 }
     const one = commands.getRepositoryStatus('/repo', first)
     const two = commands.getRepositoryStatus('/repo', second)
-    expect(one).toBe(two)
-    expect(second).toEqual(first)
-    expect(getRepositoryStatus).toHaveBeenCalledOnce()
-    resolve({ status: 'ok', data: {} })
-    await expect(one).resolves.toEqual({ status: 'ok', data: {} })
+    expect(one).not.toBe(two)
+    expect(first).toEqual({ queryKey: 'status', sequence: 1 })
+    expect(second).toEqual({ queryKey: 'status', sequence: 2 })
+    expect(getRepositoryStatus).toHaveBeenCalledTimes(2)
+    expect(cancelJob).toHaveBeenCalledWith({ job: first, reason: 'requestedByUser' })
+    const superseded = await one
+    expect(isSuperseded(superseded)).toBe(true)
+    resolutions[0]?.({ status: 'ok', data: { staged: false } })
+    resolutions[1]?.({ status: 'ok', data: { staged: true } })
+    await expect(two).resolves.toEqual({ status: 'ok', data: { staged: true } })
   })
 
-  it('keeps different repository and arguments in separate flights', async () => {
+  it('keeps different repository and arguments separate', async () => {
     getRepositoryStatus.mockResolvedValue({ status: 'ok', data: {} })
     listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     await Promise.all([
@@ -40,5 +49,6 @@ describe('JobId read dispatch', () => {
     ])
     expect(getRepositoryStatus).toHaveBeenCalledTimes(2)
     expect(listDiffFiles).toHaveBeenCalledTimes(2)
+    expect(cancelJob).not.toHaveBeenCalled()
   })
 })

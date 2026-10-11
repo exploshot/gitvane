@@ -1,3 +1,4 @@
+import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
@@ -695,7 +696,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           const job = await issueJobId(this.diffQueryKey)
           if (!current()) return state
           const diff = await getReviewFileDiff(scope, fileId, job)
-          if (!current()) return state
+          if (!current() || isSuperseded(diff)) return state
           if (diff === null) {
             const reason = new ReviewAnalysisLocalError('anchorDiffMissing')
             state.error = reason.message

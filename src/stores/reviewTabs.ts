@@ -10,6 +10,7 @@ import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useToastStore } from '@/stores/toasts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { commands } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import type { DiffFileSummary, ProviderChangedFile, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
@@ -453,7 +454,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const diff = await commands.listDiffFiles(resolution.data.repoPath, {
           kind: 'treeToTree', oldSha: mergeBase.data, newSha: detail.request.headOid,
         }, null)
-        if (!this.current(id, record, generation) || diff.status === 'error') return false
+        if (!this.current(id, record, generation) || isSuperseded(diff) || diff.status === 'error') return false
         const files = providerFilesFromDiff(diff.data)
         const providerPaths = new Set(detail.files.items.flatMap(file => (
           [file.path, file.previousPath].filter((path): path is string => path !== null)

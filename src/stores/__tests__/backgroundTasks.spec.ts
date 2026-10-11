@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
-import { jobReadRevision } from '@/utils/jobReadRevision'
+import { supersededJob } from '@/utils/jobSupersession'
 
 const REPO = '/repo'
 const getJobProgress = vi.hoisted(() => vi.fn())
@@ -129,20 +129,17 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(0)
   })
 
-  it('shows one row when in-flight read callers converge on one JobId', () => {
+  it('removes the superseded JobId row without a failure', async () => {
     const tasks = useBackgroundTasksStore()
     const firstJob = { queryKey: 'first-diff', sequence: 1 }
     const secondJob = { queryKey: 'second-diff', sequence: 2 }
-    const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
-    const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
-    expect(tasks.tasks).toHaveLength(2)
-    secondJob.queryKey = firstJob.queryKey
-    secondJob.sequence = firstJob.sequence
-    jobReadRevision.value += 1
+    tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
+    tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
+    supersededJob.value = firstJob
+    await Promise.resolve()
     expect(tasks.tasks).toHaveLength(1)
-    tasks.settle(first)
-    expect(tasks.tasks).toHaveLength(1)
-    tasks.settle(second)
+    expect(tasks.tasks[0]?.job).toEqual(secondJob)
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('never reveals a task that settles inside the reveal delay', async () => {

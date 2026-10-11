@@ -21,6 +21,7 @@ import {
 } from '@/constants/localPullRequests'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import type {
   DiffFile,
   LocalCheckRun,
@@ -188,6 +189,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           tasks.abandon(taskId)
           return false
         }
+        if (isSuperseded(result)) { tasks.abandon(taskId); return false }
         if (result.status === 'error') {
           fail(localPullRequestLoadError(result.error), result.error.message)
           return false

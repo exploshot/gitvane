@@ -1,21 +1,24 @@
 import { commands as generatedCommands } from '@/types/generated/bindings'
 import { SHELL_COPY } from '@/constants/copy'
 import { isBindingsOutOfDate, toIpcError } from '@/utils/ipcError'
-import type { IpcError } from '@/types/generated/bindings'
-import type { JobId } from '@/types/generated/bindings'
-import { jobReadRevision } from '@/utils/jobReadRevision'
+import type { IpcError, JobId } from '@/types/generated/bindings'
+import { supersededJob } from '@/utils/jobSupersession'
+import type { Superseded } from '@/utils/superseded'
+
+export { isSuperseded } from '@/utils/superseded'
 
 type FailureHandler = (error: IpcError) => void
 type FailureObserver = (args: readonly unknown[]) => FailureHandler
 
 let observer: FailureObserver | null = null
+const SUPERSEDED: Superseded = { status: 'superseded' }
 const JOB_READ_COMMANDS = new Set([
   'getRepositoryStatus', 'listDiffFiles', 'getDiffFile', 'getDiffContext',
   'getReviewFileDiff', 'getCommitGraphPage', 'searchHistory',
   'listSubmodules', 'inspectSubmodule', 'listSubtrees', 'listStashes', 'getHistorySize',
   'listLocalPullRequests', 'getGraphDateMap', 'getGraphDateSelection', 'getGraphHeatRange',
 ])
-const jobReads = new Map<string, { job: JobId; promise: Promise<unknown> }>()
+const jobReads = new Map<string, { job: JobId; supersede: () => void }>()
 
 function readJob(args: unknown[]): JobId | null {
   const candidate = args.at(-1)
@@ -54,34 +57,40 @@ export const commands: typeof generatedCommands = new Proxy(generatedCommands, {
     return (...args: unknown[]) => {
       const job = typeof property === 'string' && JOB_READ_COMMANDS.has(property) ? readJob(args) : null
       const key = job === null ? null : JSON.stringify([property, args.slice(0, -1)])
-      const existing = key === null ? undefined : jobReads.get(key)
-      if (existing !== undefined && job !== null) {
-        job.queryKey = existing.job.queryKey
-        job.sequence = existing.job.sequence
-        jobReadRevision.value += 1
-        return existing.promise
+      const previous = key === null ? undefined : jobReads.get(key)
+      if (previous !== undefined) {
+        previous.supersede()
+        supersededJob.value = previous.job
+        void generatedCommands.cancelJob({ job: previous.job, reason: 'requestedByUser' }).catch(() => undefined)
       }
       const handler = observer?.(args) ?? null
+      let resolveSuperseded: ((value: Superseded) => void) | null = null
+      const superseded = new Promise<Superseded>(resolve => { resolveSuperseded = resolve })
+      const entry = job === null ? null : { job, supersede: () => resolveSuperseded?.(SUPERSEDED) }
+      if (key !== null && entry !== null) jobReads.set(key, entry)
       let result: Promise<unknown>
       try {
         result = Promise.resolve(command(...args))
       } catch (reason: unknown) {
+        if (key !== null && jobReads.get(key) === entry) jobReads.delete(key)
         notifyFailure(handler, reason)
         return Promise.reject(reason)
       }
       const observed = result.then(value => {
+        if (key !== null && jobReads.get(key) !== entry) return SUPERSEDED
         if (typeof value === 'object' && value !== null && 'status' in value
           && value.status === 'error' && 'error' in value) notifyFailure(handler, value.error)
         return value
       }, (reason: unknown) => {
+        if (key !== null && jobReads.get(key) !== entry) return SUPERSEDED
         notifyFailure(handler, reason)
         throw reason
       })
-      if (key !== null && job !== null) {
-        jobReads.set(key, { job, promise: observed })
-        void observed.finally(() => { if (jobReads.get(key)?.promise === observed) jobReads.delete(key) }).catch(() => undefined)
+      const settled = Promise.race([observed, superseded])
+      if (key !== null && entry !== null) {
+        void settled.finally(() => { if (jobReads.get(key) === entry) jobReads.delete(key) }).catch(() => undefined)
       }
-      return observed
+      return settled
     }
   },
 })

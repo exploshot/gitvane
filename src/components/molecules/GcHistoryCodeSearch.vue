@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 import { searchHistory } from '@/api/historySearch'
+import { isSuperseded } from '@/utils/superseded'
 import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS, HISTORY_SEARCH_SHORT_SHA_CHARS } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/types/generated/bindings'
@@ -53,7 +54,7 @@ onBeforeUnmount(() => { generation += 1; clear() })
 async function poll(job: JobId, task: number, run: number): Promise<void> {
   try {
     const result = await commands.getJobProgress(job)
-    if (generation !== run) return
+    if (generation !== run || isSuperseded(result)) return
     if (result.status === 'error') {
       if (result.error.code !== 'job_not_found') { if (timer !== null) clearInterval(timer); timer = null }
       return
@@ -93,7 +94,7 @@ async function submit(): Promise<void> {
     taskId = task
     timer = setInterval(() => { void poll(job, task, run) }, HISTORY_SEARCH_POLL_MS)
     const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job)
-    if (generation !== run) return
+    if (generation !== run || isSuperseded(result)) return
     if (result.status === 'error' || !valid(result.data)) {
       state.value = 'unavailable'
       tasks.fail(task, result.status === 'error' ? result.error.message : copy.invalidResult, null)

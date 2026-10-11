@@ -14,12 +14,9 @@ use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
 };
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tokio::sync::watch;
 
 use git_engine::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
@@ -27,8 +24,7 @@ use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter,
-    HistorySearchOutcome, HistorySearchRequest, JobCancellationReason, JobId, RepositoryStatus,
-    WorkingFileRead,
+    HistorySearchOutcome, HistorySearchRequest, JobId, RepositoryStatus, WorkingFileRead,
 };
 
 use crate::graph_cache::GraphCacheService;
@@ -744,151 +740,6 @@ pub struct LaneReadRequest {
     pub lane: JobLane,
 }
 
-const SUPERSEDED_INFLIGHT_SEQUENCE: u32 = 0;
-const INFLIGHT_JOB_PREFIX: &str = "gitvane:read-flight:";
-
-#[derive(Clone, Copy)]
-struct WatchEpoch {
-    subscriptions: usize,
-    revision: u64,
-    healthy: bool,
-    latest_subscription: u32,
-}
-
-static WATCH_EPOCHS: OnceLock<Mutex<HashMap<PathBuf, WatchEpoch>>> = OnceLock::new();
-
-fn watch_epochs() -> &'static Mutex<HashMap<PathBuf, WatchEpoch>> {
-    WATCH_EPOCHS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub(crate) fn watch_started(path: &str, subscription: u32) -> Result<(), Error> {
-    let mut epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
-        detail: "read watch revision registry is unavailable".to_owned(),
-    })?;
-    let entry = epochs.entry(PathBuf::from(path)).or_insert(WatchEpoch {
-        subscriptions: 0,
-        revision: 0,
-        healthy: true,
-        latest_subscription: subscription,
-    });
-    entry.healthy = true;
-    entry.latest_subscription = subscription;
-    entry.subscriptions = entry.subscriptions.checked_add(1).ok_or_else(|| Error::Ipc {
-        detail: "read watch subscription count is exhausted".to_owned(),
-    })?;
-    entry.revision = entry
-        .revision
-        .checked_add(1)
-        .ok_or_else(|| Error::Ipc { detail: "read watch revision is exhausted".to_owned() })?;
-    Ok(())
-}
-
-pub(crate) fn watch_stopped(path: &str) -> Result<(), Error> {
-    let mut epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
-        detail: "read watch revision registry is unavailable".to_owned(),
-    })?;
-    let entry = epochs
-        .get_mut(&PathBuf::from(path))
-        .ok_or_else(|| Error::Ipc { detail: "read watch subscription is missing".to_owned() })?;
-    entry.subscriptions = entry.subscriptions.checked_sub(1).ok_or_else(|| Error::Ipc {
-        detail: "read watch subscription count is inconsistent".to_owned(),
-    })?;
-    if entry.subscriptions == 0 {
-        epochs.remove(&PathBuf::from(path));
-    }
-    Ok(())
-}
-
-pub(crate) fn watch_finished(path: &str, subscription: u32) -> Result<(), Error> {
-    let mut epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
-        detail: "read watch revision registry is unavailable".to_owned(),
-    })?;
-    if let Some(epoch) = epochs.get_mut(&PathBuf::from(path)) {
-        if epoch.latest_subscription != subscription {
-            return Ok(());
-        }
-        epoch.healthy = false;
-    }
-    Ok(())
-}
-
-pub(crate) fn watch_changed(path: &str) -> Result<(), Error> {
-    let mut epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
-        detail: "read watch revision registry is unavailable".to_owned(),
-    })?;
-    let entry = epochs
-        .get_mut(&PathBuf::from(path))
-        .ok_or_else(|| Error::Ipc { detail: "read watch subscription is missing".to_owned() })?;
-    entry.revision = entry
-        .revision
-        .checked_add(1)
-        .ok_or_else(|| Error::Ipc { detail: "read watch revision is exhausted".to_owned() })?;
-    Ok(())
-}
-
-type InflightRead = watch::Receiver<Option<Result<ReadResult, Error>>>;
-type InflightKey = (usize, usize, PathBuf, String, JobLane, String, Option<u64>);
-
-struct InflightEntry {
-    receiver: InflightRead,
-    cancel: watch::Sender<bool>,
-    waiters: AtomicUsize,
-    joinable: AtomicBool,
-    key: InflightKey,
-    primary: JobId,
-}
-
-impl InflightEntry {
-    fn close(&self) -> Result<(), Error> {
-        let flights = INFLIGHT_READS.get().ok_or_else(|| Error::Ipc {
-            detail: "in-flight read registry is unavailable".to_owned(),
-        })?;
-        let mut flights = flights.lock().map_err(|_| Error::Ipc {
-            detail: "in-flight read registry is unavailable".to_owned(),
-        })?;
-        self.joinable.store(false, Ordering::Release);
-        if flights.get(&self.key).is_some_and(|entry| std::ptr::eq(entry.as_ref(), self)) {
-            flights.remove(&self.key);
-        }
-        Ok(())
-    }
-}
-
-static INFLIGHT_READS: OnceLock<Mutex<HashMap<InflightKey, Arc<InflightEntry>>>> = OnceLock::new();
-
-struct InflightWaiter {
-    key: InflightKey,
-    entry: Arc<InflightEntry>,
-}
-
-impl Drop for InflightWaiter {
-    fn drop(&mut self) {
-        if self.entry.waiters.fetch_sub(1, Ordering::AcqRel) == 1 {
-            self.entry.cancel.send_replace(true);
-            if let Some(inflight) = INFLIGHT_READS.get() {
-                match inflight.lock() {
-                    Ok(mut flights) => {
-                        if flights
-                            .get(&self.key)
-                            .is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
-                        {
-                            flights.remove(&self.key);
-                        }
-                    }
-                    Err(_) => eprintln!("in-flight read registry is unavailable"),
-                }
-            }
-        }
-    }
-}
-
-fn current_watch_revision(path: &Path) -> Result<Option<u64>, Error> {
-    let epochs = watch_epochs().lock().map_err(|_| Error::Ipc {
-        detail: "read watch revision registry is unavailable".to_owned(),
-    })?;
-    Ok(epochs.get(path).filter(|epoch| epoch.healthy).map(|epoch| epoch.revision))
-}
-
 pub async fn execute_read_in_lane(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
@@ -897,136 +748,8 @@ pub async fn execute_read_in_lane(
     request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
     let issued_at = Instant::now();
-    if request.job.is_some()
-        || request.lane != JobLane::Interactive
-        || !matches!(
-            &request.operation,
-            ReadOperation::Status {}
-                | ReadOperation::Diff { .. }
-                | ReadOperation::DiffFiles { .. }
-                | ReadOperation::DiffFile { .. }
-                | ReadOperation::DiffPath { .. }
-                | ReadOperation::ChangeToken {}
-        )
-    {
-        return execute_read_in_lane_inner(
-            scope, scheduler, services, path, request, None, issued_at,
-        )
-        .await;
-    }
-    let operation = serde_json::to_string(&request.operation).map_err(|error| Error::Ipc {
-        detail: format!("read query serialization failed: {error}"),
-    })?;
-    let revision = current_watch_revision(&path)?;
-    let key = (
-        Arc::as_ptr(&scope) as usize,
-        scheduler.registry_identity(),
-        path.clone(),
-        operation,
-        request.lane,
-        format!("{:?}", request.environment),
-        revision,
-    );
-    let flights = INFLIGHT_READS.get_or_init(|| Mutex::new(HashMap::new()));
-    let (entry, work) = {
-        let mut flights = flights.lock().map_err(|_| Error::Ipc {
-            detail: "in-flight read registry is unavailable".to_owned(),
-        })?;
-        if let Some(entry) =
-            flights.get(&key).filter(|entry| entry.joinable.load(Ordering::Acquire))
-        {
-            entry.waiters.fetch_add(1, Ordering::AcqRel);
-            (Arc::clone(entry), None)
-        } else {
-            if revision.is_some() {
-                for (candidate, entry) in flights.iter() {
-                    if candidate.0 == key.0
-                        && candidate.1 == key.1
-                        && candidate.2 == key.2
-                        && candidate.3 == key.3
-                        && candidate.4 == key.4
-                        && candidate.5 == key.5
-                        && candidate.6 != key.6
-                    {
-                        entry.cancel.send_replace(true);
-                    }
-                }
-            }
-            let (sender, receiver) = watch::channel(None);
-            let (cancel, cancelled) = watch::channel(false);
-            let sequence = crate::jobs::issue_job_sequence()?;
-            let primary = JobId { query_key: format!("{INFLIGHT_JOB_PREFIX}{sequence}"), sequence };
-            let entry = Arc::new(InflightEntry {
-                receiver,
-                cancel,
-                waiters: AtomicUsize::new(1),
-                joinable: AtomicBool::new(true),
-                key: key.clone(),
-                primary,
-            });
-            flights.insert(key.clone(), Arc::clone(&entry));
-            (entry, Some((sender, cancelled)))
-        }
-    };
-    let _waiter = InflightWaiter { key: key.clone(), entry: Arc::clone(&entry) };
-    if let Some((sender, mut cancelled)) = work {
-        let scheduler = scheduler.clone();
-        let worker_entry = Arc::clone(&entry);
-        tokio::spawn(async move {
-            let mut request = request;
-            request.job = Some(worker_entry.primary.clone());
-            let result = tokio::select! {
-                changed = cancelled.changed() => {
-                    match changed {
-                        Ok(()) => Err(Error::JobCancelled {
-                            query_key: key.3.clone(),
-                            sequence: SUPERSEDED_INFLIGHT_SEQUENCE,
-                            reason: format!("{:?}", JobCancellationReason::SupersededByNewerRequest),
-                        }),
-                        Err(_) => Err(Error::Ipc {
-                            detail: "read cancellation channel ended".to_owned(),
-                        }),
-                    }
-                }
-                result = execute_read_in_lane_inner(scope, &scheduler, services, path, request, Some(worker_entry.clone()), issued_at) => result,
-            };
-            sender.send_replace(Some(result));
-            if let Some(flights) = INFLIGHT_READS.get() {
-                match flights.lock() {
-                    Ok(mut flights) => {
-                        if flights.get(&key).is_some_and(|entry| Arc::ptr_eq(entry, &worker_entry))
-                        {
-                            flights.remove(&key);
-                        }
-                    }
-                    Err(_) => eprintln!("in-flight read registry is unavailable"),
-                }
-            }
-        });
-    }
-    let mut receiver = entry.receiver.clone();
-    loop {
-        if let Some(result) = receiver.borrow_and_update().clone() {
-            return result;
-        }
-        receiver.changed().await.map_err(|_| Error::Ipc {
-            detail: "in-flight read ended before completion".to_owned(),
-        })?;
-    }
-}
-
-async fn execute_read_in_lane_inner(
-    scope: Arc<RepositoryScope>,
-    scheduler: &GitScheduler,
-    services: ReadServices,
-    path: PathBuf,
-    request: LaneReadRequest,
-    flight: Option<Arc<InflightEntry>>,
-    issued_at: Instant,
-) -> Result<ReadResult, Error> {
     let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
-    let internal = flight.is_some();
     scheduler
         .run_read_in_lane_started(
             operation.kind(),
@@ -1034,11 +757,8 @@ async fn execute_read_in_lane_inner(
             Some(path.clone()),
             job,
             issued_at,
-            internal,
+            false,
             move |context| {
-                if let Some(flight) = &flight {
-                    flight.close()?;
-                }
                 context.checkpoint()?;
                 let admission = Arc::new(scope.admit(&path)?);
                 let authority = ReadAuthority::new(scope, admission, HistoryOwner::in_process());

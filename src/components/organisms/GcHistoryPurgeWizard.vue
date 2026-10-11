@@ -10,6 +10,7 @@ import { HISTORY_PURGE_COPY as copy, HISTORY_SIZE_CONTROL_MAX_CODE, HISTORY_SIZE
   HISTORY_SIZE_UNAVAILABLE_REASONS } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { commands } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import type { RemoteRef } from '@/types/generated/bindings'
 import type { HistorySizeOutcome, IpcError } from '@/types/generated/bindings'
 import { isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
@@ -129,7 +130,7 @@ async function loadSizeAudit(): Promise<void> {
     const job = await issueJobId(`${HISTORY_SIZE_JOB_PREFIX}${crypto.randomUUID()}`)
     if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion) return
     const result = await commands.getHistorySize(path, scope, job)
-    if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion) return
+    if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion || isSuperseded(result)) return
     if (result.status === 'error') {
       sizeAudit.value = null
       sizeAuditError.value = result.error

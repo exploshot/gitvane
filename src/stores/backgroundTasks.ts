@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_FAILURE_TOAST_KEY_PREFIX, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
@@ -7,7 +7,7 @@ import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
-import { jobReadRevision } from '@/utils/jobReadRevision'
+import { supersededJob } from '@/utils/jobSupersession'
 
 export type BackgroundTaskId = number
 export type BackgroundFailureId = number
@@ -117,19 +117,15 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const failedRows = new Set<BackgroundTaskId>()
   let nextId = 0
 
-  const visibleTasks = computed(() => {
-    void jobReadRevision.value
-    const jobs = new Set<string>()
-    return tasks.value.filter(task => {
-      if (task.job === null) return true
-      const key = JSON.stringify([task.job.queryKey, task.job.sequence])
-      if (jobs.has(key)) return false
-      jobs.add(key)
-      return true
-    })
-  })
-  const running = computed(() => visibleTasks.value.filter(task => task.revealed && task.phase === 'running'))
-  const queued = computed(() => visibleTasks.value.filter(task => task.revealed && task.phase === 'queued'))
+  const running = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'running'))
+  const queued = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'queued'))
+
+  watch(supersededJob, job => {
+    if (job === null) return
+    for (const task of tasks.value.filter(task => task.job?.queryKey === job.queryKey && task.job.sequence === job.sequence)) {
+      remove(task.id)
+    }
+  }, { flush: 'sync' })
 
   function find(id: BackgroundTaskId): BackgroundTask | undefined {
     const rowId = owners.get(id)?.rowId ?? id
@@ -316,5 +312,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks: visibleTasks, failures, running, queued, begin, setPhase, report, describe, settle, abandon, abandonOwner, fail, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, queued, begin, setPhase, report, describe, settle, abandon, abandonOwner, fail, recordFailure, cancel, dismiss, retry, track }
 })

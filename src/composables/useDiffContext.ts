@@ -6,6 +6,7 @@ import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
 import { commands } from '@/api/ipcCommands'
+import { isSuperseded } from '@/utils/superseded'
 import { ephemeralJobId } from '@/utils/jobId'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
 
@@ -135,7 +136,7 @@ export function useDiffContext(
     const newStart = gap.newStart + offset
     try {
       const result = await commands.getDiffContext(path, { context, oldStart, newStart, count }, job)
-      if (!current()) return
+      if (!current() || isSuperseded(result)) return
       if (result.status === 'error') { replace(id, item => ({ ...item, error: failure(result.error) })); return }
       if (result.status !== 'ok' || !contextLines(result.data, oldStart, newStart, count)) {
         replace(id, item => ({ ...item, error: DIFF_CONTEXT_COPY.invalid }))

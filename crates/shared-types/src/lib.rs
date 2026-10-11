@@ -733,6 +733,34 @@ pub struct ConflictHunk {
     pub ancestor: Option<Vec<u8>>,
     pub ours: Vec<u8>,
     pub theirs: Vec<u8>,
+    pub ours_start: usize,
+    pub ours_end: usize,
+    pub theirs_start: usize,
+    pub theirs_end: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictEditorHunk {
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictOutsideLine {
+    Common,
+    Ours,
+    Theirs,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictEditor {
+    pub content: Vec<u8>,
+    pub hunks: Vec<ConflictEditorHunk>,
+    pub ours_provenance: Vec<ConflictOutsideLine>,
+    pub theirs_provenance: Vec<ConflictOutsideLine>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -743,6 +771,7 @@ pub struct MergeConflict {
     pub ours: Option<ConflictBlob>,
     pub theirs: Option<ConflictBlob>,
     pub hunks: Vec<ConflictHunk>,
+    pub editor: Option<ConflictEditor>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

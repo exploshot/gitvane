@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcConflictProgress from '@/components/atoms/GcConflictProgress.vue'
@@ -16,7 +16,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import {
   CONFLICT_COPY, CONFLICT_LAYOUT, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_LABEL_OFFSET, HUNK_STEP,
 } from '@/constants/conflict'
-import type { ConflictChoiceKind } from '@/constants/conflict'
+import type { ConflictChoiceKind, ConflictHunkProvenance } from '@/constants/conflict'
 import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
@@ -64,14 +64,59 @@ const mergingLabel = computed(() => {
     : CONFLICT_COPY.rebasing(theirsBranch.value, oursBranch.value)
 })
 const hunkTotal = computed(() => selectedRow.value === null ? EMPTY_COUNT : selectedRow.value.hunks.length)
+const hunkStates = ref<ConflictHunkProvenance[]>([])
+watch(selectedPath, () => { hunkStates.value = [] }, { flush: 'sync' })
+const previousIndex = computed(() => Math.max(FIRST_HUNK_INDEX, selectedHunkIndex.value - HUNK_STEP))
+const nextIndex = computed(() => Math.min(hunkTotal.value - HUNK_STEP, selectedHunkIndex.value + HUNK_STEP))
+const previousTarget = computed(() => CONFLICT_COPY.hunkTarget(CONFLICT_COPY.previousHunk,
+  previousIndex.value + HUNK_LABEL_OFFSET, hunkTotal.value, hunkStates.value[previousIndex.value] ?? 'unresolved'))
+const nextTarget = computed(() => CONFLICT_COPY.hunkTarget(CONFLICT_COPY.nextHunk,
+  nextIndex.value + HUNK_LABEL_OFFSET, hunkTotal.value, hunkStates.value[nextIndex.value] ?? 'unresolved'))
 const hunkLabel = computed(() => hunkTotal.value === EMPTY_COUNT
   ? CONFLICT_COPY.wholeFile
   : CONFLICT_COPY.hunkPosition(selectedHunkIndex.value + HUNK_LABEL_OFFSET, hunkTotal.value))
 const paneText = computed<ConflictHunkText>(() => {
   const row = selectedRow.value
-  if (row === null) return { ancestor: null, ours: null, theirs: null }
-  return row.hunks[selectedHunkIndex.value] ?? { ancestor: row.ancestor, ours: row.ours, theirs: row.theirs }
+  if (row === null) return { ancestor: null, ours: null, theirs: null, oursStart: 0, oursEnd: 0, theirsStart: 0, theirsEnd: 0 }
+  return row.hunks[selectedHunkIndex.value] ?? {
+    ancestor: row.ancestor, ours: row.ours, theirs: row.theirs,
+    oursStart: 0, oursEnd: 0, theirsStart: 0, theirsEnd: 0,
+  }
 })
+const selectedChoice = computed<ConflictChoiceKind | null>(() => selectedPath.value === null
+  ? null : choices.value[selectedPath.value] ?? null)
+const resultText = computed(() => {
+  const row = selectedRow.value
+  if (row === null) return ''
+  if (selectedChoice.value === 'ours') return row.ours ?? ''
+  if (selectedChoice.value === 'theirs') return row.theirs ?? ''
+  return mergedFor(row.conflict.path)
+})
+
+function updateResult(text: string): void {
+  const row = selectedRow.value
+  if (row === null) return
+  store.updateMergedText(row.conflict.path, text)
+  if (selectedChoice.value === 'ours' || selectedChoice.value === 'theirs') {
+    store.chooseSide(row.conflict.path, 'merged')
+  }
+}
+
+function chooseMerged(): void {
+  const row = selectedRow.value
+  if (row === null || row.editor.kind === 'unavailable') return
+  if (selectedChoice.value === 'ours' || selectedChoice.value === 'theirs') {
+    store.updateMergedText(row.conflict.path, resultText.value)
+  }
+  store.chooseSide(row.conflict.path, 'merged')
+}
+
+function chooseSide(side: 'ours' | 'theirs'): void {
+  const row = selectedRow.value
+  if (row === null) return
+  hunkStates.value = row.hunks.map(() => side)
+  store.chooseSide(row.conflict.path, side)
+}
 
 function isResolved(path: string): boolean {
   return Object.hasOwn(choices.value, path)
@@ -152,27 +197,36 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
             />
             <GcConflictSidePane
               side="ours" :branch="oursBranch" :text="paneText.ours" :binary="selectedRow.binary"
+              :compare-text="paneText.theirs"
               :action="CONFLICT_COPY.choices.ours" :active="isChosen(selectedRow.conflict.path, 'ours')"
-              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'ours')"
+              @choose="chooseSide('ours')"
             />
             <GcConflictMergedEditor
-              v-if="!selectedRow.binary" :text="mergedFor(selectedRow.conflict.path)"
+              v-if="!selectedRow.binary && selectedRow.editor.kind === 'ready'" :text="resultText" :choice="selectedChoice"
+              :editor="selectedRow.editor"
+              :hunks="selectedRow.hunks" :hunk-index="selectedHunkIndex"
+              :path="selectedRow.conflict.path"
               :active="isChosen(selectedRow.conflict.path, 'merged')"
-              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'merged')"
-              @update="selectedRow !== null && store.updateMergedText(selectedRow.conflict.path, $event)"
+              @choose="chooseMerged"
+              @update="updateResult"
+              @provenance="hunkStates = $event"
             />
+            <p v-else-if="!selectedRow.binary" data-merged-unavailable :class="CONFLICT_LAYOUT.resultPane" class="border-x border-bd p-gc-12 text-gc-12 text-tx3">
+              {{ CONFLICT_COPY.resultUnavailable }}
+            </p>
             <GcConflictSidePane
               side="theirs" :branch="theirsBranch" :text="paneText.theirs" :binary="selectedRow.binary"
+              :compare-text="paneText.ours"
               :action="CONFLICT_COPY.choices.theirs" :active="isChosen(selectedRow.conflict.path, 'theirs')"
-              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'theirs')"
+              @choose="chooseSide('theirs')"
             />
           </div>
           <p v-if="submitError" role="alert" data-submit-error class="shrink-0 border-t border-bd px-gc-12 py-gc-8 text-gc-12 text-red">
             {{ CONFLICT_COPY.submitFailed }} {{ submitError.code }}: {{ submitError.message }}
           </p>
           <footer :class="CONFLICT_LAYOUT.bar" class="flex shrink-0 items-center gap-gc-8 border-t border-bd bg-panel px-gc-16">
-            <GcButton :disabled="selectedHunkIndex <= FIRST_HUNK_INDEX" data-previous-hunk @click="store.previousHunk()">{{ CONFLICT_COPY.previousHunk }}</GcButton>
-            <GcButton :disabled="selectedHunkIndex >= hunkTotal - HUNK_STEP" data-next-hunk @click="store.nextHunk()">{{ CONFLICT_COPY.nextHunk }}</GcButton>
+            <GcButton :disabled="selectedHunkIndex <= FIRST_HUNK_INDEX" :aria-label="previousTarget" data-previous-hunk @click="store.previousHunk()">{{ CONFLICT_COPY.previousHunk }}</GcButton>
+            <GcButton :disabled="selectedHunkIndex >= hunkTotal - HUNK_STEP" :aria-label="nextTarget" data-next-hunk @click="store.nextHunk()">{{ CONFLICT_COPY.nextHunk }}</GcButton>
             <span data-remaining class="ml-auto text-gc-12 text-tx2">{{ CONFLICT_COPY.remaining(unresolvedCount) }}</span>
             <GcButton :disabled="!canSubmit" variant="primary" data-submit @click="store.submit()">
               {{ submitting ? CONFLICT_COPY.submitting : CONFLICT_COPY.submit }}

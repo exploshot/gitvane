@@ -19,6 +19,7 @@ enableAutoUnmount(afterEach)
 const REPO = '/repo'
 const FILE_MODE = 33188
 const NUL = 0
+const TWO_HUNK_RESULT_LINE_COUNT = 5
 const encoder = new TextEncoder()
 
 function blob(oid: string, text: string): ConflictBlob {
@@ -34,7 +35,24 @@ const bothModified: MergeConflict = {
     ancestor: Array.from(encoder.encode('let base = 1;\n')),
     ours: Array.from(encoder.encode('let ours = 1;\n')),
     theirs: Array.from(encoder.encode('let theirs = 1;\n')),
+    oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1,
   }],
+  editor: { content: Array.from(encoder.encode('let ours = 1;\n')), hunks: [{ startLine: 0, endLine: 1 }],
+    oursProvenance: ['ours'], theirsProvenance: ['theirs'] },
+}
+const twoHunks: MergeConflict = {
+  path: 'src/two-hunks.ts',
+  ancestor: blob('base-two', 'shared\nbase-a\nmiddle\nbase-b\n'),
+  ours: blob('ours-two', 'shared\nours-a\nmiddle\nours-b\n'),
+  theirs: blob('theirs-two', 'shared\ntheirs-a\nmiddle\ntheirs-b\n'),
+  hunks: [
+    { ancestor: Array.from(encoder.encode('base-a\n')), ours: Array.from(encoder.encode('ours-a\n')), theirs: Array.from(encoder.encode('theirs-a\n')), oursStart: 1, oursEnd: 2, theirsStart: 1, theirsEnd: 2 },
+    { ancestor: Array.from(encoder.encode('base-b\n')), ours: Array.from(encoder.encode('ours-b\n')), theirs: Array.from(encoder.encode('theirs-b\n')), oursStart: 3, oursEnd: 4, theirsStart: 3, theirsEnd: 4 },
+  ],
+  editor: { content: Array.from(encoder.encode('shared\nours-a\nmiddle\nours-b\n')),
+    hunks: [{ startLine: 1, endLine: 2 }, { startLine: 3, endLine: 4 }],
+    oursProvenance: ['common', 'ours', 'common', 'ours'],
+    theirsProvenance: ['common', 'theirs', 'common', 'theirs'] },
 }
 const addAdd: MergeConflict = {
   path: 'docs/added.md',
@@ -42,6 +60,8 @@ const addAdd: MergeConflict = {
   ours: blob('ours-2', '# ours\n'),
   theirs: blob('theirs-2', '# theirs\n'),
   hunks: [],
+  editor: { content: Array.from(encoder.encode('# ours\n')), hunks: [],
+    oursProvenance: ['ours'], theirsProvenance: ['theirs'] },
 }
 const modifyDelete: MergeConflict = {
   path: 'src/kept.ts',
@@ -49,6 +69,8 @@ const modifyDelete: MergeConflict = {
   ours: blob('ours-3', 'export const kept = 1\n'),
   theirs: null,
   hunks: [],
+  editor: { content: Array.from(encoder.encode('export const kept = 1\n')), hunks: [],
+    oursProvenance: ['ours'], theirsProvenance: [] },
 }
 const deleteModify: MergeConflict = {
   path: 'src/dropped.ts',
@@ -56,6 +78,8 @@ const deleteModify: MergeConflict = {
   ours: null,
   theirs: blob('theirs-4', 'export const dropped = 2\n'),
   hunks: [],
+  editor: { content: Array.from(encoder.encode('export const dropped = 2\n')), hunks: [],
+    oursProvenance: [], theirsProvenance: ['theirs'] },
 }
 const binary: MergeConflict = {
   path: 'assets/logo.png',
@@ -63,6 +87,7 @@ const binary: MergeConflict = {
   ours: { oid: 'ours-5', mode: FILE_MODE, content: [137, 80, NUL, 78] },
   theirs: { oid: 'theirs-5', mode: FILE_MODE, content: [137, 80, NUL, 71] },
   hunks: [],
+  editor: null,
 }
 const conflicts = [bothModified, addAdd, modifyDelete, deleteModify, binary]
 const failure: IpcError = { code: 'conflict', message: 'the index is locked' }
@@ -112,6 +137,71 @@ async function selectFile(wrapper: PanelWrapper, path: string) {
 }
 
 describe('GcConflictResolutionPanel rendering', () => {
+  it('tints each conflict line and emphasizes the differing words', async () => {
+    const { wrapper } = await mountPanel()
+    const ours = wrapper.get('[data-side="ours"] [data-conflict-line]')
+    const theirs = wrapper.get('[data-side="theirs"] [data-conflict-line]')
+    expect(ours.classes()).toContain('bg-ours-bg')
+    expect(theirs.classes()).toContain('bg-theirs-bg')
+    expect(ours.classes()).toContain('text-tx')
+    expect(theirs.classes()).toContain('text-tx')
+    expect(ours.get('[aria-label="Ours"]').text()).toBe(CONFLICT_COPY.markers.ours)
+    expect(theirs.get('[aria-label="Theirs"]').text()).toBe(CONFLICT_COPY.markers.theirs)
+    expect(ours.get('[data-word-change]').text()).toBe('ours')
+    expect(theirs.get('[data-word-change]').text()).toBe('theirs')
+    expect(ours.get('[data-word-change]').classes()).toContain('underline')
+  })
+
+  it('marks unresolved and source lines, then follows the next hunk in the editable result', async () => {
+    commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [twoHunks] })
+    const pinia = createPinia()
+    const store = useConflictStore(pinia)
+    const wrapper = mount(GcConflictResolutionPanel, {
+      props: { repoPath: REPO }, global: { plugins: [pinia] },
+    })
+    await flushPromises()
+    const initial = wrapper.findAll('[data-merged-mirror] [data-provenance]')
+    expect(initial).toHaveLength(TWO_HUNK_RESULT_LINE_COUNT)
+    expect(initial[1]?.attributes('data-provenance')).toBe('unresolved')
+    expect(initial[1]?.classes()).toContain('bg-diff-hunk-bg')
+    expect(initial[1]?.text()).toContain(CONFLICT_COPY.markers.unresolved)
+    expect(wrapper.get('[data-hunk-summary]').text()).toContain('2 unresolved hunks')
+    expect(wrapper.get('[data-hunk-summary]').text()).toContain('Hunk 2: Unresolved hunk')
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('hunk 2 of 2, Unresolved hunk, unresolved')
+    expect(wrapper.get('[data-active-hunk]').text()).toContain('ours-a')
+    await wrapper.get('[data-next-hunk]').trigger('click')
+    expect(wrapper.get('[data-active-hunk]').text()).toContain('ours-b')
+    expect(wrapper.get('[data-previous-hunk]').attributes('aria-label')).toContain('hunk 1 of 2, Unresolved hunk, unresolved')
+    expect(wrapper.findAll('[data-merged-mirror] [data-provenance]')[3]?.attributes('data-provenance')).toBe('unresolved')
+    await wrapper.get('[data-previous-hunk]').trigger('click')
+    await wrapper.get('[data-choose="theirs"]').trigger('click')
+    expect(wrapper.get<HTMLTextAreaElement>('[data-merged-text]').element.value).toBe('shared\ntheirs-a\nmiddle\ntheirs-b\n')
+    const accepted = wrapper.findAll('[data-merged-mirror] [data-provenance]')
+    expect(accepted).toHaveLength(TWO_HUNK_RESULT_LINE_COUNT)
+    expect(accepted[0]?.attributes('data-provenance')).toBe('common')
+    expect(accepted[1]?.attributes('data-provenance')).toBe('theirs')
+    expect(accepted[1]?.classes()).toContain('bg-theirs-bg')
+    expect(accepted[1]?.text()).toContain(CONFLICT_COPY.markers.theirs)
+    expect(wrapper.get('[data-hunk-summary]').text()).toContain('Hunk 2: Theirs')
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('hunk 2 of 2, Theirs, resolved')
+    const secondHunkLine = accepted.find((line) => line.text().includes('theirs-b'))
+    expect(secondHunkLine).toBeDefined()
+    if (secondHunkLine === undefined) throw new Error('Second hunk line is missing')
+    const secondHunkOffset = 80
+    Object.defineProperty(secondHunkLine.element, 'offsetTop', { value: secondHunkOffset })
+    await wrapper.get('[data-next-hunk]').trigger('click')
+    expect(store.selectedHunkIndex).toBe(1)
+    expect(wrapper.get('[data-active-hunk]').text()).toContain('theirs-b')
+    await flushPromises()
+    expect(wrapper.get<HTMLTextAreaElement>('[data-merged-text]').element.scrollTop).toBe(secondHunkOffset)
+    await wrapper.get('[data-previous-hunk]').trigger('click')
+    expect(wrapper.get('[data-active-hunk]').text()).toContain('theirs-a')
+    await wrapper.get('[data-merged-text]').setValue('shared\nmanual-a\nmiddle\ntheirs-b\n')
+    expect(store.choices[twoHunks.path]).toBe('merged')
+    expect(wrapper.findAll('[data-merged-mirror] [data-provenance]')[1]?.attributes('data-provenance')).toBe('manual')
+    expect(wrapper.findAll('[data-merged-mirror] [data-provenance]')[1]?.classes()).toContain('bg-acbg')
+  })
+
   it('forwards the paused rebase request and pause to conflict loading', async () => {
     const request = {
       sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
@@ -237,6 +327,56 @@ describe('GcConflictResolutionPanel rendering', () => {
     expect(wrapper.find('[data-choose="theirs"]').exists()).toBe(true)
     expect(wrapper.get('[data-side="ours"]').text()).toContain(CONFLICT_COPY.binaryPane)
   })
+
+  it('shows unavailable result for a mismatched editor range and keeps side choices', async () => {
+    commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [{
+      ...bothModified,
+      editor: { ...bothModified.editor!, hunks: [{ startLine: 2, endLine: 3 }] },
+    }, ...conflicts.slice(1)] })
+    const { wrapper } = await mountPanel()
+    expect(wrapper.get('[data-merged-unavailable]').text()).toBe(CONFLICT_COPY.resultUnavailable)
+    expect(wrapper.findComponent(GcConflictMergedEditor).exists()).toBe(false)
+    expect(wrapper.find('[data-choose="ours"]').exists()).toBe(true)
+  })
+
+  it('clears hunk provenance when switching to an unavailable result', async () => {
+    const unavailable = {
+      ...twoHunks,
+      path: 'src/unavailable.ts',
+      editor: { ...twoHunks.editor!,
+        hunks: [{ startLine: 0, endLine: 1 }, { startLine: 3, endLine: 4 }] },
+    }
+    commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [twoHunks, unavailable] })
+    const pinia = createPinia()
+    const store = useConflictStore(pinia)
+    const wrapper = mount(GcConflictResolutionPanel, {
+      props: { repoPath: REPO }, global: { plugins: [pinia] },
+    })
+    await flushPromises()
+    expect(wrapper.findAll('[data-conflict-file]')).toHaveLength(2)
+    await wrapper.get('[data-choose="theirs"]').trigger('click')
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Theirs, resolved')
+    await wrapper.get(`[data-path="${unavailable.path}"]`).trigger('click')
+    expect(store.selectedPath).toBe(unavailable.path)
+    expect(wrapper.find('[data-merged-text]').exists()).toBe(false)
+    expect(wrapper.get('[data-merged-unavailable]').text()).toBe(CONFLICT_COPY.resultUnavailable)
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Unresolved hunk, unresolved')
+  })
+
+  it('announces every chosen hunk when the merged editor is unavailable', async () => {
+    commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [{ ...twoHunks, editor: null }, ...conflicts.slice(1)] })
+    const { wrapper, store } = await mountPanel()
+    expect(wrapper.findComponent(GcConflictMergedEditor).exists()).toBe(false)
+    await wrapper.get('[data-choose="ours"]').trigger('click')
+    expect(store.choices[twoHunks.path]).toBe('ours')
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Ours, resolved')
+    await wrapper.get('[data-next-hunk]').trigger('click')
+    expect(wrapper.get('[data-previous-hunk]').attributes('aria-label')).toContain('Ours, resolved')
+    await wrapper.get('[data-choose="theirs"]').trigger('click')
+    expect(wrapper.get('[data-previous-hunk]').attributes('aria-label')).toContain('Theirs, resolved')
+    await wrapper.get('[data-previous-hunk]').trigger('click')
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Theirs, resolved')
+  })
 })
 
 describe('GcConflictResolutionPanel choices', () => {
@@ -248,6 +388,7 @@ describe('GcConflictResolutionPanel choices', () => {
     expect(store.choices[bothModified.path]).toBe('theirs')
     await wrapper.get('[data-choose="merged"]').trigger('click')
     expect(store.choices[bothModified.path]).toBe('merged')
+    expect(store.mergedText[bothModified.path]).toBe('let theirs = 1;\n')
     const kinds = Object.values(store.choices)
     expect(kinds.length).toBeGreaterThan(0)
     expect(kinds).toContain('merged')

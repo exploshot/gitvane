@@ -10,6 +10,7 @@ export type ConflictSide = typeof CONFLICT_SIDES[number]
 
 export const CONFLICT_CHOICE_KINDS = ['ours', 'theirs', 'merged'] as const satisfies readonly ConflictResolutionChoice['kind'][]
 export type ConflictChoiceKind = typeof CONFLICT_CHOICE_KINDS[number]
+export type ConflictHunkProvenance = 'ours' | 'theirs' | 'manual' | 'unresolved'
 
 export const NUL_BYTE = 0
 export const TEXT_ENCODING = 'utf-8'
@@ -21,6 +22,22 @@ export const FIRST_LINE_NUMBER = 1
 export const EMPTY_COUNT = 0
 export const PROGRESS_MIN = 0
 export const PROGRESS_MAX = 100
+export const CONFLICT_WORD_TOKENS = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu
+export const CONFLICT_WORD_DIFF_TOKEN_BUDGET = 512
+export const CONFLICT_WORD_DIFF_DISTANCE_LIMIT = 64
+export const CONFLICT_HUNK_WORD_DIFF_WORK_BUDGET = 65_536
+export const CONFLICT_LINE_PAIR_CELL_BUDGET = 4096
+export const CONFLICT_LINE_PAIR_WORD_LIMIT = 32
+export const CONFLICT_LINE_WORDS = /[\p{L}\p{N}_]+/gu
+
+const CONFLICT_PROVENANCE_LABELS = {
+  ancestor: 'Base',
+  common: 'Common',
+  ours: 'Ours',
+  theirs: 'Theirs',
+  manual: 'Edited',
+  unresolved: 'Unresolved hunk',
+} as const
 
 export const CONFLICT_COPY = {
   heading: 'Resolve conflicts',
@@ -46,6 +63,10 @@ export const CONFLICT_COPY = {
   resolvedOf: (resolved: number, total: number) => `${resolved} of ${pluralize(total, 'file')} resolved`,
   remaining: (count: number) => `${pluralize(count, 'conflict')} remaining`,
   hunkPosition: (index: number, total: number) => `Hunk ${index} of ${total}`,
+  hunkState: (index: number, provenance: ConflictHunkProvenance) => `Hunk ${index}: ${CONFLICT_PROVENANCE_LABELS[provenance]}`,
+  hunkSummary: (count: number, states: string[]) => `${pluralize(count, 'unresolved hunk')}.${states.length === EMPTY_COUNT ? '' : ` ${states.join('. ')}.`}`,
+  hunkTarget: (direction: string, index: number, total: number, provenance: ConflictHunkProvenance) =>
+    `${direction}: hunk ${index} of ${total}, ${CONFLICT_PROVENANCE_LABELS[provenance]}, ${provenance === 'unresolved' ? 'unresolved' : 'resolved'}`,
   wholeFile: 'Whole file',
   noSelection: 'Select a conflicted file.',
   previousHunk: 'Prev hunk',
@@ -58,7 +79,18 @@ export const CONFLICT_COPY = {
   unresolved: 'Unresolved',
   editable: 'editable',
   resultLabel: 'Result',
+  resultEditorLabel: 'Result editor. Line markers: C common, O ours, T theirs, M edited, ! unresolved.',
+  resultUnavailable: 'The merged result is unavailable for this conflict. Choose a side instead.',
   lineNumber: 'Line',
+  provenance: CONFLICT_PROVENANCE_LABELS,
+  markers: {
+    ancestor: 'B',
+    common: 'C',
+    ours: 'O',
+    theirs: 'T',
+    manual: 'M',
+    unresolved: '!',
+  },
   ancestorPresent: 'Common ancestor available',
   hunkCount: (count: number) => `${count}`,
   sides: {
@@ -102,16 +134,32 @@ export const CONFLICT_SIDE_TONES = {
   ancestor: {
     header: 'bg-elev text-tx2',
     accent: 'bg-elev2 text-tx2',
+    line: 'bg-elev text-tx',
+    marker: 'border-bd2 text-tx2',
   },
   ours: {
-    header: 'bg-ours-bg text-blue',
-    accent: 'bg-ours-bg text-blue',
+    header: 'bg-ours-bg text-conflict-ours',
+    accent: 'bg-ours-bg text-conflict-ours',
+    line: 'bg-ours-bg text-tx',
+    emphasis: 'bg-ours-bg font-semibold underline decoration-blue',
+    marker: 'border-blue text-tx',
   },
   theirs: {
-    header: 'bg-theirs-bg text-green',
-    accent: 'bg-theirs-bg text-green',
+    header: 'bg-theirs-bg text-diff-addition',
+    accent: 'bg-theirs-bg text-diff-addition',
+    line: 'bg-theirs-bg text-tx',
+    emphasis: 'bg-theirs-bg font-semibold underline decoration-green',
+    marker: 'border-green text-tx',
   },
-} as const satisfies Record<ConflictSide, { header: string; accent: string }>
+} as const satisfies Record<ConflictSide, { header: string; accent: string; line: string; marker: string; emphasis?: string }>
+
+export const CONFLICT_RESULT_TONES = {
+  common: CONFLICT_SIDE_TONES.ancestor,
+  ours: CONFLICT_SIDE_TONES.ours,
+  theirs: CONFLICT_SIDE_TONES.theirs,
+  manual: { line: 'bg-acbg text-tx', marker: 'border-ac text-tx' },
+  unresolved: { line: 'bg-diff-hunk-bg text-tx', marker: 'border-diff-hunk text-tx' },
+} as const
 
 export const CONFLICT_LAYOUT = {
   bar: 'h-gc-56',
@@ -119,6 +167,7 @@ export const CONFLICT_LAYOUT = {
   progressTrack: 'h-gc-6 w-gc-120',
   paneHeader: 'h-gc-34',
   gutter: 'w-gc-30',
+  provenanceGutter: 'w-gc-20',
   sidePane: 'flex-1',
   resultPane: 'flex-[1.15]',
 } as const

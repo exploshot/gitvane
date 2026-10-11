@@ -2,7 +2,9 @@ import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 
 import {
   INSIGHTS_AXIS_TICKS, INSIGHTS_CALENDAR_GAP, INSIGHTS_CALENDAR_LABEL_WIDTH,
-  INSIGHTS_CHART_BAR_GAP, INSIGHTS_CHART_BAR_GAP_DIVISOR, INSIGHTS_CHART_MIN_WIDTH,
+  INSIGHTS_CALENDAR_MIN_CELL, INSIGHTS_CALENDAR_MAX_CELL, INSIGHTS_DEFAULT_DAYS,
+  INSIGHTS_WEEKDAYS, INSIGHTS_CHART_BAR_GAP, INSIGHTS_CHART_BAR_GAP_DIVISOR,
+  INSIGHTS_CHART_BAR_MAX_WIDTH, INSIGHTS_CHART_MIN_WIDTH,
   INSIGHTS_CHART_TOP, INSIGHTS_CHART_BOTTOM, INSIGHTS_NICE_STEPS, INSIGHTS_PERCENT,
   INSIGHTS_TICK_PRECISION, INSIGHTS_TOOLTIP_MAX_WIDTH,
   INSIGHTS_PUNCH_MAX_RADIUS, INSIGHTS_PUNCH_MIN_RADIUS, INSIGHTS_TOOLTIP_EDGE_PERCENT,
@@ -29,7 +31,10 @@ export function useInsightsWidth(element: Ref<HTMLElement | null>): Ref<number> 
 export function calendarCellSize(width: number, columns: number): number {
   if (columns <= 0) return 0
   const available = Math.max(0, width - INSIGHTS_CALENDAR_LABEL_WIDTH - INSIGHTS_CALENDAR_GAP)
-  return Math.max(0, (available - INSIGHTS_CALENDAR_GAP * (columns - 1)) / columns)
+  const fitted = (available - INSIGHTS_CALENDAR_GAP * (columns - 1)) / columns
+  if (columns >= Math.ceil(INSIGHTS_DEFAULT_DAYS / INSIGHTS_WEEKDAYS.length))
+    return Math.max(INSIGHTS_CALENDAR_MIN_CELL, fitted)
+  return Math.max(INSIGHTS_CALENDAR_MIN_CELL, Math.min(INSIGHTS_CALENDAR_MAX_CELL, fitted))
 }
 
 export function punchRadius(count: number, peak: number): number {
@@ -63,8 +68,9 @@ export function niceAxis(peak: number): { maximum: number; ticks: number[] } {
 export function barGeometry(index: number, count: number, width: number, series: number, seriesCount: number): { x: number; width: number } {
   const bucket = width / count
   const inner = Math.max(0, bucket - Math.min(INSIGHTS_CHART_BAR_GAP, bucket / INSIGHTS_CHART_BAR_GAP_DIVISOR))
-  const barWidth = inner / seriesCount
-  return { x: index * bucket + (bucket - inner) / 2 + series * barWidth, width: barWidth }
+  const groupWidth = Math.min(INSIGHTS_CHART_BAR_MAX_WIDTH, inner)
+  const barWidth = groupWidth / seriesCount
+  return { x: index * bucket + (bucket - groupWidth) / 2 + series * barWidth, width: barWidth }
 }
 
 export function chartY(value: number, maximum: number): number {

@@ -255,7 +255,9 @@ watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
 </script>
 
 <template>
-    <GcIconButton v-if="!insightsEnabled" data-ui="graph-insights.toggle" icon="scanSearch" :label="GRAPH_INSIGHTS_COPY.show" bordered class="absolute right-gc-8 top-gc-8 z-10 bg-panel" @click="insightsEnabled = true" />
+    <div v-if="!insightsEnabled" class="flex shrink-0 justify-end border-b border-bd px-gc-8 py-gc-4">
+      <GcIconButton data-ui="graph-insights.toggle" icon="scanSearch" :label="GRAPH_INSIGHTS_COPY.show" bordered class="bg-panel" @click="insightsEnabled = true" />
+    </div>
     <div v-if="insightsEnabled" class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
       <GcButton unstyled data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = false">{{ GRAPH_INSIGHTS_COPY.hide }}</GcButton>
       <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" class="ml-gc-8" />

@@ -54,15 +54,24 @@ describe('useGraphColumns', () => {
     columns.availableWidth.value = 720
     expect(columns.widths.value.when).toBeGreaterThan(0)
     expect(columns.widths.value.author).toBeGreaterThan(0)
-    expect(columns.widths.value.sha).toBeGreaterThan(0)
+    expect(columns.widths.value.sha).toBe(0)
     columns.availableWidth.value = 600
     expect(columns.widths.value.author).toBe(0)
-    expect(columns.widths.value.sha).toBeGreaterThan(0)
+    expect(columns.widths.value.when).toBe(0)
     columns.availableWidth.value = 520
     expect(columns.widths.value.sha).toBe(0)
     expect(columns.widths.value.refs).toBeLessThan(GRAPH_COLUMN_DEFAULTS.refs)
     expect(columns.widths.value.message).toBeGreaterThanOrEqual(GRAPH_COLUMN_MINIMUMS.message)
     expect(graphMinimumWidth(columns.widths.value)).toBe(520)
+  })
+
+  it('gives the subject room while keeping author and date at a typical history width', () => {
+    const columns = useGraphColumns()
+    columns.availableWidth.value = 720
+    expect(columns.widths.value.message).toBeGreaterThanOrEqual(GRAPH_COLUMN_DEFAULTS.message)
+    expect(columns.widths.value.refs).toBeGreaterThanOrEqual(GRAPH_COLUMN_MINIMUMS.refs)
+    expect(columns.widths.value.author).toBeGreaterThan(0)
+    expect(columns.widths.value.when).toBeGreaterThan(0)
   })
 
   it('restores explicit column widths when a constrained center panel grows again', () => {

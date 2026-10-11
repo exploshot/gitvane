@@ -12,7 +12,7 @@ import { graphGridTemplate } from '@/composables/useGraphColumns'
 import { useContextTargetState } from '@/composables/useContextTargetState'
 import { graphRefEntries, graphRefIdentity } from '@/composables/useGraphRefMenu'
 import type { GraphRefAnchor, GraphRefEntry, GraphRefRequest, GraphRefViewport, GraphRefWorktree } from '@/composables/useGraphRefMenu'
-import { refLabel, refTone } from '@/composables/useRefTone'
+import { refLabel, refTone, shortRefLabel } from '@/composables/useRefTone'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { useInteractiveRebaseAvailability } from '@/composables/useInteractiveRebaseAvailability'
 import { useStartPullRequest } from '@/composables/useStartPullRequest'
@@ -98,6 +98,7 @@ const previewRefs = computed(() => {
   return linked === undefined ? props.refs : [linked, ...props.refs.filter(branch => branch !== linked)]
 })
 const visibleRefs = computed(() => previewRefs.value.slice(0, GRAPH_REF_PREVIEW_LIMIT))
+const hiddenRefs = computed(() => previewRefs.value.slice(GRAPH_REF_PREVIEW_LIMIT))
 const worktreePathsByBranch = computed(() => new Map<string, string[]>(props.refs.map(branch => [branch.fullName,
   props.worktreeBranches.filter(tree => props.worktreePaths.includes(tree.path) && branch.kind === 'localBranch' && tree.branchName === branch.name).map(tree => tree.path),
 ] as const)))
@@ -375,8 +376,8 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex w-full min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
-        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 flex-1 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" :valid-drop="integration?.validTarget(branch.fullName) === true" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" @drag-start="startBranchDrag(branch, $event)" @drag-end="integration?.end()" @drag-over="overBranch(branch, $event)" @drop="dropBranch(branch, $event)" /></span>
-        <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
+        <span v-for="branch in visibleRefs" :key="branch.fullName" class="min-w-0 flex-1 overflow-hidden"><GcRefChip :label="shortRefLabel(refLabel(branch))" :tone="refTone(branch)" :branch="branch" :valid-drop="integration?.validTarget(branch.fullName) === true" :worktree-title="worktreePathsByBranch.get(branch.fullName)?.join(', ') || undefined" @drag-start="startBranchDrag(branch, $event)" @drag-end="integration?.end()" @drag-over="overBranch(branch, $event)" @drop="dropBranch(branch, $event)" /></span>
+        <span v-if="hiddenRefs.length > 0" data-ref-overflow :title="hiddenRefs.map(branch => branch.fullName).join('\n')" class="shrink-0 rounded-gc-4 border border-bd px-gc-4 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(hiddenRefs.length) }}</span>
       </GcButton>
     </span>
     <span role="gridcell" aria-colindex="2" :aria-colspan="GRAPH_COLUMN_IDS.length - 1" class="row-start-1 col-start-2 -col-end-1 grid h-full min-w-0 items-center" :style="{ gridTemplateColumns: selectionTemplate }">

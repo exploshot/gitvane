@@ -28,6 +28,19 @@ beforeEach(() => { vi.resetAllMocks() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('repository command panels', () => {
+  it('renders a fixed command panel with the consumer scope', async () => {
+    const wrapper = setup()
+    await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
+    await flushPromises()
+    const panel = wrapper.get<HTMLElement>('section.command-panel').element
+    const root = wrapper.get('.repository-commands').element
+    const scopeIds = root.getAttributeNames().filter(name => name.startsWith('data-v-'))
+    expect(scopeIds.length).toBeGreaterThan(0)
+    expect(scopeIds.every(id => panel.hasAttribute(id))).toBe(true)
+    expect(panel.style.position).toBe('fixed')
+    expect(panel.classList.contains('gc-island')).toBe(true)
+  })
+
   it('opens the requested palette action in the existing repository panel', async () => {
     const wrapper = setup()
     const shell = useShellStore()

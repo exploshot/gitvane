@@ -439,6 +439,7 @@ body {
   --gc-island-border: var(--gc-bd);
   --gc-island-background: color-mix(in srgb, var(--gc-panel) 94%, transparent);
   --gc-island-shadow: 0 var(--gc-size-2) var(--gc-size-8) #00000018;
+  --gc-modal-backdrop-spread: 100vmax;
   --gc-workspace-toolbar-height: 40px;
   --gc-shell-rail-width: var(--gc-size-72);
 }

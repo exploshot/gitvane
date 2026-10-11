@@ -61,6 +61,10 @@ function unavailableState(message: string): ReviewTabState['unavailable'] {
   const retry = REVIEW_RATE_LIMIT_RETRY_PATTERN.exec(message)
   return { kind: 'rateLimited', retryAt: retry === null ? null : Date.now() + Number(retry[1]) * REVIEW_RATE_LIMIT_MS_PER_SECOND }
 }
+function retryAvailable(record: ReviewTabState): boolean {
+  return record.unavailable?.kind !== 'rateLimited'
+    || record.unavailable.retryAt !== null && Date.now() >= record.unavailable.retryAt
+}
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
 }
@@ -96,6 +100,7 @@ function diagnosticTaskKind(kind: ProviderReviewDiagnosticKind): 'pr-files' | 'p
 const PR_LOAD_TASK_KINDS = ['pr-load', 'pr-files', 'pr-comments', 'pr-checks', 'pr-approvals'] as const satisfies readonly BackgroundTaskKind[]
 
 function reportCachedLoadFailure(record: ReviewTabState, message: string, retry: () => Promise<unknown>): void {
+  record.unavailable = unavailableState(message)
   if (record.detail === null) {
     record.error = message
     return
@@ -106,7 +111,7 @@ function reportCachedLoadFailure(record: ReviewTabState, message: string, retry:
     kind: 'error',
     message: REVIEW_TAB_COPY.refreshFailed,
     details: message,
-    action: { label: REVIEW_TAB_COPY.retry, run: async () => { await retry() } },
+    action: { label: REVIEW_TAB_COPY.retry, disabled: () => !retryAvailable(record), run: async () => { await retry() } },
   })
 }
 
@@ -189,7 +194,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     },
     async sync(id: string): Promise<boolean> {
       const record = this.records[id]
-      if (!record || record.busy || record.submitting) return false
+      if (!record || record.busy || record.submitting || !retryAvailable(record)) return false
       if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
       record.identityKey ??= taskIdentity(record.context)
       const generation = ++this.sequence
@@ -229,7 +234,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     },
     async load(id: string, retryKind?: typeof PR_LOAD_TASK_KINDS[number]): Promise<boolean> {
       const record = this.records[id]
-      if (!record || record.submitting) return false
+      if (!record || record.submitting || !retryAvailable(record)) return false
       const generation = ++this.sequence
       record.generation = generation
       this.invalidateTasks(record, false, PR_LOAD_TASK_KINDS)
@@ -260,13 +265,13 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           const message = REVIEW_TAB_COPY.unavailable
           record.error = record.detail === null ? message : null
           record.unavailable = unavailableState(message)
-          tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
+          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } })
           return false
         }
         if (result.status === 'error') {
           record.error = record.detail === null ? result.error.message : null
           record.unavailable = unavailableState(result.error.message)
-          tasks.fail(taskId, result.error.message, retryAlways(() => { void this.load(id) }))
+          tasks.fail(taskId, result.error.message, { available: () => retryAvailable(record), run: () => { void this.load(id) } })
           return false
         }
         if (record.detail !== null && mergeBaseKey(record.detail) !== mergeBaseKey(result.data)) {
@@ -317,7 +322,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
           record.error = record.detail === null ? message : null
           record.unavailable = unavailableState(message)
-          tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
+          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } })
         }
         return false
       }

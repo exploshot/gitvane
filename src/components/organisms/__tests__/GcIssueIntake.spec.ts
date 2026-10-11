@@ -1632,6 +1632,27 @@ it('sorts provider issues by update time and renders their updated values', asyn
   expect(wrapper.findAll('.issue-row')[0]?.text()).toContain('Newer provider issue')
   expect(wrapper.findAll('.issue-updated').every(label => label.text() !== copy.noUpdated)).toBe(true)
 })
+it('shows YouTrack update time, source name and visible row actions', async () => {
+  configureTrackerDetail()
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  const row = wrapper.find('[data-source="youtrack"]')
+  expect(row.exists()).toBe(true)
+  expect(row.get('.issue-updated').text()).not.toBe(copy.noUpdated)
+  expect(row.get('.issue-source').text()).toBe(copy.youtrack)
+  expect(row.get('.issue-source').attributes('aria-label')).toBe(copy.youtrack)
+  expect(row.findAll('.issue-actions button')).toHaveLength(3)
+})
+it('publishes one typed provider rate-limit failure with a retry time', async () => {
+  ipc.listProviderIssues.mockResolvedValue({ status: 'error', error: { code: 'provider',
+    message: 'provider rate limit is in cool-off; retry in 15 seconds' } })
+  mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  const failures = useMessagesStore().items.filter(item => item.text === copy.loadFailed)
+  expect(failures).toHaveLength(1)
+  expect(failures[0]?.detail).toContain('rate limit')
+  expect(failures[0]?.detail).toContain('Retry at')
+})
 
 it('shows provider full description, fields, comment bodies and linked review identities', async () => {
   const detailed = { ...issue, description: '**Review details** <script>alert(1)</script>', commentCount: 4, labels: ['triage'],

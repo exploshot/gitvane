@@ -671,6 +671,7 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
     assert_eq!(parameters.get("$skip").map(|value| value.as_ref()), Some("20"));
     assert!(parameters.get("fields").is_some_and(|fields| {
         fields.contains("projectCustomField(defaultValues(id))")
+            && fields.contains("summary,updated,resolved")
             && fields.contains("value(id,isResolved")
     }));
     assert!(server.client(true).assigned_open_issues("NGG OR project: OTHER", 0).await.is_err());

@@ -47,6 +47,12 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function render() { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text: 'Fix NGG-1 then NGG-2' }) } }) }
 describe('workspace issue integration', () => {
+  it('leaves repository provider-link failures to the issues publisher', async () => {
+    ipc.resolveRepositoryProviderLink.mockRejectedValue(new Error('Provider link unavailable'))
+    render()
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === REPOSITORY_ISSUES_COPY.loadFailed)).toHaveLength(0)
+  })
   it('registers and settles one hover lookup without inline loading text', async () => {
     let finish!: (value: { status: 'ok'; data: TrackerIssueOutcome }) => void
     ipc.getIssueTrackerPreview.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))

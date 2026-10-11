@@ -16,7 +16,7 @@ describe('GcSettingsPerformance', () => {
     expect(wrapper.text()).toContain('100–5,000 · default 5,000')
     expect((wrapper.get('#refreshIntervalMs').element as HTMLInputElement).value).toBe('15')
     expect(wrapper.get('#refreshIntervalMs').element.nextElementSibling?.textContent).toBe('s')
-    expect(wrapper.text()).toContain('5 s–120 s · default 15 s')
+    expect(wrapper.text()).toContain('5–120 s · default 15 s')
     expect(wrapper.find('button').exists()).toBe(false)
   })
 })

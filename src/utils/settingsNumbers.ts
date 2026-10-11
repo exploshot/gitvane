@@ -55,9 +55,10 @@ export function parseNumericSetting(draft: string, multiplier: number, min: numb
 }
 
 export function numericRangeHint(min: number, max: number, defaultValue: number, unit: NumericSettingUnit): string {
-  const format = (value: number) => {
-    const display = numericDisplay(value, unit)
-    return `${groupedNumericValue(display.value)}${display.suffix ? ` ${display.suffix}` : ''}`
-  }
-  return NUMERIC_SETTING_COPY.rangeHint(format(min), format(max), format(defaultValue))
+  const withSuffix = (display: ReturnType<typeof numericDisplay>) =>
+    `${groupedNumericValue(display.value)}${display.suffix ? ` ${display.suffix}` : ''}`
+  const lower = numericDisplay(min, unit)
+  const upper = numericDisplay(max, unit)
+  const lowerText = lower.multiplier === upper.multiplier ? groupedNumericValue(lower.value) : withSuffix(lower)
+  return NUMERIC_SETTING_COPY.rangeHint(lowerText, withSuffix(upper), withSuffix(numericDisplay(defaultValue, unit)))
 }

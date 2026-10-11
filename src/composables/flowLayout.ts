@@ -34,7 +34,7 @@ const SUCCESS_OUTCOMES = ['received', 'completed', 'accepted', 'passed']
 export function flowNodeHeight(node: NodeCanvasNode): number {
   return Math.max(FLOW_CANVAS.nodeHeight,
     FLOW_CANVAS.nodeOutputTop + Math.max(0, node.outputs.length - 1) * FLOW_CANVAS.nodeOutputPitch
-      + FLOW_CANVAS.nodeFooterHeight)
+      + FLOW_CANVAS.nodeBottomPadding)
 }
 
 export function flowPortOffset(node: NodeCanvasNode, index: number): number {
@@ -90,7 +90,8 @@ export function routeFlow(graph: NodeCanvasGraph): Omit<FlowLayout, 'positions'>
   const nodes = new Map(graph.nodes.map(node => [node.id, node]))
   const routes: FlowRoute[] = []
   const labels: { x: number; y: number; width: number }[] = []
-  const backLanes = new Map<string, number>()
+  let upperLanes = 0
+  let lowerLanes = 0
   const top = Math.min(...graph.nodes.map(node => node.y))
   const bottom = Math.max(...graph.nodes.map(node => node.y + flowNodeHeight(node)))
   const overlaps = (x: number, y: number, width: number): boolean => graph.nodes.some(node =>
@@ -114,31 +115,21 @@ export function routeFlow(graph: NodeCanvasGraph): Omit<FlowLayout, 'positions'>
     if (reverse || distant) {
       const startX = start.x + FLOW_CANVAS.routeMargin
       const endX = Math.max(FLOW_CANVAS.fitPadding / 2, end.x - FLOW_CANVAS.routeMargin)
-      const span = `${startX}:${endX}`
-      let laneY = backLanes.get(span)
-      if (laneY === undefined) {
-        const index = backLanes.size
-        const upper = top - FLOW_CANVAS.backLaneGap * (Math.floor(index / 2) + 1)
-        laneY = index % 2 === 0 && upper >= FLOW_CANVAS.fitPadding / 2
-          ? upper : bottom + FLOW_CANVAS.backLaneGap * (Math.floor(index / 2) + 1)
-        backLanes.set(span, laneY)
-      }
+      const preferUpper = edge.port === 'retry' || (edge.port !== 'exhausted' && edge.port !== 'passed'
+        && upperLanes <= lowerLanes)
+      const upper = preferUpper && top - FLOW_CANVAS.backLaneGap * (upperLanes + 1)
+        >= FLOW_CANVAS.fitPadding / 2 + CANVAS_EDGE_LABEL.height / 2
+      if (upper) upperLanes += 1
+      else lowerLanes += 1
+      const laneY = upper
+        ? top - FLOW_CANVAS.backLaneGap * upperLanes
+        : bottom + FLOW_CANVAS.backLaneGap * lowerLanes
       const centerX = (startX + endX) / 2
       const spanLeft = Math.min(startX, endX)
       const spanRight = Math.max(startX, endX)
-      let labelX = centerX
-      let labelY = laneY
-      const spanWidth = Math.abs(startX - endX)
-      const pitch = width + FLOW_CANVAS.labelGap
-      for (let attempt = 1; overlaps(labelX, labelY, width) && attempt * pitch <= spanWidth; attempt += 1) {
-        const direction = attempt % 2 === 0 ? -1 : 1
-        const candidate = centerX + direction * Math.ceil(attempt / 2) * pitch
-        if (candidate - width / 2 >= spanLeft && candidate + width / 2 <= spanRight) labelX = candidate
-      }
-      while (overlaps(labelX, labelY, width)) labelY += FLOW_CANVAS.backLaneGap
       points = [start, { x: startX, y: start.y }, { x: startX, y: laneY },
         { x: endX, y: laneY }, { x: endX, y: end.y }, end]
-      label = { x: labelX, y: labelY }
+      label = { x: Math.min(spanRight - width / 2, Math.max(spanLeft + width / 2, centerX)), y: laneY }
     } else {
       const startX = start.x + FLOW_CANVAS.routeMargin
       const endX = end.x - FLOW_CANVAS.routeMargin

@@ -18,7 +18,6 @@ const recent = computed(() => [...availableExecutions.value]
 
 <template>
   <GcFlowTabFrame :title="FLOW_COPY.flowDetails">
-    <template #toolbar><span>{{ FLOW_COPY.currentVersion }} {{ record?.summary.latest_version }}</span><span>{{ FLOW_COPY.nodeCount }} {{ draft?.nodes.length }}</span></template>
     <template #actions><GcButton data-ui="flow.open-designer" @click="tab = 'designer'">{{ FLOW_COPY.openInDesigner }}</GcButton></template>
     <template #main><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" /></template>
     <template #inspector>

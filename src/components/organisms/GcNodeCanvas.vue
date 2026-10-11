@@ -373,7 +373,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
     ref="canvasHost"
     class="node-canvas"
     :class="{ 'node-canvas-view': mode === 'view' }"
-    :style="{ '--flow-node-width': `${FLOW_CANVAS.nodeWidth}px`, '--flow-node-height': `${FLOW_CANVAS.nodeHeight}px`, '--flow-port-size': `${FLOW_CANVAS.portSize}px` }"
+    :style="{ '--flow-node-width': `${FLOW_CANVAS.nodeWidth}px`, '--flow-node-height': `${FLOW_CANVAS.nodeHeight}px`, '--flow-port-size': `${FLOW_CANVAS.portSize}px`, '--flow-node-title-size': `${FLOW_CANVAS.nodeTitleFontSize}px` }"
     tabindex="0"
     data-ui="node-canvas"
     @keydown="keydown"
@@ -397,6 +397,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
             />
             <GcCanvasEdgePath
               :d="edgePath(edge.id)"
+              :data-edge-id="edge.id"
               marker-end="url(#flow-canvas-arrow)"
               class="node-canvas-wire"
               :class="{ taken: edge.taken, selected: selectedEdge === edge.id, invalid: invalidEdge(edge.id) }"
@@ -451,6 +452,8 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         <span v-for="(output, index) in mode === 'view' ? node.outputs : []" :key="output.id"
           class="node-canvas-output-label" :style="{ top: `${flowNodeHeight(node) / 2 + flowPortOffset(node, index)}px` }">{{ output.label }}</span>
       </article>
+      <span v-for="edge in graph.edges.filter(item => routes.get(item.id)?.back)" :key="edge.id"
+        class="node-canvas-wire-label" :style="{ left: `${edgeLabel(edge.id)?.x}px`, top: `${edgeLabel(edge.id)?.y}px` }">{{ edge.label }}</span>
       <div
         v-if="box && mode === 'edit'"
         class="node-canvas-selection"
@@ -504,7 +507,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-wire.invalid { stroke: var(--gc-red); }
 .node-canvas-arrow { fill: var(--gc-bd); }
 .node-canvas-wire-hit { fill: none; stroke: transparent; stroke-width: var(--gc-size-24); cursor: pointer; }
-.node-canvas-card { position: absolute; display: grid; grid-template-columns: var(--gc-size-28) 1fr; grid-template-rows: 1fr 1fr; column-gap: var(--gc-size-8); align-items: center; width: var(--flow-node-width); height: var(--flow-node-height); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-2) var(--gc-size-8) var(--gc-shadow); cursor: pointer; }
+.node-canvas-card { position: absolute; display: grid; grid-template-columns: var(--gc-size-20) 1fr; grid-template-rows: var(--gc-size-20) var(--gc-size-16); column-gap: var(--gc-size-8); align-content: start; align-items: center; width: var(--flow-node-width); height: var(--flow-node-height); padding: var(--gc-size-8) var(--gc-size-10); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-2) var(--gc-size-8) var(--gc-shadow); cursor: pointer; }
 .node-canvas-card.selected { border-color: var(--gc-ac); box-shadow: 0 0 0 var(--gc-size-2) var(--gc-acbg); }
 .node-canvas-card.invalid, .node-canvas-card.failed { border-color: var(--gc-red); }
 .node-canvas-card.running, .node-canvas-card.waiting { border-color: var(--gc-amber); }
@@ -513,8 +516,9 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-port { position: absolute; top: 50%; display: grid; place-items: center; width: var(--flow-port-size); height: var(--flow-port-size); border: var(--gc-size-2) solid var(--gc-ac); border-radius: 50%; background: var(--gc-elev); transform: translateY(-50%); }
 .node-canvas-port.input { left: calc(-1 * var(--flow-port-size) / 2); }
 .node-canvas-port.output { right: calc(-1 * var(--flow-port-size) / 2); }
-.node-canvas-port.output span { position: absolute; right: calc(100% + var(--gc-size-8)); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10); white-space: nowrap; }
-.node-canvas-output-label { position: absolute; right: var(--gc-size-12); transform: translateY(-50%); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10); white-space: nowrap; pointer-events: none; }
+.node-canvas-port.output span { position: absolute; right: calc(100% + var(--gc-size-8)); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: nowrap; }
+.node-canvas-output-label { position: absolute; right: var(--gc-size-12); transform: translateY(-50%); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: nowrap; pointer-events: none; }
+.node-canvas-wire-label { position: absolute; transform: translate(-50%, -50%); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-9); background: var(--gc-elev); color: var(--gc-tx2); padding: var(--gc-size-2) var(--gc-size-6); font-size: var(--gc-size-11); line-height: var(--gc-size-14); white-space: nowrap; pointer-events: none; }
 .node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); z-index: 2; }
 .node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); }
 .node-canvas-creator { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-56); width: var(--gc-size-260); max-height: 60%; overflow: auto; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-4) var(--gc-size-16) var(--gc-shadow); }

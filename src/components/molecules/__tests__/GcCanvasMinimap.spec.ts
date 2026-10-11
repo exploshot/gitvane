@@ -6,6 +6,7 @@ import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
 import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
 import type { ReviewCanvasMinimapNode } from '@/composables/useReviewConstellationLayout'
 import { CANVAS_ARIA, CANVAS_MINIMAP } from '@/constants/canvas'
+import { FLOW_COPY } from '@/constants/flows'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 
 const CONTENT_WIDTH_PX = 1800
@@ -99,6 +100,20 @@ describe('GcCanvasMinimap', () => {
     await wrapper.setProps({ minimapOpen: true })
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(minimap().find('button').exists()).toBe(false)
+  })
+
+  it('uses one button size and titled icons for flow editing controls', () => {
+    const wrapper = mount(GcCanvasControls, { props: {
+      zoomPercent: 100, addNode: true, addNodeLabel: FLOW_COPY.creator,
+      autoLayout: true, autoLayoutLabel: FLOW_COPY.autoLayout,
+    } })
+    const buttons = wrapper.findAll('.canvas-control')
+    expect(buttons).toHaveLength(5)
+    for (const button of buttons) {
+      expect(button.classes()).toContain('h-gc-28')
+      expect(button.attributes('title')).toBe(button.attributes('aria-label'))
+      expect(button.find('svg').exists()).toBe(true)
+    }
   })
 
   it('draws nothing when the canvas has no measured content', () => {

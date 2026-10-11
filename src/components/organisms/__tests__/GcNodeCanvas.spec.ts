@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import { flowNodeHeight } from '@/composables/flowLayout'
+import { CANVAS_ARIA } from '@/constants/canvas'
+import { FLOW_CANVAS } from '@/constants/flows'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
 function graph(): NodeCanvasGraph {
@@ -123,7 +125,7 @@ describe('GcNodeCanvas', () => {
     expect(wrapper.find('.node-canvas-port').exists()).toBe(false)
     expect(wrapper.findAll('.node-canvas-output-label')).toHaveLength(3)
     expect(wrapper.get('[data-node="worker"]').attributes('style')).toContain(`height: ${flowNodeHeight(graph().nodes[1]!)}px`)
-    expect(wrapper.get('[data-node="worker"] .node-canvas-footer').exists()).toBe(true)
+    expect(wrapper.get('[data-node="worker"] .node-canvas-state').text()).toBe('idle')
     expect(wrapper.find('.node-canvas-wire-label').exists()).toBe(false)
     expect(wrapper.find('[data-ui="flow.add-node"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="Auto layout"]').exists()).toBe(false)
@@ -131,6 +133,26 @@ describe('GcNodeCanvas', () => {
     await wrapper.get('[data-ui="node-canvas"]').trigger('keydown', { key: 'Delete' })
     expect(wrapper.emitted('select')).toEqual([['worker']])
     expect(wrapper.emitted('deleteNodes')).toBeUndefined()
+  })
+
+  it('draws a forward arrow and labels a rounded back edge', () => {
+    const data = graph()
+    data.edges.push({ id: 'worker:failed', from: 'worker', port: 'failed', to: 'start', label: 'failed', taken: false })
+    expect(data.edges).toHaveLength(2)
+    const wrapper = mount(GcNodeCanvas, { props: { graph: data, mode: 'view', selectedId: null } })
+    expect(wrapper.findAll('.node-canvas-wire')).toHaveLength(data.edges.length)
+    const forward = wrapper.get('[data-edge-id="start:received"]')
+    expect(forward.attributes('marker-end')).toBe('url(#flow-canvas-arrow)')
+    expect(forward.attributes('d')).toContain(`L ${data.nodes[1]!.x} ${data.nodes[1]!.y + FLOW_CANVAS.nodeOutputTop}`)
+    expect(wrapper.get('.node-canvas-wire-label').text()).toBe('failed')
+    expect(wrapper.get('.node-canvas-wire-label').attributes('style')).toContain('left:')
+  })
+
+  it('names and titles every canvas control', () => {
+    const wrapper = mount(GcNodeCanvas, { props: { graph: graph(), mode: 'view', selectedId: null } })
+    const labels = [CANVAS_ARIA.zoomOut, CANVAS_ARIA.zoomToFit, CANVAS_ARIA.zoomIn, CANVAS_ARIA.minimapToggle]
+    expect(labels).toHaveLength(4)
+    for (const label of labels) expect(wrapper.get(`[aria-label="${label}"]`).attributes('title')).toBe(label)
   })
 
   it('fits once the host measures both dimensions and refits a changed graph', async () => {

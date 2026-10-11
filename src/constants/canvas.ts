@@ -10,6 +10,7 @@ export const CANVAS_ARIA = {
 
 export const CANVAS_ICONS = {
   zoomIn: 'zoomIn', zoomOut: 'zoomOut', fit: 'scanSearch', minimap: 'layers',
+  addNode: 'plus', autoLayout: 'listOrdered',
 } as const satisfies Record<string, IconName>
 
 export const CANVAS_EDGE_LABEL = { height: 18, radius: 9, characterWidth: 7, padding: 12 } as const

@@ -23,8 +23,8 @@ const {
   repository, workspace, inspection, toasts, leftWidth, rightWidth, diffHeight, leftCollapsed,
   rightCollapsed, settingsOpen, tab, search, explorerQuery, workspaceElement, graphScrollAnchor, diffScrollTop,
   diffScrollLeft, graphReveal, focused, diffClosed, workingPath, workingRowKey, filePath, diffContextKey,
-  workingComparison, selectRef, repoPath, selectedSha, selectedPath, commitDiffError, status, diffFileSummaries,
-  diffTarget, diffLoadState, diffError, surface, inspectionPath, inspectionComparison, inspectionFiles, inspectionSelectedPath,
+  selectRef, repoPath, selectedSha, selectedPath, diffFileSummaries,
+  diffTarget, diffLoadState, diffError, inspectionPath, inspectionComparison, inspectionFiles, inspectionSelectedPath,
   inspectionError, statusRows,
 } = state
 watch(() => [repository.activeTabId, selectedSha.value] as const, ([owner, sha], [previousOwner, previousSha]) => {

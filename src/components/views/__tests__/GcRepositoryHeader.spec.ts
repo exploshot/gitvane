@@ -84,7 +84,7 @@ function mountView(entries: StatusEntry[] = []) {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   repository.$patch({
-    repoPath: '/repo', commitGraph: [childCommit, rootCommit],
+    repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit, rootCommit],
     status: { head: 'main', headSha: HEAD_SHA, detached: false, entries },
     branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: HEAD_SHA, isHead: true, upstream: null, ahead: 0, behind: 0 }],
   })

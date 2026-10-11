@@ -10,6 +10,8 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, PullRequestDisplay, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
@@ -247,7 +249,8 @@ describe('pull request inbox store', () => {
     await store.load()
     const rows = store.rows
     const toastStore = useToastStore()
-    const toastId = toastStore.show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
+    toastStore.show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
+    const toastId = toastStore.items.find(toast => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.id
     mockCommands.listPullRequestInbox.mockResolvedValue({
       status: 'error', error: { code: 'provider', message: 'Still unavailable' },
     })
@@ -260,7 +263,10 @@ describe('pull request inbox store', () => {
     expect(store.statusRefreshError).toBe(PR_INBOX_COPY.operationFailed)
     expect(store.error).toBeNull()
     expect(toastStore.items.find(toast => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.id).toBe(toastId)
-    expect(toastStore.items.find(toast => toast.key === 'pr-inbox-status-refresh')?.message).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useMessagesStore().items.filter(message => message.key === 'pr-inbox-status-refresh')).toHaveLength(1)
+    expect(useMessagesStore().items.find(message => message.key === 'pr-inbox-status-refresh')?.count).toBe(2)
+    expect(toastStore.items.find(toast => toast.key === 'pr-inbox-status-refresh')?.message)
+      .toBe(`${PR_INBOX_COPY.operationFailed} (${MESSAGE_COPY.repeated(2)})`)
   })
 
   it('discards account status returned after a newer full load', async () => {

@@ -621,7 +621,7 @@ describe('GcExplorerRefRow', () => {
   })
 
   it('refuses to revert a root commit and says why', async () => {
-    const { wrapper, items } = await openMenu(rootBranch)
+    const { items } = await openMenu(rootBranch)
     const revert = itemFor(items, labels.revertCommit)
     expect(revert.attributes('aria-disabled')).toBe('true')
     const reasons = menuReasons()
@@ -868,7 +868,7 @@ describe('Remote branch actions', () => {
       code: 'pull_request_start_refused', message: 'Unsupported provider host',
       refusal: { kind: 'pullRequestStart', reason: 'unsupportedHost' },
     } })
-    const { wrapper } = await openMenu(remoteBranch, remoteUrl)
+    await openMenu(remoteBranch, remoteUrl)
     await flushPromises()
     expect(menuReasons()).toContain(expected)
   })
@@ -989,7 +989,7 @@ describe('Remote branch actions', () => {
       rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
       hasParent: true, hasOlderNeighbor: true, branchMerged: false, branchCheckedOut: false,
     } })
-    const { wrapper, items } = await openMenu(localBranch)
+    const { items } = await openMenu(localBranch)
     for (const label of [labels.editCommitMessage, labels.dropCommit, labels.moveCommitDown]) {
       expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
     }
@@ -1005,7 +1005,7 @@ describe('Remote branch actions', () => {
         hasParent: true, hasOlderNeighbor: true,
         branchMerged: true, branchCheckedOut,
       } })
-      const { wrapper, items } = await openMenu(localBranch)
+      const { items } = await openMenu(localBranch)
       expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
       expect(menuReasons()).toContain(branchCheckedOut
         ? CONTEXT_MENU_COPY.unavailable.branchDeleteCheckedOut
@@ -1108,7 +1108,7 @@ describe('Remote branch actions', () => {
   })
 
   it('disables remote deletion without a selected remote oid', async () => {
-    const { wrapper, items } = await openMenu({ ...remoteBranch, targetSha: '' })
+    const { items } = await openMenu({ ...remoteBranch, targetSha: '' })
     expect(itemFor(items, labels.deleteRef(remoteBranch.fullName)).attributes('aria-disabled')).toBe('true')
     const reasons = menuReasons()
     expect(reasons.length).toBeGreaterThan(0)

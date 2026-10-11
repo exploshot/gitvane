@@ -2079,7 +2079,7 @@ export const useRepositoryStore = defineStore('repository', {
         await recents.load()
         if (!reloadGranted && this.markRecentUnavailable(repoPath, scope)) return
         for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-          await this.performRepositoryLoad(repoPath, scope, task)
+          await this.performRepositoryLoad(repoPath, scope)
           const loaded = this.resolveTab(scope)
           const failure = loaded?.state.error ?? loaded?.state.graphLoadError ?? null
           if (loaded?.state.repoPath !== repoPath || failure === null || !TRANSIENT_READ_CODES.has(failure.code)) return
@@ -2152,7 +2152,7 @@ export const useRepositoryStore = defineStore('repository', {
     pendingRepositoryLoad(tabId: TabId): Promise<RepositoryLoadResult> | null {
       return loadEntries(toRaw(this)).get(tabId)?.result ?? null
     },
-    async performRepositoryLoad(repoPath: string, scope: TabId, loadTask: BackgroundTaskId): Promise<void> {
+    async performRepositoryLoad(repoPath: string, scope: TabId): Promise<void> {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       tab.state.branchCheckoutError = null

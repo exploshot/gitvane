@@ -152,7 +152,7 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
   const navigation = useRepositoryNavigation()
   const repositoryCommands = useRepositoryCommands()
   const { pending: fetchPending, error: fetchError } = repositoryCommands
-  const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeRows, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+  const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
   useBackgroundStatusTask({ kind: 'component-progress', active: () => props.stashState === 'loading',
     repoPath: () => repoPath.value, subject: () => STASH_COPY.loading,
     failure: () => schedulerFailureMessage(props.stashError) })

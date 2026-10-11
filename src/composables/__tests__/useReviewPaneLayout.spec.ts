@@ -1,5 +1,6 @@
 import { effectScope, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import {
   REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX,
@@ -22,6 +23,7 @@ function setup(viewerKey: () => string) {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   storage = new Map<string, string>()
   vi.stubGlobal('localStorage', {
     getItem: vi.fn((key: string) => storage.get(key) ?? null),

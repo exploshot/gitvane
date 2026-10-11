@@ -221,7 +221,7 @@ describe('GcAgentsView', () => {
     })
     mocks.readAgentArtifactChunk.mockResolvedValue({ artifactId, offset: 0,
       bytes: Array.from(new TextEncoder().encode(payload)), eof: true })
-    const { wrapper, pinia } = mountView()
+    const { pinia } = mountView()
     await flushPromises()
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, first.nextArtifactId)
     expect(useMessagesStore(pinia).items.some(item => item.detail === host

@@ -67,8 +67,8 @@ onBeforeUnmount(() => { generation += 1 })
       <GcButton size="row" :disabled="loading || repository === null" @click="refresh">{{ copy.refresh }}</GcButton>
     </header>
     <template v-if="!loading">
-      <div v-if="result.kind === 'unavailable'" data-ui="ci-insights.unavailable" />
-      <template v-else>
+      <div v-if="failure === null && result.kind === 'unavailable'" data-ui="ci-insights.unavailable" />
+      <template v-else-if="result.kind === 'ready'">
         <p data-ui="ci-insights.sample">{{ copy.attempts(result.data.observedAttempts) }} · {{ result.data.branch }}</p>
         <GcSectionHeader variant="eyebrow" as="h4" :title="copy.flakyChecks" />
         <table>

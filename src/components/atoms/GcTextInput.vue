@@ -4,13 +4,13 @@ import type { Ref } from 'vue'
 import { FORM_FIELD_HINT_ID } from '@/constants/formField'
 const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID)
 const emit = defineEmits<{ 'update:modelValue': [value: string]; 'update:checked': [value: boolean] }>()
-const props = withDefaults(defineProps<{ modelValue?: string | number; value?: string | number; checked?: boolean; modelModifiers?: { trim?: boolean; number?: boolean }; label?: string; variant?: 'default' | 'settings'; surface?: 'raised' | 'sunken'; mono?: boolean; invalid?: boolean }>(), { variant: 'default' })
+const props = withDefaults(defineProps<{ modelValue?: string | number; value?: string | number; checked?: boolean; modelModifiers?: { trim?: boolean; number?: boolean }; label?: string; variant?: 'default' | 'settings'; surface?: 'raised' | 'sunken'; mono?: boolean; invalid?: boolean; disabled?: boolean }>(), { variant: 'default' })
 const element = ref<HTMLInputElement | null>(null)
 defineExpose({ focus: () => element.value?.focus(), getElement: () => element.value })
 </script>
 
 <template>
-  <input ref="element" :value="props.modelValue ?? props.value" :checked="props.checked" :aria-label="label" :aria-describedby="hintId" :aria-invalid="invalid || undefined" :class="{ 'gc-text-input-settings': variant === 'settings', 'gc-text-input-mono': mono, 'gc-text-input-surface': surface, 'gc-text-input-sunken': surface === 'sunken' }"
+  <input ref="element" :value="props.modelValue ?? props.value" :checked="props.checked" :disabled="disabled" :aria-label="label" :aria-describedby="hintId" :aria-invalid="invalid || undefined" :class="{ 'gc-text-input-settings': variant === 'settings', 'gc-text-input-mono': mono, 'gc-text-input-surface': surface, 'gc-text-input-sunken': surface === 'sunken' }"
     @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
     @change="emit('update:checked', ($event.target as HTMLInputElement).checked)">
 </template>

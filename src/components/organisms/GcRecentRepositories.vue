@@ -58,7 +58,7 @@ watch(statusIssueRequest, async () => {
   await nextTick()
   if (repositoryList.value !== null) repositoryList.value.scrollTop = 0
   heading.value?.focus()
-  heading.value?.scrollIntoView({ block: 'nearest' })
+  heading.value?.scrollIntoView?.({ block: 'nearest' })
 })
 
 watch(() => props.attentionOnly, async (enabled) => {

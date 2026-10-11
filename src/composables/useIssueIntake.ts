@@ -3,7 +3,7 @@ import { useIssueIntakeRows } from '@/composables/useIssueIntakeRows';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { retryCredentialStore } from '@/api/credentialStore';
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry';
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown';
 import { relativeShort } from '@/composables/useRelativeTime';
 import { useClock } from '@/composables/useClock';

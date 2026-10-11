@@ -6,7 +6,7 @@ import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
-import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_SECTION_ICONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_SECTION_ICONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import type { SettingsSectionId } from '@/constants/settings'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useRepositoryStore } from '@/stores/repository'
@@ -32,7 +32,11 @@ const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGrap
 const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
 const appearance = { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' }
-const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } }
+const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} },
+  agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
+  sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU,
+    memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
+  worktrees: { defaultParentTemplate: '', branchPrefix: '', pruneStaleOnOpen: false } }
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -323,7 +327,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration, performance: defaults.performance, keyboard: defaults.keyboard })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, general: { restoreSessionOnLaunch: true } })
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
     expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
   })
@@ -526,7 +530,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('[data-settings-section="general"]').trigger('click')
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration, performance: defaults.performance, keyboard: defaults.keyboard })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, general: { restoreSessionOnLaunch: true } })
   })
 
   it('preserves session recovery retry and closes to the previous shell view', async () => {

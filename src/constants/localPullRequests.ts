@@ -12,6 +12,7 @@ import type {
 } from '@/types/generated/bindings'
 
 export const LOCAL_PULL_REQUEST_SESSION_PREFIX = 'localReview:'
+export const LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX = 'local-pull-request-open:'
 export const LOCAL_PULL_REQUEST_ID_PREFIX = 'local-'
 export const LOCAL_PULL_REQUEST_ID_MAX_LENGTH = 64
 export const LOCAL_PULL_REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/

@@ -5,7 +5,7 @@ import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
-import GcGraphRefMenu from '@/components/organisms/GcGraphRefMenu.vue'
+import GcGraphRefMenu from '@/components/molecules/GcGraphRefMenu.vue'
 import { graphGridTemplate } from '@/composables/useGraphColumns'
 import { useContextTargetState } from '@/composables/useContextTargetState'
 import { graphRefEntries, graphRefIdentity } from '@/composables/useGraphRefMenu'
@@ -24,7 +24,6 @@ import { COMMIT_DETAILS_SHORTCUT, matchesKeyboardShortcut } from '@/constants/ke
 import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_COPY, COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
-import { useMessagesStore } from '@/stores/messages'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_REF_PREVIEW_LIMIT, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
@@ -45,9 +44,9 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
   commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; commitCardFocus: [anchor: HTMLElement]; issueHover: []
+  failure: [message: string, source: string, key: string]
 }>()
 const isCurrent = computed(() => props.current ?? props.selected)
-const messages = useMessagesStore()
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
@@ -221,7 +220,7 @@ const primaryRef = computed(() => props.refs[0] ?? null)
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
   props.refs.find(branch => branch.kind === 'remoteBranch') ?? primaryRef.value))
 watch(() => startPullRequest.error.value, failure => {
-  if (failure) messages.add({ key: `${props.repositoryKey}:${failure}`, severity: 'error', source: menuLabels.startPullRequest, text: failure })
+  if (failure) emit('failure', failure, menuLabels.startPullRequest, `${props.repositoryKey}:${failure}`)
 })
 const rebaseAvailability = useInteractiveRebaseAvailability(computed(() => props.commit.sha))
 const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
@@ -371,7 +370,8 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     </span>
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
-      @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)" />
+      @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)"
+      @failure="emit('failure', $event, GRAPH_REF_MENU_COPY.heading, `graph-ref:${$event}`)" />
   </GcContextMenu>
 </template>
 

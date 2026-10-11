@@ -2,8 +2,9 @@
 import { useGraphHover } from '@/composables/useGraphHover'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
-import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
+import GcCommitGraphCanvas from '@/components/molecules/GcCommitGraphCanvas.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcCommitHoverHost from '@/components/organisms/GcCommitHoverHost.vue'
@@ -33,6 +34,10 @@ const props = withDefaults(defineProps<{
 }>(), { compareSha: null, selectionShas: () => new Set<string>(), repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false, searchComplete: true, reorderableShas: () => new Set<string>(), reorderReason: null })
 const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: []; reorder: [drop: HistoryReorderDrop] }>()
 const containerRef = ref<HTMLElement | null>(null)
+const messages = useMessagesStore()
+function reportFailure(message: string, source: string, key: string): void {
+  messages.add({ key, severity: 'error', source, text: message })
+}
 const commitHover = ref<InstanceType<typeof GcCommitHoverHost> | null>(null)
 const commitCardSha = ref<string | null>(null)
 const scrollTop = ref(0)
@@ -271,7 +276,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
       <template v-for="row in visibleRows" :key="row.key">
         <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" :reorder-modifier-held="reorderModifierHeld" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.commit.sha)" :highlighted="hover.ancestry.value?.has(row.commit.sha)" :hover-origin="hover.target.value === row.commit.sha" :refs="refsBySha.get(row.commit.sha) ?? []"
           :repository-key="repositoryKey" :context-key="contextKey" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef"
-          @ref-menu-open="activeRefSha = $event; commitHover?.dismiss()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
+          @ref-menu-open="activeRefSha = $event; commitHover?.dismiss()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)" @failure="reportFailure"
           @commit-hover="commitHover?.onHover(row.commit, $event)" @commit-card-focus="commitHover?.focus(row.commit, $event)" @issue-hover="commitHover?.dismiss()"
           :commit-card-open="commitCardSha === row.commit.sha"
           :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :current="selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead" :selected="(selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead) || row.commit.sha === compareSha || selectionShas.has(row.commit.sha)" :selection-member="selectionShas.has(row.commit.sha)" :now="now" :widths="widths" class="absolute inset-x-0"

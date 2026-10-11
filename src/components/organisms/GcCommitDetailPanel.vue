@@ -36,6 +36,9 @@ const emit = defineEmits<{ navigate: [sha: string]; selectFile: [path: string] }
 const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
 const toasts = useToastStore()
+function reportHashCopyFailure(sha: string): void {
+  toasts.show({ key: `commit-hash:${sha}`, kind: 'error', message: COMMIT_HASH_COPY.failed })
+}
 const {
   selectedCommit, selectedSha, selectedPath, selectedDiffFile,
   commitDiffFileSummaries, commitDiffLoadState, commitDiffError,
@@ -162,6 +165,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
               <GcCommitHash
                 :sha="selectedCommit.sha"
                 @navigate="emit('navigate', $event)"
+                @copy-failure="reportHashCopyFailure"
               />
             </dd>
           </div>
@@ -182,6 +186,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
                 :sha="parent"
                 :explanation="index === 0 ? COMMIT_HASH_COPY.previousHint : COMMIT_HASH_COPY.mergedHint"
                 @navigate="emit('navigate', $event)"
+                @copy-failure="reportHashCopyFailure"
               />
             </dd>
           </div>

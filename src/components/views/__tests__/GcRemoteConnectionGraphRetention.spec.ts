@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent } from 'vue'
 
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
-import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
+import GcRemoteConnectionBanner from '@/components/organisms/GcRemoteConnectionBanner.vue'
 import { childCommit, FIXTURE_NOW_MS, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'

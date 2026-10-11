@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import GcMessages from '@/components/molecules/GcMessages.vue'
+import GcMessages from '@/components/organisms/GcMessages.vue'
 import { useMessagesStore } from '@/stores/messages'
 
 enableAutoUnmount(afterEach)

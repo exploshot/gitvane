@@ -602,7 +602,13 @@ describe('dependency integration', () => {
   it('settings toggle disables online scan and the ui says so', async () => {
     const settings = useSettingsStore()
     settings.loaded = true
-    const panel = mount(GcDependencySettings)
+    const panel = mount(GcDependencySettings, {
+      props: {
+        enabled: settings.loaded && settings.settings.dependencyInsights.onlineScanEnabled && !settings.settings.dependencyInsights.offlineOnly,
+        disabled: !settings.loaded || settings.busy,
+        onChange: (enabled: boolean) => settings.setDependencyOnlineScan(enabled),
+      },
+    })
     expect(settings.settings.dependencyInsights.onlineScanEnabled).toBe(false)
     expect(panel.get('.gc-settings-description').text()).toBe(COPY.onlineDisabled)
     await panel.get('input').setValue(true)

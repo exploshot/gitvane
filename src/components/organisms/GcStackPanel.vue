@@ -746,7 +746,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
       <div v-if="repositoryReady && state.loadState === 'ready' && visibleStacks.length === 0" class="sp-list-empty"><GcIcon name="branch" size="card" class="text-ac" /><strong>{{ STACK_VIEW_COPY.noStacks }}</strong><span>{{ STACK_VIEW_COPY.noStacksDetail }}</span></div>
       <p v-if="repositoryReady && state.loadState === 'ready'" class="sp-list-footer">{{ visibleStacks.length === 0 ? STACK_VIEW_COPY.nativeStackCount(0) : STACK_VIEW_COPY.stackListFooter }}</p>
 
-      <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'" :repo-path="repoPath" @review="showRecoveries = true" />
+      <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'"
+        :count="state.incompleteOperations.length + state.recoverableOperations.length" @review="showRecoveries = true" />
             <div v-if="repositoryReady && showRecoveries && state.discoveryState === 'available'" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
 

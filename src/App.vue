@@ -34,6 +34,8 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
+import { useMessagesStore } from '@/stores/messages'
+import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { getGuiBusPrincipal } from '@/api/agentBus'
 import type { BusPrincipalId } from '@/types/generated/bindings'
 
@@ -48,6 +50,10 @@ const dependencyInsights = useDependencyInsightsStore()
 dependencyInsights.startCorpusEvents()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
+const messages = useMessagesStore()
+function reportWindowFailure(failure: string): void {
+  messages.add({ key: `window:${failure}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
+}
 const settings = useSettingsStore()
 const providers = useProvidersStore()
 watch(() => providers.accountChangeRevision, () => { void bootstrapProviderAccounts(true) })
@@ -134,7 +140,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <GcAppShell :edge-to-edge="activeView !== 'agents' && activeView !== 'settings'">
+  <GcAppShell :edge-to-edge="activeView !== 'agents' && activeView !== 'settings'" @window-failure="reportWindowFailure">
     <template #rail><GcNavigationRail /></template>
     <template #topbar><GcTopBar /></template>
     <GcIssueHoverWorkspace :view="activeView">

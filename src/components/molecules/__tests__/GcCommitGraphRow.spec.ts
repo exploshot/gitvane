@@ -13,7 +13,6 @@ import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
-import { useMessagesStore } from '@/stores/messages'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
@@ -439,7 +438,7 @@ describe('GcCommitGraphRow context menu', () => {
     expect(menu).toBeDefined()
     menu?.vm.$emit('select', 'pull-request')
     await flushPromises()
-    expect(useMessagesStore().items.at(-1)?.text).toBe('Default branch disappeared')
+    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe('Default branch disappeared')
   })
 
   async function openedHeadRow(overrides: Record<string, unknown> = {}) {

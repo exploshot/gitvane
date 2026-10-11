@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
+import GcRebasePreview from '@/components/organisms/GcRebasePreview.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'

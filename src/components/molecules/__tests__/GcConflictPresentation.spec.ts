@@ -17,7 +17,7 @@ function side(text: string, compareText: string) {
   })
 }
 
-function editor(ours: string, _theirs: string, hunks: ConflictHunkText[]) {
+function editor(ours: string, hunks: ConflictHunkText[]) {
   const offsets = [0]
   for (let index = 0; index < ours.length; index++) {
     if (ours[index] === '\n') offsets.push(index + 1)
@@ -80,7 +80,7 @@ it('keeps line tint only when line alignment exceeds its hunk budget', () => {
 })
 
 it('uses structural ranges when an old to repeat change precedes a later repeated hunk', () => {
-  const wrapper = editor('repeat\nprefix\nrepeat\nend\n', 'repeat\nprefix\nchanged\nend\n',
+  const wrapper = editor('repeat\nprefix\nrepeat\nend\n',
     [hunk('repeat\n', 'changed\n', 2, 3)])
   const rows = wrapper.findAll('[data-merged-mirror] [data-provenance]')
   expect(rows[0]?.attributes('data-provenance')).toBe('common')
@@ -89,7 +89,7 @@ it('uses structural ranges when an old to repeat change precedes a later repeate
 })
 
 it('anchors identical fragments by supplied ranges and hunk order', async () => {
-  const wrapper = editor('head\nrepeat\nmiddle\nrepeat\ntail\n', 'head\nnew-a\nmiddle\nnew-b\ntail\n', [
+  const wrapper = editor('head\nrepeat\nmiddle\nrepeat\ntail\n', [
     hunk('repeat\n', 'new-a\n', 1, 2),
     hunk('repeat\n', 'new-b\n', 3, 4),
   ])
@@ -101,7 +101,7 @@ it('anchors identical fragments by supplied ranges and hunk order', async () => 
 })
 
 it('labels accepted hunk lines by the chosen side and surrounding lines as common', async () => {
-  const wrapper = editor('common\nours\nend', 'common\ntheirs\nend', [hunk('ours\n', 'theirs\n', 1, 2)])
+  const wrapper = editor('common\nours\nend', [hunk('ours\n', 'theirs\n', 1, 2)])
   await wrapper.setProps({ choice: 'ours' })
   expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
     .toEqual(['common', 'ours', 'common'])
@@ -111,7 +111,7 @@ it('labels accepted hunk lines by the chosen side and surrounding lines as commo
 })
 
 it('marks an empty hunk at its boundary and navigates to the next hunk', async () => {
-  const wrapper = editor('head\nmiddle\nours\ntail\n', 'head\nincoming\nmiddle\ntheirs\ntail\n', [
+  const wrapper = editor('head\nmiddle\nours\ntail\n', [
     hunk('', 'incoming\n', 1, 1, 1, 2),
     hunk('ours\n', 'theirs\n', 2, 3, 3, 4),
   ])
@@ -123,7 +123,7 @@ it('marks an empty hunk at its boundary and navigates to the next hunk', async (
 })
 
 it('resolves a zero-length hunk when text is inserted at its boundary', async () => {
-  const wrapper = editor('head\ntail', 'head\nincoming\ntail', [hunk('', 'incoming\n', 1, 1, 1, 2)])
+  const wrapper = editor('head\ntail', [hunk('', 'incoming\n', 1, 1, 1, 2)])
   expect(wrapper.findAll('[data-insertion-marker]')).toHaveLength(1)
   await replaceSelection(wrapper, 'head\n'.length, 'head\n'.length, 'inserted\n')
   await wrapper.setProps({ text: 'head\ninserted\ntail', choice: 'merged' })
@@ -132,17 +132,17 @@ it('resolves a zero-length hunk when text is inserted at its boundary', async ()
 })
 
 it('marks an empty hunk at end of file', () => {
-  const wrapper = editor('head', 'head\nincoming', [hunk('', 'incoming', 1, 1, 1, 2)])
+  const wrapper = editor('head', [hunk('', 'incoming', 1, 1, 1, 2)])
   expect(wrapper.get('[data-insertion-marker]').attributes('data-active-hunk')).toBe('')
 })
 
 it('renders one insertion marker for an empty result', () => {
-  const wrapper = editor('', 'incoming', [hunk('', 'incoming', 0, 0, 0, 1)])
+  const wrapper = editor('', [hunk('', 'incoming', 0, 0, 0, 1)])
   expect(wrapper.findAll('[data-insertion-marker]')).toHaveLength(1)
 })
 
 it('resolves an intersected region and shifts a later hunk through an edit', async () => {
-  const wrapper = editor('head\none\nmiddle\ntwo\ntail\n', 'head\nred\nmiddle\nblue\ntail\n', [
+  const wrapper = editor('head\none\nmiddle\ntwo\ntail\n', [
     hunk('one\n', 'red\n', 1, 2), hunk('two\n', 'blue\n', 3, 4),
   ])
   await replaceSelection(wrapper, 'head\n'.length, 'head\none\n'.length, 'manual\n')
@@ -156,7 +156,7 @@ it('resolves an intersected region and shifts a later hunk through an edit', asy
 
 it('keeps the original hunk unresolved when a duplicate line is inserted before it', async () => {
   const original = 'head\nrepeat\ntail\n'
-  const wrapper = editor(original, 'head\nchanged\ntail\n', [hunk('repeat\n', 'changed\n', 1, 2)])
+  const wrapper = editor(original, [hunk('repeat\n', 'changed\n', 1, 2)])
   await replaceSelection(wrapper, 'head\n'.length, 'head\n'.length, 'repeat\n')
   await wrapper.setProps({ text: 'head\nrepeat\nrepeat\ntail\n', choice: 'merged' })
   const rows = wrapper.findAll('[data-merged-mirror] [data-provenance]')
@@ -175,7 +175,7 @@ it.each([
   ['deleteHardLineForward', 0, 0, 6],
 ] as const)('keeps the hunk unresolved after collapsed %s', async (inputType, caret, start, end) => {
   const original = 'prefix\nhunk\nsuffix'
-  const wrapper = editor(original, 'prefix\nother\nsuffix', [hunk('hunk\n', 'other\n', 1, 2)])
+  const wrapper = editor(original, [hunk('hunk\n', 'other\n', 1, 2)])
   const next = original.slice(0, start) + original.slice(end)
   const textarea = wrapper.get<HTMLTextAreaElement>('[data-merged-text]')
   textarea.element.setSelectionRange(caret, caret)
@@ -188,10 +188,36 @@ it.each([
     .filter((row) => row.attributes('data-provenance') === 'unresolved')).toHaveLength(1)
 })
 
+it.each([
+  ['😀', 'deleteContentBackward', false],
+  ['😀', 'deleteContentForward', false],
+  ['😀', 'deleteContentBackward', true],
+  ['😀', 'deleteContentForward', true],
+  ['e\u0301', 'deleteContentBackward', false],
+  ['e\u0301', 'deleteContentForward', false],
+  ['e\u0301', 'deleteContentBackward', true],
+  ['e\u0301', 'deleteContentForward', true],
+] as const)('tracks %s %s inside=%s', async (sequence, inputType, inside) => {
+  const original = `before${sequence}\ninside${sequence}\nafter`
+  const start = inside ? `before${sequence}\ninside`.length : 'before'.length
+  const caret = inputType === 'deleteContentBackward' ? start + sequence.length : start
+  const next = original.slice(0, start) + original.slice(start + sequence.length)
+  const wrapper = editor(original, [hunk(`inside${sequence}\n`, 'different\n', 1, 2)])
+  const textarea = wrapper.get<HTMLTextAreaElement>('[data-merged-text]')
+  textarea.element.setSelectionRange(caret, caret)
+  textarea.element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType }))
+  textarea.element.value = next
+  await textarea.trigger('input')
+  await wrapper.setProps({ text: next, choice: 'merged' })
+  expect(wrapper.get('[data-hunk-summary]').text()).toContain(inside ? '0 unresolved hunks' : '1 unresolved hunk')
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]')[1]?.attributes('data-provenance'))
+    .toBe(inside ? 'manual' : 'unresolved')
+})
+
 it.each(['deleteWordBackward', 'deleteWordForward', 'deleteSoftLineBackward',
   'deleteSoftLineForward', 'deleteHardLineBackward', 'deleteHardLineForward'])('uses target ranges for %s', async (inputType) => {
   const original = 'prefix\nhunk\nsuffix'
-  const wrapper = editor(original, 'prefix\nother\nsuffix', [hunk('hunk\n', 'other\n', 1, 2)])
+  const wrapper = editor(original, [hunk('hunk\n', 'other\n', 1, 2)])
   const next = original.slice(0, 1) + original.slice(6)
   const textarea = wrapper.get<HTMLTextAreaElement>('[data-merged-text]')
   textarea.element.setSelectionRange(3, 3)
@@ -204,20 +230,26 @@ it.each(['deleteWordBackward', 'deleteWordForward', 'deleteSoftLineBackward',
   expect(wrapper.get('[data-hunk-summary]').text()).toContain('1 unresolved hunk')
 })
 
-it('shows an unavailable result when a chosen side disagrees with backend ranges', async () => {
-  const wrapper = editor('head\nours\nend', 'head\ntheirs\nend', [hunk('ours\n', 'theirs\n', 1, 2)])
-  await wrapper.setProps({ choice: 'theirs', text: 'changed\ntheirs\nend' })
-  expect(wrapper.get('[data-merged-unavailable]').text()).toBeTruthy()
-  expect(wrapper.find('[data-merged-mirror]').exists()).toBe(false)
-  expect(wrapper.find('[data-merged-text]').exists()).toBe(false)
+it('resets every hunk to a whole-file side even when surrounding text differs', async () => {
+  const wrapper = editor('head\nours-a\nmiddle\nours-b\nend', [
+    hunk('ours-a\n', 'theirs-a\n', 1, 2, 2, 3), hunk('ours-b\n', 'theirs-b\n', 3, 4, 4, 5),
+  ])
+  const chosen = 'changed\nextra\ntheirs-a\nmiddle\ntheirs-b\nend'
+  await wrapper.setProps({ choice: 'theirs', text: chosen })
+  expect(wrapper.find('[data-merged-unavailable]').exists()).toBe(false)
+  expect(wrapper.get<HTMLTextAreaElement>('[data-merged-text]').element.value).toBe(chosen)
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
+    .toEqual(['common', 'common', 'theirs', 'common', 'theirs', 'common'])
+  expect(wrapper.get('[data-hunk-summary]').text()).toContain('0 unresolved hunks')
   await wrapper.setProps({ choice: 'merged' })
-  expect(wrapper.find('[data-merged-mirror]').exists()).toBe(false)
-  expect(wrapper.get('[data-choose="merged"]').attributes('disabled')).toBeDefined()
+  await replaceSelection(wrapper, chosen.indexOf('theirs-a'), chosen.indexOf('theirs-a') + 'theirs-a'.length, 'manual')
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]')[2]?.attributes('data-provenance')).toBe('manual')
+  expect(wrapper.get('[data-choose="merged"]').attributes('disabled')).toBeUndefined()
 })
 
 it('marks both hunks edited when a selection spanning them is pasted over', async () => {
   const original = 'head\none\nmiddle\ntwo\ntail\n'
-  const wrapper = editor(original, 'head\nred\nmiddle\nblue\ntail\n', [
+  const wrapper = editor(original, [
     hunk('one\n', 'red\n', 1, 2), hunk('two\n', 'blue\n', 3, 4),
   ])
   await replaceSelection(wrapper, 'head\n'.length, 'head\none\nmiddle\ntwo\n'.length, 'pasted\n')
@@ -228,7 +260,7 @@ it('marks both hunks edited when a selection spanning them is pasted over', asyn
 })
 
 it('uses common provenance without a base for an add/add conflict', () => {
-  const wrapper = editor('common\nours\n', 'common\ntheirs\n', [hunk('ours\n', 'theirs\n', 1, 2)])
+  const wrapper = editor('common\nours\n', [hunk('ours\n', 'theirs\n', 1, 2)])
   expect(wrapper.findAll('[data-merged-mirror] [title="Base"]')).toHaveLength(0)
   expect(wrapper.findAll('[data-merged-mirror] [title="Common"]')).toHaveLength(2)
 })
@@ -241,7 +273,7 @@ it('keeps unchanged interior lines common in a 10k-line file', () => {
   const theirs = [
     'theirs-first', ...lines.slice(1, LARGE_FILE_LINE_COUNT - 1), 'theirs-last',
   ].join('\n')
-  const wrapper = editor(ours, theirs, [
+  const wrapper = editor(ours, [
     hunk('ours-first\n', 'theirs-first\n', 0, 1),
     hunk('ours-last', 'theirs-last', LARGE_FILE_LINE_COUNT - 1, LARGE_FILE_LINE_COUNT),
   ])

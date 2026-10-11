@@ -65,6 +65,7 @@ const mergingLabel = computed(() => {
 })
 const hunkTotal = computed(() => selectedRow.value === null ? EMPTY_COUNT : selectedRow.value.hunks.length)
 const hunkStates = ref<ConflictHunkProvenance[]>([])
+watch(selectedPath, () => { hunkStates.value = [] }, { flush: 'sync' })
 const previousIndex = computed(() => Math.max(FIRST_HUNK_INDEX, selectedHunkIndex.value - HUNK_STEP))
 const nextIndex = computed(() => Math.min(hunkTotal.value - HUNK_STEP, selectedHunkIndex.value + HUNK_STEP))
 const previousTarget = computed(() => CONFLICT_COPY.hunkTarget(CONFLICT_COPY.previousHunk,

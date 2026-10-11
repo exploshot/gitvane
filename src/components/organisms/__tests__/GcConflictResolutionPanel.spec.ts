@@ -333,6 +333,30 @@ describe('GcConflictResolutionPanel rendering', () => {
     expect(wrapper.findComponent(GcConflictMergedEditor).exists()).toBe(false)
     expect(wrapper.find('[data-choose="ours"]').exists()).toBe(true)
   })
+
+  it('clears hunk provenance when switching to an unavailable result', async () => {
+    const unavailable = {
+      ...twoHunks,
+      path: 'src/unavailable.ts',
+      editor: { content: Array.from(encoder.encode('shared\nours-a\nmiddle\nours-b\n')),
+        hunks: [{ startLine: 0, endLine: 1 }, { startLine: 3, endLine: 4 }] },
+    }
+    commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [twoHunks, unavailable] })
+    const pinia = createPinia()
+    const store = useConflictStore(pinia)
+    const wrapper = mount(GcConflictResolutionPanel, {
+      props: { repoPath: REPO }, global: { plugins: [pinia] },
+    })
+    await flushPromises()
+    expect(wrapper.findAll('[data-conflict-file]')).toHaveLength(2)
+    await wrapper.get('[data-choose="theirs"]').trigger('click')
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Theirs, resolved')
+    await wrapper.get(`[data-path="${unavailable.path}"]`).trigger('click')
+    expect(store.selectedPath).toBe(unavailable.path)
+    expect(wrapper.find('[data-merged-text]').exists()).toBe(false)
+    expect(wrapper.get('[data-merged-unavailable]').text()).toBe(CONFLICT_COPY.resultUnavailable)
+    expect(wrapper.get('[data-next-hunk]').attributes('aria-label')).toContain('Unresolved hunk, unresolved')
+  })
 })
 
 describe('GcConflictResolutionPanel choices', () => {

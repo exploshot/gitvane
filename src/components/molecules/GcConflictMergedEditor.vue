@@ -98,8 +98,16 @@ function applyReplacement(nextText: string, start: number, end: number, inserted
 function applyProgrammatic(nextText: string, choice: ConflictChoiceKind | null): void {
   const previous = tracked.value
   if (previous === null) return
+  if (choice === 'ours' || choice === 'theirs') {
+    const offsets = lineOffsets(nextText)
+    const regions = props.hunks.map((hunk) => ({
+      start: offsets[choice === 'ours' ? hunk.oursStart : hunk.theirsStart] ?? nextText.length,
+      end: offsets[choice === 'ours' ? hunk.oursEnd : hunk.theirsEnd] ?? nextText.length,
+    }))
+    tracked.value = { ...previous, text: nextText, regions, manual: [], acceptedSide: choice }
+    return
+  }
   if (previous.text === nextText) {
-    if (choice === 'ours' || choice === 'theirs') tracked.value = { ...previous, acceptedSide: choice }
     return
   }
   if (props.editor.kind === 'ready' && nextText === props.editor.text) {
@@ -107,30 +115,6 @@ function applyProgrammatic(nextText: string, choice: ConflictChoiceKind | null):
       ...previous, text: nextText, regions: props.editor.ranges.map((range) => ({ ...range })),
       manual: [], acceptedSide: null,
     }
-    return
-  }
-  if (props.editor.kind === 'ready' && (choice === 'ours' || choice === 'theirs')) {
-    let text = props.editor.text
-    const regions: Region[] = []
-    let delta = EMPTY_COUNT
-    for (let index = EMPTY_COUNT; index < props.editor.ranges.length; index++) {
-      const range = props.editor.ranges[index]
-      const replacement = props.hunks[index]?.[choice]
-      if (range === undefined || replacement === null || replacement === undefined) break
-      regions.push({ start: range.start + delta, end: range.start + delta + replacement.length })
-      delta += replacement.length - (range.end - range.start)
-    }
-    for (let index = props.editor.ranges.length - FIRST_LINE_NUMBER; index >= EMPTY_COUNT; index--) {
-      const range = props.editor.ranges[index]
-      const replacement = props.hunks[index]?.[choice]
-      if (range === undefined || replacement === null || replacement === undefined) break
-      text = text.slice(EMPTY_COUNT, range.start) + replacement + text.slice(range.end)
-    }
-    if (regions.length === props.editor.ranges.length && text === nextText) {
-      tracked.value = { ...previous, text: nextText, regions, manual: [], acceptedSide: choice }
-      return
-    }
-    availability.value = { kind: 'unavailable' }
     return
   }
   tracked.value = {
@@ -240,13 +224,11 @@ function relayInput(event: Event): void {
 function deletionSpan(edit: PendingEdit, deletedLength: number): Region {
   switch (edit.inputType) {
     case 'deleteContentBackward':
-      return { start: edit.start - FIRST_LINE_NUMBER, end: edit.end }
-    case 'deleteContentForward':
-      return { start: edit.start, end: edit.end + FIRST_LINE_NUMBER }
     case 'deleteWordBackward':
     case 'deleteSoftLineBackward':
     case 'deleteHardLineBackward':
       return { start: edit.start - deletedLength, end: edit.end }
+    case 'deleteContentForward':
     case 'deleteWordForward':
     case 'deleteSoftLineForward':
     case 'deleteHardLineForward':

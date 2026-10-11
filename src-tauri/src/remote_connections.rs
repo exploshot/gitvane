@@ -1743,6 +1743,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "graph_cursor_rejected" => Ok(IpcErrorCode::GraphCursor),
         "job_cancelled" => Ok(IpcErrorCode::JobCancelled),
         "review_analysis_cancelled" => Ok(IpcErrorCode::JobCancelled),
+        "review_analysis_stale" => Ok(IpcErrorCode::ReviewAnalysisStale),
         "review_analysis_inventory_limit_exceeded" => Ok(IpcErrorCode::Refused),
         "job_not_found" => Ok(IpcErrorCode::JobNotFound),
         "process_state_unavailable" => Ok(IpcErrorCode::Refused),

@@ -44,6 +44,8 @@ export interface BackgroundTask {
   progress: BackgroundTaskProgress | null
   cancel: (() => void) | null
   cancelling: boolean
+  pollSequence: number
+  appliedPollSequence: number
 }
 
 export interface BackgroundTaskFailure {
@@ -157,9 +159,15 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const previous = jobTimers.get(id)
     if (previous !== undefined) clearInterval(previous)
     const poll = async (): Promise<void> => {
+      const task = find(id)
+      if (task === undefined) return
+      const sequence = ++task.pollSequence
       const result = await commands.getJobProgress(job)
       if (!jobTimers.has(id) || result.status === 'error'
         || result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
+      const current = find(id)
+      if (current === undefined || sequence <= current.appliedPollSequence) return
+      current.appliedPollSequence = sequence
       if (result.data.phase.kind === 'queued' || result.data.phase.kind === 'running') {
         setPhase(id, result.data.phase.kind)
       }
@@ -185,6 +193,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
       startedAt: queuedAt, queuedAt, queuedWaitMs: null,
       revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
+      pollSequence: 0, appliedPollSequence: 0,
     }]
     revealTimers.set(id, setTimeout(() => {
       revealTimers.delete(id)
@@ -197,7 +206,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function setPhase(id: BackgroundTaskId, phase: 'queued' | 'running'): void {
     const task = find(id)
-    if (task === undefined || task.phase === phase) return
+    if (task === undefined || task.phase === phase || task.phase === 'running') return
     task.phase = phase
     if (phase === 'running') {
       task.startedAt = Date.now()

@@ -9,7 +9,7 @@ use git2::{
     AttrCheckFlags, AttrValue, Delta, Diff, DiffBinary, DiffDelta, DiffFindOptions,
     DiffHunk as GitDiffHunk, DiffLine as GitDiffLine,
 };
-use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
+use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Status, StatusOptions, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
@@ -24,6 +24,42 @@ const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
 const MAX_TARGET_REF_BYTES: usize = 4096;
 const CONTENT_ATTRIBUTES: [&str; 7] = ["text", "eol", "crlf", "diff", "binary", "filter", "ident"];
 const CONTENT_CONFIG: [&str; 2] = ["core.autocrlf", "core.eol"];
+const RENAME_PARTNER_CANDIDATE_LIMIT: usize = 64;
+
+fn live_rename_candidates(
+    repo: &Repository,
+    target: &DiffTarget,
+    selected: Delta,
+    path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|err| git_err("rename_status", err))?;
+    let wanted = match (target, selected) {
+        (DiffTarget::WorkdirToIndex, Delta::Added | Delta::Untracked) => Status::WT_DELETED,
+        (DiffTarget::WorkdirToIndex, Delta::Deleted) => Status::WT_NEW,
+        (DiffTarget::IndexToHead, Delta::Added) => Status::INDEX_DELETED,
+        (DiffTarget::IndexToHead, Delta::Deleted) => Status::INDEX_NEW,
+        _ => return Ok(Vec::new()),
+    };
+    let mut candidates = Vec::new();
+    for entry in statuses.iter() {
+        checkpoint()?;
+        if entry.status().contains(wanted) {
+            let candidate = crate::path_identity::encode(entry.path_bytes());
+            if candidate != path {
+                candidates.push(candidate);
+                if candidates.len() == RENAME_PARTNER_CANDIDATE_LIMIT {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(candidates)
+}
+
 fn workdir_rename_candidates(
     repo: &Repository,
     sha: &str,
@@ -738,24 +774,40 @@ fn get_diff_path_validated(
             }
         }
         if (!matches!(target, DiffTarget::TreeToWorkdir { .. }) || path.ends_with('/'))
-            && diff.deltas().any(|delta| matches!(delta.status(), Delta::Added | Delta::Deleted))
+            && diff.deltas().any(|delta| {
+                matches!(delta.status(), Delta::Added | Delta::Deleted | Delta::Untracked)
+            })
         {
             checkpoint()?;
-            let stamp = match target {
-                DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => {
-                    Some(crate::staging::rename_snapshot(&repo)?)
-                }
-                _ => None,
-            };
-            let pairs = rename_pairs(&repo, target, stamp, checkpoint)?;
             let mut paths = vec![path.to_owned()];
-            for (old, new) in pairs {
-                checkpoint()?;
-                if path_component_matches(&old, &requested, path.ends_with('/'))?
-                    || path_component_matches(&new, &requested, path.ends_with('/'))?
-                {
-                    paths.push(old);
-                    paths.push(new);
+            if !directory && matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead)
+            {
+                if let Some(index) = selected_delta_index(&diff, Some(path))? {
+                    let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
+                    paths.extend(live_rename_candidates(
+                        &repo,
+                        target,
+                        delta.status(),
+                        path,
+                        checkpoint,
+                    )?);
+                }
+            } else {
+                let stamp = match target {
+                    DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => {
+                        Some(crate::staging::rename_snapshot(&repo)?)
+                    }
+                    _ => None,
+                };
+                let pairs = rename_pairs(&repo, target, stamp, checkpoint)?;
+                for (old, new) in pairs {
+                    checkpoint()?;
+                    if path_component_matches(&old, &requested, path.ends_with('/'))?
+                        || path_component_matches(&new, &requested, path.ends_with('/'))?
+                    {
+                        paths.push(old);
+                        paths.push(new);
+                    }
                 }
             }
             if paths.len() > 1 {

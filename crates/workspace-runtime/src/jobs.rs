@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, JobProgress,
@@ -70,6 +71,8 @@ const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
 const ERROR_BYTES: usize = 1024;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
+const GLOBAL_SEQUENCE_SCOPE: &str = "global";
+const REPOSITORY_SEQUENCE_SCOPE: &str = "repository";
 pub const RUNNING_MUTATION_NOT_INTERRUPTIBLE: &str =
     "a running Git mutation cannot be cancelled; wait for completion";
 const CLOSED: &str = "Git command dispatcher is closed";
@@ -464,28 +467,6 @@ impl GitScheduler {
         Ok(progress)
     }
 
-    pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
-        validate_job(job)?;
-        let state = lock(&self.inner.state)?;
-        if state.closed {
-            return Err(ipc(CLOSED));
-        }
-        for (id, record) in &state.records {
-            if id.query_key == job.query_key
-                && id.sequence < job.sequence
-                && !record.kind.is_mutation()
-            {
-                request_cancellation(
-                    record,
-                    JobCancellationReason::SupersededByNewerRequest,
-                    RunningMutationPolicy::Leave,
-                )?;
-            }
-        }
-        self.inner.admission_changed.notify_waiters();
-        Ok(())
-    }
-
     pub fn cancel_queued_mutation(&self, job: &JobId) -> Result<MutationCancellation, Error> {
         let record = self.record(job)?;
         if record.kind != GitOperationKind::Mutation {
@@ -846,7 +827,8 @@ impl GitScheduler {
                         .ok_or_else(|| invalid("job sequence ledger is missing"))?
                 }
             };
-            if ledger.get(&job.query_key)?.is_some_and(|sequence| sequence >= job.sequence) {
+            let key = sequence_key(repository.as_deref(), &job.query_key);
+            if ledger.get(&key)?.is_some_and(|sequence| sequence >= job.sequence) {
                 return Err(invalid("job sequence must increase"));
             }
         }
@@ -856,20 +838,8 @@ impl GitScheduler {
             JobLane::Interactive => &state.interactive_waiters,
             JobLane::Background => &state.background_waiters,
         };
-        let mut superseded_waiter = false;
-        if explicit {
-            for old in waiters {
-                let old_state = lock(&old.state)?;
-                if old_state.progress.job.query_key == job.query_key
-                    && old_state.progress.job.sequence < job.sequence
-                {
-                    superseded_waiter = true;
-                    break;
-                }
-            }
-        }
         let queued = waiters.len();
-        if queued >= self.inner.limits.records && !superseded_waiter {
+        if queued >= self.inner.limits.records {
             return Err(Error::SchedulerSaturated {
                 queued: queued as u32,
                 capacity: self.inner.limits.records as u32,
@@ -888,11 +858,7 @@ impl GitScheduler {
                     continue;
                 }
                 let old_state = lock(&old.state)?;
-                if terminal(&old_state.progress.phase)
-                    || (explicit
-                        && id.query_key == job.query_key
-                        && matches!(old_state.progress.phase, JobPhase::Queued))
-                {
+                if terminal(&old_state.progress.phase) {
                     removable.push(id.clone());
                 }
             }
@@ -902,20 +868,7 @@ impl GitScheduler {
                 .sequence_ledger
                 .as_mut()
                 .ok_or_else(|| invalid("job sequence ledger is missing"))?
-                .put(&job.query_key, job.sequence)?;
-            for (id, old) in &state.records {
-                if id.query_key == job.query_key {
-                    if !old.kind.is_mutation() {
-                        request_cancellation(
-                            old,
-                            JobCancellationReason::SupersededByNewerRequest,
-                            RunningMutationPolicy::Leave,
-                        )?;
-                    }
-                }
-            }
-            prune_waiters(&mut state.interactive_waiters)?;
-            prune_waiters(&mut state.background_waiters)?;
+                .put(&sequence_key(repository.as_deref(), &job.query_key), job.sequence)?;
         }
         for id in removable {
             state.order.retain(|ordered| ordered != &id);
@@ -1040,6 +993,16 @@ impl GitScheduler {
             None
         };
         Ok(RegisteredJob { record, mutation_slot, repository_slot, read_slot })
+    }
+}
+
+fn sequence_key(repository: Option<&Path>, query_key: &str) -> String {
+    match repository {
+        Some(path) => format!(
+            "{REPOSITORY_SEQUENCE_SCOPE}:{:x}:{query_key}",
+            Sha256::digest(path.as_os_str().as_encoded_bytes())
+        ),
+        None => format!("{GLOBAL_SEQUENCE_SCOPE}:{query_key}"),
     }
 }
 

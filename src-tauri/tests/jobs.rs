@@ -138,7 +138,7 @@ async fn running_read_cancellation_is_observed_at_a_safe_checkpoint() {
 }
 
 #[tokio::test]
-async fn newer_sequence_suppresses_old_read_and_mutations_finish_during_shutdown() {
+async fn newer_sequence_preserves_old_read_and_mutations_finish_during_shutdown() {
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let old = job("graph", 1);
     let (first, started, release) = hold(
@@ -158,12 +158,9 @@ async fn newer_sequence_suppresses_old_read_and_mutations_finish_during_shutdown
     });
     queued(&scheduler, &newer).await;
     release.send(()).unwrap();
-    assert!(matches!(first.await.unwrap().unwrap_err().code, IpcErrorCode::JobCancelled));
+    first.await.unwrap().unwrap();
     second.await.unwrap().unwrap();
-    assert!(matches!(
-        scheduler.poll(&old).unwrap().phase,
-        JobPhase::Cancelled { reason: JobCancellationReason::SupersededByNewerRequest, .. }
-    ));
+    assert!(matches!(scheduler.poll(&old).unwrap().phase, JobPhase::Succeeded));
     assert!(matches!(scheduler.poll(&newer).unwrap().phase, JobPhase::Succeeded));
     let mutation = job("mutation", 1);
     let (handle, started, release) = hold(

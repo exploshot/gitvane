@@ -29,10 +29,6 @@ impl GitScheduler {
         self.0.cancel(request)
     }
 
-    pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
-        self.0.supersede_reads(job)
-    }
-
     pub fn shutdown(&self) -> Result<(), Error> {
         self.0.shutdown()
     }

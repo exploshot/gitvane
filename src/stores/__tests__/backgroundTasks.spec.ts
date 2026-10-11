@@ -111,6 +111,33 @@ describe('background tasks store', () => {
     tasks.settle(second)
   })
 
+  it('ignores a late queued poll after the running poll', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'ordered-polls', sequence: 1 }
+    const responses: Array<(value: unknown) => void> = []
+    getJobProgress.mockImplementation(() => new Promise(resolve => { responses.push(resolve) }))
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    expect(responses).toHaveLength(1)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(2)
+    responses[1]?.({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 2, totalUnits: 4,
+    } })
+    await Promise.resolve()
+    const running = tasks.tasks[0]!
+    const startedAt = running.startedAt
+    const queuedWaitMs = running.queuedWaitMs
+    expect(running.phase).toBe('running')
+    responses[0]?.({ status: 'ok', data: {
+      job, phase: { kind: 'queued' }, completedUnits: 0, totalUnits: null,
+    } })
+    await Promise.resolve()
+    expect(tasks.tasks[0]).toMatchObject({
+      phase: 'running', startedAt, queuedWaitMs, progress: { completed: 2, total: 4 },
+    })
+    tasks.settle(id)
+  })
+
   it('keeps one row and one cancel action for callers sharing a JobId', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'shared-diff', sequence: 1 }

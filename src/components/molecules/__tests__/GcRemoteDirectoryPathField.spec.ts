@@ -50,6 +50,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ path: '~', host: 'box-96core' }))
     const entries = wrapper.findAll('[data-ui="remote-connect.directory-entry"]')
     expect(entries).toHaveLength(1)
+    expect(entries[0]?.attributes('role')).toBe('option')
     expect(entries[0]?.text()).toContain('project')
     expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home/ada')
   })

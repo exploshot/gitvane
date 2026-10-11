@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -46,24 +47,22 @@ const matchLabel = computed<string | null>(() => {
     :data-kind="entry.kind"
     class="saved-view-row"
   >
-    <GcButton unstyled
-      type="button"
+    <GcListRow
       role="option"
       :data-saved-pr-view-id="entry.id"
       :data-ui="`${namespace}.row.select`"
-      :aria-selected="selected"
+      :selected="selected"
       :aria-setsize="setSize"
       :aria-posinset="position"
       :tabindex="active ? 0 : -1"
-      class="saved-view-select"
-      :class="selected ? 'saved-view-select-active' : ''"
+      density="compact"
       @focus="emit('focus')"
       @click="emit('focus'); emit('select')"
     >
-      <GcIcon v-if="entry.kind === 'rejected'" name="warning" size="branch" class="saved-view-warning" />
-      <span class="saved-view-name">{{ entry.name }}</span>
-      <span v-if="matchLabel !== null" :data-ui="`${namespace}.row.count`" class="saved-view-count">{{ matchLabel }}</span>
-    </GcButton>
+      <template v-if="entry.kind === 'rejected'" #leading><GcIcon name="warning" size="branch" class="saved-view-warning" /></template>
+      <template #title><span class="saved-view-name">{{ entry.name }}</span></template>
+      <template v-if="matchLabel !== null" #meta><span :data-ui="`${namespace}.row.count`" class="saved-view-count">{{ matchLabel }}</span></template>
+    </GcListRow>
     <div v-if="confirmingRemoval" :data-ui="`${namespace}.row.remove-confirm`" class="saved-view-actions">
       <span class="saved-view-confirm-text">{{ SAVED_PR_VIEW_COPY.removeConfirm }}</span>
       <GcButton size="micro" variant="ghost" type="button" :data-ui="`${namespace}.row.remove-confirm-yes`" :disabled="busy" @click="emit('confirmRemove')">{{ SAVED_PR_VIEW_COPY.removeConfirmYes }}</GcButton>
@@ -110,10 +109,7 @@ const matchLabel = computed<string | null>(() => {
 
 <style scoped>
 .saved-view-row { display: flex; flex-direction: column; gap: var(--gc-size-2); padding: var(--gc-size-4) var(--gc-size-12); }
-.saved-view-select { display: flex; align-items: center; gap: var(--gc-size-6); width: 100%; min-width: 0; text-align: left; font-size: var(--gc-size-11); }
-.saved-view-select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
-.saved-view-select-active { color: var(--gc-tx); background: var(--gc-acbg); }
-.saved-view-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.saved-view-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-view-count { flex: none; font-size: var(--gc-size-10); color: var(--gc-tx2); }
 .saved-view-warning { flex: none; color: var(--gc-tx2); }
 .saved-view-reason { font-size: var(--gc-size-10); color: var(--gc-tx2); }

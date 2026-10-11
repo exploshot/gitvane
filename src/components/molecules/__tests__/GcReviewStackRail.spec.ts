@@ -111,6 +111,7 @@ it('keeps long file paths in fixed-height rows with the full path in the title',
   expect(fixture.files).toHaveLength(1)
   const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0' } })
   const row = wrapper.get('[data-review-file="stack-0"]')
+  expect(row.classes()).toContain('gc-list-row')
   expect(row.attributes('style')).toContain(`height: ${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px`)
   expect(row.attributes('title')).toBe(path)
   expect(row.get('.review-stack-file-path').text()).toBe(path)

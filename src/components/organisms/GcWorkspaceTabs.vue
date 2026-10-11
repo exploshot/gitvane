@@ -6,6 +6,7 @@ import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcWorkspaceTab from '@/components/organisms/GcWorkspaceTab.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -227,19 +228,18 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     >
       <GcIcon name="moreHorizontal" size="branch" />
       <template #panel>
-        <GcButton unstyled
+        <GcListRow
           v-for="tab in tabs"
           :key="tab.id"
-          type="button"
           role="menuitem"
           :data-tab-id="tab.id"
-          :aria-current="isTabCurrent(tab.id) ? 'true' : undefined"
+          :selected="isTabCurrent(tab.id)"
           :title="tabDisplayLabel(tab)"
-          class="block w-full min-w-0 rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 break-words hover:bg-elev focus-visible:outline focus-visible:outline-ac"
+          density="compact" class="rounded-gc-4"
           @click="selectTab(tab.id)"
         >
-          <span>{{ tabDisplayLabel(tab) }}</span>
-        </GcButton>
+          <template #title>{{ tabDisplayLabel(tab) }}</template>
+        </GcListRow>
       </template>
     </GcMenuButton>
     <div ref="stripRef" :class="WORKSPACE_TAB_STRIP_CLASSES" @scroll="cancelDrag">

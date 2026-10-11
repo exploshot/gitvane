@@ -23,6 +23,7 @@ describe('GcRepoCard', () => {
     })
     const badge = wrapper.findAll('span').find((span) => span.text() === 'Current')
     expect(badge?.classes()).toContain('shrink-0')
+    expect(wrapper.get('.repo-row').attributes('aria-current')).toBe('true')
   })
 
   it('orders freshness, open and overflow in one trailing group', () => {

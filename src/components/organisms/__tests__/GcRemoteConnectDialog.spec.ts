@@ -358,6 +358,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     await openDialog(wrapper)
     const options = wrapper.findAll('[data-ui="remote-connect.host-option"]')
     expect(options).toHaveLength(3)
+    expect(options[0]?.classes()).toContain('gc-list-row')
     const elements = options.map(option => option.element as HTMLElement)
     elements[0]?.focus()
     expect(document.activeElement).toBe(elements[0])

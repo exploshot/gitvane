@@ -1585,6 +1585,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-runs.empty"]').text()).toContain(AGENT_RUN_COPY.empty)
     expect(wrapper.get('[data-ui="agent-runs.empty"]').classes()).toContain('gc-empty-state--stage')
+    expect(wrapper.get('[data-ui="agent-runs.new-task"]').classes()).toContain('h-gc-34')
     await wrapper.get('[data-ui="agent-runs.new-task"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-author.form"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-run-id]')).toHaveLength(0)

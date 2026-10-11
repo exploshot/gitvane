@@ -77,6 +77,14 @@ export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase track
 export const SECTION_PANEL_CLASSES = 'text-gc-13 font-semibold text-tx'
 export const SECTION_COUNT_CLASSES = 'shrink-0 rounded-gc-4 bg-elev px-gc-4 text-gc-10 font-medium tracking-normal text-tx3'
 
+export const LIST_ROW_DENSITIES = {
+  compact: 'min-h-gc-28 gap-gc-6 px-gc-8 py-gc-4 text-gc-11_5',
+  comfortable: 'min-h-gc-40 gap-gc-8 px-gc-12 py-gc-8 text-gc-12_5',
+} as const
+
+export const LIST_ROW_BASE_CLASSES = 'group flex w-full min-w-0 items-center border-b border-bd2 text-left text-tx hover:bg-elev disabled:cursor-not-allowed disabled:opacity-dimmed aria-disabled:cursor-not-allowed aria-disabled:opacity-dimmed'
+export const LIST_ROW_SELECTED_CLASSES = 'bg-acbg text-tx hover:bg-acbg'
+
 export const BUTTON_SIZES = {
   default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13 font-semibold',
   row: 'h-gc-19 gap-gc-4 rounded-gc-4 px-gc-7 text-gc-10_5 font-semibold',

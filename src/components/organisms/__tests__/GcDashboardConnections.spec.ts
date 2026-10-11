@@ -70,7 +70,7 @@ describe('GcDashboardConnections', () => {
     const authored = inboxRow(2, { connectionId: second.connectionId })
     store.pages = { reviewRequested: inboxPage('reviewRequested', [review]), authored: inboxPage('authored', [authored]) }
     await wrapper.vm.$nextTick()
-    const rows = wrapper.findAll('.dashboard-pr-row')
+    const rows = wrapper.findAll('[data-ui="dashboard-pr.row"]')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.text()).toContain(DASHBOARD_PR_COPY.account(account.login))
     expect(rows[1]!.text()).toContain(DASHBOARD_PR_COPY.account(second.login))
@@ -129,7 +129,7 @@ describe('GcDashboardConnections', () => {
     expect(useMessagesStore().items.some(item => item.text.includes(DASHBOARD_PR_COPY.refreshFailed))).toBe(true)
     expect(wrapper.text()).not.toContain('Provider unavailable')
     expect(useMessagesStore().items.some(item => item.detail?.includes('Provider unavailable'))).toBe(true)
-    await wrapper.get('.dashboard-pr-row').trigger('click')
+    await wrapper.get('[data-ui="dashboard-pr.row"]').trigger('click')
     expect(open).toHaveBeenCalledWith(row)
   })
 })

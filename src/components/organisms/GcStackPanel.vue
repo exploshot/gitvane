@@ -6,6 +6,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -200,7 +201,7 @@ function toggleRestorePoint(operationId: string) {
                   <GcButton :data-stack-toggle-commits="row.branchName" size="row" variant="ghost" :aria-expanded="expandedCommits.includes(row.branchName)" :disabled="!rowSummary(row.branchName) || rowSummary(row.branchName)?.unavailable !== null" @click.stop="toggleCommits(row.branchName)">{{ expandedCommits.includes(row.branchName) ? STACK_ROW_COPY.hideCommits : STACK_ROW_COPY.showCommits }}<template v-if="rowSummary(row.branchName)?.unavailable === null"> · {{ STACK_ROW_COPY.commits(rowSummary(row.branchName)!.ahead) }}</template></GcButton>
                 </div>
                 <div v-if="expandedCommits.includes(row.branchName)" class="sp-row-commits" :data-stack-commits="row.branchName">
-                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><GcButton unstyled type="button" @click.stop="emit('openHistory', commit.oid)"><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code> {{ commit.subject }}</GcButton></li></ol>
+                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><GcListRow density="compact" @click.stop="emit('openHistory', commit.oid)"><template #leading><code>{{ commit.oid.slice(0, STACK_SHORT_OID_LENGTH) }}</code></template><template #title>{{ commit.subject }}</template></GcListRow></li></ol>
                   <p v-if="rowSummary(row.branchName)?.commitsTruncated">{{ STACK_ROW_COPY.moreCommits }}</p>
                 </div>
 
@@ -353,11 +354,11 @@ function toggleRestorePoint(operationId: string) {
           <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.timeline" />
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
-              <div class="sp-timeline-entry">
-                <GcButton unstyled type="button" :aria-expanded="expandedOperations.has(entry.id)" @click="toggleOperation(entry.id)"><span class="sp-chevron">{{ expandedOperations.has(entry.id) ? STACK_VIEW_COPY.expandedGlyph : STACK_VIEW_COPY.collapsedGlyph }}</span>{{ timelineLabel(entry) }}</GcButton>
-                <time :datetime="dateTime(entry.updatedAtUnixMs)">{{ relativeTimestamp(entry.updatedAtUnixMs) }}</time>
-                <GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" data-stack-timeline-undo class="sp-timeline-undo" size="row" variant="ghost" :class="{ 'is-latest': entry.id === latestUndoableRestackId }" :disabled="mutationBusy" @click="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton>
-              </div>
+              <GcListRow as="div" role="group" tabindex="-1" density="compact" class="sp-timeline-entry" @click="toggleOperation(entry.id)">
+                <template #title><GcButton unstyled type="button" :aria-expanded="expandedOperations.has(entry.id)" @click.stop="toggleOperation(entry.id)"><span class="sp-chevron">{{ expandedOperations.has(entry.id) ? STACK_VIEW_COPY.expandedGlyph : STACK_VIEW_COPY.collapsedGlyph }}</span><strong>{{ timelineLabel(entry) }}</strong></GcButton></template>
+                <template #meta><time :datetime="dateTime(entry.updatedAtUnixMs)">{{ relativeTimestamp(entry.updatedAtUnixMs) }}</time></template>
+                <template #actions><GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" data-stack-timeline-undo class="sp-timeline-undo" size="row" variant="ghost" :class="{ 'is-latest': entry.id === latestUndoableRestackId }" :disabled="mutationBusy" @click.stop="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton></template>
+              </GcListRow>
               <ul v-if="expandedOperations.has(entry.id)" class="sp-operation-branches"><li v-for="branchName in operationBranchNames(entry)" :key="branchName">{{ branchName }}</li><li v-if="state.restorePoints.some((point) => point.operationId === entry.id)">{{ STACK_VIEW_COPY.restorePointLabel }} · {{ stack?.trunkBranch }}</li></ul>
               <p v-if="entry.kind === 'submit' && entry.steps.some((step) => step.state === 'uncertain')">{{ STACK_VIEW_COPY.uncertainSubmissionGuidance }}</p>
               <GcButton v-if="canRecoverSubmission(entry)" :data-stack-recover="entry.id" :disabled="mutationBusy" @click="recoverSubmission(entry)">{{ state.operationBusy && operation?.id === entry.id ? STACK_VIEW_COPY.recoveringSubmission : STACK_VIEW_COPY.recoverSubmission }}</GcButton>
@@ -478,9 +479,6 @@ function toggleRestorePoint(operationId: string) {
 .sp-row-meta { color: var(--gc-tx3); }
 .sp-row-explanation { color: var(--gc-tx2); }
 .sp-row-commits { overflow: auto; max-height: var(--gc-size-180); border-top: 1px solid var(--gc-bd); padding-top: var(--gc-size-6); }
-.sp-row-commits li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-row-commits button { color: var(--gc-tx2); text-align: left; }
-.sp-row-commits button:hover, .sp-row-commits button:focus-visible { color: var(--gc-ac2); }
 .sp-title h2 { font-weight: 600; }
 .sp-tools { display: flex; flex-wrap: wrap; gap: var(--gc-size-6); margin-top: var(--gc-size-8); }
 .sp-detail { padding: var(--gc-size-18) var(--gc-size-16); margin: 0; border: 0; border-bottom: 1px solid var(--gc-bd); border-radius: 0; box-shadow: none; }
@@ -492,12 +490,10 @@ function toggleRestorePoint(operationId: string) {
 .sp-detail dl { display: grid; grid-template-columns: var(--gc-size-90) minmax(0, 1fr); gap: var(--gc-size-9) var(--gc-size-10); margin: var(--gc-size-16) 0; font-size: var(--gc-size-11_5); }
 .sp-detail dd, .sp-binding { overflow-wrap: anywhere; }
 .sp-detail dt, .sp-timeline time { color: var(--gc-tx3); }
-.sp-timeline li { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) 0; }
-.sp-timeline-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--gc-size-6); white-space: nowrap; }
+.sp-timeline li { border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
+.sp-timeline-entry { white-space: nowrap; }
 .sp-restore-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gc-size-8); }
-.sp-timeline-entry > button:first-child { min-width: 0; overflow-wrap: anywhere; }
-.sp-timeline-entry > button:last-child, .sp-restore-row > button { flex-shrink: 0; white-space: nowrap; }
-.sp-timeline-entry > button:first-child { text-align: left; color: var(--gc-tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sp-restore-row > button { flex-shrink: 0; white-space: nowrap; }
 .sp-timeline-undo { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
 .sp-timeline-undo.is-latest, .sp-timeline li:hover .sp-timeline-undo, .sp-timeline li:focus-within .sp-timeline-undo { opacity: 1; pointer-events: auto; }
 .sp-timeline-undo:hover, .sp-timeline-undo:focus-visible { background: var(--gc-elev2); color: var(--gc-tx); }

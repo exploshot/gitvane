@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
 import GcStatusCode from '@/components/atoms/GcStatusCode.vue'
 import GcFilePath from '@/components/molecules/GcFilePath.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import { fileDiffStats } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
@@ -20,23 +20,23 @@ const binary = computed(() => 'hunks' in props.file ? props.file.binary : props.
 </script>
 
 <template>
-  <GcButton unstyled
-    type="button"
+  <GcListRow
     data-commit-file-row
     :data-commit-file-path="path"
     :data-selected="selected"
-    :aria-current="selected ? 'true' : undefined"
-    :class="selected ? 'bg-acbg' : 'hover:bg-elev'"
+    :selected="selected"
+    density="compact"
     :style="{ height: `${COMMIT_ROW_HEIGHT_PX}px` }"
-    class="flex w-full items-center gap-gc-9 border-b border-bd2 px-gc-8 text-left text-gc-12"
     @click="emit('select', path)"
   >
-    <GcStatusCode :status="file.status" />
-    <GcFilePath :path="path" class="flex-1" />
+    <template #leading><GcStatusCode :status="file.status" /></template>
+    <template #title><GcFilePath :path="path" /></template>
+    <template #meta>
     <span v-if="updating && counts" data-diff-counts-updating class="shrink-0 text-gc-11 text-tx3" :title="DIFF_FILE_STATS.updating" :aria-label="DIFF_FILE_STATS.updating">{{ DIFF_FILE_STATS.unknown }}</span>
     <span v-if="counts && !binary" data-diff-additions class="shrink-0 text-gc-11 text-green">{{ REPOSITORY_COPY.additions(counts.additions) }}</span>
     <span v-if="counts && !binary" data-diff-deletions class="shrink-0 text-gc-11 text-red">{{ REPOSITORY_COPY.deletions(counts.deletions) }}</span>
     <span v-if="binary" class="shrink-0 text-gc-11 text-tx3">{{ DIFF_FILE_STATS.binary }}</span>
     <span v-else-if="!counts" class="shrink-0 text-gc-11 text-tx3" :title="DIFF_FILE_STATS.pending" :aria-label="DIFF_FILE_STATS.pending">{{ DIFF_FILE_STATS.unknown }}</span>
-  </GcButton>
+    </template>
+  </GcListRow>
 </template>

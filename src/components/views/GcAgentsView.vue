@@ -487,14 +487,8 @@ const {
 .agents-rail-list { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-8); }
 .agents-rail-state { padding: var(--gc-size-12); color: var(--gc-tx2); }
 .agents-rail-list--empty { display: flex; flex-direction: column; }
-.agents-run-card { display: flex; flex-direction: column; align-items: stretch; gap: var(--gc-size-6); width: 100%; text-align: left; padding: var(--gc-size-10); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); margin-bottom: var(--gc-size-6); }
-.agents-run-card.selected { border-color: var(--gc-ac); background: var(--gc-acbg); box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
-.agents-run-top, .agents-run-bottom { display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
-.agents-run-top strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-avatar { display: grid; flex: none; place-items: center; width: var(--gc-size-28); height: var(--gc-size-28); border-radius: var(--gc-size-6); background: var(--gc-agent-feature); font-size: calc(var(--gc-size-10) + var(--gc-ui-font-offset)); color: var(--gc-on-accent); }
 .agents-avatar.large { width: var(--gc-size-36); height: var(--gc-size-36); }
-.agents-run-meta, .agents-run-bottom { font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); color: var(--gc-tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agents-run-bottom > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .agents-rail-footer { border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); max-height: 36%; overflow: auto; }
 .agents-ownership { padding: var(--gc-size-8); overflow-wrap: anywhere; }
 .agents-ownership li { display: grid; gap: var(--gc-size-4); border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8) 0; }

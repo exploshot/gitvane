@@ -4,6 +4,7 @@ import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import { AGENT_RAIL_GROUPS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import type { AgentRun, AgentRunId } from '@/types/generated/bindings'
@@ -69,7 +70,7 @@ defineEmits<{
                 :line="AGENT_RUN_COPY.empty"
                 layout="stage"
               >
-                <GcButton variant="primary" size="row" data-ui="agent-runs.new-task" @click="$emit('new-task')">{{ AGENT_WORKBENCH_COPY.newTask }}</GcButton>
+                <GcButton variant="primary" data-ui="agent-runs.new-task" @click="$emit('new-task')">{{ AGENT_WORKBENCH_COPY.newTask }}</GcButton>
               </GcEmptyState>
               <GcEmptyState
                 v-else-if="matchingRuns.length === 0"
@@ -82,45 +83,25 @@ defineEmits<{
               >
                 <section
                   v-if="matchingRuns.some(run => agentRuns.groupedRuns[group].some(row => row.runId === run.runId))"
-                  class="agents-run-group"
                   :data-group="group"
                 >
                   <GcSectionHeader variant="eyebrow" as="h4" class="px-gc-4 pt-gc-12 pb-gc-6"
                     :title="group === 'failed' || group === 'blocked' ? '' : AGENT_RUN_COPY.groups[group]"
                     :count="matchingRuns.filter(run => agentRuns.groupedRuns[group].some(row => row.runId === run.runId)).length" />
-                  <GcButton unstyled
+                  <GcListRow
                     v-for="run in matchingRuns.filter(row => agentRuns.groupedRuns[group].some(item => item.runId === row.runId))"
                     :key="run.runId"
-                    type="button"
-                    class="agents-run-card"
-                    :class="{ selected: selectedRunId === run.runId }"
+                    :selected="selectedRunId === run.runId"
                     :aria-pressed="selectedRunId === run.runId"
                     :data-ui="`agent-workspace.run.${run.runId}`"
+                    class="mb-gc-6 rounded-gc-6 border border-bd"
                     @click="$emit('select-run', run.runId)"
                   >
-                    <span class="agents-run-top">
-                      <span class="agents-avatar">
-                        {{ run.kind.slice(0, 2).toUpperCase() }}
-                      </span>
-                      <strong>
-                        {{ runTitle(run) }}
-                      </strong>
-                    </span>
-                    <span class="agents-run-meta">
-                      {{ run.runId }} · {{ runGroup(run) }}
-                    </span>
-                    <span class="agents-run-bottom">
-                      <span
-                        class="agents-state"
-                        :data-state="run.state"
-                      >
-                        {{ run.state === 'failed' || run.state === 'recoveryBlocked' ? '' : run.state }}
-                      </span>
-                      <span>
-                        {{ run.worktreePath === null ? AGENT_WORKSPACE_COPY.noWorktree : visibleRepositoryText(run.worktreePath) }}
-                      </span>
-                    </span>
-                  </GcButton>
+                    <template #leading><span class="grid h-gc-28 w-gc-28 place-items-center rounded-gc-6 bg-agent-feature text-gc-10 text-on-accent">{{ run.kind.slice(0, 2).toUpperCase() }}</span></template>
+                    <template #title><strong>{{ runTitle(run) }}</strong></template>
+                    <template #subtitle>{{ run.runId }} · {{ runGroup(run) }} · {{ run.worktreePath === null ? AGENT_WORKSPACE_COPY.noWorktree : visibleRepositoryText(run.worktreePath) }}</template>
+                    <template #meta><span :data-state="run.state">{{ run.state === 'failed' || run.state === 'recoveryBlocked' ? '' : run.state }}</span></template>
+                  </GcListRow>
                 </section>
               </template>
             </div>

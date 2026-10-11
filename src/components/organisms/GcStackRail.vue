@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -61,15 +62,15 @@ const emit = defineEmits<{
 
               <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
                 <GcSectionHeader variant="eyebrow" as="h3" :title="group.heading" />
-                <GcButton unstyled
+                <GcListRow
                   v-for="entry in group.operations" :key="entry.id"
-                  type="button" :data-stack-recovery-operation="entry.id"
-                  class="text-left text-gc-12 text-tx2 hover:text-tx"
+                  :data-stack-recovery-operation="entry.id" density="compact"
                   :disabled="mutationBusy || !state.stacks.some((candidate) => candidate.id === entry.stackId)"
                   @click="emit('selectRecovery', entry)"
                 >
-                  {{ entry.stackId }} — {{ operationLabel(entry) }}
-                </GcButton>
+                  <template #title>{{ entry.stackId }}</template>
+                  <template #meta>{{ operationLabel(entry) }}</template>
+                </GcListRow>
               </div>
             </div>
     </GcIsland>

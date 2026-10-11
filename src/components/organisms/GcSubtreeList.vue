@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -94,17 +95,17 @@ function pull(subtree: SubtreeEntry): void {
             <GcOidToken @copy-error="reportOidCopyFailure" :data-ui="`${namespace}.subtree-last-sync`" :oid="subtree.lastSyncCommit" />
           </span>
           <div class="flex flex-wrap items-center gap-gc-4">
-            <label :data-ui="`${namespace}.subtree-pull-remote-label`" class="text-tx3">
-              {{ copy.subtreePullRemoteLabel }}
+            <GcFormField :data-ui="`${namespace}.subtree-pull-remote-label`" class="text-tx3" :label="copy.subtreePullRemoteLabel">
+              
               <GcTextInput
                 v-model="stateByPrefix[subtree.prefix].remoteUrl"
                 type="text"
                 :disabled="isPullPending(subtree.prefix)"
                 :data-ui="`${namespace}.subtree-pull-remote`"
               />
-            </label>
-            <label :data-ui="`${namespace}.subtree-pull-ref-label`" class="text-tx3">
-              {{ copy.subtreePullRefLabel }}
+            </GcFormField>
+            <GcFormField :data-ui="`${namespace}.subtree-pull-ref-label`" class="text-tx3" :label="copy.subtreePullRefLabel">
+              
               <GcTextInput
                 v-model="stateByPrefix[subtree.prefix].ref"
                 type="text"
@@ -112,16 +113,16 @@ function pull(subtree: SubtreeEntry): void {
                 :disabled="isPullPending(subtree.prefix)"
                 :data-ui="`${namespace}.subtree-pull-ref`"
               />
-            </label>
-            <label :data-ui="`${namespace}.subtree-pull-squash-label`" class="text-tx3">
+            </GcFormField>
+            <GcFormField :data-ui="`${namespace}.subtree-pull-squash-label`" class="text-tx3" :label="copy.subtreePullSquashLabel" inline>
               <GcCheckbox
                 v-model="stateByPrefix[subtree.prefix].squash"
                 :label="copy.subtreePullSquashLabel"
                 :disabled="isPullPending(subtree.prefix)"
                 :data-ui="`${namespace}.subtree-pull-squash`"
               />
-              {{ copy.subtreePullSquashLabel }}
-            </label>
+              
+            </GcFormField>
             <GcButton
               :disabled="isPullPending(subtree.prefix)"
               :data-ui="`${namespace}.subtree-pull-action`"

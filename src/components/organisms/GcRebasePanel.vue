@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -105,14 +106,14 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
           </template>
         </GcModal>
         <fieldset :disabled="session.busy || !!session.execution?.pause || session.executionFailed || loadState !== 'ready'" class="flex flex-col gap-gc-8">
-          <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
-            {{ REBASE_COPY.upstream }}
+          <GcFormField class="flex flex-col gap-gc-4 text-gc-12 text-tx2" :label="REBASE_COPY.upstream">
+            
             <GcTextInput v-model="session.upstreamOid" surface="raised" class="p-gc-6 text-tx" />
-          </label>
-          <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
-            {{ REBASE_COPY.head }}
+          </GcFormField>
+          <GcFormField class="flex flex-col gap-gc-4 text-gc-12 text-tx2" :label="REBASE_COPY.head">
+            
             <GcTextInput v-model="session.headOid" surface="raised" class="p-gc-6 text-tx" />
-          </label>
+          </GcFormField>
           <GcButton :disabled="recoveriesLoading || !session.upstreamOid.trim() || !session.headOid.trim()" @click="rebase.buildPlan(repoPath)">{{ REBASE_COPY.build }}</GcButton>
         </fieldset>
         <template v-if="session.plan">

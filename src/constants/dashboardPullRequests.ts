@@ -1,6 +1,7 @@
 import type { PrInboxBucket, PrInboxFilter } from '@/types/generated/bindings'
 
 export const DASHBOARD_PR_LIMIT = 4
+export const DASHBOARD_PR_ALL_ID = 'all'
 export const DASHBOARD_PR_BUCKETS: readonly PrInboxBucket[] = ['reviewRequested', 'authored']
 export const DASHBOARD_PR_FILTER: PrInboxFilter = { query: null, includeDrafts: true }
 export const DASHBOARD_PR_COPY = {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
@@ -258,25 +259,25 @@ watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
 <template>
     <div v-if="insightsEnabled && insightsState === 'ready' && dateMap !== null" class="flex shrink-0 flex-col gap-gc-4 border-b border-bd text-gc-11_5 text-tx2">
         <GcToolbar :label="GRAPH_INSIGHTS_COPY.overlay" density="compact"><template #start>
-        <label class="flex items-center gap-gc-4">{{ GRAPH_INSIGHTS_COPY.overlay }}
+        <GcFormField inline class="flex items-center gap-gc-4" :label="GRAPH_INSIGHTS_COPY.overlay">
           <GcSelect data-ui="graph-insights.metric" class="rounded border border-bd bg-bg px-gc-4" :value="heatMetric" @change="metricInput">
             <option value="off">{{ GRAPH_INSIGHTS_COPY.off }}</option>
             <option value="churn">{{ GRAPH_INSIGHTS_COPY.churn }}</option>
             <option value="filesChanged">{{ GRAPH_INSIGHTS_COPY.filesChanged }}</option>
           </GcSelect>
-        </label>
+        </GcFormField>
         </template></GcToolbar>
         <div v-if="dateMap.bins.length > 0" data-ui="graph-insights.minimap" role="group" :aria-label="GRAPH_INSIGHTS_COPY.minimap">
           <div class="flex h-gc-24 items-end gap-px" aria-hidden="true">
             <div v-for="(bin, index) in dateMap.bins" :key="index" class="min-w-0 flex-1 bg-ac2" :class="index < dateFromBin || index > dateToBin ? 'opacity-30' : 'opacity-80'" :style="{ height: minimapHeight(bin.count) }" />
           </div>
           <GcToolbar :label="GRAPH_INSIGHTS_COPY.minimap" density="compact"><template #start>
-            <label class="min-w-0 flex-1">{{ GRAPH_INSIGHTS_COPY.from }}
+            <GcFormField class="min-w-0 flex-1" :label="GRAPH_INSIGHTS_COPY.from">
               <GcTextInput data-ui="graph-insights.from" type="range" class="w-full" :min="0" :max="dateMap.bins.length - 1" :value="dateFromBin" @input="brushInput($event, 'from')" />
-            </label>
-            <label class="min-w-0 flex-1">{{ GRAPH_INSIGHTS_COPY.to }}
+            </GcFormField>
+            <GcFormField class="min-w-0 flex-1" :label="GRAPH_INSIGHTS_COPY.to">
               <GcTextInput data-ui="graph-insights.to" type="range" class="w-full" :min="0" :max="dateMap.bins.length - 1" :value="dateToBin" @input="brushInput($event, 'to')" />
-            </label>
+            </GcFormField>
             <GcButton size="text" variant="link" v-if="dateSelection !== null" data-ui="graph-insights.clear" type="button"  @click="clearDateBrush">{{ GRAPH_INSIGHTS_COPY.clear }}</GcButton>
           </template></GcToolbar>
         </div>

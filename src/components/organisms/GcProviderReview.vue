@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -22,6 +24,7 @@ import { PROVIDER_COPY as copy, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_TERMIN
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
+import { REVIEW_MODE_COPY } from '@/constants/reviewAnalysis'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -36,6 +39,12 @@ const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: str
 const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; section: [value: ReviewTabSection]; selectedPath: [value: string | null]; clearStackScope: [] }>()
 const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.request.changedFiles,
   props.detail.files.items.length, props.detail.files.nextCursor !== null || props.filesAutoPaging === true))
+const reviewSectionTabs = computed(() => [
+  { id: 'files', label: copy.files, count: filesCountLabel.value },
+  { id: 'comments', label: copy.comments, count: props.detail.comments.items.length },
+  { id: 'checks', label: copy.checks, count: checks.value.length },
+  ...(section.value === 'constellation' ? [{ id: 'constellation' as const, label: REVIEW_MODE_COPY.constellation }] : []),
+] as const)
 
 const drafts = useReviewDraftsStore()
 const reviews = useReviewTabsStore()
@@ -223,11 +232,7 @@ function updateAction(event: Event): void {
         </template>
       </template>
     </GcModal>
-    <nav class="review-tabs" :aria-label="copy.review">
-      <GcButton unstyled type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ copy.files }} ({{ filesCountLabel }})</GcButton>
-      <GcButton unstyled type="button" :class="{ active: section === 'comments' }" @click="section = 'comments'">{{ copy.comments }} ({{ detail.comments.items.length }})</GcButton>
-      <GcButton unstyled type="button" :class="{ active: section === 'checks' }" @click="section = 'checks'">{{ copy.checks }} ({{ checks.length }})</GcButton>
-    </nav>
+    <GcTabs v-model="section" class="review-tabs" variant="underline" :label="copy.review" :tabs="reviewSectionTabs" />
     <div v-if="section === 'constellation'" class="review-constellation-host"><slot name="constellation" /></div>
     <div v-else-if="section === 'files'" class="review-files">
       <GcPrDiffViewer ref="diffViewer" :files="detail.files.items" :selected-path="selectedPath" :review-tab-id="id"
@@ -270,7 +275,7 @@ function updateAction(event: Event): void {
     </div>
     <form v-if="!hasDraftRecord && reviewComposerOpen" ref="reviewForm" class="review-submit" @submit.prevent="emit('submit')">
       <GcSectionHeader variant="panel" as="h3" :title="copy.review" />
-      <label>{{ copy.reviewBody }}<GcTextarea :value="draft" rows="4" maxlength="65536" :disabled="submitting" @input="updateDraft" /></label>
+      <GcFormField :label="copy.reviewBody"><GcTextarea :value="draft" rows="4" maxlength="65536" :disabled="submitting" @input="updateDraft" /></GcFormField>
       <p v-if="approvalWithoutComment" class="review-submit-note">{{ copy.gitlabApproval }}</p>
       <div class="review-submit-actions">
         <GcButton :disabled="submitting" @click="closeReviewComposer">{{ draftCopy.cancel }}</GcButton>
@@ -287,9 +292,6 @@ function updateAction(event: Event): void {
 <style scoped>
 .provider-review { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
 .review-constellation-host { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.review-tabs { display: flex; flex: none; gap: var(--gc-size-14); padding: 0 var(--gc-size-12); border-block: var(--gc-size-1) solid var(--gc-bd); }
-.review-tabs button { padding: var(--gc-size-8) 0; color: var(--gc-tx3); font-size: var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; }
-.review-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
 .review-files { gap: var(--gc-size-6); padding: var(--gc-size-6); display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 .review-empty { padding: var(--gc-size-28); color: var(--gc-tx3); font-size: var(--gc-size-13); }
 .review-comments, .review-checks { display: grid; min-height: 0; flex: 1; align-content: start; gap: var(--gc-size-12); overflow: auto; padding: var(--gc-size-20) var(--gc-size-24); }

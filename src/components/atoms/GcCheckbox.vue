@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { inject } from 'vue'
+import type { Ref } from 'vue'
+import { FORM_FIELD_HINT_ID } from '@/constants/formField'
+const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID, undefined)
 defineProps<{ label: string; disabled?: boolean }>()
 const model = defineModel<boolean>({ required: true })
 </script>
 
 <template>
-  <input v-model="model" class="gc-checkbox" type="checkbox" :aria-label="label" :disabled="disabled">
+  <input v-model="model" class="gc-checkbox" type="checkbox" :aria-label="label" :aria-describedby="hintId" :disabled="disabled">
 </template>
 
 <style scoped>

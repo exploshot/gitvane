@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import { storeToRefs } from 'pinia'
@@ -9,6 +10,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { useClock } from '@/composables/useClock'
@@ -113,27 +115,16 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
       <template #start><h1 class="pr-toolbar-heading">{{ PR_DASHBOARD_COPY.heading }}</h1></template>
       <template #center>
       <GcSearchInput v-model="searchDraft" class="pr-search" :label="PR_DASHBOARD_COPY.searchLabel" :placeholder="PR_DASHBOARD_COPY.searchPlaceholder" />
-      <div role="group" :aria-label="PR_DASHBOARD_COPY.filterLabel" class="pr-pills">
-        <GcButton unstyled
-          v-for="pill in PR_FILTER_PILLS"
-          :key="pill.id"
-          type="button"
-          class="pr-pill"
-          :aria-pressed="selectedPill === pill.id"
-          :class="selectedPill === pill.id ? 'pr-pill-active' : ''"
-          @click="selectFilter(pill.id)"
-        >
-          {{ pill.label }}
-        </GcButton>
-      </div>
+      <GcTabs class="pr-pills" :label="PR_DASHBOARD_COPY.filterLabel" :tabs="PR_FILTER_PILLS"
+        :model-value="selectedPill" @update:model-value="selectFilter" />
       </template>
       <template #end>
-      <label class="pr-sort">
-        <span class="sr-only">{{ PR_DASHBOARD_COPY.sortLabel }}</span>
+      <GcFormField class="pr-sort" :label="PR_DASHBOARD_COPY.sortLabel">
+        
         <GcSelect :value="sort" @change="selectSort">
           <option v-for="option in PR_SORT_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
         </GcSelect>
-      </label>
+      </GcFormField>
       <GcTooltip v-slot="{ describedBy }" :text="syncTooltip">
         <GcButton data-ui="pull-request.sync" :disabled="syncState === 'syncing'" :aria-busy="syncState === 'syncing'" :aria-describedby="describedBy" @click="store.refresh()">
           <GcIcon v-if="syncState === 'syncing'" name="spinner" size="control" class="pr-spin motion-reduce:animate-none" />
@@ -157,9 +148,6 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
 .pr-content { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; flex: 1; overflow: hidden; }
 .pr-card { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
 .pr-search { flex: 1; min-width: var(--gc-size-168); }
-.pr-pills { display: flex; gap: var(--gc-size-6); flex: none; }
-.pr-pill { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-20); padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-12); color: var(--gc-tx3); background: transparent; }
-.pr-pill-active { background: var(--gc-acbg); color: var(--gc-tx); border-color: var(--gc-ac); }
 .pr-sort select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-5) var(--gc-size-8); font-size: var(--gc-size-12); }
 .pr-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }
 .pr-spin { animation: pr-spin 1s linear infinite; }

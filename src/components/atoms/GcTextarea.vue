@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { inject, ref } from 'vue'
+import type { Ref } from 'vue'
+import { FORM_FIELD_HINT_ID } from '@/constants/formField'
+const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID, undefined)
 
 defineProps<{ modelValue?: string; value?: string; surface?: 'raised' | 'sunken' }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -8,7 +11,7 @@ defineExpose({ focus: () => element.value?.focus(), element, getElement: () => e
 </script>
 
 <template>
-  <textarea ref="element" :value="modelValue ?? value" :class="{ 'gc-textarea-surface': surface, 'gc-textarea-sunken': surface === 'sunken' }" @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" />
+  <textarea ref="element" :value="modelValue ?? value" :aria-describedby="hintId" :class="{ 'gc-textarea-surface': surface, 'gc-textarea-sunken': surface === 'sunken' }" @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" />
 </template>
 
 <style scoped>

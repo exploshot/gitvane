@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcFlowExecutionDetails from '@/components/molecules/GcFlowExecutionDetails.vue'
 import GcFlowExecutionRow from '@/components/molecules/GcFlowExecutionRow.vue'
@@ -28,7 +28,7 @@ const emptyDetail = computed(() => availableExecutions.value.length ? undefined
 
 <template>
   <GcFlowTabFrame :title="FLOW_COPY.execution" :inspector="availableExecutions.length > 0">
-    <template #toolbar><GcSegmentedControl v-model="runFilter" :label="FLOW_COPY.filterStatus" :options="filterOptions" /></template>
+    <template #toolbar><GcTabs v-model="runFilter" :label="FLOW_COPY.filterStatus" :tabs="filterOptions" /></template>
     <template #actions><GcButton data-ui="flow.refresh-executions" :disabled="!record" @click="record && refreshExecutions(record.summary.id)">{{ FLOW_COPY.refresh }}</GcButton></template>
     <template #main>
       <div v-if="filteredExecutions.length" class="flow-run-list" data-ui="flow.executions">

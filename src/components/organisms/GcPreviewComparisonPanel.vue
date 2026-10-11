@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
@@ -52,6 +53,11 @@ const repositoryUnavailable = computed(() => repositoryLost(baseState.value) || 
 const basePane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
 const headPane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
 const view = ref<'sideBySide' | 'before' | 'after'>('sideBySide')
+const comparisonTabs = [
+  { id: 'sideBySide', label: copy.sideBySide, dataUi: 'preview.show-both' },
+  { id: 'before', label: copy.beforeOnly, dataUi: 'preview.show-before' },
+  { id: 'after', label: copy.afterOnly, dataUi: 'preview.show-after' },
+] as const
 const viewport = ref<'desktop' | 'tablet' | 'mobile'>('desktop')
 const route = ref('/')
 const copiedFrom = ref<string | null>(null)
@@ -293,9 +299,7 @@ defineExpose({
     <GcToolbar :label="copy.compare" bordered>
       <template #start>
       <template v-if="!identicalRevisions">
-        <GcButton :aria-pressed="view === 'sideBySide'" data-ui="preview.show-both" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
-        <GcButton :aria-pressed="view === 'before'" data-ui="preview.show-before" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
-        <GcButton :aria-pressed="view === 'after'" data-ui="preview.show-after" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
+        <GcTabs v-model="view" :label="copy.compare" :tabs="comparisonTabs" size="compact" />
         <GcButton v-if="active(baseState)" @click="store.stop(baseId)">{{ copy.stopBefore }}</GcButton>
         <GcButton v-if="active(headState)" @click="store.stop(headId)">{{ copy.stopAfter }}</GcButton>
       </template>

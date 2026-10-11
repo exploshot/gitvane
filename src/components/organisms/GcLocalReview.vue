@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -49,6 +51,12 @@ const mergeConfirmation = ref<LocalMergeConfirmationOperation | null>(null)
 const selectedFile = computed(() => props.review.files.find((file) => diffFilePath(file) === props.review.selectedPath)
   ?? props.review.files[0] ?? null)
 const selectedPath = computed(() => selectedFile.value === null ? null : diffFilePath(selectedFile.value))
+const sectionTabs = computed(() => [
+  { id: 'files', label: copy.files, count: props.review.files.length },
+  { id: 'comments', label: copy.comments },
+  { id: 'agent', label: agentCopy.tab, dataUi: 'local-review.agent-tab' },
+  { id: 'checks', label: copy.checks },
+] as const)
 const checkStatus = computed(() => props.review.checkVerdict?.kind === 'Red'
   ? '' : localCheckVerdictCopy(props.review.checkVerdict))
 const agentReports = ref<LocalAgentReviewReport[]>([])
@@ -262,34 +270,22 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
 <template>
   <section class="local-review">
     <div v-if="review.record?.state === 'open'" class="local-review-actions" data-ui="local-review.advance">
-      <label>{{ copy.advanceHeadLabel }} <GcTextInput v-model="advanceHeadRef" data-ui="local-review.advance-head-ref" /></label>
+      <GcFormField :label="copy.advanceHeadLabel"> <GcTextInput v-model="advanceHeadRef" data-ui="local-review.advance-head-ref" /></GcFormField>
       <GcButton :disabled="review.advancePending || advanceHeadRef.trim().length === 0" data-ui="local-review.advance-submit" @click="advanceHead">{{ copy.advance }}</GcButton>
     </div>
-    <nav class="local-review-tabs" :aria-label="copy.title">
-      <GcButton unstyled type="button" :class="{ active: review.section === 'files' }" @click="showSection('files')">
-        {{ copy.files }} ({{ review.files.length }})
-      </GcButton>
-      <GcButton unstyled type="button" :class="{ active: review.section === 'comments' }" @click="showSection('comments')">
-        {{ copy.comments }}
-      </GcButton>
-      <GcButton unstyled type="button" :class="{ active: review.section === 'agent' }" data-ui="local-review.agent-tab" @click="showSection('agent')">
-        {{ agentCopy.tab }}
-      </GcButton>
-      <GcButton unstyled type="button" :class="{ active: review.section === 'checks' }" @click="showSection('checks')">
-        {{ copy.checks }}
-      </GcButton>
-    </nav>
+    <GcTabs class="local-review-tabs" variant="underline" :label="copy.title" :tabs="sectionTabs"
+      :model-value="review.section" @update:model-value="showSection" />
     <div v-if="review.section === 'files'" class="local-review-files" data-ui="local-review.files">
       <GcEmptyState v-if="review.files.length === 0" icon="fileDiff" :line="DIFF_COPY.empty" />
       <template v-else>
-        <label class="local-review-selector">
-          {{ copy.files }}
+        <GcFormField class="local-review-selector" :label="copy.files">
+          
           <GcSelect :value="selectedPath" @change="selectFile">
             <option v-for="file in review.files" :key="diffFilePath(file) ?? ''" :value="diffFilePath(file) ?? ''">
               {{ diffFilePath(file) }}
             </option>
           </GcSelect>
-        </label>
+        </GcFormField>
         <article v-if="selectedFile" class="local-review-diff">
           <GcContextMenu :label="selectedPath" :actions="[menuItem('purge-history', HISTORY_PURGE_COPY.action, true)]" @select="selectedPath !== null && historyPurge.open(review.identity.repoPath, [selectedPath])">
             <GcDiffFileHeader :file="selectedFile" />
@@ -365,10 +361,10 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
         {{ copy.runChecks }}
       </GcButton>
       <div v-if="review.record?.state === 'open'" class="local-review-merge">
-        <label>
-          {{ copy.targetBranch }}
+        <GcFormField :label="copy.targetBranch">
+          
           <GcTextInput v-model="targetBranch" :placeholder="copy.targetBranchPlaceholder" data-ui="local-review.target-branch" />
-        </label>
+        </GcFormField>
         <GcButton :disabled="review.mergePending || targetBranch.trim().length === 0" data-ui="local-review.merge" @click="openMerge('merge')">
           {{ copy.merge }}
         </GcButton>
@@ -393,9 +389,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
 
 <style scoped>
 .local-review { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
-.local-review-tabs { display: flex; flex: none; gap: var(--gc-size-14); padding-inline: var(--gc-size-12); border-block: var(--gc-size-1) solid var(--gc-bd); }
-.local-review-tabs button { padding: var(--gc-size-8) 0; color: var(--gc-tx3); font-size: var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; }
-.local-review-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
+.local-review-tabs { width: 100%; }
 .local-review-files { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: var(--gc-size-8); padding: var(--gc-size-8); }
 .local-review-selector { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
 .local-review-selector select { min-width: 0; flex: 1; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); padding: var(--gc-size-6); color: var(--gc-tx); font-family: var(--gc-font-mono); }

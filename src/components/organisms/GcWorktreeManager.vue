@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -216,18 +217,18 @@ function requestBreakLease(leaseId: string): void {
       <p v-else-if="!repositoryReady" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryLoading }}</p>
       <template v-else>
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
-          <label class="flex flex-col gap-gc-4">
-            {{ WORKTREE_COPY.name }}
+          <GcFormField class="flex flex-col gap-gc-4" :label="WORKTREE_COPY.name">
+            
             <GcTextInput variant="settings" v-model="worktreeDraft.name" :label="WORKTREE_COPY.name" name="worktreeName" :disabled="busy" />
-          </label>
-          <label class="flex flex-col gap-gc-4">
-            {{ WORKTREE_COPY.path }}
+          </GcFormField>
+          <GcFormField class="flex flex-col gap-gc-4" :label="WORKTREE_COPY.path">
+            
             <GcTextInput variant="settings" v-model="worktreeDraft.path" mono :label="WORKTREE_COPY.path" name="worktreePath" :disabled="busy" />
-          </label>
-          <label class="flex flex-col gap-gc-4">
-            {{ WORKTREE_COPY.branch }}
+          </GcFormField>
+          <GcFormField class="flex flex-col gap-gc-4" :label="WORKTREE_COPY.branch">
+            
             <GcTextInput variant="settings" v-model="worktreeDraft.branch" :label="WORKTREE_COPY.branch" name="worktreeBranch" :disabled="busy" />
-          </label>
+          </GcFormField>
           <GcButton type="submit" variant="primary" :disabled="busy || worktreeConfirmation !== null">
             {{ WORKTREE_COPY.add }}
           </GcButton>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -37,6 +38,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
 const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))
 const emit = defineEmits<{ close: []; focus: []; retry: [] }>()
 const mode = ref<DiffMode>('unified')
+const modeTabs = [{ id: 'unified', label: copy.unified }, { id: 'split', label: copy.split }] as const
 const context = useDiffContext(toRef(props, 'file'), computed(() => props.repoPath ?? null), {})
 const { gaps, hasExpanded } = context
 defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown }>()
@@ -124,18 +126,7 @@ function onInput(event: Event): void {
       </span>
       </template>
       <template #end>
-      <GcButton unstyled
-        :aria-pressed="mode === 'unified'"
-        @click="mode = 'unified'"
-      >
-        {{ copy.unified }}
-      </GcButton>
-      <GcButton unstyled
-        :aria-pressed="mode === 'split'"
-        @click="mode = 'split'"
-      >
-        {{ copy.split }}
-      </GcButton>
+      <GcTabs v-model="mode" :label="copy.viewMode" :tabs="modeTabs" size="compact" />
       </template>
     </GcToolbar>
     <GcToolbar class="comparison" :label="comparison" density="compact" bordered>
@@ -334,8 +325,6 @@ function onInput(event: Event): void {
 <style scoped>
 .repo-diff { position: relative; min-width: 0; display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--gc-bg); font-size: var(--gc-size-12); }
 .diff-header { background: var(--gc-elev2); }
-.diff-header button[aria-pressed] { padding: var(--gc-size-3) var(--gc-size-7); border-radius: var(--gc-size-3); white-space: nowrap; }
-.diff-header button[aria-pressed]:hover, .diff-header button[aria-pressed=true] { background: var(--gc-acbg); }
 .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; }
 .comparison { color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .comparison span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

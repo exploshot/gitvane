@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
+import { computed } from 'vue'
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -86,6 +88,15 @@ const {
   workingStats,
 } = base
 const { viewPersistence, captureScroll, restoringView } = persisted
+const inspectorTabs = computed(() => [
+  { id: 'history', label: REPOSITORY_INSPECTOR_COPY.commits, dataUi: 'repo.history' },
+  { id: 'changes', label: REPOSITORY_INSPECTOR_COPY.workingChanges, count: changeCount.value ?? copy.unknownCount, dataUi: 'repo.changes' },
+] as const)
+const stashTabs = computed(() => [
+  { id: 'tracked' as const, label: STASH_COPY.trackedChanges, attributes: { 'data-stash-preview': 'tracked' } },
+  ...(activeStashPreview.value !== null && activeStashPreview.value.untrackedParentOid !== null
+    ? [{ id: 'untracked' as const, label: STASH_COPY.untrackedChanges, attributes: { 'data-stash-preview': 'untracked' } }] : []),
+])
 </script>
 
 <template>
@@ -177,8 +188,8 @@ const { viewPersistence, captureScroll, restoringView } = persisted
         <GcIsland as="section" class="repo-center" :aria-label="copy.history">
           <GcToolbar class="repo-viewbar" :label="copy.history" density="compact" bordered>
             <template #start>
-            <GcButton unstyled data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ REPOSITORY_INSPECTOR_COPY.commits }}</GcButton>
-            <GcButton unstyled data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ REPOSITORY_INSPECTOR_COPY.workingChanges }} <small>{{ changeCount ?? copy.unknownCount }}</small></GcButton>
+            <GcTabs :tabs="inspectorTabs" :model-value="tab" :label="copy.history" size="compact"
+              @update:model-value="$event === 'history' ? showHistory() : showChanges()" />
             </template>
             <template #end>
             <GcIconButton v-if="tab === 'history'" icon="search" :label="HISTORY_SEARCH_COPY.open" data-ui="repo.history.code-search" :aria-pressed="historySearchOpen" @click="historySearchOpen = !historySearchOpen" />
@@ -254,10 +265,10 @@ const { viewPersistence, captureScroll, restoringView } = persisted
         <aside class="w-gc-392 shrink-0 overflow-y-auto border-l border-bd bg-panel"><GcRebasePreview /></aside>
       </div>
       <div v-else-if="surface === 'compare'" class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div v-if="activeStashPreview" role="group" :aria-label="STASH_COPY.preview" class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
+        <div v-if="activeStashPreview" class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
           <span>{{ STASH_COPY.preview }}</span>
-          <GcButton data-stash-preview="tracked" :aria-pressed="stashPreviewPart === 'tracked'" @click="showStashPart('tracked')">{{ STASH_COPY.trackedChanges }}</GcButton>
-          <GcButton v-if="activeStashPreview.untrackedParentOid !== null" data-stash-preview="untracked" :aria-pressed="stashPreviewPart === 'untracked'" @click="showStashPart('untracked')">{{ STASH_COPY.untrackedChanges }}</GcButton>
+          <GcTabs :tabs="stashTabs" :model-value="stashPreviewPart" :label="STASH_COPY.preview" size="compact"
+            @update:model-value="showStashPart" />
         </div>
         <GcDiffViewer :fixed-target="activeStashPreview !== null" />
       </div>
@@ -314,7 +325,6 @@ button[aria-pressed]:disabled, button[role=menuitem]:disabled { opacity: .4; cur
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
 .repo-center { display: flex; flex-direction: column; min-width: var(--gc-size-280); min-height: 0; flex: 1; overflow: hidden; }
 .repo-viewbar .history-search { width: var(--gc-size-180); max-width: 100%; }
-.repo-viewbar small { padding: 0 var(--gc-size-4); background: var(--gc-elev2); border-radius: var(--gc-size-3); }
 .working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
 .repo-diff-slot { flex: none; min-height: var(--gc-size-140); max-height: calc(100% - var(--gc-size-75)); }
 .repo-diff-slot.focused { flex: 1; max-height: none; }
@@ -326,7 +336,6 @@ button[aria-pressed]:disabled, button[role=menuitem]:disabled { opacity: .4; cur
 .inspection-summary p { overflow-wrap: anywhere; font-size: var(--gc-size-11); color: var(--gc-tx2); margin: var(--gc-size-8) 0; }
 .inspection-summary small { display: block; color: var(--gc-tx2); margin-top: var(--gc-size-12); }
 
-.comparison-tabs { display: flex; gap: var(--gc-size-6); padding: var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
 .hunk-actions { padding: var(--gc-size-4) var(--gc-size-12); }
 .hunk-actions :deep(button) { height: var(--gc-size-24); font-size: var(--gc-size-11); border-radius: var(--gc-size-3); }
 @media(max-width:1000px) { .remote-label { max-width: var(--gc-size-150); } }

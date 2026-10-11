@@ -101,7 +101,7 @@ describe('repository insights', () => {
     expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
     expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
     await wrapper.get('[data-ui="insights.from"]').setValue(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
-    await wrapper.get('[role="group"] button:not([aria-pressed="true"])').trigger('click')
+    await wrapper.get('[role="tablist"] button:not([aria-selected="true"])').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
     expect(commands.getRepositoryActivity).not.toHaveBeenCalled()

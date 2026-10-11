@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref } from 'vue'
@@ -40,22 +41,22 @@ defineExpose({ reset })
 <template>
   <form :data-ui="props.namespace" :aria-label="SUBMODULE_COPY.addSubtreeHeading" class="add-subtree-form" @submit.prevent="submit">
 
-    <label>
-      {{ SUBMODULE_COPY.addSubtreePrefixLabel }}
+    <GcFormField :label="SUBMODULE_COPY.addSubtreePrefixLabel">
+      
       <GcTextInput v-model="prefix" type="text" :data-ui="`${props.namespace}.prefix`" :disabled="pending" />
-    </label>
-    <label>
-      {{ SUBMODULE_COPY.addSubtreeRemoteLabel }}
+    </GcFormField>
+    <GcFormField :label="SUBMODULE_COPY.addSubtreeRemoteLabel">
+      
       <GcTextInput v-model="remoteUrl" type="text" :data-ui="`${props.namespace}.remote-url`" :disabled="pending" />
-    </label>
-    <label>
-      {{ SUBMODULE_COPY.addSubtreeRefLabel }}
+    </GcFormField>
+    <GcFormField :label="SUBMODULE_COPY.addSubtreeRefLabel">
+      
       <GcTextInput v-model="gitRef" type="text" :placeholder="SUBTREE_DEFAULT_REF" :data-ui="`${props.namespace}.ref`" :disabled="pending" />
-    </label>
-    <label>
+    </GcFormField>
+    <GcFormField :label="SUBMODULE_COPY.addSubtreeSquashLabel" inline>
       <GcCheckbox v-model="squash" :label="SUBMODULE_COPY.addSubtreeSquashLabel" :data-ui="`${props.namespace}.squash`" :disabled="pending" />
-      {{ SUBMODULE_COPY.addSubtreeSquashLabel }}
-    </label>
+      
+    </GcFormField>
     <GcButton type="submit" :data-ui="`${props.namespace}.submit`" :disabled="pending">{{ SUBMODULE_COPY.addSubtreeSubmit }}</GcButton>
   </form>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
@@ -294,10 +295,10 @@ const {
     <GcModal :open="comparisonPath !== null" inline data-ui="worktree-wip-comparison" :title="WORKTREE_COPY.compareHeading" :close-label="WORKTREE_COPY.compareClose" panel-class="h-full w-full max-w-5xl" body-class="flex min-h-0 flex-1 flex-col !p-0" @close="closeComparison">
           <span class="truncate border-b border-bd p-gc-12 font-mono text-gc-11 text-tx3" :title="comparisonPath ?? undefined">{{ comparisonPath }}</span>
           <form class="flex items-end gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="loadComparison">
-            <label class="flex min-w-0 flex-1 flex-col gap-gc-4 text-gc-12">
-              {{ WORKTREE_COPY.compareTarget }}
+            <GcFormField class="flex min-w-0 flex-1 flex-col gap-gc-4 text-gc-12" :label="WORKTREE_COPY.compareTarget">
+              
               <GcTextInput v-model="comparisonTarget" required list="worktree-wip-refs" surface="raised" class="p-gc-6 font-mono text-tx" />
-            </label>
+            </GcFormField>
             <datalist id="worktree-wip-refs">
               <option v-for="branch in comparisonRefs" :key="`${branch.kind}:${branch.name}`" :value="branch.name" />
             </datalist>
@@ -305,12 +306,12 @@ const {
           </form>
           <GcEmptyState v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" icon="fileDiff" :line="WORKTREE_COPY.compareEmpty" />
           <template v-if="comparisonFiles.length > 0">
-            <label class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">
-              {{ WORKTREE_COPY.compareFile }}
+            <GcFormField inline class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12" :label="WORKTREE_COPY.compareFile">
+              
               <GcSelect v-model="comparisonSelectedPath" surface="raised" class="min-w-0 flex-1 p-gc-6 font-mono text-tx">
                 <option v-for="file in comparisonFiles" :key="diffFilePath(file) ?? ''" :value="diffFilePath(file)">{{ diffFilePath(file) }}</option>
               </GcSelect>
-            </label>
+            </GcFormField>
             <article v-if="comparisonSelectedFile" class="min-h-0 flex-1 overflow-y-auto">
               <GcDiffFileHeader :file="comparisonSelectedFile" />
               <p v-if="comparisonSelectedFile.binary" class="p-gc-12 text-gc-12">{{ DIFF_COPY.binary }}</p>

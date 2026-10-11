@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -83,7 +84,7 @@ function saveConcurrency(): void {
       <div class="model-provider-account-actions">
         <GcButton v-if="account.lane === 'subscription' && account.availability === 'signedOut' && !signingIn" size="sm" :disabled="busy" data-model-provider-sign-in @click="emit('signIn', account.id, account.tool)">{{ copy.signIn }}</GcButton>
         <GcStatusPill :tone="status.tone" :label="status.label" data-model-provider-status />
-        <label class="model-provider-enabled"><span>{{ copy.enabledLabel }}</span><GcToggle :id="`model-provider-enabled-${account.id}`" :checked="account.enabled" :disabled="busy" data-model-provider-enabled @change="emit('enabled', account.id, $event)" /></label>
+        <GcFormField class="model-provider-enabled" :label="copy.enabledLabel" inline><GcToggle :id="`model-provider-enabled-${account.id}`" :checked="account.enabled" :disabled="busy" data-model-provider-enabled @change="emit('enabled', account.id, $event)" /></GcFormField>
         <GcMenuButton :label="copy.accountActions" :disabled="busy" data-model-provider-menu>
           <GcIcon name="moreHorizontal" size="control" />
           <template #panel>
@@ -104,7 +105,7 @@ function saveConcurrency(): void {
       <GcButton size="sm" variant="ghost" @click="action = null">{{ copy.closeDetails }}</GcButton>
     </div>
     <div v-if="action === 'concurrency'" class="model-provider-account-detail">
-      <label><span>{{ copy.maxParallelRuns }}</span><GcTextInput variant="settings" v-model="editedConcurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" data-model-provider-concurrency @keyup.enter="saveConcurrency" /></label>
+      <GcFormField :label="copy.maxParallelRuns"><GcTextInput variant="settings" v-model="editedConcurrency" :label="copy.maxParallelRuns" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" data-model-provider-concurrency @keyup.enter="saveConcurrency" /></GcFormField>
       <GcButton size="sm" data-model-provider-concurrency-save @click="saveConcurrency">{{ copy.saveChanges }}</GcButton>
       <GcButton size="sm" variant="ghost" @click="action = null">{{ copy.cancelSignIn }}</GcButton>
     </div>

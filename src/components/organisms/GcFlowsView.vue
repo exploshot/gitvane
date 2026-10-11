@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import { provide } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
@@ -25,6 +27,7 @@ const { phase, record, draft, query, tab, nameDialog, newName, importOpen, impor
   pending, filteredSummaries, dirty, runModalOpen, packageTitle, packageBrief, packagePlan,
   checkpointPending, refresh, create, importYaml, readImportFile, openFlow, duplicate,
   setArchived, back, startExecution } = workspace
+const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.tab.${id}` }))
 </script>
 
 <template>
@@ -41,13 +44,13 @@ const { phase, record, draft, query, tab, nameDialog, newName, importOpen, impor
       </header>
 
       <div v-if="nameDialog" class="flows-dialog">
-        <label>{{ FLOW_COPY.newFlowName }}<GcTextInput v-model="newName" data-ui="flow.new-name" /></label>
+        <GcFormField :label="FLOW_COPY.newFlowName"><GcTextInput v-model="newName" data-ui="flow.new-name" /></GcFormField>
         <GcButton @click="nameDialog = false">{{ FLOW_COPY.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!newName.trim() || pending" data-ui="flow.create" @click="create">{{ FLOW_COPY.create }}</GcButton>
       </div>
       <div v-if="importOpen" class="flows-dialog">
-        <label>{{ FLOW_COPY.importText }}<GcTextarea v-model="importText" data-ui="flow.import-text" /></label>
-        <label>{{ FLOW_COPY.importFile }}<GcTextInput type="file" accept=".yaml,.yml,text/yaml" @change="readImportFile" /></label>
+        <GcFormField :label="FLOW_COPY.importText"><GcTextarea v-model="importText" data-ui="flow.import-text" /></GcFormField>
+        <GcFormField :label="FLOW_COPY.importFile"><GcTextInput type="file" accept=".yaml,.yml,text/yaml" @change="readImportFile" /></GcFormField>
         <GcButton @click="importOpen = false">{{ FLOW_COPY.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!importText.trim() || pending" @click="importYaml">{{ FLOW_COPY.importYaml }}</GcButton>
       </div>
@@ -72,12 +75,7 @@ const { phase, record, draft, query, tab, nameDialog, newName, importOpen, impor
         </div><p>{{ FLOW_COPY.subtitle }}</p></div>
         <GcButton variant="primary" :disabled="!record.versions.length" data-ui="flow.run" @click="runModalOpen = true">{{ FLOW_COPY.runFlow }}</GcButton>
       </header>
-      <nav class="flows-tabs">
-          <GcButton size="content" variant="ghost" v-for="item in FLOW_TABS" :key="item" type="button"
-            :aria-current="tab === item ? 'page' : undefined" :data-ui="`flow.tab.${item}`" @click="tab = item">
-            {{ FLOW_COPY[item] }}
-          </GcButton>
-      </nav>
+      <GcTabs v-model="tab" class="flows-tabs" variant="underline" :label="FLOW_COPY.title" :tabs="flowTabs" />
 
       <GcFlowOverview v-if="tab === 'overview'" />
       <GcFlowDesigner v-else-if="tab === 'designer'" />
@@ -101,9 +99,7 @@ const { phase, record, draft, query, tab, nameDialog, newName, importOpen, impor
 .flows-title { display: grid; gap: var(--gc-size-4); min-width: 0; }
 .flows-breadcrumb, .flows-actions { display: flex; align-items: center; gap: var(--gc-size-8); }
 .flows-breadcrumb button { color: var(--gc-ac2); }
-.flows-tabs { display: flex; align-items: center; gap: var(--gc-size-4); flex: none; overflow-x: auto; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.flows-tabs button { padding: var(--gc-size-8) var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; color: var(--gc-tx2); white-space: nowrap; }
-.flows-tabs button[aria-current='page'] { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
+.flows-tabs { overflow-x: auto; }
 .flows-dialog { display: flex; align-items: end; gap: var(--gc-size-8); padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-dialog label { flex: 1; }
 .flows-dialog :deep(input), .flows-dialog :deep(textarea) { width: 100%; padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-panel); color: var(--gc-tx); }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -15,7 +16,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { isPrInboxChangedEvent, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { DASHBOARD_PR_BUCKETS, DASHBOARD_PR_COPY as copy } from '@/constants/dashboardPullRequests'
+import { DASHBOARD_PR_ALL_ID, DASHBOARD_PR_BUCKETS, DASHBOARD_PR_COPY as copy } from '@/constants/dashboardPullRequests'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
 import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
@@ -38,6 +39,11 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => syncing.valu
   subject: () => copy.refreshing, failure: () => syncError.value })
 const accountKey = computed(() => JSON.stringify(accounts.value.map(account => [account.connectionId, account.login])))
 const groups = computed(() => DASHBOARD_PR_BUCKETS.filter(bucket => props.bucket === null || props.bucket === bucket).map(bucket => ({ bucket, page: pages.value[bucket], notice: pageNotice(pages.value[bucket], bucket) })))
+const filterTabs = [
+  { id: DASHBOARD_PR_ALL_ID, label: DASHBOARD_POLISH_COPY.allPullRequests },
+  { id: 'reviewRequested', label: DASHBOARD_POLISH_COPY.reviewRequests },
+  { id: 'authored', label: DASHBOARD_POLISH_COPY.authoredRequests },
+] as const
 const groupsElement = ref<HTMLElement | null>(null)
 let alive = true
 let unlisten: (() => void) | undefined
@@ -105,9 +111,8 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
     </div>
     <GcToolbar class="dashboard-pr-filter" :label="DASHBOARD_POLISH_COPY.pullRequestFilter" density="compact">
       <template #start>
-      <GcButton unstyled type="button" :aria-pressed="bucket === null" @click="emit('update:bucket', null)">{{ DASHBOARD_POLISH_COPY.allPullRequests }}</GcButton>
-      <GcButton unstyled type="button" :aria-pressed="bucket === 'reviewRequested'" @click="emit('update:bucket', 'reviewRequested')">{{ DASHBOARD_POLISH_COPY.reviewRequests }}</GcButton>
-      <GcButton unstyled type="button" :aria-pressed="bucket === 'authored'" @click="emit('update:bucket', 'authored')">{{ DASHBOARD_POLISH_COPY.authoredRequests }}</GcButton>
+      <GcTabs :tabs="filterTabs" :model-value="bucket ?? DASHBOARD_PR_ALL_ID" :label="DASHBOARD_POLISH_COPY.pullRequestFilter"
+        size="compact" @update:model-value="emit('update:bucket', $event === DASHBOARD_PR_ALL_ID ? null : $event)" />
       </template>
     </GcToolbar>
 
@@ -177,13 +182,9 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 .dashboard-pr-refresh-label > span { grid-area: 1 / 1; }
 .dashboard-pr-spinner { opacity: 0; }
 .dashboard-pr-spinner-active { opacity: 1; animation: dashboard-pr-spin var(--dashboard-pr-spin-duration) linear infinite; }
-.dashboard-pr-filter button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); transition: background-color var(--dashboard-pr-motion), color var(--dashboard-pr-motion); }
-.dashboard-pr-filter button[aria-pressed="true"] { background: var(--gc-elev2); color: var(--gc-tx); font-weight: 600; }
-.dashboard-pr-filter button:hover { background: var(--gc-elev); color: var(--gc-tx); }
-.dashboard-pr-filter button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
 @keyframes dashboard-pr-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) {
-  .dashboard-pr-refresh, .dashboard-pr-filter button { transition: none; }
+  .dashboard-pr-refresh { transition: none; }
   .dashboard-pr-spinner-active { animation: none; }
 }
 @media (width < 1024px), (height < 720px) {

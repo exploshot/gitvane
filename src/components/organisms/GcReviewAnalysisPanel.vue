@@ -12,7 +12,7 @@ import GcReviewAnalysisFileTree from '@/components/organisms/GcReviewAnalysisFil
 import GcReviewAnalysisIntent from '@/components/molecules/GcReviewAnalysisIntent.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
-import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { expansionNodeKey, useReviewDensity, type ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
@@ -348,11 +348,11 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
         <GcSectionHeader variant="eyebrow" as="span" :title="copy.title" />
         <GcSectionHeader variant="panel" :title="panelTitle" />
       </div>
-      <GcSegmentedControl
+      <GcTabs
         v-if="!needsRepository"
         :label="copy.density"
         :model-value="density"
-        :options="REVIEW_DENSITY_OPTIONS"
+        :tabs="REVIEW_DENSITY_OPTIONS"
         :disabled="analysis === null || densityBusy"
         @update:model-value="chooseDensity"
       />

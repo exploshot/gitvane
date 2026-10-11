@@ -84,7 +84,7 @@ describe('GcPullRequestDashboard', () => {
     expect(store.filter).toBe('open')
     expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'open', 0, 50)
 
-    const pills = wrapper.findAll('.pr-pill')
+    const pills = wrapper.findAll('.pr-pills [role="tab"]')
     const population = pills.length
     expect(population).toBe(4)
     const closedPill = pills.find(pill => pill.text() === 'Closed')
@@ -100,24 +100,23 @@ describe('GcPullRequestDashboard', () => {
     savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
     const { wrapper, store } = mountDashboard()
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
-    const closedPill = wrapper.findAll('.pr-pill').find(pill => pill.text() === 'Closed')
+    const closedPill = wrapper.findAll('.pr-pills [role="tab"]').find(pill => pill.text() === 'Closed')
     expect(closedPill).toBeDefined()
     await closedPill?.trigger('click')
     await vi.waitFor(() => expect(store.filter).toBe('closed'))
-    expect(closedPill?.attributes('aria-pressed')).toBe('true')
+    expect(closedPill?.attributes('aria-selected')).toBe('true')
 
     store.setSavedView('account-1', { and: [{ state: 'open' }, { ciStatus: 'failure' }] }, 'failing-ci')
     await vi.waitFor(() => expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalled())
     await wrapper.vm.$nextTick()
-    const pills = wrapper.findAll('.pr-pill')
+    const pills = wrapper.findAll('.pr-pills [role="tab"]')
     const population = pills.length
     expect(population).toBe(4)
-    expect(pills.every(pill => pill.attributes('aria-pressed') === 'false')).toBe(true)
-    expect(wrapper.find('.pr-pill-active').exists()).toBe(false)
+    expect(pills.every(pill => pill.attributes('aria-selected') === 'false')).toBe(true)
 
     await pills[0]?.trigger('click')
     expect(store.activeView).toBeNull()
-    expect(wrapper.findAll('.pr-pill-active')).toHaveLength(1)
+    expect(wrapper.findAll('.pr-pills [role="tab"][aria-selected="true"]')).toHaveLength(1)
   })
 
   it('loads one unfiltered page when Show all states is selected', async () => {

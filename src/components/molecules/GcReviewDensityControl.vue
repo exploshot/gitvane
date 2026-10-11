@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
-import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
+import GcTabs from '@/components/molecules/GcTabs.vue'
 
 import { REVIEW_DENSITY_COPY as copy, REVIEW_DENSITY_OPTIONS } from '@/constants/reviewAnalysis'
 import type { ReviewDensity } from '@/types/generated/bindings'
@@ -21,8 +21,8 @@ function choose(density: ReviewDensity): void {
 <template>
   <div class="review-density-control">
     <GcSectionHeader variant="eyebrow" as="h3" :title="copy.label" />
-    <GcSegmentedControl class="review-density-options" :label="copy.groupLabel" :model-value="density"
-      :options="REVIEW_DENSITY_OPTIONS" :disabled="busy" selection-role="radiogroup" layout="equal"
+    <GcTabs class="review-density-options" :label="copy.groupLabel" :model-value="density"
+      :tabs="REVIEW_DENSITY_OPTIONS" :disabled="busy" layout="equal"
       @update:model-value="choose" />
     <p class="review-density-hint">{{ selectedHint }}</p>
     <p class="review-density-count" aria-live="polite">{{ countLabel }}</p>

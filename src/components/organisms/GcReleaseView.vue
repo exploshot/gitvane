@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -145,16 +146,16 @@ function exportMarkdown(): void {
   <GcModal :open="open" :title="RELEASE_COPY.title" @close="emit('close')">
     <div data-ui="release-view" class="flex w-gc-420 max-w-full flex-col gap-gc-12">
       <form class="flex flex-wrap items-end gap-gc-8" @submit.prevent="load">
-        <label class="flex flex-1 flex-col gap-gc-4">{{ RELEASE_COPY.from }}
+        <GcFormField class="flex flex-1 flex-col gap-gc-4" :label="RELEASE_COPY.from">
           <GcSelect v-model="fromRef" data-ui="release-from" surface="raised" class="p-gc-6">
             <option v-for="tag in tagNames" :key="tag" :value="tag">{{ tag }}</option>
           </GcSelect>
-        </label>
-        <label class="flex flex-1 flex-col gap-gc-4">{{ RELEASE_COPY.to }}
+        </GcFormField>
+        <GcFormField class="flex flex-1 flex-col gap-gc-4" :label="RELEASE_COPY.to">
           <GcSelect v-model="toRef" data-ui="release-to" surface="raised" class="p-gc-6">
             <option v-for="tag in tagNames" :key="tag" :value="tag">{{ tag }}</option>
           </GcSelect>
-        </label>
+        </GcFormField>
         <GcButton data-ui="release-load" :disabled="repoPath === null || tagNames.length < 2 || state === 'loading'" @click="load">{{ RELEASE_COPY.load }}</GcButton>
       </form>
       <GcEmptyState v-if="tagNames.length < 2" data-ui="release-no-tags" icon="warning" :line="RELEASE_COPY.noTags" />

@@ -51,16 +51,8 @@ pub fn api_key_available(handle: &str) -> Result<bool> {
     let reference = handle.strip_prefix(KEYCHAIN_PREFIX).ok_or_else(|| Error::Validation {
         reason: "invalid model credential reference".to_owned(),
     })?;
-    let entry = keyring::Entry::new(MODEL_CREDENTIAL_SERVICE, reference).map_err(|_| {
-        Error::Authentication { host: MODEL_CREDENTIAL_SERVICE.to_owned(), username: None }
-    })?;
-    match entry.get_secret() {
-        Ok(secret) => Ok(!secret.is_empty()),
-        Err(keyring::Error::NoEntry) => Ok(false),
-        Err(_) => {
-            Err(Error::Authentication { host: MODEL_CREDENTIAL_SERVICE.to_owned(), username: None })
-        }
-    }
+    Ok(crate::credential_store::read(MODEL_CREDENTIAL_SERVICE, reference)?
+        .is_some_and(|secret| !secret.is_empty()))
 }
 
 pub fn endpoint_allowed(raw: &str) -> bool {

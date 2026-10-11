@@ -9,6 +9,7 @@ use shared_types::IssuePreviewDto;
 use tokio::sync::Semaphore;
 
 use crate::contract::auth::ApiToken;
+use crate::credential_store;
 use crate::feedback::FEEDBACK_ORIGIN as YOUTRACK_ORIGIN;
 use crate::issue_retry_after;
 use crate::wire;
@@ -31,10 +32,6 @@ const ISSUE_FIELDS: &str = "idReadable,summary,resolved,customFields(name,value(
 const CONNECTION_FAILED: &str = "Could not reach YouTrack. Check your connection and try again.";
 const ISSUE_NOT_FOUND: &str = "The requested issue was not found.";
 const TOKEN_MISSING: &str = "No YouTrack token is connected.";
-const TOKEN_STORE_UNAVAILABLE: &str = "OS credential store is unavailable";
-const TOKEN_READ_FAILED: &str = "OS credential store could not read the YouTrack token";
-const TOKEN_SAVE_FAILED: &str = "OS credential store could not save the YouTrack token";
-const TOKEN_REMOVE_FAILED: &str = "OS credential store could not remove the YouTrack token";
 
 static REQUEST_LIMIT: Semaphore = Semaphore::const_new(CONCURRENT_REQUEST_LIMIT);
 
@@ -50,31 +47,19 @@ pub trait YoutrackCredentialStore: Send + Sync {
 
 pub struct OsYoutrackCredentialStore;
 
-impl OsYoutrackCredentialStore {
-    fn entry() -> Result<keyring::Entry> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
-            .map_err(|_| failure(TOKEN_STORE_UNAVAILABLE))
-    }
-}
-
 impl YoutrackCredentialStore for OsYoutrackCredentialStore {
     fn load(&self) -> Result<ApiToken> {
-        let bytes = Self::entry()?.get_secret().map_err(|error| match error {
-            keyring::Error::NoEntry => failure(TOKEN_MISSING),
-            _ => failure(TOKEN_READ_FAILED),
-        })?;
+        let bytes = credential_store::read(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)?
+            .ok_or_else(|| failure(TOKEN_MISSING))?;
         ApiToken::from_secret(bytes)
     }
 
     fn save(&self, token: &ApiToken) -> Result<()> {
-        Self::entry()?.set_secret(token.expose_bytes()).map_err(|_| failure(TOKEN_SAVE_FAILED))
+        credential_store::write(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, token.expose_bytes())
     }
 
     fn disconnect(&self) -> Result<()> {
-        match Self::entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(failure(TOKEN_REMOVE_FAILED)),
-        }
+        credential_store::delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
     }
 }
 

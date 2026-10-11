@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcCard from '@/components/atoms/GcCard.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { retryCredentialStore } from '@/api/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
@@ -186,7 +189,8 @@ let syncTimer: ReturnType<typeof setTimeout> | undefined
 let nextSyncAt = 0
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => copy.linkLoading,
-  failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null })
+  failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
+  cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
   repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
   identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest]),
@@ -230,6 +234,12 @@ function failure(path: string, automatic = false, reason?: unknown): void {
     background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null, true, ipcErrorCode(reason))
   } else messages.add({ key: `repository-issues:${path}`, failure: { kind: 'issues', repository: path, code: ipcErrorCode(reason) },
     severity: 'error', source: copy.title, text: copy.loadFailed, detail: providerFailureDetail(reason) })
+}
+
+function credentialStoreUnavailable(account: string): void {
+  state.value = { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+  messages.add({ key: `credential-store:${account}`, failure: { kind: 'issues', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
+    severity: 'error', source: copy.title, text: CREDENTIAL_STORE_COPY.unavailable })
 }
 
 function unavailableRepository(error?: unknown): void {
@@ -393,6 +403,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
   trackerError.value = null
   const taskId = background.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path })
   let failed = false
+  let credentialUnavailable = false
   let unavailable = false
   if (!more) {
     trackerListReady.value = false
@@ -407,8 +418,13 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
       useIssueTrackerStore().listConnections(), commands.getIssueTrackerBindings(path, refresh),
     ])
     if (owner !== generation || requestId !== trackerRequest) return
-    if (connections.status === 'error') { failed = true; trackerFailure(path, 'connections', undefined, automatic); return }
+    if (connections.status === 'error') {
+      if (ipcErrorCode(connections.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable('youtrack') }
+      else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
+      return
+    }
     if (bindings.status === 'error') {
+      if (ipcErrorCode(bindings.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable('youtrack'); return }
       unavailable = isUnavailableRepositoryError(bindings.error)
       if (unavailable) unavailableRepository(bindings.error)
       else { failed = true; trackerFailure(path, 'bindings', undefined, automatic) }
@@ -454,7 +470,11 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
       if (request === undefined) continue
       if (settled.status === 'rejected') { failedProjects.add(request.key); reportFailure(request.connectionId); continue }
       const outcome = settled.value.result
-      if (outcome.status === 'error') { failedProjects.add(request.key); reportFailure(request.connectionId); continue }
+      if (outcome.status === 'error') {
+        if (ipcErrorCode(outcome.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable(request.connectionId) }
+        else { failedProjects.add(request.key); reportFailure(request.connectionId) }
+        continue
+      }
       for (const failure of outcome.data.lookupFailures) {
         failedProjects.add(`${failure.connectionId}:${failure.projectKey}`)
         reportFailure(failure.connectionId, failure.reason)
@@ -489,11 +509,13 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     }
   } catch (error) {
     if (owner === generation && requestId === trackerRequest) {
+      if (ipcErrorCode(error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable('youtrack'); return }
       if (isUnavailableRepositoryError(error)) { unavailable = true; unavailableRepository(error) }
       else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
     }
   } finally {
     if (owner !== generation || requestId !== trackerRequest || unavailable) background.abandon(taskId)
+    else if (credentialUnavailable) background.fail(taskId, CREDENTIAL_STORE_COPY.unavailable, null, false, CREDENTIAL_STORE_UNAVAILABLE_CODE)
     else if (failed) background.fail(taskId, copy.trackerFailed, {
       available: () => owner === generation && path === props.repoPath,
       run: () => { void loadTrackers(path, generation, more, true) },
@@ -641,6 +663,7 @@ async function resolve(path: string | null): Promise<void> {
     const link = await resolveRepositoryIssueProviderLink(path)
     if (owner !== generation) return
     if (link.kind !== 'connected') {
+      if (link.kind === 'credentialStoreUnavailable') { credentialStoreUnavailable('provider'); return }
       if (link.kind === 'unavailable') {
         unavailableRepository()
         state.value = { ...link, message: link.scope === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable }
@@ -664,6 +687,7 @@ async function resolve(path: string | null): Promise<void> {
     )
     if (owner !== generation) return
     if (mapped.status === 'error') {
+      if (ipcErrorCode(mapped.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable(link.connectionId); return }
       if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(mapped.error); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path, false, mapped.error)
@@ -680,6 +704,7 @@ async function resolve(path: string | null): Promise<void> {
     if (owner === generation && isRemoteRepository(path)) void loadMentions(path, owner)
   } catch (error) {
     if (owner === generation) {
+      if (ipcErrorCode(error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable('provider'); return }
       if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path, false, error)
@@ -990,7 +1015,10 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
     <div class="issue-content">
       <GcCard class="issue-card">
         <div class="issue-main">
-          <template v-if="state.kind === 'unavailable' || state.kind === 'authorization'"></template>
+          <GcEmptyState v-if="state.kind === 'credentialStoreUnavailable'" data-ui="issues.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
+            <GcButton @click="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await resolve(repoPath) })">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
+          </GcEmptyState>
+          <template v-else-if="state.kind === 'unavailable' || state.kind === 'authorization'"></template>
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">
             <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
           </div>

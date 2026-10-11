@@ -380,6 +380,7 @@ define_error_codes! {
     Error::PushRejected { .. } => "push_rejected", Conflict,
     Error::RemoteBranchDeleteRefused { .. } => "remote_branch_delete_refused", Refused,
     Error::MissingCredential { .. } => "missing_credential", Credential,
+    Error::CredentialStoreUnavailable { .. } => "credential_store_unavailable", Unavailable,
     Error::CredentialFile { .. } => "credential_file", Refused,
     Error::RepositoryUriInvalid { .. } => "repository_uri_invalid", InvalidInput,
     Error::RepositoryEndpointUnsupported { .. } => "repository_endpoint_unsupported", InvalidInput,

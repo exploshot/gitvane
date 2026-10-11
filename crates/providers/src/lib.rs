@@ -2,6 +2,7 @@ use std::net::IpAddr;
 
 pub mod advisory;
 pub mod contract;
+pub mod credential_store;
 pub mod egress;
 pub mod feedback;
 pub mod git_config_credentials;
@@ -94,10 +95,6 @@ impl KeychainAccount {
     fn missing(&self) -> Error {
         Error::MissingCredential { host: self.host.clone(), username: Some(self.username.clone()) }
     }
-
-    fn authentication_failed(&self) -> Error {
-        Error::Authentication { host: self.host.clone(), username: Some(self.username.clone()) }
-    }
 }
 
 pub trait KeychainBackend: Send + Sync {
@@ -108,12 +105,8 @@ pub struct OsKeychain;
 
 impl KeychainBackend for OsKeychain {
     fn secret(&self, account: &KeychainAccount) -> Result<SecretBytes> {
-        let entry = keyring::Entry::new(&account.service(), account.username())
-            .map_err(|_| account.authentication_failed())?;
-        let bytes = entry.get_secret().map_err(|error| match error {
-            keyring::Error::NoEntry => account.missing(),
-            _ => account.authentication_failed(),
-        })?;
+        let bytes = credential_store::read(&account.service(), account.username())?
+            .ok_or_else(|| account.missing())?;
         if bytes.is_empty() {
             return Err(account.missing());
         }

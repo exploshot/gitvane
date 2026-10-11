@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -72,6 +73,14 @@ async function mountInbox(attachTo?: Element) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('shows keychain unavailability with a retry action', async () => {
+    mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
+      code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+    } })
+    const wrapper = await mountInbox()
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').text()).toBe(CREDENTIAL_STORE_COPY.retry)
+  })
   it('opens filters from a labelled icon button', async () => {
     const wrapper = await mountInbox()
     const toggle = wrapper.get('[data-ui="pr-inbox.filters-toggle"]')

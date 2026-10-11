@@ -2,6 +2,9 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { retryCredentialStore } from '@/api/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
@@ -43,6 +46,8 @@ import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 const workspace = useWorkspaceStore()
 const providers = useProvidersStore()
+const providerCredentialUnavailable = computed(() => providers.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+  || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE))
 const reviews = useReviewTabsStore()
 const drafts = useReviewDraftsStore()
 const shell = useShellStore()
@@ -555,7 +560,10 @@ watch(mode, (next) => {
       v-if="tab"
       class="review-content"
     >
-      <template v-if="localTab && localReview">
+      <GcEmptyState v-if="providerTab && (analysis.active.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE || providerCredentialUnavailable)" data-ui="review.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
+        <GcButton @click="retryCredentialStore(async () => { await providers.loadAccounts(); loadAnalysis() })">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
+      </GcEmptyState>
+      <template v-else-if="localTab && localReview">
         <div v-if="localReview.error && localReview.record === null"><GcButton @click="back">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton><GcButton :disabled="localReview.loading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton></div>
         <template v-if="localReview.record">
           <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />

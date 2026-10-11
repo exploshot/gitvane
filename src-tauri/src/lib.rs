@@ -218,6 +218,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             issue_tracker_commands::open_issue_tracker_issue,
             provider_commands::connect_provider,
             provider_commands::list_provider_accounts,
+            provider_commands::retry_credential_store,
             provider_commands::disconnect_provider,
             provider_commands::map_provider_repository,
             provider_commands::map_linked_provider_repository,

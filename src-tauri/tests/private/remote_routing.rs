@@ -2183,6 +2183,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("push_rejected", IpcErrorCode::PushRejected),
         ("remote_branch_delete_refused", IpcErrorCode::RemoteBranchDeleteRefused),
         ("missing_credential", IpcErrorCode::Credential),
+        ("credential_store_unavailable", IpcErrorCode::CredentialStoreUnavailable),
         ("credential_file", IpcErrorCode::CredentialFileRefused),
         ("repository_uri_invalid", IpcErrorCode::RepositoryUriInvalid),
         ("repository_endpoint_unsupported", IpcErrorCode::RepositoryEndpointUnsupported),

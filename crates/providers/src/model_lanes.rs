@@ -95,10 +95,8 @@ impl ModelKeychain for OsModelKeychain {
             .strip_prefix(&prefix)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
-        let entry = keyring::Entry::new(MODEL_KEYCHAIN_SERVICE, account)
-            .map_err(|_| rejected(AgentToolingRejection::ModelUnavailable))?;
-        let bytes =
-            entry.get_secret().map_err(|_| rejected(AgentToolingRejection::ModelUnavailable))?;
+        let bytes = crate::credential_store::read(MODEL_KEYCHAIN_SERVICE, account)?
+            .ok_or_else(|| rejected(AgentToolingRejection::ModelUnavailable))?;
         ModelSecret::new(bytes)
     }
 }

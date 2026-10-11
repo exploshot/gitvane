@@ -178,6 +178,7 @@ impl BoundCredential {
 }
 
 use crate::contract::credential_owner::CredentialOwner;
+use crate::credential_store;
 
 pub trait ApiCredentialStore: Send + Sync {
     fn load(&self, scope: &AccountScope) -> Result<ApiToken>;
@@ -187,38 +188,22 @@ pub trait ApiCredentialStore: Send + Sync {
 
 pub struct OsApiCredentialStore;
 
-impl OsApiCredentialStore {
-    // see NGG-226: entry delegates to pure CredentialOwner factory derivation.
-    fn entry(scope: &AccountScope) -> Result<keyring::Entry> {
-        let owner = CredentialOwner::for_api(scope);
-        keyring::Entry::new(owner.service(), owner.account())
-            .map_err(|_| credential_error(scope, "OS credential store is unavailable"))
-    }
-}
-
 impl ApiCredentialStore for OsApiCredentialStore {
     fn load(&self, scope: &AccountScope) -> Result<ApiToken> {
-        let bytes = Self::entry(scope)?.get_secret().map_err(|error| match error {
-            keyring::Error::NoEntry => credential_error(scope, "API credential is not connected"),
-            _ => credential_error(scope, "OS credential store could not read the API credential"),
-        })?;
+        let owner = CredentialOwner::for_api(scope);
+        let bytes = credential_store::read(owner.service(), owner.account())?
+            .ok_or_else(|| credential_error(scope, "API credential is not connected"))?;
         ApiToken::from_secret(bytes)
     }
 
     fn save(&self, scope: &AccountScope, token: &ApiToken) -> Result<()> {
-        Self::entry(scope)?.set_secret(&token.0).map_err(|_| {
-            credential_error(scope, "OS credential store could not save the API credential")
-        })
+        let owner = CredentialOwner::for_api(scope);
+        credential_store::write(owner.service(), owner.account(), &token.0)
     }
 
     fn disconnect(&self, scope: &AccountScope) -> Result<()> {
-        match Self::entry(scope)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(credential_error(
-                scope,
-                "OS credential store could not remove the API credential",
-            )),
-        }
+        let owner = CredentialOwner::for_api(scope);
+        credential_store::delete(owner.service(), owner.account())
     }
 }
 

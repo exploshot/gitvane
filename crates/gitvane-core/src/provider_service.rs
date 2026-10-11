@@ -255,6 +255,7 @@ fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error:
     state.unavailable.push(ProviderAccountUnavailable {
         connection_id: connection_id.to_owned(),
         detail: error.to_string(),
+        error_code: error.code().to_owned(),
         can_disconnect: true,
     });
     state.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
@@ -1094,6 +1095,7 @@ impl ProviderService {
             state.unavailable.push(ProviderAccountUnavailable {
                 connection_id: id.to_owned(),
                 detail: error.to_string(),
+                error_code: error.code().to_owned(),
                 can_disconnect: true,
             });
             return Err(error);
@@ -1289,6 +1291,7 @@ fn restore_connections(
             .map(|entry| ProviderAccountUnavailable {
                 connection_id: entry.connection_id,
                 detail: entry.error.to_string(),
+                error_code: entry.error.code().to_owned(),
                 can_disconnect: false,
             })
             .collect(),
@@ -1306,6 +1309,7 @@ fn restore_connections(
             Err(error) => state.unavailable.push(ProviderAccountUnavailable {
                 connection_id: profile.account.connection_id,
                 detail: error.to_string(),
+                error_code: error.code().to_owned(),
                 can_disconnect: true,
             }),
         }

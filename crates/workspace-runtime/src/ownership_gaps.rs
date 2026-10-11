@@ -193,6 +193,29 @@ fn pattern_variants(normalized: &str) -> Result<Vec<Pattern>> {
         .collect()
 }
 
+fn fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut characters = line.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\\' && characters.peek().is_some_and(|next| next.is_whitespace()) {
+            if let Some(escaped) = characters.next() {
+                field.push(escaped);
+            }
+        } else if character.is_whitespace() {
+            if !field.is_empty() {
+                fields.push(std::mem::take(&mut field));
+            }
+        } else {
+            field.push(character);
+        }
+    }
+    if !field.is_empty() {
+        fields.push(field);
+    }
+    fields
+}
+
 impl Codeowners {
     pub fn parse(content: &str, syntax: CodeownersSyntax) -> Result<Self> {
         if content.len() > MAX_CODEOWNERS_BYTES {
@@ -212,7 +235,8 @@ impl Codeowners {
                 defaults = section_defaults;
                 continue;
             }
-            let mut fields = line.split_whitespace();
+            let fields = fields(line);
+            let mut fields = fields.iter().map(String::as_str);
             let raw_pattern = fields.next().ok_or_else(|| invalid(UNAVAILABLE_CODEOWNERS))?;
             if syntax == CodeownersSyntax::GitHub
                 && (raw_pattern.starts_with('!')

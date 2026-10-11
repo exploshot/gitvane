@@ -167,6 +167,25 @@ describe('GcContextMenu', () => {
     expect(document.activeElement).toBe(invoker)
   })
 
+  it('returns focus to a row without a native focus target after an action', async () => {
+    const wrapper = mount(GcContextMenu, {
+      attachTo: document.body,
+      props: { actions },
+      slots: { default: '<span data-row-content>Row</span>' },
+      global: { stubs: { teleport: true } },
+    })
+    const row = wrapper.element
+    expect(row).toBeInstanceOf(HTMLElement)
+    await wrapper.get('[data-row-content]').trigger('contextmenu', { clientX: 10, clientY: 10 })
+    await nextTick()
+    const item = wrapper.get('[role="menuitem"]:not([aria-disabled="true"])')
+    expect(document.activeElement).toBe(item.element)
+    await item.trigger('click')
+    expect(wrapper.emitted('select')).toEqual([['inspect']])
+    expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(row)
+  })
+
   it('stays open when scrolling outside the panel leaves the anchor unchanged', async () => {
     const wrapper = mountMenu()
     await open(wrapper)

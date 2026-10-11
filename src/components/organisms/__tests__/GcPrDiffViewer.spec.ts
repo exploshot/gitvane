@@ -84,6 +84,10 @@ beforeEach(() => {
 const singleLineFile: ProviderChangedFile[] = [
   { path: 'src/single.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false, patch: '@@ -0,0 +1,1 @@\n+only line\n' },
 ]
+const contextFile: ProviderChangedFile[] = [
+  { path: 'src/context.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false,
+    patch: '@@ -1,2 +1,2 @@\n shared line\n-old line\n+new line\n' },
+]
 
 const anchorBaseOid = 'a'.repeat(40)
 const anchorHeadOid = 'b'.repeat(40)
@@ -938,6 +942,7 @@ describe('GcPrDiffViewer', () => {
         labels: buttons.map(button => button.attributes('aria-label')),
         blocked: buttons.map(button => button.attributes('aria-disabled')),
         titles: buttons.map(button => button.attributes('title')),
+        descriptions: buttons.map(button => button.attributes('aria-description')),
         disabledAttributes: buttons.map(button => button.attributes('disabled')),
       }
       wrapper.unmount()
@@ -954,6 +959,24 @@ describe('GcPrDiffViewer', () => {
     const blocked = await labelsFor('src/a.ts', true)
     expect(blocked.blocked.every(value => value === 'true')).toBe(true)
     expect(blocked.titles.every(title => title === REVIEW_DRAFT_COPY.localAnalysisTitle)).toBe(true)
+    expect(blocked.descriptions.every(description => description === REVIEW_DRAFT_COPY.localAnalysisTitle)).toBe(true)
     expect(blocked.disabledAttributes.every(value => value === undefined)).toBe(true)
+  })
+
+  it('NGG-1667 gives split context lines one uniquely named comment button', async () => {
+    seedDraftRecord('tab-1')
+    useReviewDiffPreferencesStore().setMode('split')
+    const wrapper = mount(GcPrDiffViewer, {
+      props: { files: contextFile, selectedPath: 'src/context.ts', reviewTabId: 'tab-1', baseOid: anchorBaseOid, headOid: anchorHeadOid },
+    })
+    await flushPromises()
+    const buttons = wrapper.findAll('.line-comment-affordance')
+    expect(buttons).toHaveLength(3)
+    const labels = buttons.map(button => button.attributes('aria-label'))
+    expect(new Set(labels).size).toBe(buttons.length)
+    expect(labels).toContain(REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/context.ts'))
+    expect(labels).toContain(REVIEW_DRAFT_COPY.addCommentInFile('old', 2, 'src/context.ts'))
+    expect(labels).toContain(REVIEW_DRAFT_COPY.addCommentInFile('new', 2, 'src/context.ts'))
+    wrapper.unmount()
   })
 })

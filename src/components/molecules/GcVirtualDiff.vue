@@ -22,14 +22,14 @@ import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
-import type { DiffHunk, DiffLine, HunkSelection, ReviewAnchor } from '@/types/generated/bindings'
+import type { DiffHunk, DiffLine, DiffSide, HunkSelection, ReviewAnchor } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; decorations?: DependencyDecorations; filePath?: string; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; scrollContainer?: HTMLElement | null; stickyHeader?: HTMLElement | null }>(), { filePath: '', mode: 'unified', bounded: false, scrollContainer: null, stickyHeader: null, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null, activeLine: null })
 const emit = defineEmits<{ dependencyInteraction: [interaction: DependencyTokenInteraction]; expandContext: [id: number, direction: 'up' | 'down']; lessContext: [id: number] }>()
 defineSlots<{
   actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown
   'line-actions'?(props: { hunk: DiffHunk; line: DiffLine | null; oldIndex: number | null }): unknown
-  'line-affordance'?(props: { line: DiffLine }): unknown
+  'line-affordance'?(props: { line: DiffLine; side: DiffSide }): unknown
 }>()
 const lineSelection = useDiffLineSelection(toRef(props, 'hunks'), toRef(props, 'contextKey'))
 watch(() => props.selectionDisabled, disabled => { if (disabled) lineSelection.clearAll() }, { flush: 'sync' })
@@ -304,7 +304,7 @@ watch(() => props.activeLine, (line) => {
           <div class="diff-line-row">
             <GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.line" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" />
             <GcDiffLine :line="row.line" :decorations="decorations" :language="syntaxLanguage" :changed="wordEmphasis.get(row.line)" @dependency-interaction="emit('dependencyInteraction', $event)" class="line-content">
-              <template #gutter><slot name="line-affordance" :line="row.line" /></template>
+              <template #gutter><slot name="line-affordance" :line="row.line" :side="resolveDiffSide(row.line)" /></template>
             </GcDiffLine>
           </div>
           <slot name="line-actions" :hunk="row.hunk" :line="row.line" :old-index="row.oldIndex" />
@@ -312,8 +312,8 @@ watch(() => props.activeLine, (line) => {
         <div v-else class="split-row" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.old) || matchesExpandedLine(row.next) ? '' : undefined" data-split-row>
           <div
             v-for="side in [
-              { line: row.old, index: row.oldIndex, number: row.old?.oldLineno, label: DIFF_COPY.oldLine },
-              { line: row.next, index: row.nextIndex, number: row.next?.newLineno, label: DIFF_COPY.newLine },
+              { line: row.old, index: row.oldIndex, number: row.old?.oldLineno, label: DIFF_COPY.oldLine, side: 'old' as const },
+              { line: row.next, index: row.nextIndex, number: row.next?.newLineno, label: DIFF_COPY.newLine, side: 'new' as const },
             ]"
             :key="side.label"
             :data-origin="side.line?.origin"
@@ -322,7 +322,7 @@ watch(() => props.activeLine, (line) => {
             <GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="side.line" :index="side.index" :selected="lineSelection.selected(row.hunk, side.index)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" />
             <span class="line-number" :aria-label="side.label">{{ side.number }}</span>
             <span class="origin-marker" :aria-label="side.line ? DIFF_COPY.origins[side.line.origin] : undefined">{{ side.line ? DIFF_ORIGINS[side.line.origin].marker : '' }}</span>
-            <slot v-if="side.line" name="line-affordance" :line="side.line" />
+            <slot v-if="side.line" name="line-affordance" :line="side.line" :side="side.side" />
             <GcDependencySegments :line="side.line" :decorations="decorations" :language="syntaxLanguage" :changed="side.line === null ? null : wordEmphasis.get(side.line)" @dependency-interaction="emit('dependencyInteraction', $event)" />
           </div>
           <div

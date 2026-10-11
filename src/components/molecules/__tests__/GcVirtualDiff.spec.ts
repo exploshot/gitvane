@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { h, nextTick } from 'vue'
+import { parse as parseCss } from 'postcss'
+import { parse as parseSfc } from 'vue/compiler-sfc'
 
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
@@ -14,7 +18,7 @@ import type { DiffContextGap } from '@/constants/diffContext'
 import { DIFF_CONTEXT_COPY, contextControlLabel } from '@/constants/diffContext'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
-import type { DiffHunk } from '@/types/generated/bindings'
+import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 enableAutoUnmount(afterEach)
@@ -54,6 +58,35 @@ function withoutVueScope(element: Element): string {
 }
 
 describe('GcVirtualDiff', () => {
+  it.each(['unified', 'split'] as const)('gives every %s review gutter button a 24 px target', async (mode) => {
+    const wrapper = mount(GcVirtualDiff, {
+      props: { hunks: [mixedHunk], mode },
+      slots: { 'line-affordance': ({ line }: { line: DiffLine }) => h('button', { class: 'line-comment-affordance', 'aria-label': `Comment on ${line.newLineno ?? line.oldLineno}` }) },
+    })
+    await nextTick()
+    const buttons = wrapper.findAll('button.line-comment-affordance')
+    const expectedTargets = mixedHunk.lines.length
+      + (mode === 'split' ? mixedHunk.lines.filter(line => line.origin === 'context').length : 0)
+    expect(expectedTargets).toBeGreaterThan(0)
+    expect(buttons).toHaveLength(expectedTargets)
+
+    const { descriptor } = parseSfc(readFileSync(resolve('src/components/molecules/GcVirtualDiff.vue'), 'utf8'))
+    expect(descriptor.styles.length).toBeGreaterThan(0)
+    const styles = parseCss(descriptor.styles.map(style => style.content).join('\n'))
+    const selector = mode === 'unified' ? '.diff-line :deep(.line-comment-affordance)' : '.split-row :deep(.line-comment-affordance)'
+    const dimensions = new Map<string, string>()
+    styles.walkRules(rule => {
+      if (!rule.selectors.includes(selector)) return
+      rule.walkDecls(declaration => dimensions.set(declaration.prop, declaration.value))
+    })
+    expect(dimensions.get('width')).toBe('var(--gc-size-24)')
+    expect(dimensions.get('height')).toBe('var(--gc-size-24)')
+    const tokens = parseCss(readFileSync(resolve('src/styles/tokens.css'), 'utf8'))
+    const sizes: string[] = []
+    tokens.walkDecls('--gc-size-24', declaration => sizes.push(declaration.value))
+    expect(sizes).toEqual(['24px'])
+  })
+
   it('tracks concurrent context gaps separately and fails only the rejected read', async () => {
     const tasks = useBackgroundTasksStore()
     const fail = vi.spyOn(tasks, 'fail')

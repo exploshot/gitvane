@@ -73,6 +73,8 @@ export const NAVIGATION_COPY = {
 } as const
 
 export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
+export const SECTION_PANEL_CLASSES = 'text-gc-13 font-semibold text-tx'
+export const SECTION_COUNT_CLASSES = 'shrink-0 rounded-gc-4 bg-elev px-gc-4 text-gc-10 font-medium tracking-normal text-tx3'
 
 export const BUTTON_SIZES = {
   default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13 font-semibold',

@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { BRANCH_HEALTH_COPY, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -74,6 +75,7 @@ it('lists ranked health and opens a branch in the graph while protecting worktre
   expect(wrapper.get('[data-ui="branch-health.status.old"]').classes()).toContain('bg-failed')
   expect(wrapper.get('[data-ui="branch-health.queue"]').find('[role="table"]').exists()).toBe(true)
   expect(wrapper.get('[data-ui="branch-health.eligible-count"]').text()).toBe(BRANCH_HEALTH_COPY.eligibleCount(2))
+  expect(wrapper.get('[data-ui="branch-health.queue"]').getComponent(GcSectionHeader).props('variant')).toBe('eyebrow')
   expect(wrapper.get('[data-ui="branch-health.delete-selected"]').attributes('disabled')).toBeDefined()
   expect(wrapper.get('[data-ui="branch-health.delete-selected"]').text()).toBe(BRANCH_HEALTH_COPY.deleteSelected(0))
   expect(useMessagesStore().items).toHaveLength(0)

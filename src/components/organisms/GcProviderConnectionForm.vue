@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -139,7 +140,7 @@ function connect(): void {
 
 <template>
   <section class="provider-connect">
-    <h2>{{ copy.signInTitle }}</h2>
+    <GcSectionHeader variant="panel" :title="copy.signInTitle" />
     <p class="provider-help">{{ copy.signInHelp }}</p>
     <template v-if="configured">
       <label class="provider-scope">{{ copy.signInScopeLabel }}
@@ -205,7 +206,6 @@ function connect(): void {
 
 <style scoped>
 .provider-connect { display: grid; gap: 16px; max-width: 740px; padding: 24px; }
-h2 { font-size: 16px; font-weight: 650; }
 .provider-sign-in { display: flex; gap: 12px; flex-wrap: wrap; }
 .provider-scope { max-width: 320px; }
 .provider-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }

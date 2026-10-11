@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
@@ -204,7 +205,7 @@ onBeforeUnmount(() => {
 
 <template>
   <GcIsland class="p-gc-14" data-ui="agent-history.panel">
-    <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.history }}</h2>
+    <GcSectionHeader variant="panel" :title="AGENT_RUN_COPY.history" />
     <div v-if="phase === 'loading'" />
     <div v-else-if="phase === 'unavailable'" />
     <div v-else-if="phase === 'error'" data-ui="agent-history.error">
@@ -212,14 +213,14 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="detail" data-ui="agent-history.ready">
       <p class="text-gc-12 text-tx2">{{ detail.run.state === 'failed' || detail.run.state === 'recoveryBlocked' ? '' : detail.run.state }} · {{ detail.run.runId }}</p>
-      <h3 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.steps }}</h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="AGENT_RUN_COPY.steps" class="mt-gc-12" />
       <GcEmptyState v-if="detail.steps.length === 0" icon="agents" :line="AGENT_RUN_COPY.noSteps" />
       <ol v-else data-ui="agent-history.steps">
         <li v-for="step in detail.steps" :key="step.sequence" class="py-gc-4 text-gc-12">
           {{ step.sequence }} · {{ step.kind }} · {{ step.state === 'failed' ? '' : step.state }}
         </li>
       </ol>
-      <h3 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.artifacts }}</h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="AGENT_RUN_COPY.artifacts" class="mt-gc-12" />
       <GcEmptyState v-if="detail.artifacts.length === 0" icon="file" :line="AGENT_RUN_COPY.noArtifacts" />
       <ul v-else data-ui="agent-history.artifacts">
         <li v-for="artifact in detail.artifacts" :key="artifact.id" class="py-gc-4 text-gc-12">
@@ -230,13 +231,13 @@ onBeforeUnmount(() => {
       <GcButton v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null" :disabled="loadingMore" @click="load(false)">{{ AGENT_RUN_COPY.moreHistory }}</GcButton>
     </div>
     <section class="mt-gc-12" data-ui="agent-history.pool">
-      <h3 class="text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolHistory }}</h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="AGENT_RUN_COPY.poolHistory" />
       <GcEmptyState v-if="poolPhase === 'loading'" icon="spinner" :line="AGENT_RUN_COPY.poolLoading" />
       <div v-else-if="poolPhase === 'unavailable'" data-ui="agent-history.pool-unavailable">
         <GcButton size="row" @click="loadPool()">{{ AGENT_RUN_COPY.poolRetry }}</GcButton>
       </div>
       <div v-else-if="availablePool" data-ui="agent-history.pool-ready">
-        <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolBindings }}</h4>
+        <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_RUN_COPY.poolBindings" class="mt-gc-12" />
         <GcEmptyState v-if="availablePool.bindings.length === 0" icon="agents" :line="AGENT_RUN_COPY.poolNoBindings" />
         <ol v-else data-ui="agent-history.pool-bindings">
           <li v-for="binding in availablePool.bindings" :key="binding.generation" class="border-b border-bd py-gc-8 text-gc-12">
@@ -249,7 +250,7 @@ onBeforeUnmount(() => {
             </p>
           </li>
         </ol>
-        <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolAccounts }}</h4>
+        <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_RUN_COPY.poolAccounts" class="mt-gc-12" />
         <GcEmptyState v-if="availablePool.accounts.length === 0" icon="agents" :line="AGENT_RUN_COPY.poolNoAccounts" />
         <ul v-else data-ui="agent-history.pool-accounts">
           <li v-for="account in availablePool.accounts" :key="account.accountId" class="border-b border-bd py-gc-8 text-gc-12">
@@ -258,7 +259,7 @@ onBeforeUnmount(() => {
             <p>{{ AGENT_RUN_COPY.poolObservedReset }}: {{ formatTime(account.observedResetAtMs) }}</p>
           </li>
         </ul>
-        <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolCapacity }}</h4>
+        <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_RUN_COPY.poolCapacity" class="mt-gc-12" />
         <GcEmptyState v-if="capacitySeries.length === 0" icon="clock" :line="AGENT_RUN_COPY.poolNoCapacity" />
         <ol v-else class="max-h-72 overflow-auto" data-ui="agent-history.pool-capacity">
           <li v-for="(sample, index) in capacitySeries" :key="index" class="py-gc-4 text-gc-12">

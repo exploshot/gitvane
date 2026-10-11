@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
@@ -9,7 +10,7 @@ import type { DependencyPopoverFailure, DependencyPopoverTarget } from '@/compos
 import type { CanvasRect } from '@/composables/useCanvasViewport'
 import {
   DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_DETAIL_COPY,
-  DEPENDENCY_SECTION_HEADING_CLASSES, dependencyAdvisoryLinks, dependencyDefinitionSections,
+  dependencyAdvisoryLinks, dependencyDefinitionSections,
 } from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER, DEPENDENCY_POPOVER_COPY as copy, DEPENDENCY_POPOVER_ICONS } from '@/constants/dependencyPopover'
 
@@ -142,9 +143,7 @@ onBeforeUnmount(() => {
       </header>
       <div class="space-y-gc-14 p-gc-14">
         <section class="grid gap-gc-6">
-          <h3 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
-            {{ DEPENDENCY_DETAIL_COPY.security }}
-          </h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="DEPENDENCY_DETAIL_COPY.security" />
           <p
             v-if="!loading"
             role="status"

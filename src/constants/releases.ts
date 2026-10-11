@@ -11,6 +11,7 @@ export const RELEASE_COPY = {
   selectDifferent: 'Choose two different tags.',
   empty: 'There are no commits between these tags.',
   breaking: 'Breaking changes',
+  groupTitle: (kind: string, scope: string | null | undefined) => scope === null || scope === undefined ? kind : `${kind} (${scope})`,
   copyUnavailable: 'Clipboard access is unavailable.',
   exportUnavailable: 'Export is unavailable.',
   progress: 'Building release notes',

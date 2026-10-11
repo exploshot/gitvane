@@ -9,7 +9,7 @@ import { computed, reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
@@ -94,7 +94,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
   <GcIsland class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <section :aria-label="DIFF_COPY.heading" :aria-busy="diffLoadState === 'loading'" class="flex min-h-0 min-w-0 flex-1 flex-col text-tx">
       <form v-if="!fixedTarget" class="flex flex-wrap items-center gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="store.loadDiff()">
-        <GcSectionLabel :label="DIFF_COPY.heading" />
+        <GcSectionHeader variant="eyebrow" :title="DIFF_COPY.heading" />
         <label class="flex min-w-0 items-center gap-gc-6 text-gc-12">
           <span>{{ DIFF_COPY.target }}</span>
           <GcSelect :value="diffTarget.kind" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="selectTarget">

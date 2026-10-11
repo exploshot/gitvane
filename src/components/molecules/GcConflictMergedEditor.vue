@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -301,7 +302,7 @@ watch(() => [props.path, props.hunkIndex], async () => {
 <template>
   <section :data-active="active" :class="CONFLICT_LAYOUT.resultPane" data-merged-editor class="flex min-w-0 flex-col overflow-hidden border-x border-bd">
     <header :class="CONFLICT_LAYOUT.paneHeader" class="flex shrink-0 items-center justify-between gap-gc-8 border-b border-bd bg-elev px-gc-10">
-      <span class="truncate text-gc-11 font-semibold uppercase tracking-gc-section text-tx2">{{ CONFLICT_COPY.resultLabel }}</span>
+      <GcSectionHeader variant="eyebrow" as="span" :title="CONFLICT_COPY.resultLabel" />
       <span v-if="availability.kind === 'ready'" class="shrink-0 text-gc-11 text-tx3">{{ CONFLICT_COPY.editable }}</span>
       <GcButton :disabled="availability.kind === 'unavailable'" :variant="active ? 'primary' : 'ghost'" data-choose="merged" @click="emit('choose')">{{ CONFLICT_COPY.choices.merged }}</GcButton>
     </header>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { storeToRefs } from 'pinia'
@@ -223,7 +224,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           <GcIssueText :text="selectedCommit.body" />
         </p>
       </div>
-      <h3 class="mt-gc-12 border-t border-bd px-gc-16 pt-gc-12 text-gc-13 font-semibold text-tx">{{ REPOSITORY_INSPECTOR_COPY.changedFiles }}</h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="REPOSITORY_INSPECTOR_COPY.changedFiles" class="mt-gc-12 border-t border-bd px-gc-16 pt-gc-12" />
       <div v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0" />
       <p
         v-else-if="commitDiffError !== null && pathedFiles.length === 0"

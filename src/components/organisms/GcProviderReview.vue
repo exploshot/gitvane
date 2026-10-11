@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -262,7 +263,7 @@ function updateAction(event: Event): void {
       <GcEmptyState v-if="!checks.length" icon="check" :line="copy.noChecks" class="review-empty" />
     </div>
     <form v-if="!hasDraftRecord && reviewComposerOpen" ref="reviewForm" class="review-submit" @submit.prevent="emit('submit')">
-      <h3>{{ copy.review }}</h3>
+      <GcSectionHeader variant="panel" as="h3" :title="copy.review" />
       <label>{{ copy.reviewBody }}<GcTextarea :value="draft" rows="4" maxlength="65536" :disabled="submitting" @input="updateDraft" /></label>
       <p v-if="approvalWithoutComment" class="review-submit-note">{{ copy.gitlabApproval }}</p>
       <div class="review-submit-actions">
@@ -298,7 +299,6 @@ function updateAction(event: Event): void {
 .review-job-log pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-checks a { margin-left: auto; }
 .review-submit { padding: var(--gc-size-20) var(--gc-size-24); border-top: var(--gc-size-1) solid var(--gc-bd); display: grid; gap: var(--gc-size-12); }
-h3 { font-size: var(--gc-size-14); font-weight: 650; }
 label { display: grid; gap: var(--gc-size-7); font-size: var(--gc-size-12); }
 textarea, select { background: var(--gc-panel); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-10); color: var(--gc-tx); }
 textarea:focus, select:focus { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }

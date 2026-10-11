@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -94,9 +95,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 <template>
   <GcIsland data-connection-id="reviews" data-connection-actionable="true" class="dashboard-pr-card">
     <div class="dashboard-pr-toolbar flex items-center justify-between gap-gc-12 px-gc-16 py-gc-12">
-      <h2 class="flex items-center gap-gc-8 text-gc-14 font-semibold text-tx">
-        <GcIcon name="pullRequests" class="text-tx2" />{{ copy.title }}
-      </h2>
+      <GcSectionHeader variant="panel" :title="copy.title" icon="pullRequests" />
       <GcButton variant="ghost" size="row" class="dashboard-pr-refresh gap-gc-6" :disabled="loading || syncing" :aria-label="copy.refresh" @click="store.refresh()">
         <GcIcon name="spinner" size="branch" class="dashboard-pr-spinner" :class="{ 'dashboard-pr-spinner-active': loading || syncing }" />
         <span class="dashboard-pr-refresh-label" aria-hidden="true">{{ copy.refresh }}</span>
@@ -110,7 +109,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 
     <div ref="groupsElement" class="dashboard-pr-groups" :class="{ 'dashboard-pr-groups-filtered': bucket !== null }">
       <section v-for="group in groups" :key="group.bucket" class="dashboard-pr-group" :data-pr-bucket="group.bucket">
-        <h3 tabindex="-1" class="dashboard-pr-heading px-gc-16 py-gc-12 text-gc-12 font-semibold text-tx focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac">{{ copy.heading[group.bucket] }}</h3>
+        <GcSectionHeader tabindex="-1" variant="eyebrow" as="h3" :title="copy.heading[group.bucket]" class="dashboard-pr-heading px-gc-16 py-gc-12 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac" />
         <div class="dashboard-pr-list px-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac" role="region" :aria-label="copy.heading[group.bucket]" tabindex="0">
           <ul v-if="group.page && group.page.items.length">
             <li v-for="row in group.page.items" :key="JSON.stringify([row.connectionId, row.repositoryRemoteId, row.pullRequest.number])" class="dashboard-pr-item">

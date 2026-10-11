@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -29,7 +30,7 @@ const sections = computed<readonly ShortcutSection[]>(() => REVIEW_SHORTCUT_GROU
   <GcModal :open="open" :title="copy.title" :close-label="copy.closeLabel" @close="emit('close')">
     <div class="review-shortcut-sheet-body">
       <section v-for="section in sections" :key="section.group" class="review-shortcut-group">
-        <h3>{{ section.label }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="section.label" class="mb-gc-6" />
         <dl>
           <div v-for="shortcut in section.shortcuts" :key="shortcut.id" class="review-shortcut-row" :data-review-shortcut="shortcut.id">
             <dt><kbd v-for="key in shortcut.keys" :key="key">{{ reviewShortcutKeyLabel(key) }}</kbd></dt>
@@ -43,14 +44,6 @@ const sections = computed<readonly ShortcutSection[]>(() => REVIEW_SHORTCUT_GROU
 
 <style scoped>
 .review-shortcut-sheet-body { display: grid; min-height: 0; gap: var(--gc-size-14); overflow: auto; padding: var(--gc-size-12); }
-.review-shortcut-group h3 {
-  margin-bottom: var(--gc-size-6);
-  color: var(--gc-tx3);
-  font-size: var(--gc-size-10_5);
-  font-weight: 600;
-  letter-spacing: var(--gc-track-badge);
-  text-transform: uppercase;
-}
 .review-shortcut-group dl { display: grid; gap: var(--gc-size-4); }
 .review-shortcut-row { display: grid; align-items: baseline; gap: var(--gc-size-8); grid-template-columns: auto minmax(0, 1fr); }
 .review-shortcut-row dt { display: flex; gap: var(--gc-size-3); }

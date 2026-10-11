@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
@@ -246,7 +247,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
 
 <template>
   <GcIsland class="p-gc-14" data-ui="agent-mailboxes.panel">
-    <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.runMailboxes }}</h2>
+    <GcSectionHeader variant="panel" :title="AGENT_BUS_COPY.runMailboxes" />
     <p v-if="loading" role="status">{{ AGENT_BUS_COPY.loading }}</p>
     <GcEmptyState v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable" icon="messageSquare" :line="AGENT_BUS_COPY.noRunMailbox" />
     <div v-for="mailbox in mailboxes" :key="mailbox.principalId" class="text-gc-12 text-tx2">

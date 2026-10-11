@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRadio from '@/components/atoms/GcRadio.vue'
 import { computed, useId, watch } from 'vue'
 
@@ -84,7 +85,7 @@ watch([() => props.operation, () => props.consequence], () => {
       </fieldset>
 
       <section v-for="section in sections" :key="section.key" :data-ui="`destructive-confirmation.${section.key}`" class="flex flex-col gap-gc-4">
-        <h3 class="text-gc-11 text-tx2">{{ section.label }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="section.label" />
         <ul class="flex flex-col gap-gc-2">
           <li v-for="(entry, index) in section.entries" :key="index" data-ui="destructive-confirmation.entry" class="min-w-0 truncate font-mono text-gc-11 text-tx">{{ entry }}</li>
         </ul>

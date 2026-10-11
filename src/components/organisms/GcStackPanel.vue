@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcStackSectionHeader from '@/components/molecules/GcStackSectionHeader.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -77,7 +76,7 @@ function toggleRestorePoint(operationId: string) {
           <template v-else-if="state.loadState === 'error'"></template>
           <div v-if="state.loadState === 'ready' && state.discoveryState === 'repositoryUnavailable'" data-stack-discovery-unavailable />
           <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" data-stack-candidates>
-            <h3>{{ STACK_COPY.discoveryCandidates }}</h3>
+            <GcSectionHeader variant="eyebrow" as="h3" :title="STACK_COPY.discoveryCandidates" />
             <div v-for="candidate in state.discoveryCandidates" :key="candidate.stack.id" :data-stack-candidate="candidate.stack.id">
               <span>{{ candidate.stack.nodes.map((node) => node.branchName).join(', ') }}</span>
               <span v-if="candidate.overlappingStackIds.length > 0">{{ STACK_COPY.discoveryOverlap(candidate.overlappingStackIds.join(', ')) }}</span>
@@ -96,7 +95,7 @@ function toggleRestorePoint(operationId: string) {
           />
           <GcEmptyState v-if="state.loadState === 'ready' && stack?.nodes.length === 0 && !trunkAvailable" icon="branch" line="" data-stack-trunk-unavailable />
           <GcIsland v-else-if="state.loadState === 'ready' && stack?.nodes.length === 0" class="sp-trunk-empty" data-stack-trunk-empty>
-            <GcStackSectionHeader class="sp-empty-top" :label="STACK_VIEW_COPY.stackOverview"><GcRefChip :label="stack.trunkBranch" tone="trunk" /></GcStackSectionHeader>
+            <GcSectionHeader variant="eyebrow" class="sp-empty-top" :title="STACK_VIEW_COPY.stackOverview"><template #actions><GcRefChip :label="stack.trunkBranch" tone="trunk" /></template></GcSectionHeader>
             <div class="sp-empty-hero"><div class="sp-empty-copy">
               <p :class="SECTION_LABEL_CLASSES">{{ STACK_VIEW_COPY.buildFromTrunk }}</p>
               <GcEmptyState class="sp-trunk-message" icon="branch" layout="stage" heading :line="STACK_VIEW_COPY.trunkOnlyHeading" :detail="STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch)">
@@ -119,14 +118,14 @@ function toggleRestorePoint(operationId: string) {
 
       <template v-if="repositoryReady && state.loadState === 'ready' && state.discoveryState === 'available' && stack !== null && stack.nodes.length > 0">
         <GcIsland as="header" class="sp-title"><div class="sp-title-meta">
-          <GcStackSectionHeader :label="STACK_VIEW_COPY.stackOverview" />
+          <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.stackOverview" />
           <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
         </div>
         <div class="sp-title-name"><h2>{{ stackTitle(stack) }}</h2><GcButton data-stack-rename variant="ghost" :disabled="mutationBusy" @click="beginRename">{{ STACK_VIEW_COPY.renameStack }}</GcButton></div>
         <div v-if="editingTitle" class="sp-name-editor"><label for="stack-display-name">{{ STACK_VIEW_COPY.nameLabel }}</label><GcTextInput id="stack-display-name" v-model="titleDraft" data-stack-name-input :disabled="state.renameBusy" @keydown.enter.prevent="saveStackName" /><GcButton data-stack-rename-save :disabled="state.renameBusy" @click="saveStackName">{{ STACK_VIEW_COPY.saveName }}</GcButton><GcButton data-stack-rename-cancel variant="ghost" :disabled="state.renameBusy" @click="editingTitle = false">{{ STACK_VIEW_COPY.cancelName }}</GcButton></div>
 
         <p class="sp-subtitle">{{ STACK_VIEW_COPY.builtOn(stack.trunkBranch, stack.nodes.length, stackFork(stack)) }}</p>
-        <div class="sp-mode-row"><GcSegmentedControl :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionLabel :label="STACK_ROW_COPY.summary" /></div>
+        <div class="sp-mode-row"><GcSegmentedControl :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionHeader variant="eyebrow" :title="STACK_ROW_COPY.summary" /></div>
         <div class="sp-summary" role="status" data-stack-summary>
           <template v-if="summaryCounts.complete">
             <GcStatusPill tone="passed" :label="STACK_ROW_COPY.inSyncCount(summaryCounts.inSync)"><span class="sp-metric-dot" /></GcStatusPill>
@@ -260,7 +259,7 @@ function toggleRestorePoint(operationId: string) {
                   :data-stack-pause-anchor-decline="pausedAnchorDecline"
                   class="flex flex-col gap-gc-4 rounded-gc-6 border border-amber p-gc-8"
                 >
-                  <h4 class="text-gc-12 text-tx">{{ STACK_COPY.anchorDeclineHeading }}</h4>
+                  <GcSectionHeader variant="eyebrow" as="h4" :title="STACK_COPY.anchorDeclineHeading" class="mt-gc-8" />
                   <p class="text-gc-11_5 text-tx2">{{ pausedAnchorExplanation }}</p>
                   <p data-stack-pause-anchor-next-step class="text-gc-11_5 text-tx2">{{ pausedAnchorNextStep }}</p>
                   <GcButton
@@ -269,7 +268,7 @@ function toggleRestorePoint(operationId: string) {
                   >{{ state.upstreamMergeReparentBusy ? STACK_COPY.upstreamMergeReparenting : pausedAnchorReparentLabel }}</GcButton>
                 </section>
                 <section v-if="selectedPause.divergedPaths.length > 0" data-stack-diverged class="rounded-gc-6 border border-amber p-gc-8">
-                  <h4 class="text-gc-12 text-tx">{{ STACK_COPY.divergedHeading }}</h4>
+                  <GcSectionHeader variant="eyebrow" as="h4" :title="STACK_COPY.divergedHeading" class="mt-gc-8" />
                   <p class="text-gc-11_5 text-tx2">{{ STACK_COPY.divergedExplainer }}</p>
                   <ul class="mt-gc-4 flex flex-col gap-gc-2">
                     <li v-for="path in selectedPause.divergedPaths" :key="path" class="font-mono text-gc-11_5 text-tx2">{{ path }}</li>
@@ -278,7 +277,7 @@ function toggleRestorePoint(operationId: string) {
                 <div data-stack-pause-details class="sp-pause">
                   <strong>{{ selectedPause.branchName }}</strong>
                   <p>{{ STACK_VIEW_COPY.worktree }}: <code>{{ selectedPause.worktreePath }}</code></p>
-                  <h4>{{ STACK_VIEW_COPY.conflicts }}</h4>
+                  <GcSectionHeader variant="eyebrow" as="h4" :title="STACK_VIEW_COPY.conflicts" />
                   <ul><li v-for="path in selectedPause.conflictedPaths" :key="path">{{ path }}</li></ul>
                   <ul><li v-for="branch in selectedPause.blockedDescendants" :key="branch">{{ branch }}</li></ul>
                   <GcButton data-stack-open-resolver :aria-expanded="resolverOpen" @click="resolverOpen = !resolverOpen">{{ STACK_VIEW_COPY.resolver }}</GcButton>
@@ -327,9 +326,9 @@ function toggleRestorePoint(operationId: string) {
     <GcIsland v-if="repositoryReady && state.loadState === 'ready'" as="aside" class="sp-inspector">
 
         <GcIsland v-if="stack !== null && stack.nodes.length > 0" as="section" class="sp-detail" data-stack-selected-detail>
-          <GcSectionLabel :label="STACK_VIEW_COPY.details" />
+          <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.details" />
           <template v-if="selectedNode !== null">
-            <h3>{{ rowSummary(selectedNode.branchName)?.checkedOut ? STACK_VIEW_COPY.branchState : STACK_VIEW_COPY.selectedBranch }}</h3>
+            <GcSectionHeader variant="eyebrow" as="h3" :title="rowSummary(selectedNode.branchName)?.checkedOut ? STACK_VIEW_COPY.branchState : STACK_VIEW_COPY.selectedBranch" class="my-gc-12" />
             <strong class="sp-detail-branch font-mono">{{ selectedNode.branchName }}</strong>
             <GcStatusPill v-if="selectedGate !== null" :tone="STACK_JOIN_GATE_TONES[selectedGate]" :label="STACK_JOIN_GATE_LABELS[selectedGate]" />
             <dl>
@@ -351,7 +350,7 @@ function toggleRestorePoint(operationId: string) {
           <GcEmptyState v-else icon="branch" :line="STACK_VIEW_COPY.noSelection" layout="stage" />
         </GcIsland>
         <GcIsland as="section" class="sp-detail" data-stack-timeline>
-          <GcStackSectionHeader :label="STACK_VIEW_COPY.timeline" />
+          <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.timeline" />
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
               <div class="sp-timeline-entry">
@@ -384,7 +383,7 @@ function toggleRestorePoint(operationId: string) {
             </div>
           </template>
           <GcIsland data-stack-restore-points class="sp-detail flex flex-col gap-gc-8">
-            <GcStackSectionHeader :label="STACK_COPY.restorePointsHeading" />
+            <GcSectionHeader variant="eyebrow" :title="STACK_COPY.restorePointsHeading" />
             <template v-if="state.restorePointLoadState === 'error'"></template>
             <GcEmptyState v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty icon="clock" :line="STACK_COPY.restorePointsEmpty" />
             <ol class="sp-restore-list"><li v-for="point in visibleRestorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">
@@ -492,7 +491,6 @@ function toggleRestorePoint(operationId: string) {
 .sp-detail-actions summary { cursor: pointer; }
 .sp-walk { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); border-top: 1px solid var(--gc-bd2); padding-top: var(--gc-size-13); margin-top: var(--gc-size-16); color: var(--gc-tx3); white-space: nowrap; }
 .sp-walk > div { display: flex; }
-.sp-detail h3 { font-size: var(--gc-size-13); font-weight: 600; margin: var(--gc-size-6) 0 var(--gc-size-12); }
 .sp-detail dl { display: grid; grid-template-columns: var(--gc-size-90) minmax(0, 1fr); gap: var(--gc-size-9) var(--gc-size-10); margin: var(--gc-size-16) 0; font-size: var(--gc-size-11_5); }
 .sp-detail dd, .sp-binding { overflow-wrap: anywhere; }
 .sp-detail dt, .sp-timeline time { color: var(--gc-tx3); }
@@ -519,7 +517,6 @@ function toggleRestorePoint(operationId: string) {
 .sp-table { width: 100%; text-align: left; border-collapse: collapse; }
 .sp-table th, .sp-table td { padding: 8px 6px; border-bottom: 1px solid var(--gc-bd); }
 .sp-pause { padding: 12px; border: 1px solid var(--gc-amber); border-radius: 8px; background: var(--gc-review-primary-bg); overflow-wrap: anywhere; }
-.sp-pause h4 { margin-top: 8px; }
 @media (max-width: 1150px) {
   .sp-shell { grid-template-columns: var(--gc-size-260) minmax(0, 1fr); }
   .sp-main { grid-row: 1; }

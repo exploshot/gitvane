@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
@@ -167,7 +168,7 @@ onBeforeUnmount(() => {
         }"
         @keydown="onPanelKeydown"
       >
-        <h2 :id="headingId" class="px-gc-4 pb-gc-6 text-gc-11 font-semibold uppercase text-tx3">{{ copy.heading }}</h2>
+        <GcSectionHeader :id="headingId" variant="eyebrow" :title="copy.heading" class="px-gc-4 pb-gc-6" />
         <GcEmptyState v-if="running.length === 0 && queued.length === 0" data-ui="background-tasks.idle" icon="clock" :line="copy.idle" />
         <ul v-if="running.length > 0" :aria-label="copy.running" class="flex flex-col gap-gc-2">
           <li v-for="task in running" :key="task.id" data-ui="background-tasks.task" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
@@ -199,7 +200,7 @@ onBeforeUnmount(() => {
           </li>
         </ul>
         <template v-if="queued.length > 0">
-          <h3 class="px-gc-4 pb-gc-4 pt-gc-8 text-gc-11 font-semibold uppercase text-tx3">{{ copy.queued }}</h3>
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.queued" class="px-gc-4 pb-gc-4 pt-gc-8" />
           <ul :aria-label="copy.queued" class="flex flex-col gap-gc-2">
             <li v-for="task in queued" :key="task.id" data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
               <span class="min-w-0 flex-1 truncate">{{ label(task) }}</span>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -41,7 +42,7 @@ function releaseHeld(entry: BusConversationEntry): void {
 
 <template>
   <GcIsland class="p-gc-14" data-ui="agent-bus.panel">
-    <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_BUS_COPY.title }}</h2>
+    <GcSectionHeader variant="panel" :title="AGENT_BUS_COPY.title" />
     <div v-if="bus.phase === 'unavailable'" data-ui="agent-bus.unavailable" />
     <div v-else-if="bus.phase === 'loading'" />
     <div v-else-if="bus.phase === 'error'"><GcButton @click="bus.open(principalId)">{{ AGENT_BUS_COPY.retry }}</GcButton></div>

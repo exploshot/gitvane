@@ -6,7 +6,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
-import GcExplorerSectionHeader from '@/components/molecules/GcExplorerSectionHeader.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcExplorerRefRow from '@/components/organisms/GcExplorerRefRow.vue'
 import GcExplorerStashRow from '@/components/molecules/GcExplorerStashRow.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -123,7 +123,7 @@ const {
         <div class="sticky top-0 z-10 h-0">
           <div v-if="sticky !== null" data-ui="explorer-sticky-section" :data-section="sticky.row.section" aria-hidden="true" class="absolute inset-x-0 top-0 h-gc-28 border-b border-bd"
             :style="{ transform: `translateY(${sticky.offsetPx}px)` }">
-            <GcExplorerSectionHeader :label="SECTION_LABELS[sticky.row.section]" :count="sticky.row.count" :expanded="sticky.row.expanded" :tree-item="STICKY_TREE_ITEM"
+            <GcSectionHeader variant="eyebrow" collapsible data-ui="explorer-section" class="h-full bg-panel pr-gc-4 pl-gc-8" :title="SECTION_LABELS[sticky.row.section]" :count="sticky.row.count ?? EXPLORER_COPY.countUnknown" :expanded="sticky.row.expanded" :toggle-attrs="STICKY_TREE_ITEM" tree-focus count-ui="explorer-section.count"
               toggle-ui="explorer-sticky-section.toggle" @toggle="void toggleStickySection(sticky.row.key)" />
           </div>
         </div>
@@ -139,8 +139,8 @@ const {
             class="absolute inset-x-0"
             :style="{ top: `${(range.first + offset) * EXPLORER_REF_ROW_HEIGHT_PX}px`, height: `${EXPLORER_REF_ROW_HEIGHT_PX}px`, paddingLeft: rowIndent(row) }"
           >
-            <GcExplorerSectionHeader v-if="row.kind === 'section'" :label="SECTION_LABELS[row.section]" :count="row.count" :expanded="row.expanded"
-              :toggle-ui="`explorer-${row.section}.toggle`" :tree-item="treeItem(row)" @toggle="toggleRow(row.key)">
+            <GcSectionHeader variant="eyebrow" collapsible data-ui="explorer-section" class="h-full bg-panel pr-gc-4 pl-gc-8" v-if="row.kind === 'section'" :title="SECTION_LABELS[row.section]" :count="row.count ?? EXPLORER_COPY.countUnknown" :expanded="row.expanded"
+              :toggle-ui="`explorer-${row.section}.toggle`" :toggle-attrs="treeItem(row)" tree-focus count-ui="explorer-section.count" @toggle="toggleRow(row.key)">
               <template v-if="SECTIONS_WITH_ACTIONS.includes(row.section)" #actions>
                 <GcIconButton v-if="row.section === 'stashes'" :label="STASH_COPY.stashChanges" icon="plus" :disabled="repoPath === null || isSaveStashPending" data-ui="explorer-stashes.save" @click="shell.openStashSave()" />
                 <GcIconButton v-else-if="row.section === 'worktrees'" :label="managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees"
@@ -148,7 +148,7 @@ const {
                 <GcIconButton v-else-if="row.section === 'submodules'" :label="SUBMODULE_COPY.refresh" icon="clone" :disabled="repoPath === null || submoduleState === 'loading'" data-ui="explorer-submodules-refresh" @click="emit('reloadSubmodules')" />
                 <GcIconButton v-else :label="SUBMODULE_COPY.addSubtreeHeading" icon="plus" :disabled="repoPath === null" data-ui="explorer-subtrees.add" @click="subtreeDialogs?.openAdd()" />
               </template>
-            </GcExplorerSectionHeader>
+            </GcSectionHeader>
 
             <div v-else-if="row.kind === 'folder'" class="h-full px-gc-4">
               <GcButton unstyled type="button" v-bind="treeItem(row) ?? {}" data-ui="explorer-folder" :data-folder="row.path" :aria-expanded="row.expanded" :title="row.path" data-tree-focus
@@ -294,7 +294,7 @@ const {
       <div v-if="comparisonPath !== null" data-ui="worktree-wip-comparison" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-gc-16">
         <section :aria-label="WORKTREE_COPY.compareHeading" class="flex h-full max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-gc-8 border border-bd bg-panel text-tx">
           <header class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
-            <h2 class="text-gc-14 font-semibold">{{ WORKTREE_COPY.compareHeading }}</h2>
+            <GcSectionHeader variant="panel" :title="WORKTREE_COPY.compareHeading" />
             <span class="min-w-0 flex-1 truncate font-mono text-gc-11 text-tx3" :title="comparisonPath">{{ comparisonPath }}</span>
             <GcButton size="sm" type="button" :aria-label="WORKTREE_COPY.compareClose" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</GcButton>
           </header>

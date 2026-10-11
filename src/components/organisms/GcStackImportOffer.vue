@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
 import {
@@ -174,7 +174,7 @@ function dismissHandoff(): void {
     <p v-if="showPreview && props.reviewTarget !== undefined" class="text-gc-12 text-tx2">{{ STACK_COPY.importOfferHeading(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
     <Teleport v-if="showPreview" :to="props.reviewTarget ?? 'body'" :disabled="props.reviewTarget === undefined">
       <section data-ui="stacks.import-preview" :aria-label="STACK_COPY.importPreviewHeading" class="flex flex-col gap-gc-8">
-        <GcSectionLabel :label="STACK_COPY.importPreviewHeading" />
+        <GcSectionHeader variant="eyebrow" :title="STACK_COPY.importPreviewHeading" />
         <p data-stack-import-stack-count class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewStacks(importableStackCount) }}</p>
 
         <p class="stack-import-banner">{{ STACK_IMPORT_VIEW_COPY.handoff }}</p>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, ref, useId, watch } from 'vue'
@@ -233,7 +234,7 @@ defineExpose({ show, close })
   <GcModal :open="open" :title="copy.dialogTitle" @close="close">
     <div class="flex w-gc-392 max-w-full min-w-0 flex-col gap-gc-16" data-ui="remote-connect.body">
       <section v-if="step === 'list'" class="flex min-w-0 flex-col gap-gc-8" :aria-labelledby="hostsHeadingId" data-ui="remote-connect.list-step">
-        <h3 :id="hostsHeadingId" class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.hostsHeading }}</h3>
+        <GcSectionHeader :id="hostsHeadingId" variant="eyebrow" as="h3" :title="copy.hostsHeading" />
 
         <p v-if="sshHosts.state.value === 'loading'" role="status" data-ui="remote-connect.hosts-loading" class="rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12 text-tx2">
           {{ copy.hostsLoading }}
@@ -290,7 +291,7 @@ defineExpose({ show, close })
           <GcButton size="textXs" variant="accent" type="button" data-ui="remote-connect.change-host" class="shrink-0" @click="backToHosts">{{ copy.changeHost }}</GcButton>
         </div>
 
-        <h3 :id="detailsHeadingId" class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.repositoryDetailsHeading }}</h3>
+        <GcSectionHeader :id="detailsHeadingId" variant="eyebrow" as="h3" :title="copy.repositoryDetailsHeading" />
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
           <GcEmptyState v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty" icon="folder" :line="copy.catalogEmpty" class="rounded-gc-6 border border-bd bg-elev" />
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
@@ -325,7 +326,7 @@ defineExpose({ show, close })
 
       <section v-else class="flex min-w-0 flex-col gap-gc-12" :aria-labelledby="manualHeadingId" data-ui="remote-connect.manual-step">
         <div class="flex items-center justify-between gap-gc-8">
-          <h3 :id="manualHeadingId" class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.manualEntryHeading }}</h3>
+          <GcSectionHeader :id="manualHeadingId" variant="eyebrow" as="h3" :title="copy.manualEntryHeading" />
           <GcButton size="textXs" variant="accent" type="button" data-ui="remote-connect.back-to-hosts"  @click="backToHosts">{{ copy.backToHosts }}</GcButton>
         </div>
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">

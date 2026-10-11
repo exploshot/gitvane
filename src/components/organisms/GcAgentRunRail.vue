@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -34,12 +35,7 @@ defineEmits<{
             :aria-label="AGENT_WORKBENCH_COPY.workspaceAgents"
           >
             <div class="agents-rail-header">
-              <h3>
-                {{ AGENT_WORKBENCH_COPY.workspaceAgents }}
-                <span>
-                  {{ runList.length }}
-                </span>
-              </h3>
+              <GcSectionHeader variant="panel" as="h3" :title="AGENT_WORKBENCH_COPY.workspaceAgents" :count="runList.length" class="mb-gc-8" />
               <GcTextInput
                 :model-value="runQuery" @update:model-value="$emit('update:runQuery', $event)"
                 type="search"
@@ -89,12 +85,9 @@ defineEmits<{
                   class="agents-run-group"
                   :data-group="group"
                 >
-                  <h4>
-                    {{ group === 'failed' || group === 'blocked' ? '' : AGENT_RUN_COPY.groups[group] }}
-                    <span>
-                      {{ matchingRuns.filter(run => agentRuns.groupedRuns[group].some(row => row.runId === run.runId)).length }}
-                    </span>
-                  </h4>
+                  <GcSectionHeader variant="eyebrow" as="h4" class="px-gc-4 pt-gc-12 pb-gc-6"
+                    :title="group === 'failed' || group === 'blocked' ? '' : AGENT_RUN_COPY.groups[group]"
+                    :count="matchingRuns.filter(run => agentRuns.groupedRuns[group].some(row => row.runId === run.runId)).length" />
                   <GcButton unstyled
                     v-for="run in matchingRuns.filter(row => agentRuns.groupedRuns[group].some(item => item.runId === row.runId))"
                     :key="run.runId"

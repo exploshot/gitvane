@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, ref } from 'vue'
@@ -52,7 +53,7 @@ function close(): void {
       />
       <GcEmptyState v-if="groups.length === 0" icon="keyboard" :line="copy.noMatches" role="status" data-ui="keyboard-shortcuts.empty" />
       <section v-for="entry in groups" :key="entry.group" data-ui="keyboard-shortcuts.group" class="flex flex-col gap-gc-6">
-        <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ entry.group }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="entry.group" />
         <div v-for="shortcut in entry.shortcuts" :key="shortcut.id" data-ui="keyboard-shortcuts.row" class="flex items-center justify-between gap-gc-12 text-gc-12_5 text-tx2">
           <span>{{ shortcut.label }}</span>
           <span class="flex shrink-0 items-center gap-gc-4">

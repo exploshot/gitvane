@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { STACK_CONFLICT_AGENT_COPY as copy } from '@/constants/stackConflictAgent'
 import { useStackConflictAgent } from '@/composables/useStackConflictAgent'
@@ -15,7 +16,7 @@ const { showHook, draft, applied, available, busy, start, accept, reject, resolu
       {{ busy ? copy.running : copy.start }}
     </GcButton>
     <template v-else-if="draft !== null">
-      <h4 class="text-gc-12">{{ copy.draft }}</h4>
+      <GcSectionHeader variant="eyebrow" as="h4" :title="copy.draft" />
       <ul>
         <li v-for="resolution in draft.resolutions" :key="resolution.path" class="border-b border-bd py-gc-4 text-gc-11_5">
           <strong class="font-mono">{{ resolution.path }}</strong>

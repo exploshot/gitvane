@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -41,7 +42,7 @@ const tone = computed<StatusTone>(() => {
 
 <template>
   <aside class="agents-map-inspector" data-ui="agent-workspace.map.inspector">
-    <h4>{{ AGENT_WORKBENCH_COPY.mapInspector }}</h4>
+    <GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.mapInspector" class="mb-gc-12" />
     <div v-if="runUnavailable" />
     <template v-else-if="run !== null">
       <GcStatusPill :tone="tone" :label="run.state === 'failed' || run.state === 'recoveryBlocked' ? '' : run.state" />
@@ -50,11 +51,11 @@ const tone = computed<StatusTone>(() => {
       <p v-if="run.ticketRef !== null">{{ AGENT_WORKBENCH_COPY.ticket }}: {{ run.ticketRef }}</p>
       <p v-if="visibleDetail !== null" data-ui="agent-workspace.map.current-step">{{ currentStepLabel }}:
         {{ latestStep?.kind ?? '' }}</p>
-      <h5 v-if="visibleDetail !== null">{{ latestEventLabel }}</h5>
+      <GcSectionHeader v-if="visibleDetail !== null" variant="eyebrow" as="h5" :title="latestEventLabel" class="mt-gc-16" />
       <div v-if="historyPhase === 'unavailable' || historyPhase === 'error' || (historyPhase === 'ready' && visibleDetail === null)" />
       <p v-else-if="visibleDetail !== null" data-ui="agent-workspace.map.latest-event">{{ latestEventText }}</p>
       <template v-if="visibleDetail !== null">
-        <h5>{{ AGENT_MAP_COPY.worktree }}</h5>
+        <GcSectionHeader variant="eyebrow" as="h5" :title="AGENT_MAP_COPY.worktree" class="mt-gc-16" />
         <p v-if="run.worktreePath !== null && worktreeAvailable" :title="visibleRepositoryText(run.worktreePath)">{{ visibleRepositoryText(run.worktreePath) }}</p>
       </template>
       <p>{{ AGENT_MAP_COPY.leaseHolder }}: {{ leaseHolder ?? AGENT_MAP_COPY.noLease }}</p>
@@ -66,8 +67,6 @@ const tone = computed<StatusTone>(() => {
 
 <style scoped>
 .agents-map-inspector { width: var(--gc-size-260); flex: none; padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }
-.agents-map-inspector h4 { font-size: var(--gc-size-13); font-weight: 650; margin-bottom: var(--gc-size-12); }
 .agents-map-inspector h3 { margin: var(--gc-size-12) 0; overflow-wrap: anywhere; }
-.agents-map-inspector h5 { margin-top: var(--gc-size-16); font-weight: 650; }
 .agents-map-inspector p { overflow-wrap: anywhere; color: var(--gc-tx3); margin: var(--gc-size-8) 0; }
 </style>

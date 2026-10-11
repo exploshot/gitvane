@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -110,8 +111,8 @@ defineExpose({ showAllRepositories })
 
 <template>
   <GcIsland class="recent-repositories overflow-hidden">
-    <div class="flex flex-wrap items-center gap-gc-12 px-gc-16 pt-gc-16 pb-gc-12">
-      <h2 ref="heading" tabindex="-1" class="text-gc-13 font-semibold text-tx focus-visible:outline focus-visible:outline-ac">{{ WORKSPACE_COPY.recent }}</h2>
+    <div ref="heading" tabindex="-1" class="flex flex-wrap items-center gap-gc-12 px-gc-16 pt-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac">
+      <GcSectionHeader variant="panel" :title="WORKSPACE_COPY.recent" />
       <GcButton v-if="repositories.length > 0" variant="ghost" size="row" :disabled="refreshing" class="ml-auto gap-gc-6" @click="dashboard.refresh()">
         {{ WORKSPACE_COPY.refresh }}
       </GcButton>

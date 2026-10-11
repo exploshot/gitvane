@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { storeToRefs } from 'pinia'
@@ -68,7 +69,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
 <template>
   <section :aria-label="REBASE_COPY.heading" :aria-busy="session?.busy === true" class="min-w-0">
     <GcIsland class="flex flex-col gap-gc-12 p-gc-16">
-      <h2 class="text-gc-15 font-semibold text-tx">{{ REBASE_COPY.heading }}</h2>
+      <GcSectionHeader variant="panel" :title="REBASE_COPY.heading" />
       <GcEmptyState v-if="!session || repoPath === null" icon="branch" :line="REBASE_COPY.idle" />
       <template v-else>
         <GcRebaseRecoveryList :recoveries="session.recoveries" :unavailable-recoveries="session.unavailableRecoveries" :loading="session.recoveryState === 'loading'" :ready="session.recoveryState === 'ready'" :busy="session.busy" :selected-path="session.recovery?.execution.pause?.sequencerPath ?? null" @refresh="rebase.loadRecoveries(repoPath)" @select="rebase.selectRecovery(repoPath, $event)" />

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
-import GcStackSectionHeader from '@/components/molecules/GcStackSectionHeader.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -590,9 +590,14 @@ describe('GcStackPanel', () => {
     }
     expect(islands.some((island) => island.attributes('data-stack-timeline') !== undefined)).toBe(true)
     expect(islands.some((island) => island.attributes('data-stack-restore-points') !== undefined)).toBe(true)
-    expect(wrapper.get('.sp-rail').findComponent(GcStackSectionHeader).props('label')).toBe(STACK_VIEW_COPY.stacks)
-    expect(wrapper.get('.sp-main').findComponent(GcStackSectionHeader).props('label')).toBe(STACK_VIEW_COPY.stackOverview)
-    expect(wrapper.get('[data-stack-timeline]').findComponent(GcStackSectionHeader).props('label')).toBe(STACK_VIEW_COPY.timeline)
+    expect(wrapper.get('.sp-rail').findComponent(GcSectionHeader).props('title')).toBe(STACK_VIEW_COPY.stacks)
+    expect(wrapper.get('.sp-main').findComponent(GcSectionHeader).props('title')).toBe(STACK_VIEW_COPY.stackOverview)
+    expect(wrapper.get('[data-stack-timeline]').findComponent(GcSectionHeader).props('title')).toBe(STACK_VIEW_COPY.timeline)
+    expect([
+      wrapper.get('.sp-rail').findComponent(GcSectionHeader).props('variant'),
+      wrapper.get('.sp-main').findComponent(GcSectionHeader).props('variant'),
+      wrapper.get('[data-stack-timeline]').findComponent(GcSectionHeader).props('variant'),
+    ]).toEqual(['eyebrow', 'eyebrow', 'eyebrow'])
     const modes = wrapper.get('.sp-mode-row').findAll('button')
     const chips = wrapper.get('[data-stack-summary]').findAllComponents(GcStatusPill)
     const buttons = wrapper.findAllComponents(GcButton)
@@ -856,7 +861,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    expect(wrapper.get('.sp-empty-top').getComponent(GcRefChip).props('label')).toBe(stack.trunkBranch)
+    expect(wrapper.get('.sp-empty-top').getComponent(GcRefChip).props('title')).toBe(stack.trunkBranch)
     expect(wrapper.get('.sp-empty-copy').findAll('h2')).toHaveLength(1)
     const actions = wrapper.get('.sp-empty-hero').findAllComponents(GcButton)
     expect(actions).toHaveLength(2)

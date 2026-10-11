@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -61,7 +62,7 @@ function activate(active: boolean): void {
 
 <template>
   <section class="flex flex-col gap-gc-12" data-ui="agent-tooling.panel">
-    <h2 class="text-gc-14 font-semibold text-tx1">{{ copy.title }}</h2>
+    <GcSectionHeader variant="panel" :title="copy.title" />
     <GcIsland class="p-gc-14" data-ui="agent-tooling.scope">
       <label class="flex items-center gap-gc-8 text-gc-12 text-tx2">
         {{ copy.scope }}
@@ -74,7 +75,7 @@ function activate(active: boolean): void {
     </GcIsland>
     <GcIsland class="p-gc-14" data-ui="agent-tooling.grant">
       <div class="flex items-center justify-between gap-gc-8">
-        <h3 class="text-gc-13 font-semibold text-tx2">{{ copy.grant }}</h3>
+        <GcSectionHeader variant="panel" as="h3" :title="copy.grant" />
         <GcButton size="row" :disabled="tooling.busy" @click="tooling.refreshPreview()">{{ copy.preview }}</GcButton>
       </div>
       <template v-if="tooling.preview">
@@ -105,7 +106,7 @@ function activate(active: boolean): void {
       <p v-if="tooling.grant" class="break-all text-gc-11_5 text-tx3">{{ copy.grantExpires }}: {{ tooling.grant.expiresAtMs }}</p>
     </GcIsland>
     <GcIsland class="p-gc-14" data-ui="agent-tooling.activation">
-      <h3 class="text-gc-13 font-semibold text-tx2">{{ copy.activation }}</h3>
+      <GcSectionHeader variant="panel" as="h3" :title="copy.activation" />
       <p class="text-gc-12 text-tx3">{{ copy.activationDetail }}</p>
       <GcButton v-if="tooling.configurationError" size="row" @click="tooling.refreshConfiguration()">{{ copy.retry }}</GcButton>
       <label class="block text-gc-12 text-tx2">{{ copy.serverId }}
@@ -138,7 +139,7 @@ function activate(active: boolean): void {
           <span v-if="server.activation"> · {{ copy.recordedDefinitionDigest }}: {{ server.activation.definitionDigest }}</span>
         </li>
       </ul>
-      <h4 v-if="orphanedServers.length > 0" class="text-gc-12 text-tx2">{{ copy.orphanedActivations }}</h4>
+      <GcSectionHeader v-if="orphanedServers.length > 0" variant="eyebrow" as="h4" :title="copy.orphanedActivations" />
       <ul v-if="orphanedServers.length > 0" data-ui="agent-tooling.orphaned-activations">
         <li v-for="server in orphanedServers" :key="server.serverId" class="break-all text-gc-12 text-tx2">
           {{ server.serverId }}: {{ server.activation?.active ? copy.orphanedActive : copy.orphanedInactive }}
@@ -148,7 +149,7 @@ function activate(active: boolean): void {
     </GcIsland>
     <GcIsland class="p-gc-14" data-ui="agent-tooling.audit">
       <div class="flex items-center justify-between gap-gc-8">
-        <h3 class="text-gc-13 font-semibold text-tx2">{{ copy.audit }}</h3>
+        <GcSectionHeader variant="panel" as="h3" :title="copy.audit" />
         <GcButton size="row" :disabled="tooling.busy" @click="tooling.refreshCalls()">{{ copy.auditRefresh }}</GcButton>
       </div>
       <p class="text-gc-12 text-tx3">{{ copy.argumentsHidden }}</p>
@@ -163,7 +164,7 @@ function activate(active: boolean): void {
       </ol>
     </GcIsland>
     <GcIsland class="p-gc-14" data-ui="agent-tooling.proposals">
-      <h3 class="text-gc-13 font-semibold text-tx2">{{ copy.proposal }}</h3>
+      <GcSectionHeader variant="panel" as="h3" :title="copy.proposal" />
       <p class="text-gc-12 text-tx3">{{ copy.proposalDetail }}</p>
     </GcIsland>
   </section>

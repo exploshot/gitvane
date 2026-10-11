@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref, watch } from 'vue'
 
@@ -205,7 +206,7 @@ watch(() => props.selectedStackId, (id) => {
       </span>
     </GcButton>
     <section v-if="currentFiles.length" class="review-stack-files" :style="{ maxHeight: `${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px` }" @scroll="onFilesScroll">
-      <h3>{{ REVIEW_DETAIL_PANE_COPY.files }}</h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="REVIEW_DETAIL_PANE_COPY.files" class="mb-gc-8" />
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
       <GcButton unstyled v-for="row in visibleFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
         <span class="review-stack-file-path">{{ row.file.path }}</span>
@@ -223,7 +224,6 @@ watch(() => props.selectedStackId, (id) => {
 .review-stack-row--unrelated { opacity: 0.6; }
 progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
 .review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); overflow-y: auto; }
-.review-stack-files h3 { color: var(--gc-tx3); font-size: var(--gc-size-11); margin-bottom: var(--gc-size-8); }
 .review-stack-file { display: grid; box-sizing: border-box; width: 100%; min-width: 0; gap: var(--gc-size-4); overflow: hidden; padding: var(--gc-size-8); text-align: left; font-size: var(--gc-size-11); color: var(--gc-tx3); }
 .review-stack-file[aria-current=true] { background: var(--gc-acbg); }
 .review-stack-file-path { min-width: 0; overflow: hidden; color: var(--gc-tx); font-family: var(--gc-font-mono); text-overflow: ellipsis; white-space: nowrap; }

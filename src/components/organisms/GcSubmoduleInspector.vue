@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 
@@ -197,7 +198,7 @@ function confirmRemove(): void {
     </section>
 
     <section data-ui="submodule-inspector.subtrees" :aria-label="copy.subtreesHeading" class="flex flex-col gap-gc-4">
-      <h3 class="text-tx3">{{ copy.subtreesHeading }}</h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="copy.subtreesHeading" />
       <GcSubtreeList
         namespace="submodule-inspector"
         :subtrees="subtrees"

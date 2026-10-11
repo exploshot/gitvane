@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import GcStackPreviewGraph from '@/components/molecules/GcStackPreviewGraph.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -107,7 +107,7 @@ const hasGraph = computed(() => stackPreviewHasGraph(scopedPreview.value))
 
 <template>
   <section data-ui="stacks.restack-preview" :aria-label="STACK_COPY.previewHeading" class="flex flex-col gap-gc-12">
-    <GcSectionLabel :label="STACK_COPY.previewHeading" />
+    <GcSectionHeader variant="eyebrow" :title="STACK_COPY.previewHeading" />
     <p data-stack-moving-refs class="text-gc-12 text-tx2">{{ STACK_COPY.previewMovingRefs(movingRefCount) }}</p>
     <ul v-if="verdictCounts.length > 0" class="flex flex-wrap gap-gc-8">
       <li
@@ -159,7 +159,7 @@ const hasGraph = computed(() => stackPreviewHasGraph(scopedPreview.value))
       </table>
     </div>
     <div class="flex flex-col gap-gc-6 border-t border-bd pt-gc-12">
-      <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ STACK_COPY.previewNextSteps }}</h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="STACK_COPY.previewNextSteps" />
       <GcEmptyState v-if="!hasNextSteps" data-stack-next-steps-empty icon="check" :line="STACK_COPY.previewNextStepsEmpty" />
       <ul v-else class="flex flex-col gap-gc-4">
         <li v-for="branch in scopedNextSteps.pushBranches" :key="`push-${branch}`" data-stack-next-step="push" class="text-gc-12_5 text-tx2">

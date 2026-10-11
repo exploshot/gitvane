@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
@@ -37,6 +38,9 @@ describe('GcDashboardView', () => {
     const { wrapper } = mountDashboard()
     expect(wrapper.get('h1').text()).toBe(WORKSPACE_COPY.title)
     expect(wrapper.findAll('h2').map(heading => heading.text())).toEqual([WORKSPACE_COPY.recent, WORKSPACE_COPY.attention])
+    const panelHeaders = wrapper.findAllComponents(GcSectionHeader)
+    expect(panelHeaders).toHaveLength(2)
+    expect(panelHeaders.map(header => header.props('variant'))).toEqual(['panel', 'panel'])
     expect(wrapper.findAll('.summary-chip')).toHaveLength(2)
     expect(wrapper.findAll('.summary-value').map(value => value.text())).toEqual(['0', DASHBOARD_SUMMARY_COPY.unknown])
     expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.empty)

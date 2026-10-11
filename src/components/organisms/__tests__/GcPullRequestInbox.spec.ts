@@ -6,6 +6,7 @@ import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
@@ -78,6 +79,7 @@ describe('GcPullRequestInbox', () => {
       code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
     } })
     const wrapper = await mountInbox()
+    expect(wrapper.getComponent(GcSectionHeader).props('variant')).toBe('panel')
     const waiting = wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]')
     expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
     expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)

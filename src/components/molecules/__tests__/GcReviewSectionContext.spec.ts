@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcReviewSectionContext from '@/components/molecules/GcReviewSectionContext.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
 import { reviewAnalysis, reviewFile, reviewNodeRanking } from '@/tests/support/reviewAnalysisFixtures'
@@ -60,6 +61,10 @@ function analysisWithSharedSymbolRelation(): ReviewAnalysis {
 describe('GcReviewSectionContext', () => {
   it('shows a structured symbol when available and omits it when unavailable', async () => {
     const wrapper = mount(GcReviewSectionContext, { props: { analysis: analysis('handleRequest'), nodeId } })
+    const headers = wrapper.findAllComponents(GcSectionHeader)
+    expect(headers.length).toBeGreaterThan(1)
+    expect(headers[0]?.props('variant')).toBe('panel')
+    expect(headers.slice(1).every(header => header.props('variant') === 'eyebrow')).toBe(true)
     expect(wrapper.get('.review-section-symbol').text()).toContain(REVIEW_DETAIL_PANE_COPY.symbol)
     expect(wrapper.get('.review-section-symbol code').text()).toBe('handleRequest')
 

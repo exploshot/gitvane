@@ -12,6 +12,7 @@ import { useStashStore } from '@/stores/stash'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { matchPreview, savedPrViewPage } from '@/tests/support/savedPrViewFixtures'
@@ -199,6 +200,14 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
+  it('uses eyebrow headers with shared count chips for reference groups', async () => {
+    const { wrapper } = mountSidebar(true)
+    await flushPromises()
+    const headers = wrapper.get(ui('explorer-tree')).findAllComponents(GcSectionHeader)
+    expect(headers.length).toBeGreaterThan(0)
+    expect(headers.every(header => header.props('variant') === 'eyebrow')).toBe(true)
+    expect(headers.every(header => header.find('[data-section-count]').exists())).toBe(true)
+  })
   it('renders the stash form from the repository view open flag', async () => {
     const { pinia, wrapper } = mountSidebar(true)
     const shell = useShellStore(pinia)

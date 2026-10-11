@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { REBASE_COPY, REBASE_RECOVERY_PHASES } from '@/constants/rebase'
@@ -11,7 +12,7 @@ const emit = defineEmits<{ refresh: []; select: [path: string] }>()
 <template>
   <section :aria-label="REBASE_COPY.recoveries" class="flex flex-col gap-gc-8 rounded-gc-8 border border-bd p-gc-12">
     <div class="flex items-center justify-between gap-gc-8">
-      <h3 class="text-gc-13 font-semibold text-tx">{{ REBASE_COPY.recoveries }}</h3>
+      <GcSectionHeader variant="panel" as="h3" :title="REBASE_COPY.recoveries" />
       <GcButton :disabled="busy || loading" data-rebase-recoveries-refresh @click="emit('refresh')">{{ REBASE_COPY.discover }}</GcButton>
     </div>
     <GcEmptyState v-if="ready && recoveries.length === 0 && unavailableRecoveries.length === 0" icon="clock" :line="REBASE_COPY.noRecoveries" />

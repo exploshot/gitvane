@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -137,9 +138,7 @@ const {
                     {{ selectedRun?.kind.slice(0, 2).toUpperCase() ?? 'AG' }}
                   </span>
                   <div class="agents-detail-name">
-                    <h3>
-                      {{ selectedRun === null ? selectedRunId : runTitle(selectedRun) }}
-                    </h3>
+                    <h3>{{ selectedRun === null ? selectedRunId : runTitle(selectedRun) }}</h3>
                     <p>
                       {{ selectedRunId }}
                     </p>
@@ -299,9 +298,7 @@ const {
                         </dd>
                       </div>
                     </dl>
-                    <h4>
-                      {{ AGENT_WORKSPACE_COPY.stepTimeline }}
-                    </h4>
+                    <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_WORKSPACE_COPY.stepTimeline" class="mb-gc-8" />
                     <ol class="agents-timeline">
                       <li
                         v-for="step in detail.steps"
@@ -322,9 +319,7 @@ const {
                     v-show="detailTab === 'timeline'"
                     class="agents-overview"
                   >
-                    <h4>
-                      {{ AGENT_WORKSPACE_COPY.stepTimeline }}
-                    </h4>
+                    <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_WORKSPACE_COPY.stepTimeline" class="mb-gc-8" />
                     <ol class="agents-timeline">
                       <li
                         v-for="step in detail.steps"
@@ -490,13 +485,10 @@ const {
 .agents-desk { display: flex; gap: var(--gc-island-gap); height: 100%; min-height: 0; }
 .agents-rail { display: flex; flex: 0 0 var(--gc-size-280); flex-direction: column; min-height: 0; overflow: hidden; }
 .agents-rail-header { padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-rail-header h3 { font-size: calc(var(--gc-size-13) + var(--gc-ui-font-offset)); font-weight: 650; display: flex; justify-content: space-between; margin-bottom: var(--gc-size-8); }
-.agents-rail-header h3 span { color: var(--gc-tx3); }
 .agents-rail-header input, .agents-task-modal input, .agents-task-modal textarea { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .agents-rail-list { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-8); }
 .agents-rail-state { padding: var(--gc-size-12); color: var(--gc-tx2); }
 .agents-rail-list--empty { display: flex; flex-direction: column; }
-.agents-run-group h4 { display: flex; justify-content: space-between; padding: var(--gc-size-12) var(--gc-size-4) var(--gc-size-6); text-transform: uppercase; letter-spacing: .04em; font-size: calc(var(--gc-size-10) + var(--gc-ui-font-offset)); color: var(--gc-tx3); }
 .agents-run-card { display: flex; flex-direction: column; align-items: stretch; gap: var(--gc-size-6); width: 100%; text-align: left; padding: var(--gc-size-10); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); margin-bottom: var(--gc-size-6); }
 .agents-run-card.selected { border-color: var(--gc-ac); background: var(--gc-acbg); box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
 .agents-run-top, .agents-run-bottom { display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
@@ -516,8 +508,8 @@ const {
 .agents-detail { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-16); }
 .agents-detail > .agents-detail-prompt { min-height: 100%; max-width: none; }
 .agents-detail-title { display: flex; align-items: center; gap: var(--gc-size-10); }
-.agents-detail-name { flex: 1; min-width: 0; }
 .agents-detail-name h3 { font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 650; }
+.agents-detail-name { flex: 1; min-width: 0; }
 .agents-detail-name p { color: var(--gc-tx3); }
 .agents-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-8); margin: var(--gc-size-16) 0; }
 .agents-facts > div, .agents-stats > *, .agents-metric-card { padding: var(--gc-size-12); background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); }
@@ -531,7 +523,6 @@ const {
 .agents-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-size-12); margin-bottom: var(--gc-size-16); }
 .agents-summary dt { color: var(--gc-tx3); }
 .agents-summary dd { overflow-wrap: anywhere; }
-.agents-overview h4 { font-weight: 650; margin-bottom: var(--gc-size-8); }
 .agents-timeline { border-left: var(--gc-size-1) solid var(--gc-bd); margin-left: var(--gc-size-6); }
 .agents-timeline li { display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8); }
 .agents-timeline-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: 50%; background: var(--gc-ac); margin-left: calc(-1 * var(--gc-size-13)); }
@@ -545,7 +536,6 @@ const {
 .agents-console pre { overflow: auto; flex: 1; min-height: 0; padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); white-space: pre-wrap; }
 .agents-map, .agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-panel-head h3 { font-size: calc(var(--gc-size-15) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-panel-head p { color: var(--gc-tx3); }
 .agents-map-tools { display: flex; align-items: center; gap: var(--gc-size-8); }
 .agents-map-tools button { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-4) var(--gc-size-8); }
@@ -558,7 +548,6 @@ const {
 .agents-map-node.repo { left: var(--gc-size-32); border-color: var(--gc-ac); }
 .agents-map-node.run.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
 .agents-map-inspector { width: var(--gc-size-260); padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }
-.agents-map-inspector h4, .agents-flow-list h4, .agents-flow-main h4, .agents-metric-card h4 { font-size: calc(var(--gc-size-13) + var(--gc-ui-font-offset)); font-weight: 650; margin-bottom: var(--gc-size-12); }
 .agents-map-inspector h3 { margin: var(--gc-size-12) 0; }
 .agents-map-inspector p { overflow-wrap: anywhere; color: var(--gc-tx3); margin: var(--gc-size-8) 0; }
 .agents-page { height: 100%; overflow: auto; display: grid; align-content: start; gap: var(--gc-island-gap); }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -533,7 +534,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       @pointerdown="beginResize" @pointermove="moveResize" @pointerup="endResize" @lostpointercapture="endResize"
       @keydown="keyResize" />
     <header class="preview-header">
-      <h2>{{ sideLabel ?? copy.title }}</h2>
+      <GcSectionHeader variant="panel" :title="sideLabel ?? copy.title" class="flex-1" />
       <GcButton ref="closeButton" :aria-label="copy.close" @click="closePanel">{{ copy.close }}</GcButton>
     </header>
     <GcPreviewMetadata v-if="!repositoryUnavailable" :revision="revision" :session="session"
@@ -576,7 +577,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       :unreported-svelte-paths="unreportedSveltePaths" :changed-paths="changedPaths" :selected-path="selectedPath"
       @focus="focusInstance" />
     <section v-if="!repositoryUnavailable" class="preview-logs" :aria-label="copy.logs">
-      <h3>{{ copy.logs }}</h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="copy.logs" />
       <p v-if="session?.droppedLogBytes">{{ copy.dropped(session.droppedLogBytes) }}</p>
       <pre>{{ logs }}</pre>
     </section>
@@ -588,12 +589,10 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
 .preview-resize { position: absolute; inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; touch-action: none; }
 .preview-resize:focus-visible { outline: 2px solid var(--gc-ac); }
 .preview-header, .preview-controls, .preview-browser-controls { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
-.preview-header h2 { flex: 1; font-weight: 650; }
 .preview-browser-controls { flex-wrap: wrap; }
 .preview-browser-controls input { min-width: 0; flex: 1; }
 .preview-surface { flex: 1; display: grid; place-content: center; padding: var(--gc-size-16); text-align: center; }
 .preview-logs { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }
-.preview-logs h3 { font-weight: 650; }
 .preview-logs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .preview-panel { inset: auto 0 0; width: 100% !important; max-width: none; height: 55%; border-left: 0; border-top: 1px solid var(--gc-bd); } .preview-resize { display: none; } }
 </style>

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'vue'
 
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
@@ -182,7 +183,10 @@ describe('working changes groups', () => {
     const staged = wrapper.get(groupSelector('indexToHead'))
     expect(unstaged.get('[data-stage-all]').classes()).toContain('changes-bulk-action-stage')
     expect(staged.get('[data-unstage-all]').classes()).toContain('changes-bulk-action-unstage')
-    expect(unstaged.get('[data-stage-all]').element.parentElement?.className).toContain('changes-heading')
+    expect(unstaged.get('[data-stage-all]').element.closest('.changes-heading')).not.toBeNull()
+    expect(unstaged.getComponent(GcSectionHeader).props('variant')).toBe('eyebrow')
+    expect(staged.getComponent(GcSectionHeader).props('variant')).toBe('eyebrow')
+    expect(unstaged.get('[data-section-count]').text()).toBe('1')
     const actionRow = unstaged.get('.changes-file-action-row')
     expect(actionRow.findAll('[data-commit-file-row]')).toHaveLength(1)
     expect(actionRow.get('[data-commit-file-row]').find('[data-staging-verb]').exists()).toBe(false)

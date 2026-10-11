@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRadio from '@/components/atoms/GcRadio.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, ref, watch } from 'vue'
@@ -67,7 +68,7 @@ function submit(): void {
       </label>
 
       <div class="rv-finish-pending">
-        <h3>{{ copy.pendingCommentsHeading }}</h3>
+        <GcSectionHeader variant="eyebrow" as="h3" :title="copy.pendingCommentsHeading" class="mb-gc-4" />
         <p class="rv-finish-pending-summary">{{ pendingSummaryLabel }}</p>
         <ul v-if="comments.length > 0" class="rv-finish-pending-list">
           <li v-for="comment in comments" :key="comment.id">
@@ -92,7 +93,6 @@ function submit(): void {
 .rv-finish-summary { display: grid; gap: 4px; }
 .rv-finish-summary span { font-size: 11px; color: var(--gc-tx3); }
 .rv-finish-summary textarea { resize: vertical; min-height: 72px; background: var(--gc-bg); border: 1px solid var(--gc-bd); border-radius: 6px; padding: 8px; color: var(--gc-tx); font-family: inherit; font-size: 13px; }
-.rv-finish-pending h3 { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
 .rv-finish-pending-summary { color: var(--gc-tx3); font-size: 12px; }
 .rv-finish-pending-list { display: grid; gap: 8px; max-height: 220px; overflow: auto; }
 .rv-finish-pending-list li { border: 1px solid var(--gc-bd); border-radius: 6px; padding: 6px 8px; }

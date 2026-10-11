@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -9,7 +10,7 @@ import {
   ADVISORY_CONFIGURATION_ACTIONS_LABEL, ADVISORY_CONFIGURATION_CLASSES, ADVISORY_CONFIGURATION_COPY,
   ADVISORY_CONFIGURATION_ICONS, advisoryConfigurationState,
   DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY, DEPENDENCY_INTEGRATION_COPY,
-  DEPENDENCY_SECTION_HEADING_CLASSES, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
+  DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
   dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFetchedAt,
 } from '@/constants/dependencyInsights'
 import type { DefinitionEntry } from '@/constants/definitionList'
@@ -146,9 +147,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       tabindex="-1"
       class="flex items-center justify-between gap-gc-8"
     >
-      <h2 class="min-w-0 break-words text-gc-13 font-semibold leading-gc-identity text-tx">
-        {{ store.selection?.identity.name ?? COPY.title }}
-      </h2>
+      <h2 class="min-w-0 break-words text-gc-13 font-semibold leading-gc-identity text-tx">{{ store.selection?.identity.name ?? COPY.title }}</h2>
       <GcButton
         size="iconSmall" variant="mutedIcon" type="button"
        
@@ -160,9 +159,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
     </header>
     <GcEmptyState v-if="store.selection === null" icon="file" :line="COPY.empty" layout="stage" />
     <section class="grid gap-gc-6">
-      <h3 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
-        {{ COPY.security }}
-      </h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="COPY.security" />
       <p
         v-if="security !== 'loading'"
         role="status"
@@ -277,9 +274,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         :key="finding.identifier.primary"
         class="grid gap-gc-8 rounded-gc-8 border border-bd p-gc-12"
       >
-        <h3 class="font-semibold text-tx">
-          {{ finding.identifier.primary }}
-        </h3>
+        <h3 class="font-semibold text-tx">{{ finding.identifier.primary }}</h3>
         <p class="leading-gc-description">
           {{ finding.summary }}
         </p>
@@ -344,9 +339,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       :aria-label="COPY.comparison"
       class="grid gap-gc-8 text-tx3"
     >
-      <h3 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
-        {{ COPY.comparison }}
-      </h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="COPY.comparison" />
       <div class="flex flex-wrap items-center gap-gc-8">
         <GcButton
           size="action" variant="outlineHover" type="button"
@@ -375,9 +368,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         data-comparison-evidence
         class="grid gap-gc-8"
       >
-        <h4 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
-          {{ side.label }}
-        </h4>
+        <GcSectionHeader variant="eyebrow" as="h4" :title="side.label" />
         <GcEmptyState v-if="side.bundles.length === 0" icon="file" :line="COPY.noEvidence" />
         <GcDefinitionList
           v-for="(bundle, index) in side.bundles"
@@ -396,9 +387,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       :aria-label="COPY.corpus"
       class="grid gap-gc-8 text-tx3"
     >
-      <h3 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
-        {{ COPY.corpus }}
-      </h3>
+      <GcSectionHeader variant="eyebrow" as="h3" :title="COPY.corpus" />
       <div class="flex flex-wrap items-center gap-gc-8">
         <GcButton
           size="action" variant="outlineHover" type="button"

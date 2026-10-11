@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
@@ -168,7 +169,7 @@ onBeforeUnmount(removeListeners)
     :label="active === null ? copy.repositories : copy[active]" @element="panel = $event" @close="close(true)"
     :id="panelId" class="repository-switch-menu"
       :style="{ left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maxHeight}px` }" @keydown="move">
-      <header><b>{{ copy[active] }}</b><GcTextInput ref="search" v-model="query" type="search" :aria-label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></header>
+      <header><GcSectionHeader variant="panel" :title="copy[active]" /><GcTextInput ref="search" v-model="query" type="search" :aria-label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></header>
       <div class="switch-options">
         <template v-if="active === 'repositories'">
           <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.displayPath">

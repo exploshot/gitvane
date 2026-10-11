@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -47,7 +48,7 @@ async function launch(): Promise<void> {
 
 <template>
   <section :aria-label="WORKER_COPY.heading" data-ui="remote-worker-panel" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-8">
-    <h3 class="font-semibold">{{ WORKER_COPY.heading }}</h3>
+    <GcSectionHeader variant="panel" as="h3" :title="WORKER_COPY.heading" />
 
     <GcEmptyState v-if="profiles?.loading !== true && profiles?.error === null && profiles.profiles.length === 0" icon="warning" :line="WORKER_COPY.empty" />
     <form v-if="profiles !== undefined && profiles.profiles.length > 0" class="flex flex-col gap-gc-8" @submit.prevent="launch">

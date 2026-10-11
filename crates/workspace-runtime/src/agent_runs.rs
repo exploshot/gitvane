@@ -361,6 +361,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     account_completion_failure: Arc<AtomicBool>,
     #[cfg(feature = "test-support")]
+    account_completion_failures: Arc<AtomicUsize>,
+    #[cfg(feature = "test-support")]
     before_limit_pool: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     fallback_after_account_acquire: Option<Arc<RunGate>>,
@@ -540,6 +542,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             account_completion_failure: Arc::new(AtomicBool::new(false)),
             #[cfg(feature = "test-support")]
+            account_completion_failures: Arc::new(AtomicUsize::new(0)),
+            #[cfg(feature = "test-support")]
             before_limit_pool: None,
             #[cfg(feature = "test-support")]
             fallback_after_account_acquire: None,
@@ -586,6 +590,12 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_account_completion_failure_for_test(mut self, failure: Arc<AtomicBool>) -> Self {
         self.account_completion_failure = failure;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_account_completion_failures_for_test(mut self, failures: Arc<AtomicUsize>) -> Self {
+        self.account_completion_failures = failures;
         self
     }
 
@@ -717,14 +727,21 @@ impl RunServices {
 
     fn complete_account_lease(&self, lease: &mut AccountLeaseGuard) -> Result<()> {
         #[cfg(feature = "test-support")]
-        if self.account_completion_failure.load(Ordering::Acquire) {
+        if self.account_completion_failure.load(Ordering::Acquire)
+            || self
+                .account_completion_failures
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_sub(1))
+                .is_ok()
+        {
             return Err(persistence());
         }
         lease.complete()
     }
 
     async fn reconcile_terminal_recovery(&self) -> Result<()> {
-        let pending = self.terminal_recovery.lock().await.iter().copied().collect::<Vec<_>>();
+        let mut pending = self.terminal_recovery.lock().await.iter().copied().collect::<Vec<_>>();
+        pending.sort_unstable();
+        let mut first_error = None;
         for run_id in pending {
             let mut entries = self.live.lock().await;
             let current = match self.store.get_agent_run(run_id).await {
@@ -759,8 +776,13 @@ impl RunServices {
                             );
                             continue;
                         }
-                        if let Some(lease) = entry.account_lease.as_mut() {
-                            self.complete_account_lease(lease)?;
+                        if let Some(lease) = entry.account_lease.as_mut()
+                            && let Err(error) = self.complete_account_lease(lease)
+                        {
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            }
+                            continue;
                         }
                         entry.account_lease = None;
                         self.pending_terminal_settlements.lock().await.remove(&run_id);
@@ -778,8 +800,13 @@ impl RunServices {
                         RunState::Completed | RunState::Failed | RunState::Cancelled
                     )
                 {
-                    if let Some(lease) = entry.account_lease.as_mut() {
-                        self.complete_account_lease(lease)?;
+                    if let Some(lease) = entry.account_lease.as_mut()
+                        && let Err(error) = self.complete_account_lease(lease)
+                    {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                        continue;
                     }
                     entry.account_lease = None;
                     if let Err(error) = cleanup_live(self.lifecycle.as_ref(), entry, &current).await
@@ -810,7 +837,10 @@ impl RunServices {
                 Err(error) => eprintln!("agent run terminal recovery failed: {error}"),
             }
         }
-        Ok(())
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     async fn hand_off_terminal_recovery(&self, run_id: AgentRunId) {
@@ -4533,11 +4563,11 @@ impl RunServices {
                     )
                     .await?;
                 if result.run.state == RunState::Cancelled {
-                    if let Some(lease) = entry.account_lease.as_mut() {
-                        if let Err(error) = self.complete_account_lease(lease) {
-                            self.hand_off_terminal_recovery(run_id).await;
-                            return Err(error);
-                        }
+                    if let Some(lease) = entry.account_lease.as_mut()
+                        && let Err(error) = self.complete_account_lease(lease)
+                    {
+                        self.hand_off_terminal_recovery(run_id).await;
+                        return Err(error);
                     }
                     live.remove(&run_id);
                     self.queue_notify.notify_one();
@@ -4590,11 +4620,11 @@ impl RunServices {
                 return Ok(result.run);
             }
             if result.run.state == RunState::Cancelled {
-                if let Some(lease) = entry.account_lease.as_mut() {
-                    if let Err(error) = self.complete_account_lease(lease) {
-                        self.hand_off_terminal_recovery(run_id).await;
-                        return Err(error);
-                    }
+                if let Some(lease) = entry.account_lease.as_mut()
+                    && let Err(error) = self.complete_account_lease(lease)
+                {
+                    self.hand_off_terminal_recovery(run_id).await;
+                    return Err(error);
                 }
                 let cleaned = cleanup_live(self.lifecycle.as_ref(), entry, &result).await?;
                 live.remove(&run_id);

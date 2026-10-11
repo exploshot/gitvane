@@ -4415,6 +4415,86 @@ async fn cancelled_run_reconciliation_waits_for_account_completion() {
 }
 
 #[tokio::test]
+async fn terminal_recovery_continues_after_first_account_completion_failure() {
+    const EXPECTED_RECOVERY_ENTRIES: usize = 2;
+
+    let mut fixture = live_fixture().await;
+    let other_repository = add_repository(&fixture, "other-terminal-recovery");
+    let pool = model_account_pool_for(&[MODEL_ACCOUNT_ID, FALLBACK_ACCOUNT_ID]);
+    let completion_failure = Arc::new(AtomicBool::new(true));
+    let completion_failures = Arc::new(AtomicUsize::new(0));
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
+        .with_account_completion_failure_for_test(Arc::clone(&completion_failure))
+        .with_account_completion_failures_for_test(Arc::clone(&completion_failures));
+
+    let mut started = [
+        fixture.services.submit(request(&fixture.path)).await.expect("first run"),
+        fixture.services.submit(request(&other_repository)).await.expect("second run"),
+    ];
+    started.sort_by_key(|run| run.run_id);
+    for run in &started {
+        assert_eq!(run.state, RunState::Running);
+        assert!(matches!(
+            fixture.services.cancel(run.run_id, run.revision).await,
+            Err(Error::AgentRun { reason: AgentRunError::Persistence })
+        ));
+    }
+    let mut pending = 0;
+    for run in &started {
+        pending +=
+            usize::from(fixture.services.terminal_recovery_pending_for_test(run.run_id).await);
+    }
+    assert_eq!(pending, EXPECTED_RECOVERY_ENTRIES);
+    assert_eq!(
+        pool.snapshot()
+            .expect("leased accounts")
+            .iter()
+            .map(|account| account.running)
+            .sum::<usize>(),
+        EXPECTED_RECOVERY_ENTRIES
+    );
+
+    completion_failure.store(false, Ordering::Release);
+    completion_failures.store(ONE_RECONCILE_FAILURE, Ordering::Release);
+    assert!(matches!(
+        fixture.services.reconcile().await,
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
+    completion_failure.store(true, Ordering::Release);
+    assert!(fixture.services.terminal_recovery_pending_for_test(started[0].run_id).await);
+    assert!(!fixture.services.terminal_recovery_pending_for_test(started[1].run_id).await);
+    let cleaned = fixture.services.get(started[1].run_id).await.expect("second run cleanup");
+    assert_eq!(cleaned.state, RunState::Cancelled);
+    assert_eq!(cleaned.disposition, WorktreeDisposition::Removed);
+    assert_eq!(
+        pool.snapshot()
+            .expect("retained first lease")
+            .iter()
+            .map(|account| account.running)
+            .sum::<usize>(),
+        MODEL_ACCOUNT_CAP
+    );
+    assert!(matches!(
+        pool.acquire(&pool_package(started[1].run_id)),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+
+    completion_failure.store(false, Ordering::Release);
+    fixture.services.reconcile().await.expect("first lease retry");
+    assert!(!fixture.services.terminal_recovery_pending_for_test(started[0].run_id).await);
+    assert_eq!(
+        pool.snapshot()
+            .expect("released accounts")
+            .iter()
+            .map(|account| account.running)
+            .sum::<usize>(),
+        0
+    );
+}
+
+#[tokio::test]
 async fn rate_limit_immediately_before_exit_cools_the_leased_account() {
     let argument =
         format!("read -r task || :; printf '%s\\n' '{LIMIT_RECORD}'; exit {FAILED_EXIT_CODE}");

@@ -417,7 +417,7 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
     git_engine::start_merge(
         path_text,
         "refs/heads/finished",
-        false,
+        true,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         git_engine::StructuralPolicy::Enabled,

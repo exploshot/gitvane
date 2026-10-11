@@ -1478,9 +1478,18 @@ impl HistoryIndexService {
                             activity_cancelled: cancelled,
                             activity_failure: (!cancelled).then(|| error.to_string()),
                         };
-                        let error = match terminal_progress(terminal) {
-                            Ok(()) => error,
-                            Err(report_error) => invalid(format!("{error}; {report_error}")),
+                        let error = if cancelled {
+                            error
+                        } else {
+                            match terminal_progress(terminal) {
+                                Ok(()) => error,
+                                Err(report_error)
+                                    if report_error.to_string() == error.to_string() =>
+                                {
+                                    error
+                                }
+                                Err(report_error) => invalid(format!("{error}; {report_error}")),
+                            }
                         };
                         worker_cancel.store(true, Ordering::Release);
                         match failure.lock() {

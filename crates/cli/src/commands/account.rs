@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
 use clap::Subcommand;
+use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
 use shared_errors::Error;
+use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInRequest, ProviderSignInStatus, ProviderTokenKind,
 };
+use std::time::Duration;
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -42,14 +45,231 @@ const TRUSTED_ROOT_NOT_UTF8: &str = "provider trusted root must be UTF-8";
 const VERIFY_OPENED: &str = "Verification page opened\n";
 const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
 const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
+const MODEL_LOGIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum AccountCommand {
+    #[command(about = "Manage model provider accounts")]
+    Model {
+        #[command(subcommand)]
+        command: ModelAccountCommand,
+    },
     #[command(about = "Manage provider accounts")]
     Provider {
         #[command(subcommand)]
         command: ProviderAccountCommand,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ModelToolArg {
+    Claude,
+    Codex,
+}
+
+impl From<ModelToolArg> for AccountToolKind {
+    fn from(tool: ModelToolArg) -> Self {
+        match tool {
+            ModelToolArg::Claude => Self::ClaudeCode,
+            ModelToolArg::Codex => Self::Codex,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum ModelAccountCommand {
+    #[command(about = "Connect a Claude or Codex subscription")]
+    Connect {
+        #[arg(value_enum)]
+        tool: ModelToolArg,
+    },
+    #[command(about = "Add a keychain-backed API key account")]
+    ApiKey {
+        #[arg(value_enum)]
+        tool: ModelToolArg,
+        label: String,
+        handle: String,
+    },
+    #[command(about = "Add a local endpoint account")]
+    Local {
+        #[arg(value_enum)]
+        tool: ModelToolArg,
+        label: String,
+        url: String,
+    },
+    #[command(about = "Sign in to a saved subscription")]
+    Login { account_id: String },
+    #[command(about = "List model provider accounts")]
+    List,
+    #[command(about = "Remove a model provider account")]
+    Remove { account_id: String },
+    #[command(about = "Rename a model provider account")]
+    Rename { account_id: String, label: String },
+    #[command(about = "Enable a model provider account")]
+    Enable { account_id: String },
+    #[command(about = "Disable a model provider account")]
+    Disable { account_id: String },
+    #[command(about = "Set an account concurrency cap")]
+    Concurrency { account_id: String, cap: usize },
+    #[command(about = "Reorder model provider accounts")]
+    Reorder { account_ids: Vec<String> },
+}
+
+fn model_store() -> Result<Arc<store::SqlStore>, Failure> {
+    Ok(Arc::new(provider_store()?))
+}
+
+fn model_root() -> Result<std::path::PathBuf, Failure> {
+    Ok(gitvane_core::model_providers::model_provider_profile_root(&data_dir::app_data_dir()?))
+}
+
+fn login_text(status: &ModelProviderLoginStatus) -> String {
+    let account = match status.account_id.as_deref() {
+        Some(id) => id,
+        None => "-",
+    };
+    format!("{account}  {:?}\n", status.phase)
+}
+
+async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
+    loop {
+        let status = gitvane_core::model_providers::poll_login(&account_id)?;
+        match status.phase {
+            ModelProviderLoginPhase::Running => {}
+            ModelProviderLoginPhase::SignedIn => {
+                return Output::new("account.model.login", &status, login_text(&status));
+            }
+            ModelProviderLoginPhase::Failed | ModelProviderLoginPhase::Cancelled => {
+                return Err(Error::ModelProviderLoginFailed.into());
+            }
+            ModelProviderLoginPhase::Unavailable => {
+                return Err(Error::ModelProviderLoginUnavailable.into());
+            }
+        }
+        tokio::time::sleep(MODEL_LOGIN_POLL_INTERVAL).await;
+    }
+}
+
+async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
+    let store = model_store()?;
+    let root = model_root()?;
+    match command {
+        ModelAccountCommand::Connect { tool } => {
+            let status =
+                gitvane_core::model_providers::begin_login(store, &root, tool.into(), None).await?;
+            match status.account_id.as_ref() {
+                Some(id) if status.phase == ModelProviderLoginPhase::Running => {
+                    wait_for_login(id.clone()).await
+                }
+                _ => Output::new("account.model.connect", &status, login_text(&status)),
+            }
+        }
+        ModelAccountCommand::Login { account_id } => {
+            let (registry, _) = store.load_configured_account_registry_revision()?;
+            let tool = registry
+                .accounts()
+                .iter()
+                .find(|profile| profile.id.as_str() == account_id)
+                .map(|profile| profile.tool)
+                .ok_or_else(|| Error::ModelProviderLoginFailed)?;
+            let status =
+                gitvane_core::model_providers::begin_login(store, &root, tool, Some(account_id))
+                    .await?;
+            match status.account_id.as_ref() {
+                Some(id) if status.phase == ModelProviderLoginPhase::Running => {
+                    wait_for_login(id.clone()).await
+                }
+                _ => Output::new("account.model.login", &status, login_text(&status)),
+            }
+        }
+        ModelAccountCommand::List => {
+            let snapshot = gitvane_core::model_providers::snapshot_with_probe(store, &root).await?;
+            let text = snapshot
+                .accounts
+                .iter()
+                .map(|account| {
+                    format!("{}  {}  {:?}\n", account.id, account.label, account.availability)
+                })
+                .collect::<String>();
+            Output::new("account.model.list", &snapshot, text)
+        }
+        ModelAccountCommand::ApiKey { tool, label, handle } => {
+            let snapshot = gitvane_core::model_providers::add_other_connection(
+                store,
+                &root,
+                tool.into(),
+                label,
+                AccountCredentialReference::ApiKey { handle },
+            )
+            .await?;
+            Output::new("account.model.api_key", &snapshot, "Model account added\n".to_owned())
+        }
+        ModelAccountCommand::Local { tool, label, url } => {
+            let snapshot = gitvane_core::model_providers::add_other_connection(
+                store,
+                &root,
+                tool.into(),
+                label,
+                AccountCredentialReference::Endpoint { url },
+            )
+            .await?;
+            Output::new("account.model.local", &snapshot, "Model account added\n".to_owned())
+        }
+        action => {
+            let (_, revision) = store.load_configured_account_registry_revision()?;
+            let mutation = match action {
+                ModelAccountCommand::Remove { account_id } => {
+                    store::AccountRegistryMutation::Remove(
+                        AccountId::try_from(account_id)
+                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                    )
+                }
+                ModelAccountCommand::Rename { account_id, label } => {
+                    store::AccountRegistryMutation::Rename {
+                        account: AccountId::try_from(account_id)
+                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                        label,
+                    }
+                }
+                ModelAccountCommand::Enable { account_id } => {
+                    store::AccountRegistryMutation::SetEnabled {
+                        account: AccountId::try_from(account_id)
+                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                        enabled: true,
+                    }
+                }
+                ModelAccountCommand::Disable { account_id } => {
+                    store::AccountRegistryMutation::SetEnabled {
+                        account: AccountId::try_from(account_id)
+                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                        enabled: false,
+                    }
+                }
+                ModelAccountCommand::Concurrency { account_id, cap } => {
+                    store::AccountRegistryMutation::SetConcurrency {
+                        account: AccountId::try_from(account_id)
+                            .map_err(|reason| Error::AccountRegistry { reason })?,
+                        concurrency_cap: cap,
+                    }
+                }
+                ModelAccountCommand::Reorder { account_ids } => {
+                    let accounts = account_ids
+                        .into_iter()
+                        .map(|id| {
+                            AccountId::try_from(id)
+                                .map_err(|reason| Error::AccountRegistry { reason })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    store::AccountRegistryMutation::Reorder(accounts)
+                }
+                _ => return Err(Error::ModelProviderLoginFailed.into()),
+            };
+            let snapshot =
+                gitvane_core::model_providers::mutate_with_probe(store, &root, revision, mutation)
+                    .await?;
+            Output::new("account.model.change", &snapshot, "Model account updated\n".to_owned())
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -239,7 +459,10 @@ fn trusted_root(path: std::path::PathBuf) -> Result<String, Error> {
 }
 
 pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
-    let AccountCommand::Provider { command } = command;
+    let command = match command {
+        AccountCommand::Model { command } => return run_model(command).await,
+        AccountCommand::Provider { command } => command,
+    };
     match command {
         ProviderAccountCommand::Oauth { command: OAuthCommand::Availability } => {
             let availability = gitvane_core::oauth::get_provider_oauth_availability_impl();

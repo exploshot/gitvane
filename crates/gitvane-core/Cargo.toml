@@ -10,6 +10,7 @@ dependency-insights = { workspace = true }
 agents = { workspace = true }
 git-engine = { workspace = true }
 getrandom = { workspace = true }
+open = { workspace = true }
 libc = { workspace = true }
 review-analysis = { workspace = true }
 providers = { workspace = true }
@@ -21,7 +22,7 @@ shared-types = { workspace = true }
 specta = { workspace = true }
 store = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time", "net", "io-util"] }
+tokio = { workspace = true, features = ["sync", "time", "net", "io-util", "process"] }
 url = { workspace = true }
 workspace-runtime = { workspace = true }
 

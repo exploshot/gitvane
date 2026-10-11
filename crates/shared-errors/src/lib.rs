@@ -154,6 +154,12 @@ pub enum HistoryIndexRetry {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("model provider login is unavailable")]
+    ModelProviderLoginUnavailable,
+    #[error("model provider login failed")]
+    ModelProviderLoginFailed,
+    #[error("model provider login is already running")]
+    ModelProviderLoginBusy,
     #[error("preview draft changed since it was read")]
     PreviewDraftStale,
     #[error("preview proposal changed since it was reviewed")]

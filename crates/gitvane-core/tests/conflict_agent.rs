@@ -100,6 +100,8 @@ fn snapshot(accounts: Vec<ModelProviderAccount>) -> ModelProviderSnapshot {
         accounts,
         available_capacity: 1,
         cooling_capacity: 0,
+        claude_available: true,
+        codex_available: true,
     }
 }
 

@@ -1,17 +1,20 @@
 import { defineStore } from 'pinia'
-import { MODEL_PROVIDER_COPY, MODEL_PROVIDER_MIN_CONCURRENCY } from '@/constants/settings'
+import { MODEL_PROVIDER_COPY, MODEL_PROVIDER_LOGIN_POLL_INTERVAL_MS, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import { commands } from '@/api/ipcCommands'
-import type { AccountProfile, ModelProviderSnapshot } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { AccountProfile, AccountToolKind, ModelProviderSnapshot } from '@/types/generated/bindings'
 
 interface ModelProvidersState {
   snapshot: ModelProviderSnapshot | null
   loading: boolean
   pending: boolean
   error: string | null
+  loginAccountIds: string[]
+  terminalFallbackIds: string[]
 }
 
 export const useModelProvidersStore = defineStore('modelProviders', {
-  state: (): ModelProvidersState => ({ snapshot: null, loading: false, pending: false, error: null }),
+  state: (): ModelProvidersState => ({ snapshot: null, loading: false, pending: false, error: null, loginAccountIds: [], terminalFallbackIds: [] }),
   actions: {
     async load(): Promise<boolean> {
       if (this.pending) return false
@@ -55,6 +58,84 @@ export const useModelProvidersStore = defineStore('modelProviders', {
     },
     async add(profile: AccountProfile): Promise<boolean> {
       return this.mutate(revision => commands.addModelProviderAccount(profile, revision))
+    },
+    async connect(tool: AccountToolKind): Promise<void> {
+      await this.beginLogin(tool, null)
+    },
+    async signIn(accountId: string, tool: AccountToolKind): Promise<void> {
+      await this.beginLogin(tool, accountId)
+    },
+    async beginLogin(tool: AccountToolKind, accountId: string | null): Promise<void> {
+      const tasks = useBackgroundTasksStore()
+      const subject = MODEL_PROVIDER_COPY.signingIn(MODEL_PROVIDER_TOOL_LABELS[tool])
+      let result
+      try {
+        result = await commands.beginModelProviderLogin(tool, accountId)
+      } catch {
+        tasks.recordFailure({ kind: 'component-progress', subject, identityKey: accountId ?? tool }, MODEL_PROVIDER_COPY.loginFailed, null, true, 'model_provider_login_failed')
+        return
+      }
+      if (result.status === 'error') {
+        tasks.recordFailure({ kind: 'component-progress', subject, identityKey: accountId ?? tool }, MODEL_PROVIDER_COPY.loginFailed, null, true, result.error.code)
+        return
+      }
+      if (result.data.phase === 'unavailable') {
+        if (this.snapshot !== null) {
+          if (tool === 'claude_code') this.snapshot.claudeAvailable = false
+          else this.snapshot.codexAvailable = false
+        }
+        return
+      }
+      const id = result.data.accountId
+      if (id === null) return
+      this.loginAccountIds = [...this.loginAccountIds, id]
+      const taskId = tasks.begin({ kind: 'component-progress', subject, identityKey: id,
+        phase: 'running', cancel: () => { void this.cancelLogin(id, subject) } })
+      await this.load()
+      void this.trackLogin(id, taskId)
+    },
+    async cancelLogin(accountId: string, subject: string): Promise<void> {
+      const tasks = useBackgroundTasksStore()
+      try {
+        const result = await commands.cancelModelProviderLogin(accountId)
+        if (result.status === 'error') {
+          tasks.recordFailure({ kind: 'component-progress', subject, identityKey: accountId }, MODEL_PROVIDER_COPY.loginFailed, null, true, result.error.code)
+        }
+      } catch {
+        tasks.recordFailure({ kind: 'component-progress', subject, identityKey: accountId }, MODEL_PROVIDER_COPY.loginFailed, null, true, 'model_provider_login_failed')
+      }
+    },
+    async trackLogin(accountId: string, taskId: number): Promise<void> {
+      const tasks = useBackgroundTasksStore()
+      for (;;) {
+        await new Promise<void>(resolve => { setTimeout(resolve, MODEL_PROVIDER_LOGIN_POLL_INTERVAL_MS) })
+        let result
+        try {
+          result = await commands.pollModelProviderLogin(accountId)
+        } catch {
+          tasks.fail(taskId, MODEL_PROVIDER_COPY.loginFailed, null, true, 'model_provider_login_failed')
+          break
+        }
+        if (result.status === 'error') {
+          tasks.fail(taskId, MODEL_PROVIDER_COPY.loginFailed, null, true, result.error.code)
+          break
+        }
+        if (result.data.terminalFallback && !this.terminalFallbackIds.includes(accountId)) {
+          this.terminalFallbackIds = [...this.terminalFallbackIds, accountId]
+        }
+        if (result.data.phase === 'running') continue
+        if (result.data.phase === 'failed') {
+          tasks.fail(taskId, MODEL_PROVIDER_COPY.loginFailed, null, true, result.data.code ?? 'model_provider_login_failed')
+        } else if (result.data.phase === 'cancelled') tasks.abandon(taskId)
+        else tasks.settle(taskId)
+        break
+      }
+      this.loginAccountIds = this.loginAccountIds.filter(id => id !== accountId)
+      this.terminalFallbackIds = this.terminalFallbackIds.filter(id => id !== accountId)
+      await this.load()
+    },
+    async rename(accountId: string, label: string): Promise<boolean> {
+      return this.mutate(revision => commands.renameModelProviderAccount(accountId, label, revision))
     },
     async remove(accountId: string): Promise<boolean> {
       return this.mutate(revision => commands.removeModelProviderAccount(accountId, revision))

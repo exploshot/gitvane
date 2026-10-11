@@ -218,7 +218,7 @@ impl ModelLaneAdapter for SubscriptionLane {
     }
 }
 
-fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {
+pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {
     if !root.is_absolute()
         || root
             .components()

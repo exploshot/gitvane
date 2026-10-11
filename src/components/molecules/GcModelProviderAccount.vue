@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcSettingsDisclosure from '@/components/atoms/GcSettingsDisclosure.vue'
 import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
 import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
 import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_LANE_LABELS, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_TIME_OPTIONS, MODEL_PROVIDER_TOOL_LABELS, MODEL_PROVIDER_TOOL_MARKS } from '@/constants/settings'
 import type { ModelProviderAccount } from '@/types/generated/bindings'
 
-const props = defineProps<{ account: ModelProviderAccount; busy: boolean; first: boolean; last: boolean }>()
+const props = defineProps<{ account: ModelProviderAccount; busy: boolean; first: boolean; last: boolean; terminalFallback?: boolean }>()
 const emit = defineEmits<{
   enabled: [accountId: string, enabled: boolean]
   concurrency: [accountId: string, concurrencyCap: number]
   remove: [accountId: string]
   move: [accountId: string, direction: -1 | 1]
+  signIn: [accountId: string, tool: ModelProviderAccount['tool']]
+  rename: [accountId: string, label: string]
+  copyCommand: [command: string]
 }>()
 const removing = ref(false)
+const renaming = ref(false)
+const editedLabel = ref(props.account.label)
 const tool = computed(() => MODEL_PROVIDER_TOOL_LABELS[props.account.tool])
 const lane = computed(() => MODEL_PROVIDER_LANE_LABELS[props.account.lane])
 const status = computed(() => {
@@ -32,6 +39,12 @@ const status = computed(() => {
 function setConcurrency(event: Event): void {
   if (event.target instanceof HTMLInputElement) emit('concurrency', props.account.id, Number(event.target.value))
 }
+
+function saveLabel(): void {
+  const label = editedLabel.value.trim()
+  if (label && label !== props.account.label) emit('rename', props.account.id, label)
+  renaming.value = false
+}
 </script>
 
 <template>
@@ -39,7 +52,11 @@ function setConcurrency(event: Event): void {
     <div class="flex min-w-0 items-center gap-gc-10">
       <span class="gc-settings-value" aria-hidden="true">{{ MODEL_PROVIDER_TOOL_MARKS[account.tool] }}</span>
       <div class="min-w-0">
-        <h4 class="gc-settings-label">{{ account.label }}</h4>
+        <div v-if="renaming" class="flex gap-gc-6">
+          <GcSettingsTextInput v-model="editedLabel" :label="copy.accountLabel" :disabled="busy" data-model-provider-rename-input @keyup.enter="saveLabel" />
+          <GcButton :disabled="busy" data-model-provider-rename-save @click="saveLabel">{{ copy.saveLabel }}</GcButton>
+        </div>
+        <h4 v-else class="gc-settings-label">{{ account.label }}</h4>
         <p class="gc-settings-description">{{ copy.identity(tool, lane) }}</p>
         <p class="gc-settings-description">{{ copy.modelFamilies }} {{ account.modelFamilies.join(copy.familySeparator) }}</p>
       </div>
@@ -47,19 +64,25 @@ function setConcurrency(event: Event): void {
     <div class="text-right">
       <span class="gc-settings-value" data-model-provider-status>{{ status }}</span>
       <p class="gc-settings-description">{{ copy.concurrency(account.concurrencyCap) }}</p>
-      <p v-if="(account.availability === 'signedOut' || account.availability === 'unavailable') && account.loginCommand" class="gc-settings-description model-provider-login-command" data-model-provider-login-command>{{ account.loginCommand }}</p>
+      <GcSettingsDisclosure v-if="account.lane === 'subscription' && account.loginCommand" :label="terminalFallback ? copy.terminalFallback : copy.terminalSignIn" :open="terminalFallback">
+        <code class="model-provider-login-command" data-model-provider-login-command>{{ account.loginCommand }}</code>
+        <GcButton data-model-provider-copy-command @click="emit('copyCommand', account.loginCommand)">{{ copy.copyCommand }}</GcButton>
+      </GcSettingsDisclosure>
     </div>
     <div class="model-provider-controls">
+      <GcButton v-if="account.lane === 'subscription' && account.availability === 'signedOut'" :disabled="busy" data-model-provider-sign-in @click="emit('signIn', account.id, account.tool)">{{ copy.signIn }}</GcButton>
+      <GcButton v-if="account.lane === 'subscription' && account.availability === 'unavailable'" disabled data-model-provider-unavailable>{{ copy.loginUnavailable(tool) }}</GcButton>
+      <GcButton :disabled="busy" data-model-provider-rename @click="renaming = !renaming">{{ copy.rename }}</GcButton>
       <GcSettingsToggle :id="`model-provider-enabled-${account.id}`" :checked="account.enabled" :disabled="busy" :aria-label="account.enabled ? copy.disable : copy.enable" data-model-provider-enabled @change="emit('enabled', account.id, $event)" />
       <GcSettingsTextInput :model-value="String(account.concurrencyCap)" :label="copy.concurrency(account.concurrencyCap)" type="number" :min="MODEL_PROVIDER_MIN_CONCURRENCY" step="1" :disabled="busy" data-model-provider-concurrency @change="setConcurrency" />
-      <button type="button" class="gc-settings-button" :aria-label="copy.moveUp" :disabled="busy || first" data-model-provider-up @click="emit('move', account.id, -1)">↑</button>
-      <button type="button" class="gc-settings-button" :aria-label="copy.moveDown" :disabled="busy || last" data-model-provider-down @click="emit('move', account.id, 1)">↓</button>
-      <button v-if="!removing" type="button" class="gc-settings-button" :disabled="busy" data-model-provider-remove @click="removing = true">{{ copy.remove }}</button>
+      <GcButton :aria-label="copy.moveUp" :disabled="busy || first" data-model-provider-up @click="emit('move', account.id, -1)">↑</GcButton>
+      <GcButton :aria-label="copy.moveDown" :disabled="busy || last" data-model-provider-down @click="emit('move', account.id, 1)">↓</GcButton>
+      <GcButton v-if="!removing" :disabled="busy" data-model-provider-remove @click="removing = true">{{ copy.remove }}</GcButton>
     </div>
     <div v-if="removing" class="model-provider-removal">
       <p class="gc-settings-description">{{ copy.removalHelp }}</p>
-      <button type="button" class="gc-settings-button" :disabled="busy" data-model-provider-confirm-remove @click="emit('remove', account.id); removing = false">{{ copy.confirmRemove }}</button>
-      <button type="button" class="gc-settings-button" :disabled="busy" @click="removing = false">{{ copy.cancelRemove }}</button>
+      <GcButton :disabled="busy" data-model-provider-confirm-remove @click="emit('remove', account.id); removing = false">{{ copy.confirmRemove }}</GcButton>
+      <GcButton :disabled="busy" @click="removing = false">{{ copy.cancelRemove }}</GcButton>
     </div>
   </div>
 </template>

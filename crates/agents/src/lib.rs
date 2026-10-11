@@ -19,8 +19,10 @@ pub use worker::{
     OwnedWorker, WorkerContext, WorkerStartChecks, WorkerTiming, cancellation_refusal,
     start_owned_worker,
 };
+mod host_process;
 pub mod os_sandbox;
 mod process;
+pub use host_process::{HostProcess, start_bounded_host_process};
 #[cfg(feature = "test-support")]
 pub use process::process_identity_json_for_test;
 #[cfg(feature = "test-support")]
@@ -40,6 +42,7 @@ pub use process::{
     start_owned_process_with_start_check,
 };
 mod vendor_auth_probe;
+pub use model_lanes::checked_profile_directory;
 pub use vendor_auth_probe::{read_selected_cli_credential, vendor_auth_probe};
 
 mod advisory;

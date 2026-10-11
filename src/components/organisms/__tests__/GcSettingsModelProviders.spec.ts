@@ -1,4 +1,5 @@
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +17,10 @@ const commands = vi.hoisted(() => ({
   reorderModelProviderAccounts: vi.fn(),
   setModelProviderAccountEnabled: vi.fn(),
   setModelProviderAccountConcurrency: vi.fn(),
+  beginModelProviderLogin: vi.fn(),
+  pollModelProviderLogin: vi.fn(),
+  cancelModelProviderLogin: vi.fn(),
+  renameModelProviderAccount: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
@@ -24,7 +29,8 @@ const account = {
   id: 'account-1', tool: 'codex', label: 'Work Codex', lane: 'subscription',
   enabled: true, concurrencyCap: 3, modelFamilies: ['codex'], running: 1, cooling: null, availability: 'ready', loginCommand: null,
 }
-const snapshot = { revision: 'revision-1', accounts: [account], availableCapacity: 2, coolingCapacity: 0 }
+const snapshot = { revision: 'revision-1', accounts: [account], availableCapacity: 2, coolingCapacity: 0,
+  claudeAvailable: true, codexAvailable: true }
 
 function panel() {
   return mount(GcSettingsModelProviders, { global: { plugins: [createPinia()] } })
@@ -43,6 +49,10 @@ beforeEach(() => {
   for (const command of [commands.addModelProviderAccount, commands.removeModelProviderAccount,
     commands.reorderModelProviderAccounts, commands.setModelProviderAccountEnabled,
     commands.setModelProviderAccountConcurrency]) command.mockResolvedValue({ status: 'ok', data: snapshot })
+  commands.beginModelProviderLogin.mockResolvedValue({ status: 'ok', data: { accountId: 'connected-id', phase: 'running', code: null, terminalCommand: null } })
+  commands.pollModelProviderLogin.mockResolvedValue({ status: 'ok', data: { accountId: 'connected-id', phase: 'signedIn', code: null, terminalCommand: null } })
+  commands.cancelModelProviderLogin.mockResolvedValue({ status: 'ok', data: { accountId: 'connected-id', phase: 'running', code: null, terminalCommand: null } })
+  commands.renameModelProviderAccount.mockResolvedValue({ status: 'ok', data: snapshot })
 })
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
@@ -88,7 +98,7 @@ describe('GcSettingsModelProviders', () => {
     expect(wrapper.text()).toContain(copy.concurrency(3))
     expect(wrapper.get('[data-model-provider-capacity]').text()).toBe('2')
     expect(wrapper.get('[data-model-provider-cooling-capacity]').text()).toBe('0')
-    expect(wrapper.findAll('.gc-settings-group')).toHaveLength(MODEL_PROVIDER_LANES.length + 1)
+    expect(wrapper.findAll('.gc-settings-group')).toHaveLength(MODEL_PROVIDER_LANES.length + 2)
     expect(wrapper.findAll('[data-model-provider-lane-empty]')).toHaveLength(MODEL_PROVIDER_LANES.length - 1)
   })
 
@@ -102,7 +112,7 @@ describe('GcSettingsModelProviders', () => {
     await flushPromises()
     expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(2)
     expect(wrapper.find('[data-model-provider-lane-unavailable]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-model-provider-add-lane]')).toHaveLength(MODEL_PROVIDER_LANES.length)
+    expect(wrapper.findAll('[data-model-provider-add-lane]')).toHaveLength(MODEL_PROVIDER_LANES.length - 1)
   })
 
   it('words an empty lane with its own name and keeps the add action beside it', async () => {
@@ -179,7 +189,7 @@ describe('GcSettingsModelProviders', () => {
     ])
   })
 
-  it('shows the isolated terminal login command for a signed-out subscription account', async () => {
+  it('shows Sign in and keeps the terminal command under a disclosure', async () => {
     const command = "CODEX_HOME='/tmp/model-provider-profiles/account-1' codex login"
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: { ...snapshot,
       accounts: [{ ...account, availability: 'signedOut', loginCommand: command }],
@@ -188,25 +198,71 @@ describe('GcSettingsModelProviders', () => {
     const wrapper = panel()
     await flushPromises()
     expect(wrapper.get('[data-model-provider-status]').text()).toBe(copy.signedOut)
+    expect(wrapper.get('[data-model-provider-sign-in]').text()).toBe(copy.signIn)
+    expect(wrapper.findAll('summary').map(entry => entry.text())).toContain(copy.terminalSignIn)
     expect(wrapper.get('[data-model-provider-login-command]').text()).toBe(command)
   })
 
-  it('adds a subscription account without a token field', async () => {
+  it('connects Claude, tracks login, and shows the signed-in account', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const connected = { ...account, id: 'connected-id', label: 'Claude Code', tool: 'claude_code', availability: 'signedIn', running: 0 }
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: snapshot })
+      .mockResolvedValueOnce({ status: 'ok', data: snapshot })
+      .mockResolvedValueOnce({ status: 'ok', data: { ...snapshot, accounts: [account, connected] } })
     const wrapper = panel()
     await flushPromises()
-    await wrapper.get('[data-model-provider-add-lane="subscription"]').trigger('click')
-    expect(wrapper.find('[data-model-provider-add-form] input[type="password"]').exists()).toBe(false)
-    expect(wrapper.get('[data-model-provider-add-form]').text()).toContain(copy.subscriptionHelp)
-    await wrapper.get('[data-model-provider-label]').setValue('Second Codex')
-    await wrapper.get('[data-model-provider-add-form]').trigger('submit')
+    await wrapper.get('[data-model-provider-connect-claude]').trigger('click')
     await flushPromises()
-    expect(commands.addModelProviderAccount).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: '11111111-1111-4111-8111-111111111111', label: 'Second Codex',
-        credential: { lane: 'subscription_profile' }, concurrencyCap: 1,
-      }),
-      snapshot.revision,
-    )
+    expect(commands.beginModelProviderLogin).toHaveBeenCalledWith('claude_code', null)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Claude Code')
+    expect(wrapper.text()).toContain(copy.signedIn)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+
+  it('cancels a login job and removes the incomplete account', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const incomplete = { ...account, id: 'connected-id', label: 'Claude Code', tool: 'claude_code', availability: 'signedOut' }
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: snapshot })
+      .mockResolvedValueOnce({ status: 'ok', data: { ...snapshot, accounts: [account, incomplete] } })
+      .mockResolvedValueOnce({ status: 'ok', data: snapshot })
+    commands.pollModelProviderLogin.mockResolvedValueOnce({ status: 'ok', data: { accountId: 'connected-id', phase: 'cancelled', code: null, terminalCommand: null } })
+    const wrapper = panel()
+    await flushPromises()
+    await wrapper.get('[data-model-provider-connect-claude]').trigger('click')
+    await flushPromises()
+    const task = useBackgroundTasksStore().tasks[0]
+    expect(task).toBeDefined()
+    useBackgroundTasksStore().cancel(task!.id)
+    expect(commands.cancelModelProviderLogin).toHaveBeenCalledWith('connected-id')
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Claude Code')
+  })
+
+  it('renders missing CLI guidance without a message', async () => {
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: { ...snapshot, claudeAvailable: false } })
+    const wrapper = panel()
+    await flushPromises()
+    expect(wrapper.get('[data-model-provider-connect-claude]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-model-provider-claude-unavailable]').text()).toContain('Install')
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('publishes a typed login failure to the message centre', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    commands.pollModelProviderLogin.mockResolvedValueOnce({ status: 'ok', data: {
+      accountId: 'connected-id', phase: 'failed', code: 'model_provider_login_failed', terminalCommand: null,
+    } })
+    const wrapper = panel()
+    await flushPromises()
+    await wrapper.get('[data-model-provider-connect-claude]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(useMessagesStore().items.some(item => item.failure?.code === 'model_provider_login_failed')).toBe(true)
   })
 
   it('rejects a local endpoint without HTTPS before IPC', async () => {

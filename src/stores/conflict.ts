@@ -133,6 +133,7 @@ function resolutionsOf(state: ConflictTabState): ConflictResolution[] {
     const kind = state.choices[conflict.path]
     if (kind === undefined) return []
     if (kind !== 'merged') return [{ path: conflict.path, choice: { kind } }]
+    if (conflictRow(conflict).editor.kind === 'unavailable') return []
     const text = state.mergedText[conflict.path]
     if (text === undefined) return []
     return [{ path: conflict.path, choice: { kind, content: encodeConflictText(text) } }]
@@ -246,7 +247,7 @@ export const useConflictStore = defineStore('conflict', {
       tab.state.mergedText = retainPaths(tab.state.mergedText, paths)
       tab.state.hunkIndex = retainPaths(tab.state.hunkIndex, paths)
       rowsOf(tab.state).forEach((row) => {
-        if (row.binary || Object.hasOwn(tab.state.mergedText, row.conflict.path)) return
+        if (row.editor.kind === 'unavailable' || Object.hasOwn(tab.state.mergedText, row.conflict.path)) return
         tab.state.mergedText[row.conflict.path] = row.seed
       })
       const selected = tab.state.selectedPath
@@ -352,8 +353,10 @@ export const useConflictStore = defineStore('conflict', {
       if (tab === null) return
       const row = this.rowFor(path, scope)
       if (row === null) return
-      if (kind === 'merged' && row.binary) {
-        tab.state.submitError = { code: 'validation', message: CONFLICT_COPY.binaryMerge }
+      if (kind === 'merged' && row.editor.kind === 'unavailable') {
+        tab.state.submitError = {
+          code: 'validation', message: row.binary ? CONFLICT_COPY.binaryMerge : CONFLICT_COPY.resultUnavailable,
+        }
         return
       }
       if (kind === 'merged' && !Object.hasOwn(tab.state.mergedText, path)) {
@@ -376,8 +379,10 @@ export const useConflictStore = defineStore('conflict', {
       if (tab === null) return
       const row = this.rowFor(path, scope)
       if (row === null) return
-      if (row.binary) {
-        tab.state.submitError = { code: 'validation', message: CONFLICT_COPY.binaryMerge }
+      if (row.editor.kind === 'unavailable') {
+        tab.state.submitError = {
+          code: 'validation', message: row.binary ? CONFLICT_COPY.binaryMerge : CONFLICT_COPY.resultUnavailable,
+        }
         return
       }
       tab.state.mergedText[path] = text

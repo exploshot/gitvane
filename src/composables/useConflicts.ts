@@ -1,7 +1,7 @@
 import { toIpcError } from '@/utils/ipcError'
 import { isByteArray, isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
-import { CONFLICT_COPY, NUL_BYTE, TEXT_ENCODING } from '@/constants/conflict'
+import { CONFLICT_COPY, FIRST_LINE_NUMBER, LINE_BREAK, NUL_BYTE, TEXT_ENCODING } from '@/constants/conflict'
 import type { ConflictCase } from '@/constants/conflict'
 import type { ConflictBlob, ConflictHunk, IpcError, MergeConflict } from '@/types/generated/bindings'
 
@@ -25,8 +25,13 @@ export interface ConflictRow {
   ours: string | null
   theirs: string | null
   hunks: ConflictHunkText[]
+  editor: ConflictEditorState
   seed: string
 }
+
+export type ConflictEditorState =
+  | { kind: 'ready'; text: string; ranges: { start: number; end: number }[] }
+  | { kind: 'unavailable' }
 
 const decoder = new TextDecoder(TEXT_ENCODING, { fatal: true })
 const encoder = new TextEncoder()
@@ -51,11 +56,20 @@ function isConflictHunk(value: unknown): value is ConflictHunk {
     && oursEnd >= oursStart && theirsEnd >= theirsStart
 }
 
+function isConflictEditor(value: unknown): boolean {
+  return value === null || isRecord(value) && isByteArray(value.content)
+    && Array.isArray(value.hunks) && value.hunks.every((hunk) => isRecord(hunk)
+      && typeof hunk.startLine === 'number' && typeof hunk.endLine === 'number'
+      && Number.isSafeInteger(hunk.startLine) && Number.isSafeInteger(hunk.endLine)
+      && hunk.startLine >= NUL_BYTE && hunk.endLine >= NUL_BYTE)
+}
+
 export function isMergeConflict(value: unknown): value is MergeConflict {
   return isRecord(value) && typeof value.path === 'string' && value.path.trim().length > 0
     && isNullableBlob(value.ancestor) && isNullableBlob(value.ours) && isNullableBlob(value.theirs)
     && (value.ours !== null || value.theirs !== null)
     && Array.isArray(value.hunks) && value.hunks.every(isConflictHunk)
+    && isConflictEditor(value.editor)
 }
 
 export function isMergeConflictArray(value: unknown): value is MergeConflict[] {
@@ -102,6 +116,35 @@ function hunkText(hunk: ConflictHunk): ConflictHunkText {
   }
 }
 
+function editorState(conflict: MergeConflict, hunks: ConflictHunkText[]): ConflictEditorState {
+  const editor = conflict.editor
+  if (editor === null) return { kind: 'unavailable' }
+  const text = decodeConflictText(editor.content)
+  if (text === null || editor.hunks.length !== hunks.length) return { kind: 'unavailable' }
+  const offsets = [NUL_BYTE]
+  for (let index = NUL_BYTE; index < text.length; index++) {
+    if (text[index] === LINE_BREAK) offsets.push(index + FIRST_LINE_NUMBER)
+  }
+  const lineCount = text.length === NUL_BYTE ? NUL_BYTE
+    : text.endsWith(LINE_BREAK) ? offsets.length - FIRST_LINE_NUMBER : offsets.length
+  const ranges: { start: number; end: number }[] = []
+  let previousEnd = NUL_BYTE
+  for (let index = NUL_BYTE; index < hunks.length; index++) {
+    const range = editor.hunks[index]
+    const hunk = hunks[index]
+    if (range === undefined || hunk === undefined || hunk.ours === null
+      || range.startLine > range.endLine || range.endLine > lineCount) return { kind: 'unavailable' }
+    const start = offsets[range.startLine] ?? (range.startLine === offsets.length ? text.length : null)
+    const end = offsets[range.endLine] ?? (range.endLine === offsets.length ? text.length : null)
+    if (start === null || end === null || start < previousEnd || text.slice(start, end) !== hunk.ours) {
+      return { kind: 'unavailable' }
+    }
+    ranges.push({ start, end })
+    previousEnd = end
+  }
+  return { kind: 'ready', text, ranges }
+}
+
 export function conflictRow(conflict: MergeConflict): ConflictRow {
   const binary = !isDecodable(conflict.ancestor) || !isDecodable(conflict.ours) || !isDecodable(conflict.theirs)
     || conflict.hunks.some((hunk) => decodeConflictText(hunk.ours) === null
@@ -109,6 +152,8 @@ export function conflictRow(conflict: MergeConflict): ConflictRow {
       || (hunk.ancestor !== null && decodeConflictText(hunk.ancestor) === null))
   const ours = binary ? null : blobText(conflict.ours)
   const theirs = binary ? null : blobText(conflict.theirs)
+  const hunks = binary ? [] : conflict.hunks.map(hunkText)
+  const editor = binary ? { kind: 'unavailable' as const } : editorState(conflict, hunks)
   return {
     conflict,
     kind: conflictCase(conflict),
@@ -116,8 +161,9 @@ export function conflictRow(conflict: MergeConflict): ConflictRow {
     ancestor: binary ? null : blobText(conflict.ancestor),
     ours,
     theirs,
-    hunks: binary ? [] : conflict.hunks.map(hunkText),
-    seed: ours ?? theirs ?? '',
+    hunks,
+    editor,
+    seed: editor.kind === 'ready' ? editor.text : '',
   }
 }
 

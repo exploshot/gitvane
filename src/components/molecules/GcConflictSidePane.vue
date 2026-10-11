@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import {
   CONFLICT_WORD_PAIR_TOKEN_BUDGET, CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_SIDE_TONES, CONFLICT_WORD_TOKENS,
+  CONFLICT_LINE_PAIR_CELL_BUDGET, CONFLICT_LINE_PAIR_WORD_LIMIT, CONFLICT_LINE_WORDS,
   EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK,
 } from '@/constants/conflict'
 import type { ConflictSide } from '@/constants/conflict'
@@ -24,6 +25,59 @@ const title = computed(() => props.branch === null
   : CONFLICT_COPY.sideWithBranch(CONFLICT_COPY.sides[props.side], props.branch))
 const lines = computed(() => props.text === null ? [] : props.text.split(LINE_BREAK))
 const comparedLines = computed(() => props.compareText?.split(LINE_BREAK) ?? [])
+
+function lineScore(left: string, right: string): number {
+  if (left === right) return FIRST_LINE_NUMBER + FIRST_LINE_NUMBER
+  const words = new Set((left.match(CONFLICT_LINE_WORDS) ?? []).slice(EMPTY_COUNT, CONFLICT_LINE_PAIR_WORD_LIMIT))
+  return (right.match(CONFLICT_LINE_WORDS) ?? [])
+    .slice(EMPTY_COUNT, CONFLICT_LINE_PAIR_WORD_LIMIT).some((word) => words.has(word))
+    ? FIRST_LINE_NUMBER : EMPTY_COUNT
+}
+
+function alignedLines(left: string[], right: string[]): (string | undefined)[] {
+  const paired = Array.from({ length: left.length }, (): string | undefined => undefined)
+  if ((left.length + FIRST_LINE_NUMBER) * (right.length + FIRST_LINE_NUMBER) > CONFLICT_LINE_PAIR_CELL_BUDGET) {
+    return paired
+  }
+  const counts = Array.from({ length: left.length + FIRST_LINE_NUMBER },
+    () => new Uint16Array(right.length + FIRST_LINE_NUMBER))
+  const scores = left.map((line) => right.map((comparison) => lineScore(line, comparison)))
+  for (let i = left.length - FIRST_LINE_NUMBER; i >= EMPTY_COUNT; i--) {
+    for (let j = right.length - FIRST_LINE_NUMBER; j >= EMPTY_COUNT; j--) {
+      const pairedScore = scores[i]?.[j] ?? EMPTY_COUNT
+      counts[i]![j] = pairedScore > EMPTY_COUNT
+        ? Math.max(pairedScore + counts[i + FIRST_LINE_NUMBER]![j + FIRST_LINE_NUMBER]!,
+          counts[i + FIRST_LINE_NUMBER]![j]!, counts[i]![j + FIRST_LINE_NUMBER]!)
+        : Math.max(counts[i + FIRST_LINE_NUMBER]![j]!, counts[i]![j + FIRST_LINE_NUMBER]!)
+    }
+  }
+  let i = EMPTY_COUNT
+  let j = EMPTY_COUNT
+  let gapStart = EMPTY_COUNT
+  let gapComparison = EMPTY_COUNT
+  while (i < left.length && j < right.length) {
+    const score = scores[i]?.[j] ?? EMPTY_COUNT
+    if (score > EMPTY_COUNT && counts[i]![j] === score + counts[i + FIRST_LINE_NUMBER]![j + FIRST_LINE_NUMBER]!) {
+      if (i - gapStart === j - gapComparison) {
+        for (let offset = EMPTY_COUNT; offset < i - gapStart; offset++) {
+          paired[gapStart + offset] = right[gapComparison + offset]
+        }
+      }
+      paired[i] = right[j]
+      i++
+      j++
+      gapStart = i
+      gapComparison = j
+    } else if (counts[i + FIRST_LINE_NUMBER]![j]! >= counts[i]![j + FIRST_LINE_NUMBER]!) i++
+    else j++
+  }
+  if (left.length - gapStart === right.length - gapComparison) {
+    for (let offset = EMPTY_COUNT; offset < left.length - gapStart; offset++) {
+      paired[gapStart + offset] = right[gapComparison + offset]
+    }
+  }
+  return paired
+}
 
 function tokenCount(line: string): number {
   let count = EMPTY_COUNT
@@ -67,9 +121,9 @@ function wordSegments(line: string, comparison: string | undefined): { text: str
   return left.map((text, index) => ({ text, changed: !same.has(index) && text.trim().length > EMPTY_COUNT }))
 }
 
-const segments = computed(() => lines.value.map((line, index) => wordSegments(line,
-  props.side === 'ancestor' || props.compareText === null || lines.value.length !== comparedLines.value.length
-    ? undefined : comparedLines.value[index])))
+const pairedLines = computed(() => props.side === 'ancestor' || props.compareText === null
+  ? [] : alignedLines(lines.value, comparedLines.value))
+const segments = computed(() => lines.value.map((line, index) => wordSegments(line, pairedLines.value[index])))
 
 function emphasis(side: ConflictSide): string | undefined {
   return side === 'ancestor' ? undefined : CONFLICT_SIDE_TONES[side].emphasis

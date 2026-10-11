@@ -31,6 +31,7 @@ const bothModified: MergeConflict = {
     theirs: Array.from(encoder.encode('let theirs = 1;\n')),
     oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1,
   }],
+  editor: { content: Array.from(encoder.encode('let ours = 1;\n')), hunks: [{ startLine: 0, endLine: 1 }] },
 }
 const addAdd: MergeConflict = {
   path: 'docs/added.md',
@@ -38,6 +39,7 @@ const addAdd: MergeConflict = {
   ours: blob('ours-2', '# ours\n'),
   theirs: blob('theirs-2', '# theirs\n'),
   hunks: [],
+  editor: { content: Array.from(encoder.encode('# ours\n')), hunks: [] },
 }
 const modifyDelete: MergeConflict = {
   path: 'src/kept.ts',
@@ -45,6 +47,7 @@ const modifyDelete: MergeConflict = {
   ours: blob('ours-3', 'export const kept = 1\n'),
   theirs: null,
   hunks: [],
+  editor: { content: Array.from(encoder.encode('export const kept = 1\n')), hunks: [] },
 }
 const deleteModify: MergeConflict = {
   path: 'src/dropped.ts',
@@ -52,6 +55,7 @@ const deleteModify: MergeConflict = {
   ours: null,
   theirs: blob('theirs-4', 'export const dropped = 2\n'),
   hunks: [],
+  editor: { content: Array.from(encoder.encode('export const dropped = 2\n')), hunks: [] },
 }
 const binary: MergeConflict = {
   path: 'assets/logo.png',
@@ -59,6 +63,7 @@ const binary: MergeConflict = {
   ours: rawBlob('ours-5', [137, 80, NUL, 78]),
   theirs: rawBlob('theirs-5', [137, 80, NUL, 71]),
   hunks: [],
+  editor: null,
 }
 
 describe('useConflicts classification', () => {
@@ -163,6 +168,20 @@ describe('useConflicts rows', () => {
     const row = conflictRow(deleteModify)
     expect(row.ours).toBeNull()
     expect(row.seed).toBe('export const dropped = 2\n')
+  })
+
+  it('makes out-of-range and mismatched editor hunks unavailable', () => {
+    const original = bothModified.editor
+    if (original === null) throw new Error('text fixture needs an editor')
+    const outOfRange = conflictRow({ ...bothModified, editor: {
+      ...original, hunks: [{ startLine: 2, endLine: 3 }],
+    } })
+    const mismatched = conflictRow({ ...bothModified, editor: {
+      ...original, content: Array.from(encoder.encode('different text\n')),
+    } })
+    expect(outOfRange.editor).toEqual({ kind: 'unavailable' })
+    expect(mismatched.editor).toEqual({ kind: 'unavailable' })
+    expect(outOfRange.seed).toBe('')
   })
 
   it('marks a binary conflict and blanks its text and hunks', () => {

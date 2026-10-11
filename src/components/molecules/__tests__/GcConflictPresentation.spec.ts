@@ -4,7 +4,7 @@ import { afterEach, expect, it } from 'vitest'
 import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
 import GcConflictSidePane from '@/components/molecules/GcConflictSidePane.vue'
 import type { ConflictHunkText } from '@/composables/useConflicts'
-import { CONFLICT_SIDE_TONES, CONFLICT_WORD_PAIR_TOKEN_BUDGET } from '@/constants/conflict'
+import { CONFLICT_LINE_PAIR_CELL_BUDGET, CONFLICT_SIDE_TONES, CONFLICT_WORD_PAIR_TOKEN_BUDGET } from '@/constants/conflict'
 
 enableAutoUnmount(afterEach)
 
@@ -18,9 +18,25 @@ function side(text: string, compareText: string) {
 }
 
 function editor(ours: string, theirs: string, hunks: ConflictHunkText[]) {
+  const offsets = [0]
+  for (let index = 0; index < ours.length; index++) {
+    if (ours[index] === '\n') offsets.push(index + 1)
+  }
   return mount(GcConflictMergedEditor, {
-    props: { path: PATH, text: ours, ours, theirs, hunks, hunkIndex: 0, choice: null, active: false },
+    props: { path: PATH, text: ours, ours, theirs,
+      editor: { kind: 'ready' as const, text: ours, ranges: hunks.map((part) => ({
+        start: offsets[part.oursStart] ?? ours.length, end: offsets[part.oursEnd] ?? ours.length,
+      })) },
+      hunks, hunkIndex: 0, choice: null, active: false },
   })
+}
+
+async function replaceSelection(wrapper: ReturnType<typeof editor>, start: number, end: number, text: string) {
+  const textarea = wrapper.get<HTMLTextAreaElement>('[data-merged-text]')
+  textarea.element.setSelectionRange(start, end)
+  await textarea.trigger('beforeinput')
+  textarea.element.value = textarea.element.value.slice(0, start) + text + textarea.element.value.slice(end)
+  await textarea.trigger('input')
 }
 
 function hunk(ours: string, theirs: string, oursStart: number, oursEnd: number,
@@ -47,24 +63,27 @@ it('uses line tint for a pair exceeding the token budget before alignment', () =
   expect(wrapper.get('[data-conflict-line]').classes()).toContain('bg-ours-bg')
 })
 
-it('uses line tint when a hunk has no one-to-one line pairs', () => {
+it('aligns changed lines after an inserted line and leaves the insertion unpaired', () => {
   const wrapper = side('inserted\nvalue=abc', 'value=def')
   expect(wrapper.findAll('[data-conflict-line]')).toHaveLength(2)
+  expect(wrapper.findAll('[data-word-change]').map((word) => word.text())).toEqual(['abc'])
+  expect(wrapper.findAll('[data-conflict-line]')[0]?.find('[data-word-change]').exists()).toBe(false)
+})
+
+it('keeps line tint only when line alignment exceeds its hunk budget', () => {
+  const lines = Array.from({ length: Math.floor(Math.sqrt(CONFLICT_LINE_PAIR_CELL_BUDGET)) }, (_, index) => `value=${index}`)
+  const wrapper = side(lines.join('\n'), lines.map((line) => line.replace('value', 'other')).join('\n'))
   expect(wrapper.findAll('[data-word-change]')).toHaveLength(0)
+  expect(wrapper.get('[data-conflict-line]').classes()).toContain('bg-ours-bg')
 })
 
 it('uses structural ranges when an old to repeat change precedes a later repeated hunk', () => {
   const wrapper = editor('repeat\nprefix\nrepeat\nend\n', 'repeat\nprefix\nchanged\nend\n',
     [hunk('repeat\n', 'changed\n', 2, 3)])
   const rows = wrapper.findAll('[data-merged-mirror] [data-provenance]')
-  expect(rows[0]?.attributes('data-provenance')).toBe('ancestor')
+  expect(rows[0]?.attributes('data-provenance')).toBe('common')
   expect(rows[2]?.attributes('data-provenance')).toBe('unresolved')
   expect(rows[2]?.attributes('data-active-hunk')).toBe('')
-})
-
-it('rejects a hunk range that does not match its structured fragment', () => {
-  expect(() => editor('repeat\nother\n', 'repeat\nchanged\n', [hunk('repeat\n', 'changed\n', 1, 2)]))
-    .toThrow()
 })
 
 it('anchors identical fragments by supplied ranges and hunk order', async () => {
@@ -79,14 +98,14 @@ it('anchors identical fragments by supplied ranges and hunk order', async () => 
   expect(wrapper.get('[data-active-hunk]').element).toBe(rows[3]?.element)
 })
 
-it('labels accepted hunk lines by the chosen side and surrounding lines as base', async () => {
+it('labels accepted hunk lines by the chosen side and surrounding lines as common', async () => {
   const wrapper = editor('common\nours\nend', 'common\ntheirs\nend', [hunk('ours\n', 'theirs\n', 1, 2)])
   await wrapper.setProps({ choice: 'ours' })
   expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
-    .toEqual(['ancestor', 'ours', 'ancestor'])
+    .toEqual(['common', 'ours', 'common'])
   await wrapper.setProps({ choice: 'theirs', text: 'common\ntheirs\nend' })
   expect(wrapper.findAll('[data-merged-mirror] [data-provenance]').map((row) => row.attributes('data-provenance')))
-    .toEqual(['ancestor', 'theirs', 'ancestor'])
+    .toEqual(['common', 'theirs', 'common'])
 })
 
 it('marks an empty hunk at its boundary and navigates to the next hunk', async () => {
@@ -104,7 +123,7 @@ it('marks an empty hunk at its boundary and navigates to the next hunk', async (
 it('resolves a zero-length hunk when text is inserted at its boundary', async () => {
   const wrapper = editor('head\ntail', 'head\nincoming\ntail', [hunk('', 'incoming\n', 1, 1, 1, 2)])
   expect(wrapper.findAll('[data-insertion-marker]')).toHaveLength(1)
-  await wrapper.get('[data-merged-text]').setValue('head\ninserted\ntail')
+  await replaceSelection(wrapper, 'head\n'.length, 'head\n'.length, 'inserted\n')
   await wrapper.setProps({ text: 'head\ninserted\ntail', choice: 'merged' })
   expect(wrapper.findAll('[data-insertion-marker]')).toHaveLength(0)
   expect(wrapper.find('[data-active-hunk]').exists()).toBe(false)
@@ -124,13 +143,41 @@ it('resolves an intersected region and shifts a later hunk through an edit', asy
   const wrapper = editor('head\none\nmiddle\ntwo\ntail\n', 'head\nred\nmiddle\nblue\ntail\n', [
     hunk('one\n', 'red\n', 1, 2), hunk('two\n', 'blue\n', 3, 4),
   ])
-  await wrapper.get('[data-merged-text]').setValue('head\nmanual\nmiddle\ntwo\ntail\n')
+  await replaceSelection(wrapper, 'head\n'.length, 'head\none\n'.length, 'manual\n')
   await wrapper.setProps({ text: 'head\nmanual\nmiddle\ntwo\ntail\n', choice: 'merged' })
   const rows = wrapper.findAll('[data-merged-mirror] [data-provenance]')
   expect(rows[1]?.attributes('data-provenance')).toBe('manual')
   expect(rows[3]?.attributes('data-provenance')).toBe('unresolved')
   await wrapper.setProps({ hunkIndex: 1 })
   expect(wrapper.get('[data-active-hunk]').text()).toContain('two')
+})
+
+it('keeps the original hunk unresolved when a duplicate line is inserted before it', async () => {
+  const original = 'head\nrepeat\ntail\n'
+  const wrapper = editor(original, 'head\nchanged\ntail\n', [hunk('repeat\n', 'changed\n', 1, 2)])
+  await replaceSelection(wrapper, 'head\n'.length, 'head\n'.length, 'repeat\n')
+  await wrapper.setProps({ text: 'head\nrepeat\nrepeat\ntail\n', choice: 'merged' })
+  const rows = wrapper.findAll('[data-merged-mirror] [data-provenance]')
+  expect(rows[1]?.attributes('data-provenance')).toBe('manual')
+  expect(rows[2]?.attributes('data-provenance')).toBe('unresolved')
+})
+
+it('marks both hunks edited when a selection spanning them is pasted over', async () => {
+  const original = 'head\none\nmiddle\ntwo\ntail\n'
+  const wrapper = editor(original, 'head\nred\nmiddle\nblue\ntail\n', [
+    hunk('one\n', 'red\n', 1, 2), hunk('two\n', 'blue\n', 3, 4),
+  ])
+  await replaceSelection(wrapper, 'head\n'.length, 'head\none\nmiddle\ntwo\n'.length, 'pasted\n')
+  await wrapper.setProps({ text: 'head\npasted\ntail\n', choice: 'merged' })
+  expect(wrapper.findAll('[data-merged-mirror] [data-provenance]')
+    .filter((row) => row.attributes('data-provenance') === 'unresolved')).toHaveLength(0)
+  expect(wrapper.get('[data-merged-mirror]').text()).toContain('pasted')
+})
+
+it('uses common provenance without a base for an add/add conflict', () => {
+  const wrapper = editor('common\nours\n', 'common\ntheirs\n', [hunk('ours\n', 'theirs\n', 1, 2)])
+  expect(wrapper.findAll('[data-merged-mirror] [title="Base"]')).toHaveLength(0)
+  expect(wrapper.findAll('[data-merged-mirror] [title="Common"]')).toHaveLength(2)
 })
 
 it('keeps unchanged interior lines common in a 10k-line file', () => {
@@ -148,7 +195,7 @@ it('keeps unchanged interior lines common in a 10k-line file', () => {
   const rows = wrapper.findAll('[data-merged-mirror] [data-provenance]')
   expect(rows).toHaveLength(LARGE_FILE_LINE_COUNT)
   expect(rows[0]?.attributes('data-provenance')).toBe('unresolved')
-  expect(rows[Math.floor(LARGE_FILE_LINE_COUNT / 2)]?.attributes('data-provenance')).toBe('ancestor')
+  expect(rows[Math.floor(LARGE_FILE_LINE_COUNT / 2)]?.attributes('data-provenance')).toBe('common')
   expect(rows[LARGE_FILE_LINE_COUNT - 1]?.attributes('data-provenance')).toBe('unresolved')
 })
 

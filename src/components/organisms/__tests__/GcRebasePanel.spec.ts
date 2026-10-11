@@ -29,6 +29,7 @@ const rebaseConflict: MergeConflict = {
   ours: { oid: 'ours', mode: fileMode, content: Array.from(encoder.encode('one\n')) },
   theirs: { oid: 'theirs', mode: fileMode, content: Array.from(encoder.encode('two\n')) },
   hunks: [],
+  editor: { content: Array.from(encoder.encode('one\n')), hunks: [] },
 }
 const plan: RebasePlan = {
   upstreamOid: 'base', headOid: 'head', steps: [

@@ -310,6 +310,7 @@ fn conflict(path: &str) -> MergeConflict {
         ours: Some(blob("ours")),
         theirs: Some(blob("theirs")),
         hunks: Vec::new(),
+        editor: None,
     }
 }
 

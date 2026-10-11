@@ -991,6 +991,12 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["error", "path", "state", "unavailableReason"]
     );
     check!(WorktreeUnavailableReason, WorktreeUnavailableReason::PermissionDenied, []);
+    check!(
+        ConflictEditorHunk,
+        ConflictEditorHunk { start_line: 0, end_line: 1 },
+        ["endLine", "startLine"]
+    );
+    check!(ConflictEditor, ConflictEditor { content: vec![], hunks: vec![] }, ["content", "hunks"]);
     assert_eq!(
         WorktreeUnavailableReason::PermissionDenied.serialize(WireSerializer).unwrap(),
         WireValue::String("permissionDenied".into())

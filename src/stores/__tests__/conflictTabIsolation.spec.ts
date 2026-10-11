@@ -28,6 +28,7 @@ function conflict(path: string): MergeConflict {
     ours: blob(`${path}-ours`, 'ours'),
     theirs: blob(`${path}-theirs`, 'theirs'),
     hunks: [],
+    editor: { content: Array.from(encoder.encode('ours')), hunks: [] },
   }
 }
 

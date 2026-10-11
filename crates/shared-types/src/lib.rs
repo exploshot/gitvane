@@ -741,12 +741,27 @@ pub struct ConflictHunk {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub struct ConflictEditorHunk {
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictEditor {
+    pub content: Vec<u8>,
+    pub hunks: Vec<ConflictEditorHunk>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct MergeConflict {
     pub path: String,
     pub ancestor: Option<ConflictBlob>,
     pub ours: Option<ConflictBlob>,
     pub theirs: Option<ConflictBlob>,
     pub hunks: Vec<ConflictHunk>,
+    pub editor: Option<ConflictEditor>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

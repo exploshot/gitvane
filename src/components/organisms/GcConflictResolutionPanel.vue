@@ -96,7 +96,7 @@ function updateResult(text: string): void {
 
 function chooseMerged(): void {
   const row = selectedRow.value
-  if (row === null) return
+  if (row === null || row.editor.kind === 'unavailable') return
   if (selectedChoice.value === 'ours' || selectedChoice.value === 'theirs') {
     store.updateMergedText(row.conflict.path, resultText.value)
   }
@@ -187,14 +187,18 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
               @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'ours')"
             />
             <GcConflictMergedEditor
-              v-if="!selectedRow.binary" :text="resultText" :choice="selectedChoice"
+              v-if="!selectedRow.binary && selectedRow.editor.kind === 'ready'" :text="resultText" :choice="selectedChoice"
               :ours="selectedRow.ours" :theirs="selectedRow.theirs"
+              :editor="selectedRow.editor"
               :hunks="selectedRow.hunks" :hunk-index="selectedHunkIndex"
               :path="selectedRow.conflict.path"
               :active="isChosen(selectedRow.conflict.path, 'merged')"
               @choose="chooseMerged"
               @update="updateResult"
             />
+            <p v-else-if="!selectedRow.binary" data-merged-unavailable :class="CONFLICT_LAYOUT.resultPane" class="border-x border-bd p-gc-12 text-gc-12 text-tx3">
+              {{ CONFLICT_COPY.resultUnavailable }}
+            </p>
             <GcConflictSidePane
               side="theirs" :branch="theirsBranch" :text="paneText.theirs" :binary="selectedRow.binary"
               :compare-text="paneText.ours"

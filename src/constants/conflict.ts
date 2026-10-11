@@ -23,6 +23,9 @@ export const PROGRESS_MIN = 0
 export const PROGRESS_MAX = 100
 export const CONFLICT_WORD_TOKENS = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu
 export const CONFLICT_WORD_PAIR_TOKEN_BUDGET = 512
+export const CONFLICT_LINE_PAIR_CELL_BUDGET = 4096
+export const CONFLICT_LINE_PAIR_WORD_LIMIT = 32
+export const CONFLICT_LINE_WORDS = /[\p{L}\p{N}_]+/gu
 
 export const CONFLICT_COPY = {
   heading: 'Resolve conflicts',
@@ -60,10 +63,12 @@ export const CONFLICT_COPY = {
   unresolved: 'Unresolved',
   editable: 'editable',
   resultLabel: 'Result',
-  resultEditorLabel: 'Result editor. Line markers: B base, O ours, T theirs, M edited, ! unresolved.',
+  resultEditorLabel: 'Result editor. Line markers: C common, O ours, T theirs, M edited, ! unresolved.',
+  resultUnavailable: 'The merged result is unavailable for this conflict. Choose a side instead.',
   lineNumber: 'Line',
   provenance: {
     ancestor: 'Base',
+    common: 'Common',
     ours: 'Ours',
     theirs: 'Theirs',
     manual: 'Edited',
@@ -71,6 +76,7 @@ export const CONFLICT_COPY = {
   },
   markers: {
     ancestor: 'B',
+    common: 'C',
     ours: 'O',
     theirs: 'T',
     manual: 'M',
@@ -139,7 +145,7 @@ export const CONFLICT_SIDE_TONES = {
 } as const satisfies Record<ConflictSide, { header: string; accent: string; line: string; marker: string; emphasis?: string }>
 
 export const CONFLICT_RESULT_TONES = {
-  ancestor: CONFLICT_SIDE_TONES.ancestor,
+  common: CONFLICT_SIDE_TONES.ancestor,
   ours: CONFLICT_SIDE_TONES.ours,
   theirs: CONFLICT_SIDE_TONES.theirs,
   manual: { line: 'bg-acbg text-tx', marker: 'border-ac text-tx' },

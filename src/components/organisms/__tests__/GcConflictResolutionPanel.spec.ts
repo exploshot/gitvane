@@ -37,6 +37,7 @@ const bothModified: MergeConflict = {
     theirs: Array.from(encoder.encode('let theirs = 1;\n')),
     oursStart: 0, oursEnd: 1, theirsStart: 0, theirsEnd: 1,
   }],
+  editor: { content: Array.from(encoder.encode('let ours = 1;\n')), hunks: [{ startLine: 0, endLine: 1 }] },
 }
 const twoHunks: MergeConflict = {
   path: 'src/two-hunks.ts',
@@ -47,6 +48,8 @@ const twoHunks: MergeConflict = {
     { ancestor: Array.from(encoder.encode('base-a\n')), ours: Array.from(encoder.encode('ours-a\n')), theirs: Array.from(encoder.encode('theirs-a\n')), oursStart: 1, oursEnd: 2, theirsStart: 1, theirsEnd: 2 },
     { ancestor: Array.from(encoder.encode('base-b\n')), ours: Array.from(encoder.encode('ours-b\n')), theirs: Array.from(encoder.encode('theirs-b\n')), oursStart: 3, oursEnd: 4, theirsStart: 3, theirsEnd: 4 },
   ],
+  editor: { content: Array.from(encoder.encode('shared\nours-a\nmiddle\nours-b\n')),
+    hunks: [{ startLine: 1, endLine: 2 }, { startLine: 3, endLine: 4 }] },
 }
 const addAdd: MergeConflict = {
   path: 'docs/added.md',
@@ -54,6 +57,7 @@ const addAdd: MergeConflict = {
   ours: blob('ours-2', '# ours\n'),
   theirs: blob('theirs-2', '# theirs\n'),
   hunks: [],
+  editor: { content: Array.from(encoder.encode('# ours\n')), hunks: [] },
 }
 const modifyDelete: MergeConflict = {
   path: 'src/kept.ts',
@@ -61,6 +65,7 @@ const modifyDelete: MergeConflict = {
   ours: blob('ours-3', 'export const kept = 1\n'),
   theirs: null,
   hunks: [],
+  editor: { content: Array.from(encoder.encode('export const kept = 1\n')), hunks: [] },
 }
 const deleteModify: MergeConflict = {
   path: 'src/dropped.ts',
@@ -68,6 +73,7 @@ const deleteModify: MergeConflict = {
   ours: null,
   theirs: blob('theirs-4', 'export const dropped = 2\n'),
   hunks: [],
+  editor: { content: Array.from(encoder.encode('export const dropped = 2\n')), hunks: [] },
 }
 const binary: MergeConflict = {
   path: 'assets/logo.png',
@@ -75,6 +81,7 @@ const binary: MergeConflict = {
   ours: { oid: 'ours-5', mode: FILE_MODE, content: [137, 80, NUL, 78] },
   theirs: { oid: 'theirs-5', mode: FILE_MODE, content: [137, 80, NUL, 71] },
   hunks: [],
+  editor: null,
 }
 const conflicts = [bothModified, addAdd, modifyDelete, deleteModify, binary]
 const failure: IpcError = { code: 'conflict', message: 'the index is locked' }
@@ -161,7 +168,7 @@ describe('GcConflictResolutionPanel rendering', () => {
     expect(wrapper.get<HTMLTextAreaElement>('[data-merged-text]').element.value).toBe('shared\ntheirs-a\nmiddle\ntheirs-b\n')
     const accepted = wrapper.findAll('[data-merged-mirror] [data-provenance]')
     expect(accepted).toHaveLength(TWO_HUNK_RESULT_LINE_COUNT)
-    expect(accepted[0]?.attributes('data-provenance')).toBe('ancestor')
+    expect(accepted[0]?.attributes('data-provenance')).toBe('common')
     expect(accepted[1]?.attributes('data-provenance')).toBe('theirs')
     expect(accepted[1]?.classes()).toContain('bg-theirs-bg')
     expect(accepted[1]?.text()).toContain(CONFLICT_COPY.markers.theirs)
@@ -307,6 +314,18 @@ describe('GcConflictResolutionPanel rendering', () => {
     expect(wrapper.find('[data-choose="ours"]').exists()).toBe(true)
     expect(wrapper.find('[data-choose="theirs"]').exists()).toBe(true)
     expect(wrapper.get('[data-side="ours"]').text()).toContain(CONFLICT_COPY.binaryPane)
+  })
+
+  it('shows unavailable result for a mismatched editor range and keeps side choices', async () => {
+    commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [{
+      ...bothModified,
+      editor: { content: Array.from(encoder.encode('let ours = 1;\n')),
+        hunks: [{ startLine: 2, endLine: 3 }] },
+    }, ...conflicts.slice(1)] })
+    const { wrapper } = await mountPanel()
+    expect(wrapper.get('[data-merged-unavailable]').text()).toBe(CONFLICT_COPY.resultUnavailable)
+    expect(wrapper.findComponent(GcConflictMergedEditor).exists()).toBe(false)
+    expect(wrapper.find('[data-choose="ours"]').exists()).toBe(true)
   })
 })
 

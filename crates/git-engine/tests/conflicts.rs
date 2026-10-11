@@ -133,12 +133,22 @@ fn build_fixture(name: &str) -> Fixture {
 }
 
 fn build_fixture_with_conflict_path(name: &str, conflict_path: &str) -> Fixture {
+    build_fixture_with_contents(name, conflict_path, INITIAL_CONTENT, OURS_CONTENT, THEIRS_CONTENT)
+}
+
+fn build_fixture_with_contents(
+    name: &str,
+    conflict_path: &str,
+    initial: &str,
+    ours_content: &str,
+    theirs_content: &str,
+) -> Fixture {
     let path = scratch_repo_path(name);
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
 
-    write_file(&path, conflict_path, INITIAL_CONTENT);
+    write_file(&path, conflict_path, initial);
     stage(&repo, conflict_path);
     let signature = test_signature();
     let mut index = repo.index().expect("index must be readable");
@@ -149,13 +159,13 @@ fn build_fixture_with_conflict_path(name: &str, conflict_path: &str) -> Fixture 
         .expect("base commit must succeed");
     let base = repo.find_commit(base_oid).expect("base commit must be findable");
 
-    write_file(&path, conflict_path, OURS_CONTENT);
+    write_file(&path, conflict_path, ours_content);
     stage(&repo, conflict_path);
     commit(&repo, Some("HEAD"), "ours", &base);
     let ours =
         repo.head().expect("HEAD must be readable").peel_to_commit().expect("HEAD must peel");
 
-    write_file(&path, conflict_path, THEIRS_CONTENT);
+    write_file(&path, conflict_path, theirs_content);
     stage(&repo, conflict_path);
     let theirs_oid = commit(&repo, Some("refs/heads/theirs"), "theirs", &base);
     let theirs = repo.find_commit(theirs_oid).expect("their commit must be findable");
@@ -313,6 +323,30 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
     assert_eq!(hunk.theirs, THEIRS_CONTENT.as_bytes());
     assert_eq!((hunk.ours_start, hunk.ours_end), (0, 1));
     assert_eq!((hunk.theirs_start, hunk.theirs_end), (0, 1));
+}
+
+#[test]
+fn conflict_editor_ranges_follow_auto_merged_insertion_before_conflict() {
+    let fixture = build_fixture_with_contents(
+        "auto-merged-insertion",
+        CONFLICT_FILE,
+        "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nshared\ntail\n",
+        "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nours\ntail\n",
+        "head\ninserted\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\ntheirs\ntail\n",
+    );
+    let conflict = single_conflict(&fixture);
+    let editor = conflict.editor.expect("regular conflict has editor content");
+    assert_eq!(editor.hunks.len(), EXPECTED_HUNK_COUNT);
+    assert_eq!(editor.hunks[0].start_line, 8);
+    assert_eq!(editor.hunks[0].end_line, 9);
+    assert_eq!(
+        editor.content,
+        b"head\ninserted\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nours\ntail\n"
+    );
+    assert_eq!(
+        conflict.ours.expect("ours stage").content,
+        b"head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nours\ntail\n"
+    );
 }
 
 #[test]

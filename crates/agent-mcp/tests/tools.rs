@@ -248,6 +248,7 @@ async fn conflict_proposal_refuses_a_path_outside_the_live_conflict_set() {
             ours: None,
             theirs: None,
             hunks: Vec::new(),
+            editor: None,
         }]),
     ]);
     let broker = ToolBroker::new(source.clone(), NORMAL_DEADLINE).unwrap();
@@ -353,6 +354,7 @@ async fn proposal_calls_return_stable_preview_references_without_mutations() {
             ours: None,
             theirs: None,
             hunks: Vec::new(),
+            editor: None,
         }]),
     ]);
     let broker = ToolBroker::new(source.clone(), NORMAL_DEADLINE).unwrap();

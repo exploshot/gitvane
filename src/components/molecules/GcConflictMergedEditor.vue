@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import type { ConflictHunkText } from '@/composables/useConflicts'
+import type { ConflictEditorState, ConflictHunkText } from '@/composables/useConflicts'
 import {
   CONFLICT_COPY, CONFLICT_LAYOUT, CONFLICT_RESULT_TONES, EMPTY_COUNT, FIRST_LINE_NUMBER, LINE_BREAK,
 } from '@/constants/conflict'
@@ -16,9 +16,10 @@ interface TrackedResult {
   regions: (Region | null)[]
   manual: Region[]
   side: 'ours' | 'theirs'
-  source: string
-  hunks: ConflictHunkText[]
+  initialText: string
+  initialRanges: Region[]
 }
+interface PendingEdit { start: number; end: number; text: string }
 
 const props = defineProps<{
   text: string
@@ -26,6 +27,7 @@ const props = defineProps<{
   choice: ConflictChoiceKind | null
   ours: string | null
   theirs: string | null
+  editor: ConflictEditorState
   hunks: ConflictHunkText[]
   hunkIndex: number
   path: string
@@ -34,6 +36,7 @@ const emit = defineEmits<{ choose: []; update: [text: string] }>()
 const textarea = ref<HTMLTextAreaElement | null>(null)
 const mirror = ref<HTMLElement | null>(null)
 const tracked = ref<TrackedResult | null>(null)
+const pendingEdit = ref<PendingEdit | null>(null)
 const lines = computed(() => props.text.split(LINE_BREAK))
 
 function lineOffsets(text: string): number[] {
@@ -44,27 +47,18 @@ function lineOffsets(text: string): number[] {
   return offsets
 }
 
-function lineOffset(offsets: readonly number[], line: number, length: number): number {
-  if (line === offsets.length) return length
-  const offset = offsets[line]
-  if (offset === undefined) throw new Error(CONFLICT_COPY.invalid)
-  return offset
-}
-
 function initialize(): void {
-  const side = props.choice === 'theirs' || props.ours === null ? 'theirs' : 'ours'
-  const source = props[side] ?? props.text
-  const offsets = lineOffsets(source)
-  const regions = props.hunks.map((hunk): Region => {
-    const startLine = side === 'ours' ? hunk.oursStart : hunk.theirsStart
-    const endLine = side === 'ours' ? hunk.oursEnd : hunk.theirsEnd
-    const start = lineOffset(offsets, startLine, source.length)
-    const end = lineOffset(offsets, endLine, source.length)
-    if (source.slice(start, end) !== hunk[side]) throw new Error(CONFLICT_COPY.invalid)
-    return { start, end }
-  })
-  tracked.value = { path: props.path, text: source, regions, manual: [], side, source, hunks: props.hunks }
-  applyEdit(props.text)
+  pendingEdit.value = null
+  if (props.editor.kind === 'unavailable') {
+    tracked.value = null
+    return
+  }
+  tracked.value = {
+    path: props.path, text: props.editor.text, regions: props.editor.ranges.map((range) => ({ ...range })),
+    manual: [], side: 'ours', initialText: props.editor.text,
+    initialRanges: props.editor.ranges.map((range) => ({ ...range })),
+  }
+  applyProgrammatic(props.text, props.choice)
 }
 
 function intersects(region: Region, start: number, end: number): boolean {
@@ -79,43 +73,80 @@ function shifted(region: Region, start: number, end: number, delta: number): Reg
   return region
 }
 
-function applyEdit(nextText: string): void {
+function applyReplacement(nextText: string, start: number, end: number, insertedLength: number): void {
   const previous = tracked.value
   if (previous === null || previous.text === nextText) return
-  let prefix = EMPTY_COUNT
-  while (prefix < previous.text.length && prefix < nextText.length
-    && previous.text[prefix] === nextText[prefix]) prefix++
-  let suffix = EMPTY_COUNT
-  while (suffix < previous.text.length - prefix && suffix < nextText.length - prefix
-    && previous.text[previous.text.length - suffix - FIRST_LINE_NUMBER]
-      === nextText[nextText.length - suffix - FIRST_LINE_NUMBER]) suffix++
-  const oldEnd = previous.text.length - suffix
-  const newEnd = nextText.length - suffix
-  const delta = newEnd - oldEnd
+  const newEnd = start + insertedLength
+  const delta = insertedLength - (end - start)
   const resolved: Region[] = []
   const regions = previous.regions.map((region) => {
     if (region === null) return null
-    const mapped = shifted(region, prefix, oldEnd, delta)
+    const mapped = shifted(region, start, end, delta)
     if (mapped === null) {
-      resolved.push({ start: Math.min(region.start, prefix), end: Math.max(region.end + delta, newEnd) })
+      resolved.push({ start: Math.min(region.start, start), end: Math.max(region.end + delta, newEnd) })
     }
     return mapped
   })
   const manual = previous.manual.flatMap((region) => {
-    const mapped = shifted(region, prefix, oldEnd, delta)
+    const mapped = shifted(region, start, end, delta)
     return mapped === null ? [] : [mapped]
   })
-  manual.push(...resolved, { start: prefix, end: newEnd })
+  manual.push(...resolved, { start, end: newEnd })
   tracked.value = { ...previous, text: nextText, regions, manual }
 }
 
-watch(() => [props.path, props.choice, props.ours, props.theirs, props.text, props.hunks] as const,
-  ([path, choice]) => {
-    if (tracked.value === null || tracked.value.path !== path || tracked.value.hunks !== props.hunks
-      || tracked.value.source !== (props[tracked.value.side] ?? props.text)
-      || choice === 'ours' || choice === 'theirs'
-      || tracked.value.side === 'theirs' && props.ours !== null && choice === null) initialize()
-    else applyEdit(props.text)
+function applyProgrammatic(nextText: string, choice: ConflictChoiceKind | null): void {
+  const previous = tracked.value
+  if (previous === null || previous.text === nextText) return
+  if (props.editor.kind === 'ready' && nextText === props.editor.text) {
+    tracked.value = {
+      ...previous, text: nextText, regions: props.editor.ranges.map((range) => ({ ...range })),
+      manual: [], side: 'ours',
+    }
+    return
+  }
+  if (props.editor.kind === 'ready' && (choice === 'ours' || choice === 'theirs')) {
+    let text = props.editor.text
+    const regions: Region[] = []
+    let delta = EMPTY_COUNT
+    for (let index = EMPTY_COUNT; index < props.editor.ranges.length; index++) {
+      const range = props.editor.ranges[index]
+      const replacement = props.hunks[index]?.[choice]
+      if (range === undefined || replacement === null || replacement === undefined) break
+      regions.push({ start: range.start + delta, end: range.start + delta + replacement.length })
+      delta += replacement.length - (range.end - range.start)
+    }
+    for (let index = props.editor.ranges.length - FIRST_LINE_NUMBER; index >= EMPTY_COUNT; index--) {
+      const range = props.editor.ranges[index]
+      const replacement = props.hunks[index]?.[choice]
+      if (range === undefined || replacement === null || replacement === undefined) break
+      text = text.slice(EMPTY_COUNT, range.start) + replacement + text.slice(range.end)
+    }
+    if (regions.length === props.editor.ranges.length && text === nextText) {
+      tracked.value = { ...previous, text: nextText, regions, manual: [], side: choice }
+      return
+    }
+    tracked.value = {
+      ...previous, text: nextText, regions: [{ start: EMPTY_COUNT, end: nextText.length }],
+      manual: [], side: choice,
+    }
+    return
+  }
+  tracked.value = {
+    ...previous, text: nextText, regions: previous.regions.map(() => null),
+    manual: [{ start: EMPTY_COUNT, end: nextText.length }],
+  }
+}
+
+watch(() => [props.path, props.choice, props.text, props.hunks, props.editor] as const,
+  ([path, choice, text, hunks, editor]) => {
+    const previous = tracked.value
+    if (previous === null || previous.path !== path || editor.kind !== 'ready'
+      || previous.initialText !== editor.text || previous.initialRanges.length !== editor.ranges.length
+      || previous.initialRanges.some((range, index) => range.start !== editor.ranges[index]?.start
+        || range.end !== editor.ranges[index]?.end)
+      || hunks.length !== editor.ranges.length) initialize()
+    else if (pendingEdit.value === null) applyProgrammatic(text, choice)
   }, { immediate: true })
 
 const activeRegion = computed(() => tracked.value?.regions[props.hunkIndex] ?? null)
@@ -160,7 +191,7 @@ function provenance(index: number): Provenance {
     if (props.choice === null) return 'unresolved'
     return props.choice === 'merged' ? result.side : props.choice
   }
-  return 'ancestor'
+  return 'common'
 }
 
 function rowProvenance(hunkIndex: number | null, index: number): Provenance {
@@ -176,8 +207,27 @@ function isActiveRow(hunkIndex: number | null, index: number): boolean {
 
 function relayInput(event: Event): void {
   if (!(event.target instanceof HTMLTextAreaElement)) return
-  applyEdit(event.target.value)
+  const edit = pendingEdit.value
+  pendingEdit.value = null
+  const nextText = event.target.value
+  const previous = tracked.value
+  if (edit !== null && previous !== null && edit.text === previous.text) {
+    const insertedLength = nextText.length - (previous.text.length - (edit.end - edit.start))
+    if (insertedLength >= EMPTY_COUNT
+      && nextText.slice(EMPTY_COUNT, edit.start) === previous.text.slice(EMPTY_COUNT, edit.start)
+      && nextText.slice(edit.start + insertedLength) === previous.text.slice(edit.end)) {
+      applyReplacement(nextText, edit.start, edit.end, insertedLength)
+    } else applyProgrammatic(nextText, 'merged')
+  } else applyProgrammatic(nextText, 'merged')
   emit('update', event.target.value)
+}
+
+function recordSelection(event: Event): void {
+  if (!(event.target instanceof HTMLTextAreaElement)) return
+  pendingEdit.value = {
+    start: event.target.selectionStart, end: event.target.selectionEnd,
+    text: tracked.value?.text ?? event.target.value,
+  }
 }
 
 function syncScroll(): void {
@@ -226,6 +276,7 @@ watch(() => [props.path, props.hunkIndex], async () => {
         wrap="off"
         data-merged-text
         class="absolute inset-0 h-full w-full resize-none overflow-auto bg-transparent p-gc-12 pl-gc-42 font-mono text-gc-12 leading-gc-body text-transparent caret-tx selection:text-tx focus-visible:outline focus-visible:outline-ac"
+        @beforeinput="recordSelection"
         @input="relayInput"
         @scroll="syncScroll"
       />

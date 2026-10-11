@@ -1,15 +1,22 @@
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::contract::auth::ApiToken;
+use crate::contract::auth::{ApiCredentialStore, ApiToken, OsApiCredentialStore};
+use crate::contract::identity::AccountScope;
+use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
     SecretBytes,
 };
 use shared_errors::{Error, Result};
+use shared_types::provider::{ProviderKind, ProviderProfile, ProviderTokenKind};
 
 const TOKEN_USERNAME: &str = "oauth2";
+const GITHUB_TOKEN_USERNAME: &str = "x-access-token";
+const PROVIDER_CREDENTIAL_MISMATCH: &str = "stored provider credential does not match its account";
 const MAX_TOKEN_BYTES: u64 = crate::contract::auth::MAX_TOKEN_BYTES as u64;
 const MAX_TOKEN_FILE_BYTES: u64 = MAX_TOKEN_BYTES + b"\r\n".len() as u64;
 const UNREADABLE_TOKEN_FILE: &str = "token file cannot be opened or read";
@@ -128,6 +135,97 @@ impl CredentialSource for EnvFileCredentialSource {
             request.username_from_url(),
             request.allowed().user_pass_plaintext,
         )
+    }
+}
+
+pub struct StoredProviderCredentialSource {
+    remote: RemoteIdentity,
+    scope: AccountScope,
+    profile: ProviderProfile,
+    fallback: Arc<dyn CredentialSource>,
+    attempted: AtomicBool,
+}
+
+impl StoredProviderCredentialSource {
+    pub fn new(
+        remote: RemoteIdentity,
+        scope: AccountScope,
+        profile: ProviderProfile,
+        fallback: Arc<dyn CredentialSource>,
+    ) -> Self {
+        Self { remote, scope, profile, fallback, attempted: AtomicBool::new(false) }
+    }
+
+    fn token(&self) -> Result<ApiToken> {
+        match (&self.profile.oauth, self.profile.token_kind) {
+            (Some(record), ProviderTokenKind::OAuth) => {
+                let envelope = OsOAuthCredentialStore.load(&self.scope)?;
+                let binding = envelope.binding();
+                if binding.scope_id != self.scope.id()
+                    || binding.client_id != record.client_id
+                    || binding.grant != record.grant
+                {
+                    return Err(Error::Validation {
+                        reason: PROVIDER_CREDENTIAL_MISMATCH.to_owned(),
+                    });
+                }
+                envelope.access().to_api_token()
+            }
+            (None, ProviderTokenKind::PersonalAccess) => OsApiCredentialStore.load(&self.scope),
+            _ => Err(Error::Validation { reason: PROVIDER_CREDENTIAL_MISMATCH.to_owned() }),
+        }
+    }
+
+    fn username(&self) -> &str {
+        match (self.profile.account.kind, self.profile.token_kind) {
+            (ProviderKind::GitHub, _) => GITHUB_TOKEN_USERNAME,
+            (ProviderKind::GitLab, ProviderTokenKind::OAuth) => TOKEN_USERNAME,
+            (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => {
+                &self.profile.account.login
+            }
+        }
+    }
+}
+
+impl CredentialSource for StoredProviderCredentialSource {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        if request.remote() != &self.remote
+            || request.remote().scheme() != RemoteScheme::Https
+            || request.intent() != RemoteIntent::Fetch
+        {
+            return self.fallback.credential(request);
+        }
+        if request.allowed().username && !request.allowed().user_pass_plaintext {
+            let username = match request.username_from_url() {
+                Some(username) => username,
+                None => self.username(),
+            };
+            return Ok(GitCredential::Username { username: username.to_owned() });
+        }
+        if !request.allowed().user_pass_plaintext || self.attempted.swap(true, Ordering::AcqRel) {
+            return self.fallback.credential(request);
+        }
+        let username = match request.username_from_url() {
+            Some(username) => username,
+            None => self.username(),
+        };
+        let token = self.token()?;
+        Ok(GitCredential::UserPassPlaintext {
+            username: username.to_owned(),
+            secret: SecretBytes::from(token.expose_bytes().to_vec()),
+        })
+    }
+
+    fn authenticated(&self) {
+        self.fallback.authenticated();
+    }
+
+    fn rejected(&self) {
+        self.fallback.rejected();
+    }
+
+    fn take_warning(&self) -> Option<String> {
+        self.fallback.take_warning()
     }
 }
 

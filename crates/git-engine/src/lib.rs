@@ -137,9 +137,9 @@ pub use conflicts::{
 };
 pub use consequences::preview_destructive_operation;
 pub use credentials::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
-    RemoteIntent, RemoteScheme, RepositoryCredentials, SecretBytes, SshTransport,
-    UNSUPPORTED_REMOTE_SCHEME,
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential,
+    MissingCredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, RepositoryCredentials,
+    SecretBytes, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
 };
 pub use diff::{
     diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff, get_diff_file,
@@ -295,8 +295,9 @@ pub use status::{
     ignored_worktree_top_level_paths,
 };
 pub use submodules::{
-    init_submodule, inspect_submodule, list_submodules, remove_submodule, submodule_update_source,
-    sync_submodule_url, update_submodule_to_recorded_commit,
+    init_submodule, inspect_submodule, list_submodules, remove_submodule,
+    submodule_credential_identity, submodule_update_source, sync_submodule_url,
+    update_submodule_to_recorded_commit, update_submodule_with_credentials,
 };
 pub use subtrees::{
     SubtreeSource, add_subtree, add_subtree_with_remote, list_subtrees, pull_subtree,

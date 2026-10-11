@@ -216,6 +216,17 @@ pub trait CredentialSource: Send + Sync {
     }
 }
 
+pub struct MissingCredentialSource;
+
+impl CredentialSource for MissingCredentialSource {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        Err(Error::MissingCredential {
+            host: request.remote().host().to_owned(),
+            username: request.username_from_url().map(str::to_owned),
+        })
+    }
+}
+
 pub trait RepositoryCredentials: Send + Sync {
     fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource>;
 }

@@ -436,6 +436,10 @@ pub(crate) struct RemoteSession<'a> {
 }
 
 impl<'a> RemoteSession<'a> {
+    pub(crate) fn credential_attempted(&self) -> bool {
+        !self.attempts.is_empty()
+    }
+
     pub(crate) fn open(url: &str, source: &'a dyn CredentialSource) -> Result<Self, Error> {
         Ok(Self {
             endpoint: classify_remote_url(url)?,

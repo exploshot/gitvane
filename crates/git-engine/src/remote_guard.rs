@@ -94,6 +94,10 @@ impl<T: Clone> FirstSeen<T> {
 pub struct CredentialAttempts(Cell<usize>);
 
 impl CredentialAttempts {
+    pub fn is_empty(&self) -> bool {
+        self.0.get() == 0
+    }
+
     pub fn record(&self, host: &str, username: Option<String>) -> Result<(), Error> {
         let used = self.0.get();
         if used >= MAX_CREDENTIAL_ATTEMPTS {

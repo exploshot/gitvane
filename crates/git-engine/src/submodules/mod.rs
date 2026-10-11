@@ -24,7 +24,8 @@ use shared_types::{
     SubmoduleUrl,
 };
 
-use crate::remotes::{RemoteEndpoint, classify_remote_url};
+use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
+use crate::remotes::{RemoteEndpoint, RemoteSession, classify_remote_url};
 use crate::repository::{git_err, open_repository, repository_directory_error};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
@@ -309,11 +310,29 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     submodule.sync().map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))
 }
 
-// see NGG-193: local-path fixtures only; a network URL is a typed refusal.
 pub fn update_submodule_to_recorded_commit<F>(
     repo_path: &str,
     path: &str,
     bound_source: Option<&str>,
+    checkpoint: F,
+) -> Result<(), Error>
+where
+    F: Fn() -> Result<(), Error>,
+{
+    update_submodule_with_credentials(
+        repo_path,
+        path,
+        bound_source,
+        &MissingCredentialSource,
+        checkpoint,
+    )
+}
+
+pub fn update_submodule_with_credentials<F>(
+    repo_path: &str,
+    path: &str,
+    bound_source: Option<&str>,
+    credentials: &dyn CredentialSource,
     checkpoint: F,
 ) -> Result<(), Error>
 where
@@ -335,15 +354,7 @@ where
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?
         .to_string();
-    match classify_remote_url(&url)? {
-        RemoteEndpoint::Network(identity) => {
-            return Err(Error::MissingCredential {
-                host: identity.host().to_string(),
-                username: None,
-            });
-        }
-        RemoteEndpoint::Local => {}
-    }
+    let endpoint = classify_remote_url(&url)?;
     match bound_source {
         Some(source) => {
             let status = repository
@@ -365,10 +376,71 @@ where
                 &checkpoint,
             )
         }
-        None => submodule
-            .update(false, None)
-            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error)),
+        None => {
+            require_parent_source_url(&repository, &url)?;
+            if matches!(endpoint, RemoteEndpoint::Local) {
+                return submodule
+                    .update(false, None)
+                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error));
+            }
+            if let Some(source) = submodule_update_source(repo_path, path)? {
+                if source != url {
+                    return Err(source_rewritten());
+                }
+            }
+            match submodule.open() {
+                Ok(child) => require_no_source_rewrite(&child, &url)?,
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            }
+            let anonymous = submodule.update(false, None);
+            match anonymous {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    let session = RemoteSession::open(&url, &MissingCredentialSource)?;
+                    let classified = session.error(SUBMODULE_UPDATE_OPERATION, error);
+                    if !matches!(classified, Error::Authentication { .. }) {
+                        return Err(classified);
+                    }
+                }
+            }
+            submodule.reload(true).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            let session = RemoteSession::open(&url, credentials)?;
+            let callbacks = session.callbacks(RemoteIntent::Fetch);
+            let mut fetch = FetchOptions::new();
+            fetch.remote_callbacks(callbacks);
+            let mut options = SubmoduleUpdateOptions::new();
+            options.fetch(fetch);
+            submodule.update(false, Some(&mut options)).map_err(|error| {
+                let error = session.error(SUBMODULE_UPDATE_OPERATION, error);
+                match error {
+                    Error::Authentication { host, username } if !session.credential_attempted() => {
+                        Error::MissingCredential { host, username }
+                    }
+                    error => error,
+                }
+            })
+        }
     }
+}
+
+pub fn submodule_credential_identity(
+    repo_path: &str,
+    path: &str,
+) -> Result<Option<crate::RemoteIdentity>, Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let exact = normalized_path(path)
+        .ok_or_else(|| Error::Validation { reason: UNKNOWN_PATH_REASON.to_owned() })?;
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_UPDATE_OPERATION)?;
+    let submodule = repository
+        .find_submodule(&name)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    let url = submodule
+        .url()
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() })?;
+    crate::remote_credential_identity(url)
 }
 
 fn require_owned_child_gitdir(

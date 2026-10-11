@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
@@ -6,8 +6,9 @@ import { PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
 const bridgeSource = readFileSync(resolve('src-tauri/src/preview_adapter_bridge.js'), 'utf8')
 const reactSource = readFileSync(resolve('crates/workspace-runtime/src/preview_react_adapter.js'), 'utf8')
 const install = new Function('window', 'config', `${bridgeSource}\n${reactSource}\ninstallPreviewAdapterBridge(window, config);installReactPreviewAdapter(window, config)`)
-const VITE_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-vite/src/Counter.jsx')
-const NEXT_COUNTER = resolve('src/components/organisms/__tests__/fixtures/preview/react-next/src/Counter.jsx')
+const FIXTURE_ROOT = resolve('src/components/organisms/__tests__/fixtures/preview')
+const VITE_COUNTER = resolve(FIXTURE_ROOT, 'react-vite/src/Counter.jsx')
+const NEXT_COUNTER = resolve(FIXTURE_ROOT, 'react-next/src/Counter.jsx')
 const MAX_REACT_FIBERS = 10_000
 const MAX_REACT_SOURCE_PATHS = 256
 const REPEATED_COMMITS = 3
@@ -64,6 +65,27 @@ function hostFiber(fileName: string, previous?: object) {
 }
 
 describe('React preview adapter', () => {
+  it('keeps one project per scenario with React 18 and React 19 manifests', () => {
+    const projects = readdirSync(FIXTURE_ROOT, { withFileTypes: true })
+      .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+    expect(projects).toEqual(['react-next', 'react-vite'])
+    const versions = [
+      { project: 'react-next', manifest: 'package.react18.json', react: '18.3.1', tool: '14.2.33' },
+      { project: 'react-next', manifest: 'package.json', react: '19.1.1', tool: '15.5.4' },
+      { project: 'react-vite', manifest: 'package.json', react: '18.3.1', tool: '5.4.8' },
+      { project: 'react-vite', manifest: 'package.react19.json', react: '19.1.1', tool: '7.1.7' },
+    ]
+    for (const version of versions) {
+      const contents = readFileSync(resolve(FIXTURE_ROOT, version.project, version.manifest), 'utf8')
+      const packageManifest = JSON.parse(contents) as {
+        dependencies: Record<string, string>; devDependencies?: Record<string, string>
+      }
+      expect(packageManifest.dependencies.react).toBe(version.react)
+      expect(packageManifest.dependencies['react-dom']).toBe(version.react)
+      expect(packageManifest.dependencies.next ?? packageManifest.devDependencies?.vite).toBe(version.tool)
+    }
+  })
+
   it('replays an unchanged manifest after an unavailable update', () => {
     const paths = ['src/Counter.jsx']
     const app = fixture(paths, '19.1.1')

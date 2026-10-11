@@ -31,6 +31,8 @@ const PREVIOUS_LEDGER_MARK_CAPACITY: usize = 65_536;
 const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
 const SCOPED_QUERY: &str = "gitvane:scoped-job";
 const OPEN_REPOSITORY_POPULATION: usize = 129;
+const OPEN_REPOSITORY_ADMISSION_CAPACITY: usize = 1;
+const OPEN_REPOSITORY_DEADLINE: Duration = Duration::from_secs(30);
 const OPEN_REPOSITORY_REMOTE_URL: &str = "https://example.test/repository";
 const BOUNDED_LANE_WAITERS: usize = 4;
 const FIFO_RECORD_CAPACITY: usize = 5;
@@ -250,8 +252,14 @@ async fn opening_repository_with_many_remotes_and_branches_waits_and_releases_ad
     drop(tree);
     drop(repository);
 
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let capacity = SchedulerLimits::default().admitted;
+    let limits = SchedulerLimits::default();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: OPEN_REPOSITORY_ADMISSION_CAPACITY,
+        records: limits.records,
+        result_bytes: limits.result_bytes,
+    })
+    .unwrap();
+    let capacity = OPEN_REPOSITORY_ADMISSION_CAPACITY;
     assert!(OPEN_REPOSITORY_POPULATION > capacity);
     let (held, started, release) = hold_read(
         scheduler.clone(),
@@ -292,7 +300,7 @@ async fn opening_repository_with_many_remotes_and_branches_waits_and_releases_ad
     held.await.unwrap().unwrap();
     for read in reads {
         let (remotes, branches) =
-            tokio::time::timeout(DEADLINE, read).await.unwrap().unwrap().unwrap();
+            tokio::time::timeout(OPEN_REPOSITORY_DEADLINE, read).await.unwrap().unwrap().unwrap();
         assert!(remotes >= OPEN_REPOSITORY_POPULATION);
         assert!(branches >= OPEN_REPOSITORY_POPULATION);
     }

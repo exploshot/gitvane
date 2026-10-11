@@ -59,6 +59,9 @@ const INTERACTIVE_SLOT_CAP: usize = 32;
 const BACKGROUND_SLOT_FLOOR: usize = 1;
 const BACKGROUND_SLOT_CAP: usize = 8;
 const BACKGROUND_SLOT_DIVISOR: usize = 4;
+const HEAVY_SLOT_CAPACITY: usize = 2;
+const REFRESH_SLOT_CAPACITY: usize = 2;
+const REPOSITORY_READ_CAPACITY: usize = 1;
 pub const INTERACTIVE_READ_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 pub const INTERACTIVE_ADMISSION_RESERVE: usize = 1;
 const MUTATION_CAPACITY: usize = 4;
@@ -106,9 +109,8 @@ impl Default for SchedulerLimits {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ReadClass {
-    Ordinary,
+    General,
     Refresh,
-    Heavy,
 }
 
 struct State {
@@ -369,9 +371,9 @@ impl GitScheduler {
                 reads: Arc::new(Semaphore::new(interactive)),
                 interactive_capacity: interactive,
                 background_capacity: background,
-                refresh: Arc::new(Semaphore::new(interactive)),
+                refresh: Arc::new(Semaphore::new(REFRESH_SLOT_CAPACITY)),
                 indexed: Arc::new(Semaphore::new(interactive)),
-                heavy: Arc::new(Semaphore::new(interactive)),
+                heavy: Arc::new(Semaphore::new(HEAVY_SLOT_CAPACITY)),
                 background: Arc::new(Semaphore::new(background)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
                 legacy_mutation: Arc::new(Semaphore::new(MUTATION_REPOSITORY_CAPACITY)),
@@ -991,9 +993,10 @@ impl GitScheduler {
         self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
         let read_class = match (lane, kind) {
-            (JobLane::Interactive, GitOperationKind::Read) => Some(ReadClass::Ordinary),
+            (JobLane::Interactive, GitOperationKind::Read | GitOperationKind::HeavyRead) => {
+                Some(ReadClass::General)
+            }
             (JobLane::Interactive, GitOperationKind::Refresh) => Some(ReadClass::Refresh),
-            (JobLane::Interactive, GitOperationKind::HeavyRead) => Some(ReadClass::Heavy),
             _ => None,
         };
         let read_slot = match (repository.as_ref(), read_class) {
@@ -1002,7 +1005,7 @@ impl GitScheduler {
                 let slot = match state.read_slots.get(&key).and_then(Weak::upgrade) {
                     Some(slot) => slot,
                     None => {
-                        let slot = Arc::new(Semaphore::new(self.inner.interactive_capacity));
+                        let slot = Arc::new(Semaphore::new(REPOSITORY_READ_CAPACITY));
                         state.read_slots.insert(key, Arc::downgrade(&slot));
                         slot
                     }
@@ -1283,12 +1286,16 @@ fn try_admit(inner: &Inner, record: &Arc<Record>) -> Result<bool, Error> {
                 && background.is_some()
                 && (!interactive_waiting || background_turn))
         {
-            let shared = match Arc::clone(&inner.admission).try_acquire_owned() {
-                Ok(permit) => Some(permit),
-                Err(tokio::sync::TryAcquireError::NoPermits) => None,
-                Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
+            let shared = if record.lane == JobLane::Interactive {
+                match Arc::clone(&inner.admission).try_acquire_owned() {
+                    Ok(permit) => Some(permit),
+                    Err(tokio::sync::TryAcquireError::NoPermits) => None,
+                    Err(tokio::sync::TryAcquireError::Closed) => return Err(ipc(CLOSED)),
+                }
+            } else {
+                None
             };
-            if let Some(shared) = shared {
+            if shared.is_some() || background.is_some() {
                 let waiters = match record.lane {
                     JobLane::Interactive => &mut registry.interactive_waiters,
                     JobLane::Background => &mut registry.background_waiters,
@@ -1296,7 +1303,7 @@ fn try_admit(inner: &Inner, record: &Arc<Record>) -> Result<bool, Error> {
                 waiters.pop_front().ok_or_else(|| invalid("admission queue is inconsistent"))?;
                 state.admission_queued = false;
                 state.admission = Some(AdmissionLease {
-                    shared: Some(shared),
+                    shared,
                     background,
                     changed: Arc::clone(&inner.admission_changed),
                 });
@@ -1359,17 +1366,19 @@ fn request_cancellation(
     if terminal(&state.progress.phase) {
         return Ok(());
     }
-    if record.kind == GitOperationKind::Mutation
-        && matches!(state.progress.phase, JobPhase::Running)
-    {
-        match (policy, record.interruption) {
-            (RunningMutationPolicy::Leave, _) => return Ok(()),
-            (RunningMutationPolicy::Interrupt, MutationInterruption::Unsupported) => {
-                return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
-            }
-            (RunningMutationPolicy::Interrupt, MutationInterruption::ResumableAtSafePoint) => {
-                if state.publication_started {
+    if record.kind.is_mutation() && matches!(state.progress.phase, JobPhase::Running) {
+        if matches!(policy, RunningMutationPolicy::Leave) {
+            return Ok(());
+        }
+        if record.kind == GitOperationKind::Mutation {
+            match record.interruption {
+                MutationInterruption::Unsupported => {
                     return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
+                }
+                MutationInterruption::ResumableAtSafePoint => {
+                    if state.publication_started {
+                        return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
+                    }
                 }
             }
         }

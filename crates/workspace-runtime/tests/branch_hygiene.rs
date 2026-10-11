@@ -524,6 +524,9 @@ fn cleanup_plan_includes_a_missing_registered_worktree() {
     repository.set_head("refs/heads/main").unwrap();
     let commit = repository.find_commit(tip).unwrap();
     repository.branch("topic", &commit, false).unwrap();
+    repository
+        .commit(Some("refs/heads/main"), &signature, &signature, "landed", &tree, &[&commit])
+        .unwrap();
     drop(commit);
     drop(tree);
     let worktree_path = root.path().join("topic-worktree");
@@ -609,6 +612,9 @@ async fn ignored_only_landed_worktree_needs_opt_in_and_previews_secret_path() {
     repository.set_head("refs/heads/main").unwrap();
     let commit = repository.find_commit(tip).unwrap();
     repository.branch("topic", &commit, false).unwrap();
+    repository
+        .commit(Some("refs/heads/main"), &signature, &signature, "landed", &tree, &[&commit])
+        .unwrap();
     drop(commit);
     drop(tree);
     drop(builder);

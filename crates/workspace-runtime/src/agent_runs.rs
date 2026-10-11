@@ -1310,25 +1310,43 @@ impl RunServices {
         if record.run.required_isolation == IsolationClass::OsSandbox {
             return Ok(None);
         }
-        if self.current_account_pool()?.is_none() {
+        let Some(pool) = self.current_account_pool()? else {
             if (self.require_account_pool || self.durable_account_pool)
                 && record.run.required_isolation == IsolationClass::MicroVm
             {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
             }
             return Ok(None);
-        }
+        };
         let run = &record.run;
         let family = match &self.pool_family {
             Some(family) => family.clone(),
-            None if run.required_isolation == IsolationClass::MicroVm => {
-                let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                let cli = crate::operational_settings::cli_for_role(&settings, run.kind)?;
-                match cli {
-                    AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
-                    AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
+            None if run.required_isolation == IsolationClass::MicroVm => match run.kind {
+                RunKind::LocalTask => {
+                    let families = pool
+                        .snapshot()?
+                        .into_iter()
+                        .filter(|account| account.enabled)
+                        .flat_map(|account| account.model_families)
+                        .collect::<std::collections::HashSet<_>>();
+                    if families.len() != 1 {
+                        return Err(Error::Validation {
+                            reason: "local task account model family is ambiguous".to_owned(),
+                        });
+                    }
+                    families.into_iter().next().ok_or_else(|| Error::Validation {
+                        reason: "local task account model family is missing".to_owned(),
+                    })?
                 }
-            }
+                _ => {
+                    let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+                    let cli = crate::operational_settings::cli_for_role(&settings, run.kind)?;
+                    match cli {
+                        AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
+                        AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
+                    }
+                }
+            },
             None => return Ok(None),
         };
         Ok(Some(

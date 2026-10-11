@@ -5,10 +5,10 @@ import { unwrapIpc } from '@/api/ipcResult'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 import { errorMessage } from '@/utils/ipcError'
-
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewAnalysisFileTree from '@/components/organisms/GcReviewAnalysisFileTree.vue'
+import GcReviewAnalysisIntent from '@/components/molecules/GcReviewAnalysisIntent.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
@@ -45,7 +45,6 @@ import {
   type SetReviewNodeExpandedRequest,
   type SetReviewNodesExpandedRequest,
 } from '@/types/generated/bindings'
-
 const props = withDefaults(defineProps<{
   repositoryPath?: string | null
   analysis: ReviewAnalysis | null
@@ -78,7 +77,6 @@ const props = withDefaults(defineProps<{
   pageLoading: () => ({}),
   pageRecoveries: () => ({}),
 })
-
 const emit = defineEmits<{
   selectAnchor: [anchor: ReviewAnchor]
   selectStack: [stack: ReviewStack | null]
@@ -89,13 +87,11 @@ const emit = defineEmits<{
   linkRepository: []
   requestOrdinal: [ordinal: number]
 }>()
-
 interface OrderedFile {
   file: ReviewFile
   level: number
   branch: ReviewBranch | null
 }
-
 interface StackFileGroup {
   stack: ReviewStack
   files: readonly OrderedFile[]
@@ -380,20 +376,17 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </div>
     <template v-if="analysis !== null && !needsRepository">
       <GcOwnershipGaps :result="ownership.result.value" />
-      <section class="review-analysis-intent">
-        <p class="review-analysis-label">{{ copy.intent }}</p>
-        <p>{{ analysis.summary }}</p>
-        <p v-if="confidence !== null" class="review-analysis-confidence">{{ copy.confidence }}: {{ confidence }}</p>
-      </section>
+      <GcReviewAnalysisIntent :summary="analysis.summary" :confidence="confidence" />
       <section class="review-analysis-route" :aria-label="copy.stacks">
         <div class="review-analysis-route-header">
           <p class="review-analysis-label">{{ copy.stacks }}</p>
-          <button
+          <GcButton
+            unstyled
             v-if="selectedStack !== null"
             type="button"
             class="review-analysis-clear-stack"
             @click="emit('selectStack', null)"
-          >{{ copy.clearStack }}</button>
+          >{{ copy.clearStack }}</GcButton>
         </div>
         <GcReviewStackRail
           :analysis="analysis"
@@ -535,7 +528,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
   padding: var(--gc-size-12);
 }
 .review-analysis-identity { min-width: 0; }
-.review-analysis-panel h2, .review-analysis-intent > p { overflow-wrap: break-word; }
+.review-analysis-panel h2 { overflow-wrap: break-word; }
 .review-analysis-kicker, .review-analysis-label {
   color: var(--gc-tx3);
   font-size: var(--gc-size-10);
@@ -554,14 +547,6 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
 }
 .review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); text-align: right; }
 .review-analysis-empty { display: grid; justify-items: start; gap: var(--gc-size-8); padding: var(--gc-size-12); }
-.review-analysis-intent { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) var(--gc-size-12); }
-.review-analysis-intent > p:not(.review-analysis-label) {
-  margin-top: var(--gc-size-5);
-  color: var(--gc-tx2);
-  font-size: var(--gc-size-11);
-  line-height: var(--gc-line-body);
-}
-.review-analysis-confidence { color: var(--gc-tx3) !important; }
 .review-analysis-route { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) 0 0; }
 .review-analysis-route-header {
   display: flex;

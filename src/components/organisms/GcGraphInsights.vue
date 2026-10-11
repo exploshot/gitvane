@@ -1,0 +1,287 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import { GRAPH_INSIGHTS_COPY, GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES, GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_MINIMAP_BAR_MAX_PERCENT, GRAPH_MINIMAP_BAR_MIN_PERCENT, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
+import { graphDateBinCount, graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
+import { isSuperseded } from '@/utils/superseded'
+import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
+import type { IpcError } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
+import { ephemeralJobId } from '@/utils/jobId'
+import { errorMessage } from '@/utils/ipcError'
+
+const GRAPH_DATE_MAP_JOB_PREFIX = 'graph-date-map:'
+const GRAPH_DATE_SELECTION_JOB_PREFIX = 'graph-date-selection:'
+const GRAPH_HEAT_RANGE_JOB_PREFIX = 'graph-heat-range:'
+const graphReadOwner = {}
+const props = defineProps<{ repositoryKey: string | null; snapshot: string | null; indexedCount: number;
+  indexComplete: boolean; historyError: string | null; historyIpcError: IpcError | null;
+  visibleStart: number; visibleCount: number }>()
+const emit = defineEmits<{ selection: [selection: GraphDateSelection | null]; resetRows: [];
+  heatState: [state: { metric: GraphHeatMetric | 'off'; values: Map<number, number>; status: 'off' | 'loading' | 'ready' | 'unavailable' | 'error' }] }>()
+const backgroundTasks = useBackgroundTasksStore()
+const toasts = useToastStore()
+const insightsEnabled = ref(false)
+const insightsState = ref<'off' | 'loading' | 'ready' | 'unavailable' | 'error'>('off')
+const insightsError = ref<string | null>(null)
+const dateMap = shallowRef<GraphDateMap | null>(null)
+const dateSelection = shallowRef<GraphDateSelection | null>(null)
+const dateWindow = computed(() => graphDateWindow(dateSelection.value))
+const dateFromBin = ref(0)
+const dateToBin = ref(0)
+const heatMetric = ref<GraphHeatMetric | 'off'>('off')
+const heatValues = shallowRef(new Map<number, number>())
+let insightsGeneration = 0
+let brushTimer: ReturnType<typeof setTimeout> | null = null
+
+function resetInsightRows(): void {
+  emit('resetRows')
+}
+
+function setInsightsUnavailable(): void {
+  insightsGeneration += 1
+  if (brushTimer !== null) clearTimeout(brushTimer)
+  brushTimer = null
+  if (dateSelection.value !== null) resetInsightRows()
+  dateMap.value = null
+  dateSelection.value = null
+  heatValues.value = new Map()
+  insightsError.value = null
+  insightsState.value = 'unavailable'
+  if (props.repositoryKey !== null) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryKey,
+    subject: GRAPH_INSIGHTS_COPY.loading, identityKey: 'insights-unavailable' }, GRAPH_INSIGHTS_COPY.unavailable)
+}
+
+watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => props.historyError, () => props.historyIpcError, () => props.repositoryKey], async ([enabled, snapshot, complete, historyError, historyIpcError, repository], _, onCleanup) => {
+  insightsGeneration += 1
+  const generation = insightsGeneration
+  let cancelled = false
+  onCleanup(() => {
+    cancelled = true
+    if (brushTimer !== null) clearTimeout(brushTimer)
+    brushTimer = null
+  })
+  const hadSelection = dateSelection.value !== null
+  dateMap.value = null
+  dateSelection.value = null
+  heatValues.value = new Map()
+  insightsError.value = null
+  if (hadSelection) resetInsightRows()
+  if (!enabled) { insightsState.value = 'off'; return }
+  if (repository === null) { setInsightsUnavailable(); return }
+  if (historyError !== null) {
+    if (historyIpcError !== null && !historyIpcError.refusal
+      && GRAPH_INSIGHT_UNAVAILABLE_ERROR_CODES.has(historyIpcError.code)) { setInsightsUnavailable(); return }
+    insightsState.value = 'error'; insightsError.value = historyError; return
+  }
+  if (snapshot === null || !complete) {
+    insightsState.value = 'loading'
+    return
+  }
+  insightsState.value = 'loading'
+  const job = await ephemeralJobId(GRAPH_DATE_MAP_JOB_PREFIX, [repository, snapshot])
+  const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading, job })
+  try {
+    const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job, graphReadOwner)
+    if (cancelled || generation !== insightsGeneration) return
+    if (isSuperseded(outcome)) { insightsState.value = 'off'; return }
+    if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
+    const map = outcome.data
+    const binnedCount = map.bins.reduce((total, bin) => total + bin.count, 0)
+    if (map.snapshot !== snapshot || map.indexedCount !== props.indexedCount
+      || map.bins.length > GRAPH_MINIMAP_MAX_BINS
+      || (map.bins.length === 0) !== (map.indexedCount === 0)
+      || map.bins.length > 0 && graphDateBinCount(map) !== map.bins.length
+      || !Number.isSafeInteger(map.earliestTimestamp) || !Number.isSafeInteger(map.latestTimestamp)
+      || map.bins.some(bin => !Number.isSafeInteger(bin.count) || bin.count < 0 || !Number.isSafeInteger(bin.startTimestamp))
+      || !Number.isSafeInteger(binnedCount) || binnedCount !== map.indexedCount
+      || map.bins.some((bin, index) => graphDateBounds(map, index, index)?.[0] !== bin.startTimestamp)
+      || map.earliestTimestamp > map.latestTimestamp) {
+      insightsState.value = 'error'
+      insightsError.value = GRAPH_INSIGHTS_COPY.invalid
+      return
+    }
+    dateMap.value = map
+    dateFromBin.value = 0
+    dateToBin.value = Math.max(0, map.bins.length - 1)
+    insightsState.value = 'ready'
+  } catch (reason: unknown) {
+    if (!cancelled && generation === insightsGeneration) {
+      insightsState.value = 'error'
+      insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
+    }
+  } finally {
+    backgroundTasks.abandon(task)
+  }
+})
+
+async function applyDateBrush(): Promise<void> {
+  const map = dateMap.value
+  const snapshot = props.snapshot
+  const repository = props.repositoryKey
+  if (map === null || snapshot === null || repository === null || insightsState.value !== 'ready') return
+  const bounds = graphDateBounds(map, dateFromBin.value, dateToBin.value)
+  if (bounds === null) return
+  const generation = ++insightsGeneration
+  const job = await ephemeralJobId(GRAPH_DATE_SELECTION_JOB_PREFIX, [repository, snapshot, bounds[0], bounds[1]])
+  const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing, job })
+  try {
+    const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job, graphReadOwner)
+    if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== props.snapshot || isSuperseded(outcome)) return
+    if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
+    const selection = outcome.data
+    if (selection.snapshot !== snapshot || selection.indexedCount !== props.indexedCount
+      || selection.fromTimestamp !== bounds[0] || selection.toTimestamp !== bounds[1]
+      || (selection.firstPosition === null) !== (selection.lastPosition === null)
+      || selection.firstPosition !== null && (!Number.isSafeInteger(selection.firstPosition) || selection.firstPosition < 0)
+      || selection.lastPosition !== null && (!Number.isSafeInteger(selection.lastPosition) || selection.lastPosition >= props.indexedCount)
+      || selection.firstPosition !== null && selection.lastPosition !== null && selection.firstPosition > selection.lastPosition) {
+      insightsState.value = 'error'
+      insightsError.value = GRAPH_INSIGHTS_COPY.invalid
+      dateSelection.value = null
+      return
+    }
+    dateSelection.value = selection
+    resetInsightRows()
+  } catch (reason: unknown) {
+    if (generation === insightsGeneration) {
+      insightsState.value = 'error'
+      insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
+      dateSelection.value = null
+    }
+  } finally {
+    backgroundTasks.abandon(task)
+  }
+}
+
+function brushInput(event: Event, edge: 'from' | 'to'): void {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  const value = Number(target.value)
+  if (!Number.isSafeInteger(value) || value < 0 || value >= (dateMap.value?.bins.length ?? 0)) return
+  if (edge === 'from') dateFromBin.value = Math.min(value, dateToBin.value)
+  else dateToBin.value = Math.max(value, dateFromBin.value)
+  insightsGeneration += 1
+  if (brushTimer !== null) clearTimeout(brushTimer)
+  brushTimer = setTimeout(() => { brushTimer = null; void applyDateBrush() }, GRAPH_HEAT_REQUEST_DELAY_MS)
+}
+
+function metricInput(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLSelectElement)) return
+  const value = target.value
+  if (value === 'off' || value === 'churn' || value === 'filesChanged') heatMetric.value = value
+}
+
+function clearDateBrush(): void {
+  insightsGeneration += 1
+  if (brushTimer !== null) clearTimeout(brushTimer)
+  brushTimer = null
+  dateSelection.value = null
+  dateFromBin.value = 0
+  dateToBin.value = Math.max(0, (dateMap.value?.bins.length ?? 1) - 1)
+  resetInsightRows()
+}
+
+const minimapMax = computed(() => Math.max(1, ...(dateMap.value?.bins.map(bin => bin.count) ?? [])))
+function minimapHeight(count: number): string {
+  return `${Math.max(GRAPH_MINIMAP_BAR_MIN_PERCENT, count / minimapMax.value * GRAPH_MINIMAP_BAR_MAX_PERCENT)}%`
+}
+watch(dateSelection, selection => emit('selection', selection), { immediate: true })
+watch([heatMetric, heatValues, insightsState], () => emit('heatState', { metric: heatMetric.value, values: heatValues.value, status: insightsState.value }), { immediate: true })
+watch([insightsState, insightsError], ([state, error]) => {
+  if (state === 'error' && error !== null && props.historyError === null) {
+    toasts.show({ key: `graph-insights:${props.repositoryKey}`, kind: 'error', message: GRAPH_INSIGHTS_COPY.failed, details: error })
+  }
+})
+watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValues, insightsState, () => props.snapshot, () => props.repositoryKey], (_, __, onCleanup) => {
+  if (insightsState.value !== 'ready' || heatMetric.value === 'off' || props.repositoryKey === null || props.snapshot === null) return
+  const visibleStart = props.visibleStart
+  const visibleEnd = Math.min(props.indexedCount, visibleStart + props.visibleCount)
+  if (visibleStart >= visibleEnd) return
+  let start = visibleStart
+  while (start < visibleEnd && heatValues.value.has(start)) start += 1
+  if (start === visibleEnd) return
+  let end = start + 1
+  while (end < visibleEnd && end - start < GRAPH_HEAT_RANGE_LIMIT && !heatValues.value.has(end)) end += 1
+  const count = end - start
+  const repository = props.repositoryKey
+  const snapshot = props.snapshot
+  const metric = heatMetric.value
+  const generation = insightsGeneration
+  const timer = setTimeout(async () => {
+    const job = await ephemeralJobId(GRAPH_HEAT_RANGE_JOB_PREFIX, [repository, snapshot, start, count, metric])
+    const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.overlay, job })
+    try {
+      const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job, graphReadOwner)
+      if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== props.snapshot
+        || metric !== heatMetric.value || insightsState.value !== 'ready' || isSuperseded(outcome)) return
+      if (outcome.status === 'unavailable') {
+        setInsightsUnavailable()
+        return
+      }
+      const range = outcome.data
+      if (range.snapshot !== snapshot || range.start !== start || range.metric !== metric
+        || range.points.length === 0 || range.points.length > count
+        || range.points.some((point, offset) => point.position !== start + offset || !Number.isSafeInteger(point.value) || point.value < 0)) {
+        insightsState.value = 'error'
+        insightsError.value = GRAPH_INSIGHTS_COPY.invalid
+        return
+      }
+      const currentStart = props.visibleStart
+      const currentEnd = Math.min(props.indexedCount, currentStart + props.visibleCount)
+      const updated = new Map([...heatValues.value].filter(([position]) => position >= currentStart && position < currentEnd))
+      range.points.forEach((point, offset) => {
+        const position = start + offset
+        if (position >= currentStart && position < currentEnd) updated.set(position, point.value)
+      })
+      heatValues.value = updated
+    } catch (reason: unknown) {
+      if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot) {
+        insightsState.value = 'error'
+        insightsError.value = errorMessage(reason, GRAPH_INSIGHTS_COPY.failed)
+      }
+    } finally {
+      backgroundTasks.abandon(task)
+    }
+  }, GRAPH_HEAT_REQUEST_DELAY_MS)
+  onCleanup(() => clearTimeout(timer))
+})
+watch(heatMetric, () => { heatValues.value = new Map() }, { flush: 'sync' })
+</script>
+
+<template>
+    <GcIconButton v-if="!insightsEnabled" data-ui="graph-insights.toggle" icon="scanSearch" :label="GRAPH_INSIGHTS_COPY.show" bordered class="absolute right-gc-8 top-gc-8 z-10 bg-panel" @click="insightsEnabled = true" />
+    <div v-if="insightsEnabled" class="shrink-0 border-b border-bd px-gc-8 py-gc-4 text-gc-11_5 text-tx2">
+      <GcButton unstyled data-ui="graph-insights.toggle" type="button" class="underline" @click="insightsEnabled = false">{{ GRAPH_INSIGHTS_COPY.hide }}</GcButton>
+      <span v-if="insightsState === 'unavailable'" data-ui="graph-insights.unavailable" class="ml-gc-8" />
+      <div v-else-if="insightsState === 'ready' && dateMap !== null" class="mt-gc-4 flex flex-col gap-gc-4">
+        <label class="flex items-center gap-gc-4">{{ GRAPH_INSIGHTS_COPY.overlay }}
+          <GcSelect data-ui="graph-insights.metric" class="rounded border border-bd bg-bg px-gc-4" :value="heatMetric" @change="metricInput">
+            <option value="off">{{ GRAPH_INSIGHTS_COPY.off }}</option>
+            <option value="churn">{{ GRAPH_INSIGHTS_COPY.churn }}</option>
+            <option value="filesChanged">{{ GRAPH_INSIGHTS_COPY.filesChanged }}</option>
+          </GcSelect>
+        </label>
+        <div v-if="dateMap.bins.length > 0" data-ui="graph-insights.minimap" role="group" :aria-label="GRAPH_INSIGHTS_COPY.minimap">
+          <div class="flex h-gc-24 items-end gap-px" aria-hidden="true">
+            <div v-for="(bin, index) in dateMap.bins" :key="index" class="min-w-0 flex-1 bg-ac2" :class="index < dateFromBin || index > dateToBin ? 'opacity-30' : 'opacity-80'" :style="{ height: minimapHeight(bin.count) }" />
+          </div>
+          <div class="flex gap-gc-8">
+            <label class="min-w-0 flex-1">{{ GRAPH_INSIGHTS_COPY.from }}
+              <GcTextInput data-ui="graph-insights.from" type="range" class="w-full" :min="0" :max="dateMap.bins.length - 1" :value="dateFromBin" @input="brushInput($event, 'from')" />
+            </label>
+            <label class="min-w-0 flex-1">{{ GRAPH_INSIGHTS_COPY.to }}
+              <GcTextInput data-ui="graph-insights.to" type="range" class="w-full" :min="0" :max="dateMap.bins.length - 1" :value="dateToBin" @input="brushInput($event, 'to')" />
+            </label>
+            <GcButton unstyled v-if="dateSelection !== null" data-ui="graph-insights.clear" type="button" class="underline" @click="clearDateBrush">{{ GRAPH_INSIGHTS_COPY.clear }}</GcButton>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div v-if="dateWindow?.count === 0" data-ui="graph-insights.empty" role="status" class="px-gc-8 py-gc-4 text-gc-11_5 text-tx3">{{ GRAPH_INSIGHTS_COPY.none }}</div>
+</template>

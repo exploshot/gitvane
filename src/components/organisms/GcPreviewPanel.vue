@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcPreviewMetadata from '@/components/molecules/GcPreviewMetadata.vue'
+import GcPreviewAdapter from '@/components/molecules/GcPreviewAdapter.vue'
+import GcPreviewDraft from '@/components/molecules/GcPreviewDraft.vue'
 import { closePreviewWebview, focusPreviewInstance, getPreviewAdapter, navigatePreview, nextPreviewWebviewOwner, openPreviewWebview, setPreviewViewport } from '@/api/preview'
 import {
   PREVIEW_COPY as copy, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_MAX_VIEWPORT_FRACTION,
   PREVIEW_PANEL_MIN_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX,
   PREVIEW_VIEWPORT_THROTTLE_MS, PREVIEW_TABLET_WIDTH_PX, PREVIEW_MOBILE_WIDTH_PX,
-  PREVIEW_ADAPTER_PROTOCOL_VERSION,
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { PreviewAdapterSnapshot, PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
-
 const props = withDefaults(defineProps<{
   tabId: string
   repositoryPath: string | null
@@ -220,7 +223,6 @@ const unreportedSveltePaths = computed(() => {
   const mapped = new Set(mappedInstances.value.map(instance => `${prefix}${instance.source.path}`))
   return paths.filter(path => !mapped.has(path))
 })
-
 function loseBrowser(id: string): void {
   if (sessionId.value !== id) return
   ++adapterPollToken
@@ -233,9 +235,7 @@ function loseBrowser(id: string): void {
   }
   void store.refresh(props.tabId)
 }
-
 function browserIsVisible(): boolean { return props.browserVisible }
-
 function surfaceBounds(): PreviewBounds | null {
   const rectangle = surface.value?.getBoundingClientRect()
   if (rectangle === undefined || !Number.isFinite(rectangle.left) || !Number.isFinite(rectangle.top)
@@ -246,7 +246,6 @@ function surfaceBounds(): PreviewBounds | null {
   return { x: rectangle.left + (rectangle.width - width) / 2, y: rectangle.top,
     width, height: rectangle.height }
 }
-
 async function updateViewport(id: string): Promise<boolean> {
   if (!browserIsVisible()) return false
   const bounds = surfaceBounds()
@@ -269,7 +268,6 @@ async function updateViewport(id: string): Promise<boolean> {
     return false
   }
 }
-
 async function attachBrowser(id: string, epoch: number): Promise<void> {
   await nextTick()
   if (epoch !== browserEpoch || sessionId.value !== id || !await updateViewport(id)) return
@@ -521,6 +519,9 @@ async function openRoute(path: string): Promise<void> {
 }
 
 function navigateRoute(): void { void openRoute(route.value) }
+function setViewport(value: string): void {
+  if (value === 'desktop' || value === 'tablet' || value === 'mobile') viewport.value = value
+}
 
 defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus() }, openRoute })
 </script>
@@ -535,36 +536,14 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <h2>{{ sideLabel ?? copy.title }}</h2>
       <GcButton ref="closeButton" :aria-label="copy.close" @click="closePanel">{{ copy.close }}</GcButton>
     </header>
-    <div v-if="!repositoryUnavailable" class="preview-meta">
-      <p>{{ copy.revision }} <code>{{ revision }}</code></p>
-      <p v-if="session || state?.staleRevision">{{ copy.sessionRevision }} <code>{{ session?.identity.revision ?? state?.staleRevision }}</code></p>
-      <p v-else-if="state?.identity">{{ copy.current }}</p>
-      <template v-if="state?.status.kind !== 'conflict'">
-        <p v-if="state?.settings?.localAuthorization">{{ copy.configuration }} <code>{{ state.settings.localAuthorization.proposalSha256 }}</code></p>
-        <p v-if="state?.source">{{ copy.source }} {{ state.source === 'file' ? copy.sourceFile : copy.sourceDetected }}</p>
-        <p v-if="state?.settings">{{ copy.image }} <code>{{ state.settings.proposal.image }}</code></p>
-        <p v-if="state?.settings">{{ copy.toolchain }} <code>{{ state.settings.proposal.toolchain }}</code></p>
-        <p v-if="state?.settings">{{ copy.projectRoot }} <code>{{ state.settings.proposal.projectRoot }}</code></p>
-        <p v-if="state?.settings">{{ copy.installCommand }} <code>{{ state.settings.proposal.install.executable }} {{ state.settings.proposal.install.args.join(' ') }}</code></p>
-        <p v-if="state?.settings">{{ copy.serviceCommand }} <code>{{ state.settings.proposal.start.executable }} {{ state.settings.proposal.start.args.join(' ') }}</code></p>
-        <p v-if="state?.settings">{{ copy.readinessRoute }} <code>{{ state.settings.proposal.readiness.port }}{{ state.settings.proposal.readiness.route }}</code></p>
-        <p v-if="state?.settings?.proposal.requirements.length">{{ copy.requirements }}
-          <span v-for="requirement in state.settings.proposal.requirements" :key="requirement.name">
-            {{ requirement.seedData ? copy.seededRequirement(requirement.name) : requirement.name }}
-          </span>
-        </p>
-      </template>
-      <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
-    </div>
-    <div v-if="!repositoryUnavailable && state?.source === 'detected' && state.settings" class="preview-draft">
-      <label :for="`preview-draft-${tabId}`">{{ copy.draft }}</label>
-      <textarea :id="`preview-draft-${tabId}`" v-model="editor" data-ui="preview.draft" spellcheck="false" />
-      <p v-if="unsavedDraft">{{ copy.unsavedDraft }}</p>
-      <GcButton data-ui="preview.save-draft" :disabled="state.savingDraft" @click="store.saveDetectedDraft(tabId)">{{ copy.saveDraft }}</GcButton>
-      <GcButton data-ui="preview.export-draft" :disabled="state.status.kind !== 'configured' || unsavedDraft || repositoryPath === null" @click="exportDraft">{{ copy.exportDraft }}</GcButton>
-      <p v-if="exportText !== null">{{ copy.exported }}</p>
-      <textarea v-if="exportText !== null" :aria-label="copy.exportName" :value="exportText" readonly />
-    </div>
+    <GcPreviewMetadata v-if="!repositoryUnavailable" :revision="revision" :session="session"
+      :stale-revision="state?.staleRevision ?? null" :identity="state?.identity ?? null"
+      :settings="state?.settings ?? null" :source="state?.source ?? null" :conflicted="state?.status.kind === 'conflict'" />
+    <GcPreviewDraft v-if="!repositoryUnavailable && state?.source === 'detected' && state.settings"
+      :tab-id="tabId" :saving-draft="state.savingDraft" :configured="state.status.kind === 'configured'"
+      v-model:editor="editor" :unsaved-draft="unsavedDraft"
+      :export-text="exportText" :repository-path="repositoryPath"
+      @save="store.saveDetectedDraft(tabId)" @export="exportDraft" />
     <div class="preview-controls">
       <GcButton v-if="state?.status.kind === 'configured' && state.settings && !state.settings.localAuthorization" data-ui="preview.approve" :disabled="stale || unsavedDraft || startAllowed === false" @click="store.approve(tabId)">{{ copy.approve }}</GcButton>
       <GcButton v-if="!needsStop && !repositoryUnavailable" data-ui="preview.start" :disabled="state?.starting || state?.status.kind !== 'configured' || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || unsavedDraft || startAllowed === false"
@@ -576,49 +555,26 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <GcButton :disabled="!browserReady" :aria-label="copy.back" @click="navigate('back')">{{ copy.back }}</GcButton>
       <GcButton :disabled="!browserReady" :aria-label="copy.forward" @click="navigate('forward')">{{ copy.forward }}</GcButton>
       <GcButton :disabled="!browserReady" :aria-label="copy.reload" @click="navigate('reload')">{{ copy.reload }}</GcButton>
-      <input :aria-label="copy.address" :value="endpoint ?? copy.browserUnavailable" readonly />
+      <GcTextInput :aria-label="copy.address" :value="endpoint ?? copy.browserUnavailable" readonly />
       <label>{{ copy.viewport }}
-        <select v-model="viewport" :disabled="!browserReady">
+        <GcSelect :model-value="viewport" :disabled="!browserReady" @update:model-value="setViewport">
           <option value="desktop">{{ copy.desktop }}</option>
           <option value="tablet">{{ copy.tablet }}</option>
           <option value="mobile">{{ copy.mobile }}</option>
-        </select>
+        </GcSelect>
       </label>
       <label>{{ copy.route }}
-        <input v-model="route" :aria-label="copy.route" :disabled="!browserReady" @keydown.enter="navigateRoute" />
+        <GcTextInput v-model="route" :aria-label="copy.route" :disabled="!browserReady" @keydown.enter="navigateRoute" />
       </label>
       <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
     </div>
     <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">
       <p v-if="status && (!browserReady || repositoryUnavailable)">{{ status }}</p>
     </div>
-    <section v-if="!repositoryUnavailable" class="preview-adapter" :aria-label="copy.adapter" :data-mapping-status="changedMappingStatus" data-ui="preview.adapter">
-      <h3>{{ copy.adapter }}</h3>
-      <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
-      <p>{{ adapterMessage }}</p>
-      <p v-if="visibleAdapter?.adapterName && visibleAdapter.adapterVersion && visibleAdapter.status !== 'available'">{{ copy.adapterReady(visibleAdapter.adapterName, visibleAdapter.adapterVersion) }}</p>
-      <p v-if="visibleAdapter?.buildMode === 'developmentSsrHydrated'">{{ copy.adapterSsr }}</p>
-      <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
-      <template v-if="visibleAdapter?.status === 'available'">
-        <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-else-if="mappedInstances.length === 0" data-state="unsupported">{{ visibleAdapter.adapterName === 'svelte' && visibleAdapter.instances.length > 0 ? copy.adapterNoChangedInstances : visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : props.selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
-        <ul v-else>
-          <li v-for="instance in mappedInstances" :key="instance.instanceId">
-            <code>{{ visibleAdapter.adapterName === 'vue' && instance.source.evidence === 'runtimeComponent' ? instance.source.path : copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
-            <span>{{ instance.instanceId }}</span>
-            <GcButton v-if="visibleAdapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"
-              @click="focusInstance(instance.instanceId)">{{ copy.adapterFocus }}</GcButton>
-          </li>
-        </ul>
-        <p v-if="unmappedPaths.length > 0">{{ copy.adapterUnmappedChanged(unmappedPaths.length) }}</p>
-        <p v-for="path in unreportedSveltePaths" :key="path">{{ copy.adapterSourceNotReported(path) }}</p>
-        <div v-if="visibleAdapter.routeCandidates.length > 0">
-          <h4>{{ copy.adapterRoutes }}</h4>
-          <p>{{ copy.adapterRoutesHint }}</p>
-          <ul><li v-for="candidate in visibleAdapter.routeCandidates" :key="candidate.route"><code>{{ candidate.route }}</code></li></ul>
-        </div>
-      </template>
-    </section>
+    <GcPreviewAdapter v-if="!repositoryUnavailable" :visible-adapter="visibleAdapter" :adapter-message="adapterMessage"
+      :changed-mapping-status="changedMappingStatus" :mapped-instances="mappedInstances" :unmapped-paths="unmappedPaths"
+      :unreported-svelte-paths="unreportedSveltePaths" :changed-paths="changedPaths" :selected-path="selectedPath"
+      @focus="focusInstance" />
     <section v-if="!repositoryUnavailable" class="preview-logs" :aria-label="copy.logs">
       <h3>{{ copy.logs }}</h3>
       <p v-if="session?.droppedLogBytes">{{ copy.dropped(session.droppedLogBytes) }}</p>
@@ -633,17 +589,10 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
 .preview-resize:focus-visible { outline: 2px solid var(--gc-ac); }
 .preview-header, .preview-controls, .preview-browser-controls { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
 .preview-header h2 { flex: 1; font-weight: 650; }
-.preview-meta { padding: var(--gc-size-8); overflow-wrap: anywhere; border-bottom: 1px solid var(--gc-bd); }
-.preview-meta p { margin-bottom: var(--gc-size-4); }
-.preview-draft { display: grid; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
-.preview-draft textarea { width: 100%; min-height: var(--gc-size-96); resize: vertical; }
 .preview-browser-controls { flex-wrap: wrap; }
 .preview-browser-controls input { min-width: 0; flex: 1; }
 .preview-surface { flex: 1; display: grid; place-content: center; padding: var(--gc-size-16); text-align: center; }
 .preview-logs { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }
-.preview-adapter { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }
-.preview-adapter li { display: flex; align-items: center; gap: var(--gc-size-8); }
-.preview-adapter li code { overflow-wrap: anywhere; }
 .preview-logs h3 { font-weight: 650; }
 .preview-logs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .preview-panel { inset: auto 0 0; width: 100% !important; max-width: none; height: 55%; border-left: 0; border-top: 1px solid var(--gc-bd); } .preview-resize { display: none; } }

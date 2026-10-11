@@ -2,7 +2,8 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcButton from '@/components/atoms/GcButton.vue'
+import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
 import { retryCredentialStore } from '@/api/credentialStore'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
@@ -23,12 +24,14 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useShellStore } from '@/stores/shell'
 import type { ProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()
 const repository = useRepositoryStore()
 const backgroundTasks = useBackgroundTasksStore()
+const shell = useShellStore()
 const remoteSignature = (): string | null => repository.remoteEntriesLoaded
   ? JSON.stringify(repository.remoteEntries.map(remote => [remote.name, remote.sanitizedUrl])) : null
 
@@ -187,9 +190,11 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
     </div>
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
-    <GcEmptyState v-else-if="state.kind === 'credentialStoreUnavailable'" data-ui="pr-panel.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
-      <GcButton @click="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await load(repoPath) })">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
-    </GcEmptyState>
+    <GcIsland v-else-if="state.kind === 'credentialStoreUnavailable'" class="flex min-h-0 flex-1 flex-col" data-ui="pr-panel.card">
+      <GcCredentialWaitingState data-ui="pr-panel.credential-store-unavailable" show-account-settings
+        @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await load(repoPath) })"
+        @open-settings="shell.openSettings('accounts')" />
+    </GcIsland>
     <div v-else-if="state.kind === 'unavailable' || state.kind === 'authorization' || state.kind === 'error'" />
   </div>
 </template>

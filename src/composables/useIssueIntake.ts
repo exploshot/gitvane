@@ -517,7 +517,6 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     updatedLabel,
     onRowKeydown,
     retryCredentialStore,
-    CREDENTIAL_STORE_COPY,
     renderSafeMarkdown,
     relativeShort,
     ISSUE_ROW_HEIGHT_PX,

@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { PROVIDER_COPY } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -79,11 +78,15 @@ describe('GcPullRequestInbox', () => {
       code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
     } })
     const wrapper = await mountInbox()
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+    const waiting = wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]')
+    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
     expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.detail)
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').text()).toBe(PROVIDER_COPY.retryAccounts)
-    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').classes()).toContain('bg-ac')
+    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.detail)
+    expect(waiting.classes()).toContain('gc-empty-state--stage')
+    expect(waiting.element.closest('.pr-inbox-card')).not.toBeNull()
+    expect(waiting.findAll('button')).toHaveLength(2)
+    expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
+    expect(waiting.get('button').classes()).toContain('bg-ac')
   })
   it('opens filters from a labelled icon button', async () => {
     const wrapper = await mountInbox()

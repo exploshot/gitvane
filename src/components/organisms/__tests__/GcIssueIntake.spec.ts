@@ -297,8 +297,12 @@ it('shows keychain unavailability with a retry action', async () => {
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/keychain' } })
   await flushPromises()
   expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
-  expect(wrapper.get('[data-ui="issues.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
-  expect(wrapper.get('[data-ui="issues.credential-store-unavailable"] button').text()).toBe(CREDENTIAL_STORE_COPY.retry)
+  const waiting = wrapper.get('[data-ui="issues.credential-store-unavailable"]')
+  expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+  expect(waiting.classes()).toContain('gc-empty-state--stage')
+  expect(waiting.element.closest('.issue-card')).not.toBeNull()
+  expect(waiting.findAll('button')).toHaveLength(2)
+  expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
 })
 
 it('shows a typed unavailable remote session without a provider error toast', async () => {

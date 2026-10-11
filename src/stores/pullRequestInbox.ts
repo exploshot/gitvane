@@ -22,7 +22,6 @@ import {
   PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY,
   PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY,
   PR_INBOX_BUCKETS,
-  PR_INBOX_CI_FAILURE_STATES,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
   PR_INBOX_LOAD_ERROR_TOAST_KEY,
@@ -73,16 +72,6 @@ function publishAccountFailures(pages: readonly PrInboxPage[]): void {
         severity: 'warning', source: PR_INBOX_COPY.tabs,
         text: status.teamMembership.kind === 'refreshFailed' ? PR_INBOX_COPY.teamRefreshFailed : PR_INBOX_COPY.teamUnavailable })
     }
-  }
-}
-
-function publishCiFailures(pages: readonly PrInboxPage[]): void {
-  const messages = useMessagesStore()
-  for (const row of pages.flatMap(page => page.items)) {
-    if (row.ciStatus === null || !PR_INBOX_CI_FAILURE_STATES.has(row.ciStatus)) continue
-    const subject = inboxRowIdentity(row)
-    messages.add({ key: `pr-inbox-ci:${subject}`, identity: { kind: 'pr-inbox-load', subject: `ci:${subject}` },
-      severity: 'error', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.ciStatus(row.ciStatus) })
   }
 }
 
@@ -300,7 +289,6 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (generation !== this.generation) return
         for (const page of pages) this.pages[page.bucket] = page
         publishAccountFailures(pages)
-        publishCiFailures(pages)
         for (const page of pages) if (page.truncated) useMessagesStore().add({
           key: `pr-inbox-truncated:${page.bucket}`,
           identity: { kind: 'pr-inbox-load', subject: `${page.bucket}:truncated` },

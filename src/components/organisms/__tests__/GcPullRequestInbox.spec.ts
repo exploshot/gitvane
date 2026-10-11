@@ -105,8 +105,9 @@ describe('GcPullRequestInbox', () => {
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [measured])))
     const wrapper = await mountInbox()
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
-    expect(wrapper.find('[data-ui="pr-inbox.ci"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === PR_INBOX_COPY.ciStatus('failure'))).toBe(true)
+    expect(wrapper.get('[data-ui="pr-inbox.ci"]').text()).toBe(PR_INBOX_COPY.ciStatus('failure'))
+    expect(wrapper.get('[data-ui="pr-inbox.ci"]').classes()).toContain('pr-inbox-ci-failed')
+    expect(useMessagesStore().items.some(item => item.text === PR_INBOX_COPY.ciStatus('failure'))).toBe(false)
     expect(wrapper.get('[data-ui="pr-inbox.change-size"]').text()).toBe(PR_INBOX_COPY.changeSize(14, 3))
   })
   it('shows GitLab file count when cached line counts are unknown', async () => {

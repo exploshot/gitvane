@@ -239,7 +239,7 @@ async function saveFilter(): Promise<void> {
                 <span data-ui="pr-inbox.repository">{{ row.repositoryFullPath }}</span>
                 <span>{{ row.pullRequest.author ?? copy.unknownAuthor }}</span>
                 <span v-if="row.pullRequest.providerUpdatedAt !== null" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
-                <span v-if="row.ciStatus !== null && !PR_INBOX_CI_FAILURE_STATES.has(row.ciStatus)" data-ui="pr-inbox.ci">{{ copy.ciStatus(row.ciStatus) }}</span>
+                <span v-if="row.ciStatus !== null" data-ui="pr-inbox.ci" :class="{ 'pr-inbox-ci-failed': PR_INBOX_CI_FAILURE_STATES.has(row.ciStatus) }">{{ copy.ciStatus(row.ciStatus) }}</span>
                 <span v-if="row.additions !== null && row.deletions !== null" data-ui="pr-inbox.change-size">{{ copy.changeSize(row.additions, row.deletions) }}</span>
                 <span v-else-if="row.changeSizeTooLarge" data-ui="pr-inbox.change-size-too-large">{{ copy.changeSizeTooLarge }}</span>
                 <span v-else-if="row.changesCount !== null" data-ui="pr-inbox.file-count">{{ copy.fileCount(row.changesCount) }}</span>
@@ -295,6 +295,7 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
 .pr-inbox-row-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .pr-inbox-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-inbox-ci-failed { color: var(--gc-red); }
 .pr-inbox-row-statuses { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-5); min-width: 0; }
 .pr-inbox-note { color: var(--gc-tx2); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
 @media (max-width: 760px) {

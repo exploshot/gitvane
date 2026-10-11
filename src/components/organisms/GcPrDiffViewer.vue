@@ -628,14 +628,15 @@ function downloadPatch(): void {
                   >
                     <template
                       v-if="reviewTabId && baseOid && headOid"
-                      #line-affordance="{ line }"
+                      #line-affordance="{ line, side }"
                     >
                       <button
-                        v-if="line && selectedFile && commentAffordanceLabel(selectedFile.path, line)"
+                        v-if="line && selectedFile && (side !== 'old' || line.origin !== 'context') && commentAffordanceLabel(selectedFile.path, line)"
                         type="button"
                         class="line-comment-affordance"
                         :aria-disabled="commentActionsDisabled ? 'true' : undefined"
                         :aria-label="commentAffordanceLabel(selectedFile.path, line)"
+                        :aria-description="commentActionsDisabled ? commentActionTitle() : undefined"
                         :title="commentActionTitle()"
                         @click="openComposer(line, $event)"
                       >

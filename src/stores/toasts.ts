@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { TOAST_COPY, TOAST_LIMIT } from '@/constants/toasts'
 import { useMessagesStore, type MessageFailure } from '@/stores/messages'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 export { TOAST_COPY, TOAST_SUCCESS_MS, TOAST_NOTICE_MS, TOAST_ERROR_MS, TOAST_VISIBLE_LIMIT, TOAST_LIMIT } from '@/constants/toasts'
 
 export type ToastKind = 'error' | 'warning' | 'success'
@@ -25,6 +26,7 @@ export const useToastStore = defineStore('toasts', {
       if (toast !== undefined) Object.assign(toast, input)
     },
     show(input: ToastInput): number {
+      if (input.failure?.code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(input.failure.code)) return 0
       if (!input.journaled && input.kind !== 'success') return useMessagesStore().add({
         key: input.key, identity: { kind: 'toast', subject: input.key },
         failure: input.failure,

@@ -207,7 +207,8 @@ function createTabController(
           }
           tab.state.refreshError = failure
           tab.state.refreshState = 'error'
-          useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message, retryAlways(() => { void poll('manual') }))
+          useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message,
+            retryAlways(() => { void poll('manual') }), true, failure.code)
         }
       }
     } finally {

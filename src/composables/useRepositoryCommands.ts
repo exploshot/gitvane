@@ -70,10 +70,10 @@ export function useRepositoryCommands() {
   function clearFeedback(): void { error.value = null; notice.value = null; pullOutcome.value = null }
 
   function resultOutcome(result: Result<unknown, IpcError>): BackgroundTaskOutcome {
-    return result.status === 'error' ? taskFailed(result.error.message) : TASK_SETTLED
+    return result.status === 'error' ? taskFailed(result.error.message, result.error.code) : TASK_SETTLED
   }
   function pullOutcomeOf(result: Result<PullOutcome, IpcError>): BackgroundTaskOutcome {
-    if (result.status === 'error') return taskFailed(result.error.message)
+    if (result.status === 'error') return taskFailed(result.error.message, result.error.code)
     if (!isPullOutcome(result.data)) return taskFailed(copy.invalid)
     const { status, refusalReason } = result.data
     if (status === 'cancelled') return TASK_ABANDONED

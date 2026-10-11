@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
@@ -47,6 +48,7 @@ export const useMessagesStore = defineStore('messages', {
   },
   actions: {
     add(input: MessageInput): number {
+      if (input.failure?.code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(input.failure.code)) return 0
       const timestamp = Date.now()
       const key = input.key
       const identity = failureIdentity(input)

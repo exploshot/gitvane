@@ -64,6 +64,8 @@ const invalidEdges = computed(() => props.mode === 'view' ? [] : props.graph.edg
   return from === undefined || to === undefined || !from.outputs.some(port => port.id === edge.port)
     || !to.input || props.graph.edges.filter(candidate => candidate.from === edge.from && candidate.port === edge.port).length !== 1
 }))
+const invalidEdgeIds = computed(() => new Set(invalidEdges.value.map(edge => edge.id)))
+const invalidEdge = (id: string): boolean => invalidEdgeIds.value.has(id)
 const filteredTypes = computed(() => FLOW_NODE_TYPES.filter(type =>
   type.label.toLocaleLowerCase().includes(creatorQuery.value.toLocaleLowerCase())
   || type.type.includes(creatorQuery.value.toLocaleLowerCase())))

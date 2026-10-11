@@ -65,6 +65,7 @@ const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
 const ADMISSION_CAPACITY: usize = 128;
 const JOB_CAPACITY: usize = 512;
+const INTERACTIVE_RECORD_RESERVE: usize = 1;
 const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
 const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
 pub const BACKGROUND_STARVATION_LIMIT: usize = 4;
@@ -196,6 +197,7 @@ impl Drop for AdmissionLease {
     }
 }
 
+#[derive(Clone)]
 struct JobSubmission {
     kind: GitOperationKind,
     lane: JobLane,
@@ -657,14 +659,16 @@ impl GitScheduler {
         } else {
             GitOperationKind::Read
         };
-        let RegisteredJob { record, .. } = self.register(JobSubmission {
-            kind,
-            lane: kind.lane(),
-            interruption: MutationInterruption::Unsupported,
-            repository: None,
-            job: Some(job),
-            submitted_at: Instant::now(),
-        })?;
+        let RegisteredJob { record, .. } = self
+            .register_waiting(JobSubmission {
+                kind,
+                lane: kind.lane(),
+                interruption: MutationInterruption::Unsupported,
+                repository: None,
+                job: Some(job),
+                submitted_at: Instant::now(),
+            })
+            .await?;
         let _guard = AsyncReadGuard(Arc::clone(&record), Arc::clone(&self.inner));
         let slot = if kind.lane() == JobLane::Background {
             &self.inner.background
@@ -735,7 +739,7 @@ impl GitScheduler {
             tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
         let (kind, lane) = (submission.kind, submission.lane);
         let RegisteredJob { record, mutation_slot, repository_slot, read_slot } =
-            self.register(submission)?;
+            self.register_waiting(submission).await?;
         let mut guard = QueuedGuard {
             record: Arc::clone(&record),
             inner: Arc::clone(&self.inner),
@@ -833,6 +837,20 @@ impl GitScheduler {
             .map_err(|_| ipc(FAILED_WORKER))?
     }
 
+    async fn register_waiting(&self, submission: JobSubmission) -> Result<RegisteredJob, Error> {
+        loop {
+            let notified = self.inner.admission_changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            match self.register(submission.clone()) {
+                Err(Error::SchedulerSaturated { .. }) if submission.lane == JobLane::Background => {
+                    notified.await;
+                }
+                result => return result,
+            }
+        }
+    }
+
     fn register(&self, submission: JobSubmission) -> Result<RegisteredJob, Error> {
         let JobSubmission { kind, lane, interruption, repository, job, submitted_at } = submission;
         let mut state = lock(&self.inner.state)?;
@@ -889,10 +907,15 @@ impl GitScheduler {
                     + usize::from(matches!(lock(&record.state)?.progress.phase, JobPhase::Queued)),
             )
         })?;
-        if tombstoned.is_none() && queued >= self.inner.limits.records {
+        let queue_limit = if lane == JobLane::Background {
+            self.inner.limits.records.saturating_sub(INTERACTIVE_RECORD_RESERVE).max(1)
+        } else {
+            self.inner.limits.records
+        };
+        if tombstoned.is_none() && queued >= queue_limit {
             return Err(Error::SchedulerSaturated {
                 queued: queued as u32,
-                capacity: self.inner.limits.records as u32,
+                capacity: queue_limit as u32,
             });
         }
         let lane_records = state.records.values().filter(|record| record.lane == lane).count();

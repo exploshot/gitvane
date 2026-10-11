@@ -245,6 +245,42 @@ fn assert_validation_reason(result: Result<PullRequestInboxPage>, expected: &str
 }
 
 #[tokio::test]
+async fn eighty_one_pr_inbox_uses_three_batched_provider_requests() {
+    const INBOX_ITEMS: usize = 81;
+    const PAGE_ITEMS: usize = 40;
+    const EXPECTED_REQUESTS: usize = 3;
+    const REPOSITORY_ID: u64 = 42;
+    const REPOSITORY_PATH: &str = "octocat/hello-world";
+    const FIRST_CURSOR: &str = "first-page";
+    const SECOND_CURSOR: &str = "second-page";
+    let scope = cloud_scope();
+    let nodes: Vec<Value> = (1..=INBOX_ITEMS)
+        .map(|number| {
+            Node::open(number as i64, number as u32, REPOSITORY_ID, REPOSITORY_PATH).json()
+        })
+        .collect();
+    assert_eq!(nodes.len(), INBOX_ITEMS);
+    let transport = ScriptedTransport::new(vec![
+        search_reply(nodes[..PAGE_ITEMS].to_vec(), Some(FIRST_CURSOR)),
+        search_reply(nodes[PAGE_ITEMS..PAGE_ITEMS * 2].to_vec(), Some(SECOND_CURSOR)),
+        search_reply(nodes[PAGE_ITEMS * 2..].to_vec(), None),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+    let mut cursor = PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::Authored);
+    let mut observed = 0;
+    loop {
+        let page = fetch(&adapter, PrInboxBucket::Authored, cursor).await.unwrap();
+        observed += page.items().len();
+        match page.next() {
+            Some(next) => cursor = next.clone(),
+            None => break,
+        }
+    }
+    assert_eq!(observed, INBOX_ITEMS);
+    transport.assert_exhausted(EXPECTED_REQUESTS);
+}
+
+#[tokio::test]
 async fn an_authored_page_spans_repositories_and_sends_the_authored_search() {
     let scope = cloud_scope();
     let nodes = vec![

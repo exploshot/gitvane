@@ -111,6 +111,7 @@ const ADVISORY_SCHEDULER_ALREADY_MANAGED: &str = "advisory scheduler is already 
 const ADVISORY_SCHEDULER_STATUS_ALREADY_MANAGED: &str =
     "advisory scheduler status is already managed";
 const HISTORY_INDEX_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+const HISTORY_INDEX_ALREADY_MANAGED: &str = "history index service is already managed";
 const GIT_SHUTDOWN_DRAIN_DEADLINE: Duration = Duration::from_secs(35);
 const SHUTDOWN_DRAIN_TIMEOUT_TITLE: &str = "GitVane shutdown is taking longer than expected";
 const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE: &str = concat!(
@@ -603,7 +604,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(tooling_service);
     let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
     app.manage(Arc::new(graph_cache));
-    app.manage(history_index);
+    manage_once(app, history_index, HISTORY_INDEX_ALREADY_MANAGED)?;
     register_remote_transport(app, Arc::clone(&sql_store))?;
     manage_once(app, store_handle, COMMIT_GRAPH_STORE_ALREADY_MANAGED)?;
     manage_once(app, sql_store, SQL_STORE_ALREADY_MANAGED)?;

@@ -3125,6 +3125,22 @@ fn branch_hygiene_classification_uses_the_remote_read_route() {
 }
 
 #[test]
+fn branch_hygiene_command_resolves_the_managed_history_index_service() {
+    const HISTORY_SERVICE_TYPE: &str = "Arc<crate::history_index::HistoryIndexService>";
+    const HISTORY_SERVICE_CONSTRUCTION: &str =
+        "Arc::new(ngg::history_index::HistoryIndexService::new(";
+    const HISTORY_SERVICE_MANAGEMENT: &str =
+        "manage_once(app, history_index, HISTORY_INDEX_ALREADY_MANAGED)?";
+    const HISTORY_SERVICE_USE: &str = "history_index: Some(history_index.runtime_service())";
+    let command = include_str!("../src/branch_hygiene_commands.rs");
+    let binary = include_str!("../src/main.rs");
+    assert!(command.contains(HISTORY_SERVICE_TYPE));
+    assert!(command.contains(HISTORY_SERVICE_USE));
+    assert!(binary.contains(HISTORY_SERVICE_CONSTRUCTION));
+    assert!(binary.contains(HISTORY_SERVICE_MANAGEMENT));
+}
+
+#[test]
 fn provider_link_reads_remote_sessions_and_writes_local_links_after_admission() {
     let universe = universe();
     assert!(universe.registered.len() >= REGISTERED_COMMAND_FLOOR);

@@ -504,6 +504,31 @@ impl StackRepository {
                 },
             );
         }
+        let first_parent_lines: BTreeMap<&str, BTreeSet<Oid>> = candidates
+            .iter()
+            .map(|(name, candidate)| {
+                self.own_commits(candidate.tip, trunk_tip, WalkLine::FirstParent)
+                    .map(|line| (*name, line))
+            })
+            .collect::<Result<_, _>>()?;
+        let merged: BTreeSet<&str> = candidates
+            .iter()
+            .filter_map(|(branch_name, candidate)| {
+                candidates.iter().find_map(|(other_name, other)| {
+                    if other_name == branch_name
+                        || !other.own_commits.contains(&candidate.tip)
+                        || first_parent_lines
+                            .get(other_name)
+                            .is_some_and(|line| line.contains(&candidate.tip))
+                    {
+                        None
+                    } else {
+                        Some(*branch_name)
+                    }
+                })
+            })
+            .collect();
+        candidates.retain(|branch_name, _| !merged.contains(branch_name));
 
         let mut nodes: BTreeMap<String, StackNode> = BTreeMap::new();
         let mut edges: Vec<StackEdge> = Vec::new();

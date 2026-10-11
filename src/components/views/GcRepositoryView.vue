@@ -177,7 +177,7 @@ const { viewPersistence, captureScroll, restoringView } = persisted
               <template #panel><GcButton unstyled type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</GcButton></template>
             </GcMenuButton>
             <GcButton unstyled v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="rangeEnd === null ? REPOSITORY_HEADER_COPY.compareSelectedTitle : REPOSITORY_HEADER_COPY.compareRangeTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</GcButton>
-            <GcTextInput v-if="tab === 'history'" v-model="search" type="search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope" />
+            <GcTextInput v-if="tab === 'history'" v-model="search" type="search" variant="settings" class="history-search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope" />
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :search-open="historySearchOpen" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :selection-shas="selectedShas" @inspect-worktree="inspectWorktree" @toggle-selection="toggleCommitSha" @select-range="selectCommitRange" @range-unavailable="clearComparison" @close-search="historySearchOpen = false" @reveal="selectRef" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
@@ -303,7 +303,7 @@ button:disabled { opacity: .4; cursor: default; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
 .repo-center { display: flex; flex-direction: column; min-width: var(--gc-size-280); min-height: 0; flex: 1; overflow: hidden; }
 .repo-viewbar { min-height: var(--gc-size-36); flex-wrap: wrap; display: flex; align-items: center; gap: var(--gc-size-5); padding: var(--gc-size-3) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd2); flex: none; }
-.repo-viewbar input { margin-left: auto; background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-3) var(--gc-size-8); width: min(var(--gc-size-260),45%); min-width: var(--gc-size-90); border-radius: var(--gc-size-3); font-size: var(--gc-size-12); }
+.repo-viewbar .history-search { margin-left: auto; width: var(--gc-size-180); max-width: 100%; }
 .repo-viewbar small { padding: 0 var(--gc-size-4); background: var(--gc-elev2); border-radius: var(--gc-size-3); }
 .working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
 .repo-diff-slot { flex: none; min-height: var(--gc-size-140); max-height: calc(100% - var(--gc-size-75)); }

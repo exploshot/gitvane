@@ -304,7 +304,7 @@ defineExpose({ focus })
 
 <template>
   <form class="commit-composer" :aria-label="copy.commit" @submit.prevent="commit" @keydown="onKeydown">
-    <p>{{ copy.stagedFiles(stagedCount) }}</p>
+    <p v-if="stagedCount > 0">{{ copy.stagedFiles(stagedCount) }}</p>
     <GcCouplingWarnings v-if="stagedPaths.length > 0" :repo-path="repository.repoPath"
       :paths="stagedPaths" context="commit" />
     <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
@@ -313,7 +313,7 @@ defineExpose({ focus })
       <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>
       <GcButton unstyled type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</GcButton>
     </div>
-    <label>{{ copy.description }}<GcTextarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
+    <label v-if="stagedCount > 0 || description.length > 0">{{ copy.description }}<GcTextarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
     <label class="checkbox"><GcCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
     <GcButton unstyled v-if="amendStale" type="button" data-ui="commit.amendRetarget" :disabled="pending || !active || !repository.status?.headSha" @click="retargetAmend">{{ copy.amendRetarget }}</GcButton>
     <p v-else-if="!editing && name && email" data-ui="commit.identity">{{ copy.identity(name, email) }}</p>

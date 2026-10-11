@@ -92,6 +92,18 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcCommitComposer', () => {
+  it('keeps the clean-tree composer compact and restores the description when staging', async () => {
+    const context = setup()
+    context.repository.$patch({ status: { ...statusOf(sha), entries: [] } })
+    const wrapper = mountComposer(context.pinia)
+    expect(wrapper.find(field('summary')).exists()).toBe(true)
+    expect(wrapper.find(field('description')).exists()).toBe(false)
+    expect(wrapper.text()).toContain(copy.noStaged)
+    context.repository.$patch({ status: statusOf(sha) })
+    await nextTick()
+    expect(wrapper.find(field('description')).exists()).toBe(true)
+  })
+
   it('keeps a typed unavailable insight visible while a changed subject loads', async () => {
     commands.getMessageInsights.mockResolvedValueOnce({ status: 'ok', data: {
       availability: 'unavailable', unavailableReason: 'repository', historyComplete: false,

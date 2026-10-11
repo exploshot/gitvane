@@ -4,18 +4,21 @@ import { pluralize } from '@/utils/pluralize'
 export const GRAPH_COLUMN_IDS = ['refs', 'graph', 'message', 'author', 'when', 'sha'] as const
 export type GraphColumnId = typeof GRAPH_COLUMN_IDS[number]
 export type GraphColumnWidths = Record<GraphColumnId, number>
-export const GRAPH_METADATA_COLLAPSE_ORDER = ['when', 'author', 'sha'] as const satisfies readonly GraphColumnId[]
-export const GRAPH_COLUMN_SHRINK_ORDER = ['when', 'author', 'sha', 'refs', 'graph', 'message'] as const satisfies readonly GraphColumnId[]
+export const GRAPH_METADATA_COLLAPSE_ORDER = ['sha', 'when', 'author'] as const satisfies readonly GraphColumnId[]
+export const GRAPH_COLUMN_SHRINK_ORDER = ['sha', 'refs', 'when', 'author', 'graph', 'message'] as const satisfies readonly GraphColumnId[]
 export const GRAPH_COLUMN_DEFAULTS: GraphColumnWidths = {
-  refs: 160, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 360, author: 112, when: 64, sha: 74,
+  refs: 180, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 360, author: 112, when: 64, sha: 74,
 }
 export const GRAPH_COLUMN_MINIMUMS: GraphColumnWidths = {
-  refs: 80, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 180, author: 80, when: 48, sha: 56,
+  refs: 140, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 180, author: 80, when: 48, sha: 56,
 }
 export const GRAPH_COLUMN_MAXIMUMS: GraphColumnWidths = {
   refs: 600, graph: COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, message: 1600, author: 400, when: 200, sha: 400,
 }
 export const GRAPH_REF_PREVIEW_LIMIT = 1
+export const GRAPH_REF_LABEL_MAX_LENGTH = 18
+export const GRAPH_REF_LABEL_MIN_PREFIX_LENGTH = 3
+export const GRAPH_REF_ELLIPSIS = '…'
 export const GRAPH_WORKSPACE_COPY = {
   refs: 'Branch / tag',
   graph: 'Graph',

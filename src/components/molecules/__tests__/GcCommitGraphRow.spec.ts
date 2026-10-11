@@ -278,8 +278,18 @@ describe('GcCommitGraphRow', () => {
     expect(chips.map((chip: VueWrapper<InstanceType<typeof GcRefChip>>) => [chip.props('label'), chip.props('tone')]))
       .toEqual([[names[0], 'untracked']])
     expect(wrapper.get('[data-ref-column]').attributes('title')).toContain(names[1])
-    expect(wrapper.get('[data-ref-column]').text()).toContain('+1')
+    expect(wrapper.get('[data-ref-overflow]').text()).toBe('+1')
+    expect(wrapper.get('[data-ref-overflow]').attributes('title')).toBe(refs[1]!.fullName)
     expect(mountRow().findAllComponents(GcRefChip)).toHaveLength(0)
+  })
+
+  it('keeps the last branch path segment visible with a full-name tooltip', () => {
+    const branch = makeBranch('feature/history/branch/readable-tail', childCommit.sha)
+    const wrapper = mountRow([branch])
+    const chip = wrapper.getComponent(GcRefChip)
+    expect(chip.props('label')).toContain('…')
+    expect(chip.props('label')).toContain('readable-tail')
+    expect(chip.attributes('title')).toBe(branch.fullName)
   })
 
   it('emits the commit sha on click and marks the selected row', async () => {

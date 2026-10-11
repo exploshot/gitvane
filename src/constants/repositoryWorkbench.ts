@@ -1,5 +1,5 @@
 export const REPO_LAYOUT = {
-  explorer: 220, inspector: 360, diff: 360, rail: 44,
+  explorer: 220, inspector: 320, diff: 360, rail: 44,
   minExplorer: 160, maxExplorer: 420, minInspector: 230, maxInspector: 520,
   minDiff: 140, maxDiff: 640, minGraph: 180, graphHeightRatio: 0.25, viewbar: 36, resizeStep: 12,
 } as const
@@ -11,7 +11,7 @@ export const RESIZE_HANDLE_MIN_HIT_AREA_PX = 11
 
 export const WORKBENCH_COPY = {
   fileDiffError: (path: string, reason: string) => `${path}: ${reason}`,
-  history: 'History', changes: 'Changes', search: 'Search loaded commits, author, SHA…',
+  history: 'History', changes: 'Changes', search: 'Search commits',
   searchScope: 'Searches the loaded history. Commits outside this history are not included.',
   unknownCount: '…',
   refresh: 'Refresh', fetch: 'Fetch', pull: 'Pull', push: 'Push',

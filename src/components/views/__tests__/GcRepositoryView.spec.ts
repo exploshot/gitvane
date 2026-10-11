@@ -40,7 +40,7 @@ import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
-import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
+import { REPO_LAYOUT, WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
@@ -117,6 +117,18 @@ function mountView(attach = false) {
   })
   return { store, wrapper, pinia }
 }
+
+it('starts history with a compact search and a resizable persisted-width inspector', () => {
+  const { wrapper } = mountView()
+  const search = wrapper.get<HTMLInputElement>('.repo-viewbar input[type="search"]')
+  expect(search.attributes('placeholder')).toBe(WORKBENCH_COPY.search)
+  expect(search.classes()).toContain('gc-text-input-settings')
+  expect(wrapper.get('.repo-inspector').attributes('style')).toContain(`width: ${REPO_LAYOUT.inspector}px`)
+  const inspectorResize = wrapper.findAllComponents(GcResizeHandle).find(handle => handle.props('label') === WORKBENCH_COPY.resizeInspector)
+  expect(inspectorResize).toBeDefined()
+  expect(inspectorResize!.props('min')).toBe(REPO_LAYOUT.minInspector)
+  expect(inspectorResize!.props('max')).toBe(REPO_LAYOUT.maxInspector)
+})
 
 function mountAppWithRepository(origin: 'home' | 'settings', unavailable = false) {
   const pinia = createPinia()

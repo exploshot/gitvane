@@ -7,10 +7,18 @@ import { isDiffContext, useDiffContext } from '@/composables/useDiffContext'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContext, DiffFile, DiffLine, IpcError, Result } from '@/types/generated/bindings'
 
-const { getDiffContext } = vi.hoisted(() => ({ getDiffContext: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext } }))
+const { getDiffContext, issueJobSequence, cancelJob } = vi.hoisted(() => ({
+  getDiffContext: vi.fn(), issueJobSequence: vi.fn(), cancelJob: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext, issueJobSequence, cancelJob } }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { getDiffContext.mockReset() })
+beforeEach(() => {
+  getDiffContext.mockReset()
+  cancelJob.mockReset()
+  cancelJob.mockResolvedValue({ status: 'ok', data: {} })
+  let sequence = 0
+  issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence }))
+})
 
 const context: DiffContext = {
   id: 'snapshot-a', target: { kind: 'workdirToIndex' }, oldPathBytes: [102], newPathBytes: [102],
@@ -45,7 +53,7 @@ function setup(initial = fixture()) {
   const file = shallowRef<DiffFile>(initial)
   const repoPath = shallowRef<string | null>('/repo')
   let state!: ReturnType<typeof useDiffContext>
-  const wrapper = mount(defineComponent({ setup() { state = useDiffContext(file, repoPath); return () => null } }))
+  const wrapper = mount(defineComponent({ setup() { state = useDiffContext(file, repoPath, {}); return () => null } }))
   return { file, repoPath, state, wrapper }
 }
 
@@ -54,6 +62,34 @@ function deferred() {
   const promise = new Promise<Result<DiffLine[], IpcError>>(done => { resolve = done })
   return { resolve, promise }
 }
+
+it('expands the same context in two diff panes without superseding either pane', async () => {
+  const requests = [deferred(), deferred()]
+  getDiffContext.mockImplementationOnce(() => requests[0]!.promise)
+    .mockImplementationOnce(() => requests[1]!.promise)
+  const first = setup()
+  const second = setup()
+  const firstExpansion = first.state.expand(1, 'up')
+  const secondExpansion = second.state.expand(1, 'up')
+  await vi.waitFor(() => expect(getDiffContext).toHaveBeenCalledTimes(2))
+  expect(cancelJob).not.toHaveBeenCalled()
+  for (const [index, request] of getDiffContext.mock.calls.entries()) {
+    const input = request[1] as { oldStart: number; newStart: number; count: number }
+    requests[index]!.resolve({ status: 'ok', data: lines(input.oldStart, input.newStart, input.count) })
+  }
+  await Promise.all([firstExpansion, secondExpansion])
+  expect(first.state.gaps.value[1]!.tail).toHaveLength(DIFF_CONTEXT.linesPerRequest)
+  expect(second.state.gaps.value[1]!.tail).toHaveLength(DIFF_CONTEXT.linesPerRequest)
+})
+
+it('keeps scheduler saturation out of the diff context error row', async () => {
+  getDiffContext.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'scheduler_saturated', message: 'queue is full',
+  } })
+  const { state } = setup()
+  await state.expand(1, 'up')
+  expect(state.gaps.value[1]).toMatchObject({ loading: false, error: null })
+})
 
 describe('omitted diff context', () => {
   it('accepts root context with no old lines and exposes no unchanged expansion', async () => {

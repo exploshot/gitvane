@@ -1,4 +1,4 @@
-import { commands } from '@/api/ipcCommands'
+import { commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { Superseded } from '@/utils/superseded'
 import { unwrapIpc } from '@/api/ipcResult'
@@ -38,16 +38,16 @@ export function graphDateWindow(selection: GraphDateSelection | null): { first: 
 }
 
 export const graphInsightsIpc = {
-  dateMap: async (repoPath: string, snapshot: string, job: JobId): Promise<GraphDateMapOutcome | Superseded> => {
-    const result = await commands.getGraphDateMap(repoPath, snapshot, job)
+  dateMap: async (repoPath: string, snapshot: string, job: JobId, owner: object): Promise<GraphDateMapOutcome | Superseded> => {
+    const result = await commandsForOwner(owner).getGraphDateMap(repoPath, snapshot, job)
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
-  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number, job: JobId): Promise<GraphDateSelectionOutcome | Superseded> => {
-    const result = await commands.getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, job)
+  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number, job: JobId, owner: object): Promise<GraphDateSelectionOutcome | Superseded> => {
+    const result = await commandsForOwner(owner).getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, job)
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
-  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric, job: JobId): Promise<GraphHeatRangeOutcome | Superseded> => {
-    const result = await commands.getGraphHeatRange(repoPath, { snapshot, start, count, metric }, job)
+  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric, job: JobId, owner: object): Promise<GraphHeatRangeOutcome | Superseded> => {
+    const result = await commandsForOwner(owner).getGraphHeatRange(repoPath, { snapshot, start, count, metric }, job)
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
 }

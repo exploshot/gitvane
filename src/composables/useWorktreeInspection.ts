@@ -14,10 +14,11 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeInspectionViewRecord } from '@/stores/workspace'
 import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bindings'
-import { commands } from '@/api/ipcCommands'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 
 export function useWorktreeInspection() {
+  const readCommands = commandsForOwner({})
   const store = useRepositoryStore()
   const workspace = useWorkspaceStore()
   const connections = useRemoteConnectionsStore()
@@ -127,7 +128,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await commands.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath, null)
+      const result = await readCommands.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath, null)
       if (!current() || isSuperseded(result)) return
       if (worktreeGeneration !== store.worktreeGeneration) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
@@ -196,7 +197,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await commands.listDiffFiles(capturedOpPath, { kind: listedComparison }, null)
+      const result = await readCommands.listDiffFiles(capturedOpPath, { kind: listedComparison }, null)
       if (!current() || isSuperseded(result)) return
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }

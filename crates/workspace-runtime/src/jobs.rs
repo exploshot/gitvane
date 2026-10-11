@@ -65,6 +65,8 @@ const MUTATION_CAPACITY: usize = 4;
 const MUTATION_REPOSITORY_CAPACITY: usize = 1;
 const ADMISSION_CAPACITY: usize = 128;
 const JOB_CAPACITY: usize = 512;
+const CANCELLATION_TOMBSTONE_CAPACITY: usize = 512;
+const CANCELLATION_TOMBSTONE_EXPIRY: Duration = Duration::from_secs(60);
 pub const BACKGROUND_STARVATION_LIMIT: usize = 4;
 const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
@@ -116,6 +118,7 @@ struct State {
     sequence_order: VecDeque<String>,
     sequence_ledger: Option<JobSequenceLedger>,
     records: HashMap<JobId, Arc<Record>>,
+    cancellation_tombstones: VecDeque<CancellationTombstone>,
     order: VecDeque<JobId>,
     interactive_waiters: VecDeque<Arc<Record>>,
     background_waiters: VecDeque<Arc<Record>>,
@@ -123,6 +126,12 @@ struct State {
     mutation_slots: HashMap<PathBuf, Weak<Semaphore>>,
     background_repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
     read_slots: HashMap<(PathBuf, ReadClass), Weak<Semaphore>>,
+}
+
+struct CancellationTombstone {
+    job: JobId,
+    repository: Option<PathBuf>,
+    created_at: Instant,
 }
 
 struct Inner {
@@ -161,6 +170,7 @@ struct RecordState {
     progress: JobProgress,
     cancellation: Option<JobCancellationReason>,
     publication_started: bool,
+    finished: bool,
 }
 struct Record {
     state: Mutex<RecordState>,
@@ -362,6 +372,7 @@ impl GitScheduler {
                     sequence_order: VecDeque::new(),
                     sequence_ledger: None,
                     records: HashMap::new(),
+                    cancellation_tombstones: VecDeque::new(),
                     order: VecDeque::new(),
                     interactive_waiters: VecDeque::new(),
                     background_waiters: VecDeque::new(),
@@ -448,13 +459,7 @@ impl GitScheduler {
         if request.reason != JobCancellationReason::RequestedByUser {
             return Err(invalid("only user-requested cancellation may be submitted"));
         }
-        let record = self.record(&request.job)?;
-        request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
-        self.inner.admission_changed.notify_waiters();
-        let mut progress = lock(&record.state)?.progress.clone();
-        progress.job = request.job.clone();
-        prune_terminal_waiters(&self.inner, &record)?;
-        Ok(progress)
+        self.cancel_with_repository(request, None)
     }
 
     pub fn cancel_for_repository(
@@ -465,7 +470,39 @@ impl GitScheduler {
         if request.reason != JobCancellationReason::RequestedByUser {
             return Err(invalid("only user-requested cancellation may be submitted"));
         }
-        let record = self.record_for_repository(&request.job, repository)?;
+        self.cancel_with_repository(request, Some(repository))
+    }
+
+    fn cancel_with_repository(
+        &self,
+        request: &JobCancelRequest,
+        repository: Option<&Path>,
+    ) -> Result<JobProgress, Error> {
+        validate_job(&request.job)?;
+        if request.job.query_key == ANONYMOUS_QUERY {
+            return Err(invalid("job query key is reserved"));
+        }
+        let mut registry = lock(&self.inner.state)?;
+        let record = registry.records.get(&request.job).cloned().filter(|record| {
+            repository.is_none_or(|repository| record.repository.as_deref() == Some(repository))
+        });
+        let Some(record) = record else {
+            prune_cancellation_tombstones(&mut registry.cancellation_tombstones);
+            if let Some(index) = registry.cancellation_tombstones.iter().position(|entry| {
+                entry.job == request.job && entry.repository.as_deref() == repository
+            }) {
+                registry.cancellation_tombstones.remove(index);
+            } else if registry.cancellation_tombstones.len() == CANCELLATION_TOMBSTONE_CAPACITY {
+                registry.cancellation_tombstones.pop_front();
+            }
+            registry.cancellation_tombstones.push_back(CancellationTombstone {
+                job: request.job.clone(),
+                repository: repository.map(Path::to_path_buf),
+                created_at: Instant::now(),
+            });
+            return Ok(cancelled_progress(&request.job, request.reason));
+        };
+        drop(registry);
         request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
         self.inner.admission_changed.notify_waiters();
         let mut progress = lock(&record.state)?.progress.clone();
@@ -839,14 +876,18 @@ impl GitScheduler {
                 return Err(invalid("job sequence must increase"));
             }
         }
-        prune_waiters(&mut state.interactive_waiters)?;
-        prune_waiters(&mut state.background_waiters)?;
-        let waiters = match lane {
-            JobLane::Interactive => &state.interactive_waiters,
-            JobLane::Background => &state.background_waiters,
-        };
-        let queued = waiters.len();
-        if queued >= self.inner.limits.records {
+        prune_cancellation_tombstones(&mut state.cancellation_tombstones);
+        let tombstoned = state.cancellation_tombstones.iter().position(|entry| {
+            entry.job == job
+                && entry
+                    .repository
+                    .as_deref()
+                    .is_none_or(|scope| Some(scope) == repository.as_deref())
+        });
+        let queued = state.records.values().try_fold(0usize, |count, record| {
+            Ok::<_, Error>(count + usize::from(!lock(&record.state)?.finished))
+        })?;
+        if tombstoned.is_none() && queued >= self.inner.limits.records {
             return Err(Error::SchedulerSaturated {
                 queued: queued as u32,
                 capacity: self.inner.limits.records as u32,
@@ -865,7 +906,7 @@ impl GitScheduler {
                     continue;
                 }
                 let old_state = lock(&old.state)?;
-                if terminal(&old_state.progress.phase) {
+                if old_state.finished {
                     removable.push(id.clone());
                 }
             }
@@ -899,16 +940,24 @@ impl GitScheduler {
                 admission_queued: false,
                 slot_acquisition: None,
                 acquired_slots: Vec::new(),
-                progress: JobProgress {
-                    job: job.clone(),
-                    phase: JobPhase::Queued,
-                    completed_units: 0,
-                    total_units: None,
+                progress: if tombstoned.is_some() {
+                    cancelled_progress(&job, JobCancellationReason::RequestedByUser)
+                } else {
+                    JobProgress {
+                        job: job.clone(),
+                        phase: JobPhase::Queued,
+                        completed_units: 0,
+                        total_units: None,
+                    }
                 },
-                cancellation: None,
+                cancellation: tombstoned.map(|_| JobCancellationReason::RequestedByUser),
                 publication_started: false,
+                finished: tombstoned.is_some(),
             }),
         });
+        if let Some(index) = tombstoned {
+            state.cancellation_tombstones.remove(index);
+        }
         state.order.push_back(job.clone());
         if explicit && state.latest_sequences.insert(job.query_key.clone()) {
             state.sequence_order.push_back(job.query_key.clone());
@@ -1079,6 +1128,10 @@ impl Drop for AsyncReadGuard {
         {
             eprintln!("{error}");
         }
+        match self.0.state.lock() {
+            Ok(mut state) => state.finished = true,
+            Err(error) => eprintln!("{error}"),
+        }
         if let Err(error) = prune_terminal_waiters(&self.1, &self.0) {
             eprintln!("{error}");
         }
@@ -1126,6 +1179,7 @@ impl Drop for QueuedGuard {
                         point: JobCancellationPoint::BeforeExecution,
                     };
                 }
+                state.finished = true;
             }
             Err(poisoned) => {
                 let mut state = poisoned.into_inner();
@@ -1134,6 +1188,7 @@ impl Drop for QueuedGuard {
                 state.admission.take();
                 state.progress.phase =
                     JobPhase::Failed { detail: "job state lock poisoned".to_string() };
+                state.finished = true;
             }
         }
         self.inner.admission_changed.notify_waiters();
@@ -1306,6 +1361,7 @@ fn request_cancellation(
         let reason = state.cancellation.ok_or_else(|| invalid("cancellation reason is missing"))?;
         state.progress.phase =
             JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution };
+        state.finished = true;
     }
     record.notify.notify_one();
     Ok(())
@@ -1321,6 +1377,7 @@ fn finish<T>(inner: &Inner, record: &Record, result: &Result<T, Error>) -> Resul
             },
         };
     }
+    state.finished = true;
     drop(state);
     prune_terminal_waiters(inner, record)
 }
@@ -1340,6 +1397,17 @@ fn prune_terminal_waiters(inner: &Inner, record: &Record) -> Result<(), Error> {
 
 fn terminal(phase: &JobPhase) -> bool {
     matches!(phase, JobPhase::Succeeded | JobPhase::Failed { .. } | JobPhase::Cancelled { .. })
+}
+fn cancelled_progress(job: &JobId, reason: JobCancellationReason) -> JobProgress {
+    JobProgress {
+        job: job.clone(),
+        phase: JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution },
+        completed_units: 0,
+        total_units: None,
+    }
+}
+fn prune_cancellation_tombstones(tombstones: &mut VecDeque<CancellationTombstone>) {
+    tombstones.retain(|entry| entry.created_at.elapsed() < CANCELLATION_TOMBSTONE_EXPIRY);
 }
 fn validate_job(job: &JobId) -> Result<(), Error> {
     if job.query_key.is_empty()

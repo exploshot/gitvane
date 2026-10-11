@@ -13,7 +13,7 @@ import { emptyFileStagingBatch, STAGING_COPY, stagingKey } from '@/constants/sta
 import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
 import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, FileStagingBatch, StagingVerb } from '@/constants/staging'
-import { commands, setIpcFailureObserver } from '@/api/ipcCommands'
+import { commands, commandsForOwner, setIpcFailureObserver } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
@@ -60,7 +60,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
     }
     let rootStatus: Result<RepositoryStatus, IpcError>
     try {
-      rootStatus = await fetchRepositoryStatus(repoPath)
+      rootStatus = await fetchRepositoryStatus(repoPath, null, {})
     } catch (reason: unknown) {
       rootStatus = { status: 'error', error: repositoryIpcError(reason, WORKTREE_COPY.unavailable) }
     }
@@ -681,7 +681,7 @@ export const useRepositoryStore = defineStore('repository', {
   },
   actions: {
     async listDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
-      return commands.listDiffFiles(repoPath, target, null)
+      return commandsForOwner(this).listDiffFiles(repoPath, target, null)
     },
     async getWorktreeWipDiff(repoPath: string, target: string): Promise<Result<DiffFile[], IpcError>> {
       return commands.getWorktreeWipDiff(repoPath, target)

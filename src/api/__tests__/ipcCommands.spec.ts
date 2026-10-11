@@ -9,7 +9,7 @@ vi.mock('@/types/generated/bindings', () => ({
   commands: { getRepositoryStatus, listDiffFiles, getDiffFile, cancelJob },
 }))
 
-import { commands, commandsForOwner } from '@/api/ipcCommands'
+import { commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 
 beforeEach(() => {
@@ -22,6 +22,7 @@ beforeEach(() => {
 
 describe('JobId read dispatch', () => {
   it('refresh after staging uses the new result and supersedes the prior caller', async () => {
+    const commands = commandsForOwner({})
     const resolutions: Array<(value: unknown) => void> = []
     getRepositoryStatus.mockImplementation(() => new Promise(value => { resolutions.push(value) }))
     const first = { queryKey: 'status', sequence: 1 }
@@ -41,6 +42,7 @@ describe('JobId read dispatch', () => {
   })
 
   it('keeps different repository and arguments separate', async () => {
+    const commands = commandsForOwner({})
     getRepositoryStatus.mockResolvedValue({ status: 'ok', data: {} })
     listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     await Promise.all([

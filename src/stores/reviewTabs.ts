@@ -9,7 +9,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useToastStore } from '@/stores/toasts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
-import { commands } from '@/api/ipcCommands'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { DiffFileSummary, ProviderChangedFile, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
@@ -116,7 +116,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       return commands.linkReviewTabRepository(path, connectionId, remoteId)
     },
     getLinkedRepositoryDiff(repoPath: string, mergeBaseOid: string, headOid: string, path: string) {
-      return commands.getDiffFile(repoPath, { kind: 'treeToTree', oldSha: mergeBaseOid, newSha: headOid }, path, null)
+      return commandsForOwner(this).getDiffFile(repoPath, { kind: 'treeToTree', oldSha: mergeBaseOid, newSha: headOid }, path, null)
     },
     register(id: string, context: WorkspaceReview): void {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
@@ -451,7 +451,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           detail.request.headOid,
         )
         if (!this.current(id, record, generation) || mergeBase.status === 'error') return false
-        const diff = await commands.listDiffFiles(resolution.data.repoPath, {
+        const diff = await commandsForOwner(this).listDiffFiles(resolution.data.repoPath, {
           kind: 'treeToTree', oldSha: mergeBase.data, newSha: detail.request.headOid,
         }, null)
         if (!this.current(id, record, generation) || isSuperseded(diff) || diff.status === 'error') return false

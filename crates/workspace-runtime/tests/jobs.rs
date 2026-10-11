@@ -31,6 +31,8 @@ const DISTINCT_QUERY_PREFIX: &str = "gitvane:distinct-sequence-";
 const SCOPED_QUERY: &str = "gitvane:scoped-job";
 const OPEN_REPOSITORY_POPULATION: usize = 129;
 const OPEN_REPOSITORY_REMOTE_URL: &str = "https://example.test/repository";
+const BOUNDED_LANE_WAITERS: usize = 4;
+const FIFO_RECORD_CAPACITY: usize = 5;
 
 #[tokio::test]
 async fn job_registry_restricts_progress_and_cancellation_to_the_owning_repository() {
@@ -47,7 +49,7 @@ async fn job_registry_restricts_progress_and_cancellation_to_the_owning_reposito
     assert!(matches!(scheduler.poll_for_repository(&job, &other), Err(Error::JobNotFound { .. })));
     assert!(matches!(
         scheduler.cancel_for_repository(&request, &other),
-        Err(Error::JobNotFound { .. })
+        Ok(progress) if matches!(progress.phase, JobPhase::Cancelled { .. })
     ));
     assert!(matches!(
         scheduler.poll_for_repository(&job, &owner),
@@ -57,6 +59,102 @@ async fn job_registry_restricts_progress_and_cancellation_to_the_owning_reposito
         scheduler.cancel_for_repository(&request, &owner),
         Ok(progress) if progress.phase == JobPhase::Succeeded
     ));
+}
+
+#[tokio::test]
+async fn execution_slot_waiters_count_toward_the_registered_job_bound() {
+    let lane_capacity = GitScheduler::new(Default::default()).unwrap().interactive_read_capacity();
+    let record_capacity = lane_capacity + BOUNDED_LANE_WAITERS;
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: lane_capacity,
+        records: record_capacity,
+        result_bytes: SchedulerLimits::default().result_bytes,
+    })
+    .unwrap();
+    let mut holders = Vec::new();
+    for index in 0..lane_capacity {
+        let (held, started, release) = hold_read(
+            scheduler.clone(),
+            GitOperationKind::Read,
+            "/repository",
+            &format!("bound-held-{index}"),
+        );
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        holders.push((held, release));
+    }
+    assert_eq!(holders.len(), lane_capacity);
+    let mut waiters = Vec::new();
+    for index in 0..BOUNDED_LANE_WAITERS {
+        let id = job(&format!("bound-waiter-{index}"));
+        let pending = scheduler.clone();
+        let waiter_id = id.clone();
+        waiters.push(tokio::spawn(async move {
+            pending
+                .run(
+                    GitOperationKind::Read,
+                    Some(PathBuf::from("/repository")),
+                    Some(waiter_id),
+                    |_| Ok(()),
+                )
+                .await
+        }));
+        tokio::time::timeout(DEADLINE, async {
+            while !matches!(scheduler.poll(&id), Ok(progress) if progress.phase == JobPhase::Queued)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(waiters.len() + holders.len(), record_capacity);
+    let extra = scheduler
+        .run(
+            GitOperationKind::Read,
+            Some(PathBuf::from("/repository")),
+            Some(job("bound-overflow")),
+            |_| Ok(()),
+        )
+        .await;
+    assert!(matches!(extra, Err(Error::SchedulerSaturated { queued, capacity })
+        if queued as usize == record_capacity && capacity as usize == record_capacity));
+    for (_, release) in &holders {
+        release.send(()).unwrap();
+    }
+    for (held, _) in holders {
+        held.await.unwrap().unwrap();
+    }
+    for waiter in waiters {
+        waiter.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn cancellation_before_registration_never_executes_or_takes_a_permit() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let id = job("cancel-before-register");
+    let progress = scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    assert!(matches!(
+        progress.phase,
+        JobPhase::Cancelled { point: JobCancellationPoint::BeforeExecution, .. }
+    ));
+    let executed = Arc::new(AtomicBool::new(false));
+    let observed = Arc::clone(&executed);
+    let result = scheduler
+        .run(GitOperationKind::Read, None, Some(id.clone()), move |_| {
+            observed.store(true, Ordering::Release);
+            Ok(())
+        })
+        .await;
+    assert!(matches!(result, Err(Error::JobCancelled { .. })));
+    assert!(!executed.load(Ordering::Acquire));
+    assert_eq!(scheduler.admitted_count(), 0);
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
 }
 
 #[tokio::test]
@@ -638,8 +736,12 @@ async fn indexed_reads_wait_for_global_admission() {
 
 #[tokio::test]
 async fn admission_waiters_preserve_fifo_within_each_lane() {
-    let scheduler =
-        GitScheduler::new(SchedulerLimits { admitted: 1, records: 4, result_bytes: 1024 }).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: 1,
+        records: FIFO_RECORD_CAPACITY,
+        result_bytes: 1024,
+    })
+    .unwrap();
     let (held, started, release) =
         hold_read(scheduler.clone(), GitOperationKind::Read, "priority", "priority-held");
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();

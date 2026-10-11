@@ -228,8 +228,8 @@ export async function rankPullRequestInbox(): Promise<InboxRanking> {
   return validated(unwrapIpc(await withRequestDeadline(() => commands.rankPullRequestInbox()), ReviewAnalysisApiError), ranking)
 }
 
-export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId, owner?: object): Promise<DiffFile | null | Superseded> {
-  const result = await withRequestDeadline(() => (owner === undefined ? commands : commandsForOwner(owner)).getReviewFileDiff(scope, fileId, job))
+export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId, owner: object): Promise<DiffFile | null | Superseded> {
+  const result = await withRequestDeadline(() => commandsForOwner(owner).getReviewFileDiff(scope, fileId, job))
   if (isSuperseded(result)) return result
   const value = unwrapIpc(result, ReviewAnalysisApiError)
   return value === null ? null : validated(value, exactDiff)

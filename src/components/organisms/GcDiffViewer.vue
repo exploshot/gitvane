@@ -43,7 +43,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
     path, hunks: file.hunks, expandedLines: expandedContextLines(gaps.value), surface: 'history',
   }
 })
-const context = useDiffContext(selectedFile, repoPath)
+const context = useDiffContext(selectedFile, repoPath, {})
 const { gaps, unavailableReason, hasExpanded } = context
 const diffContextKey = computed(() => JSON.stringify([repoPath.value, diffTarget.value, selectedPath.value]))
 

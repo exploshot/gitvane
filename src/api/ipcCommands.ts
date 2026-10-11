@@ -12,14 +12,15 @@ type FailureObserver = (args: readonly unknown[]) => FailureHandler
 
 let observer: FailureObserver | null = null
 const SUPERSEDED: Superseded = { status: 'superseded' }
-const JOB_READ_COMMANDS = new Set([
+const JOB_READ_COMMAND_NAMES = [
   'getRepositoryStatus', 'listDiffFiles', 'getDiffFile', 'getDiffContext',
   'getReviewFileDiff', 'getCommitGraphPage', 'searchHistory',
   'listSubmodules', 'inspectSubmodule', 'listSubtrees', 'listStashes', 'getHistorySize',
   'listLocalPullRequests', 'getGraphDateMap', 'getGraphDateSelection', 'getGraphHeatRange',
-])
+] as const
+type JobReadCommand = typeof JOB_READ_COMMAND_NAMES[number]
+const JOB_READ_COMMANDS: ReadonlySet<string> = new Set(JOB_READ_COMMAND_NAMES)
 const jobReads = new WeakMap<object, Map<string, { job: JobId; supersede: () => void }>>()
-const defaultOwner = {}
 
 function readJob(args: unknown[]): JobId | null {
   const candidate = args.at(-1)
@@ -51,9 +52,9 @@ function notifyFailure(handler: FailureHandler | null, reason: unknown): void {
   if (handler !== null && error !== null) handler(error)
 }
 
-export function commandsForOwner(owner: object): typeof generatedCommands {
-  let reads = jobReads.get(owner)
-  if (reads === undefined) {
+function createCommands(owner: object | null): typeof generatedCommands {
+  let reads = owner === null ? undefined : jobReads.get(owner)
+  if (reads === undefined && owner !== null) {
     reads = new Map()
     jobReads.set(owner, reads)
   }
@@ -63,10 +64,10 @@ export function commandsForOwner(owner: object): typeof generatedCommands {
       const command = Reflect.get(target, property, receiver)
       if (typeof command !== 'function') return command
       return (...args: unknown[]) => {
-        const job = typeof property === 'string' && JOB_READ_COMMANDS.has(property) ? readJob(args) : null
+        const job = owner !== null && typeof property === 'string' && JOB_READ_COMMANDS.has(property) ? readJob(args) : null
         const key = job === null ? null : property === 'getDiffFile'
           ? 'getDiffFile' : JSON.stringify([property, job.queryKey])
-        const previous = key === null ? undefined : ownedReads.get(key)
+        const previous = key === null ? undefined : ownedReads?.get(key)
         if (previous !== undefined) {
           previous.supersede()
           supersededJob.value = previous.job
@@ -76,28 +77,28 @@ export function commandsForOwner(owner: object): typeof generatedCommands {
         let resolveSuperseded: ((value: Superseded) => void) | null = null
         const superseded = new Promise<Superseded>(resolve => { resolveSuperseded = resolve })
         const entry = job === null ? null : { job, supersede: () => resolveSuperseded?.(SUPERSEDED) }
-        if (key !== null && entry !== null) ownedReads.set(key, entry)
+        if (key !== null && entry !== null) ownedReads?.set(key, entry)
         let result: Promise<unknown>
         try {
           result = Promise.resolve(command(...args))
         } catch (reason: unknown) {
-          if (key !== null && ownedReads.get(key) === entry) ownedReads.delete(key)
+          if (key !== null && ownedReads?.get(key) === entry) ownedReads?.delete(key)
           notifyFailure(handler, reason)
           return Promise.reject(reason)
         }
         const observed = result.then(value => {
-          if (key !== null && ownedReads.get(key) !== entry) return SUPERSEDED
+          if (key !== null && ownedReads?.get(key) !== entry) return SUPERSEDED
           if (typeof value === 'object' && value !== null && 'status' in value
             && value.status === 'error' && 'error' in value) notifyFailure(handler, value.error)
           return value
         }, (reason: unknown) => {
-          if (key !== null && ownedReads.get(key) !== entry) return SUPERSEDED
+          if (key !== null && ownedReads?.get(key) !== entry) return SUPERSEDED
           notifyFailure(handler, reason)
           throw reason
         })
         const settled = Promise.race([observed, superseded])
         if (key !== null && entry !== null) {
-          void settled.finally(() => { if (ownedReads.get(key) === entry) ownedReads.delete(key) }).catch(() => undefined)
+          void settled.finally(() => { if (ownedReads?.get(key) === entry) ownedReads?.delete(key) }).catch(() => undefined)
         }
         return settled
       }
@@ -105,4 +106,8 @@ export function commandsForOwner(owner: object): typeof generatedCommands {
   })
 }
 
-export const commands: typeof generatedCommands = commandsForOwner(defaultOwner)
+export function commandsForOwner(owner: object): typeof generatedCommands {
+  return createCommands(owner)
+}
+
+export const commands: Omit<typeof generatedCommands, JobReadCommand> = createCommands(null)

@@ -41,6 +41,7 @@ const COMMIT_RANGE_BATCH_SIZE = 1024
 const GRAPH_DATE_MAP_JOB_PREFIX = 'graph-date-map:'
 const GRAPH_DATE_SELECTION_JOB_PREFIX = 'graph-date-selection:'
 const GRAPH_HEAT_RANGE_JOB_PREFIX = 'graph-heat-range:'
+const graphReadOwner = {}
 
 const props = defineProps<{
   revealTarget?: GraphRevealTarget | null
@@ -117,7 +118,7 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, his
   const job = await ephemeralJobId(GRAPH_DATE_MAP_JOB_PREFIX, [repository, snapshot])
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading, job })
   try {
-    const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job)
+    const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job, graphReadOwner)
     if (cancelled || generation !== insightsGeneration) return
     if (isSuperseded(outcome)) { insightsState.value = 'off'; return }
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
@@ -161,7 +162,7 @@ async function applyDateBrush(): Promise<void> {
   const job = await ephemeralJobId(GRAPH_DATE_SELECTION_JOB_PREFIX, [repository, snapshot, bounds[0], bounds[1]])
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing, job })
   try {
-    const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job)
+    const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job, graphReadOwner)
     if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value || isSuperseded(outcome)) return
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const selection = outcome.data
@@ -502,7 +503,7 @@ watch([first, visibleCount, heatMetric, heatValues, insightsState, history.snaps
     const job = await ephemeralJobId(GRAPH_HEAT_RANGE_JOB_PREFIX, [repository, snapshot, start, count, metric])
     const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.overlay, job })
     try {
-      const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job)
+      const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job, graphReadOwner)
       if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== history.snapshot.value
         || metric !== heatMetric.value || insightsState.value !== 'ready' || isSuperseded(outcome)) return
       if (outcome.status === 'unavailable') {

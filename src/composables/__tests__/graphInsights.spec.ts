@@ -13,9 +13,9 @@ it('routes graph insight reads through typed IPC requests and propagates unavail
   commands.getGraphDateMap.mockResolvedValueOnce({ status: 'ok', data: { status: 'ready', data: map } })
   commands.getGraphDateSelection.mockResolvedValueOnce({ status: 'ok', data: { status: 'ready', data: { snapshot: 'snapshot' } } })
   commands.getGraphHeatRange.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'unavailable' } })
-  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot', job)).toEqual({ status: 'ready', data: map })
-  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job)).toEqual({ status: 'ready', data: { snapshot: 'snapshot' } })
-  await expect(graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job)).rejects.toMatchObject({
+  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot', job, {})).toEqual({ status: 'ready', data: map })
+  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {})).toEqual({ status: 'ready', data: { snapshot: 'snapshot' } })
+  await expect(graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {})).rejects.toMatchObject({
     ipcError: { code: 'ipc', message: 'unavailable' },
   })
   expect(commands.getGraphDateMap).toHaveBeenCalledWith('/repo', 'snapshot', job)

@@ -20,7 +20,7 @@ import {
   localReviewThreadRefusal,
 } from '@/constants/localPullRequests'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
-import { commands } from '@/api/ipcCommands'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type {
   DiffFile,
@@ -184,7 +184,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       this.error = null
       toasts.remove(toastKey)
       try {
-        const result = await commands.listLocalPullRequests({ repository_path: repoPath }, job)
+        const result = await commandsForOwner(this).listLocalPullRequests({ repository_path: repoPath }, job)
         if (generation !== this.generation || repoPath !== this.repoPath) {
           tasks.abandon(taskId)
           return false

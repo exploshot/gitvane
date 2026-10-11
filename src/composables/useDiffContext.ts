@@ -5,7 +5,8 @@ import { isByteArray, isRecord as record } from '@/composables/validation'
 import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
-import { commands } from '@/api/ipcCommands'
+import { commandsForOwner } from '@/api/ipcCommands'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 import { isSuperseded } from '@/utils/superseded'
 import { ephemeralJobId } from '@/utils/jobId'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
@@ -80,7 +81,9 @@ function failure(reason: unknown): string {
 export function useDiffContext(
   file: Readonly<Ref<DiffFile | null | undefined>>,
   repoPath: Readonly<Ref<string | null>>,
+  owner: object,
 ) {
+  const commands = commandsForOwner(owner)
   const gaps = shallowRef<readonly DiffContextGap[]>([])
   const unavailableReason = shallowRef<string | null>(null)
   let original: readonly DiffContextGap[] = []
@@ -138,7 +141,10 @@ export function useDiffContext(
       replace(id, item => ({ ...item, loading: true, job, error: null }))
       const result = await commands.getDiffContext(path, { context, oldStart, newStart, count }, job)
       if (!current() || isSuperseded(result)) return
-      if (result.status === 'error') { replace(id, item => ({ ...item, error: failure(result.error) })); return }
+      if (result.status === 'error') {
+        if (!isSchedulerSaturated(result.error)) replace(id, item => ({ ...item, error: failure(result.error) }))
+        return
+      }
       if (result.status !== 'ok' || !contextLines(result.data, oldStart, newStart, count)) {
         replace(id, item => ({ ...item, error: DIFF_CONTEXT_COPY.invalid }))
         return
@@ -149,7 +155,7 @@ export function useDiffContext(
         head: direction === 'down' ? [...item.head, ...result.data] : item.head,
         tail: direction === 'up' ? [...result.data, ...item.tail] : item.tail }))
     } catch (reason: unknown) {
-      if (current()) replace(id, item => ({ ...item, error: failure(reason) }))
+      if (current() && !isSchedulerSaturated(reason)) replace(id, item => ({ ...item, error: failure(reason) }))
     } finally {
       if (currentGeneration === generation && requests.get(id) === request) {
         requests.delete(id)

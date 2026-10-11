@@ -257,12 +257,11 @@ function onInput(event: Event): void {
       >
         {{ DIFF_COPY.binary }}
       </p>
-      <p
+      <GcEmptyState
         v-else-if="file.hunks.length === 0"
-        class="p-gc-12 text-tx3"
-      >
-        {{ DIFF_COPY.noHunks }}
-      </p>
+        icon="fileDiff"
+        :line="DIFF_COPY.noHunks"
+      />
       <GcDependencyDiffInsights
         v-else-if="dependencyContext !== null && repoPath"
         :context="dependencyContext"

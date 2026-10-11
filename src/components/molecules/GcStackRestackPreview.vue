@@ -5,6 +5,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import GcStackPreviewGraph from '@/components/molecules/GcStackPreviewGraph.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import type { StackNextSteps } from '@/composables/useStackPlan'
 import {
   affectedRefForBranch,
@@ -129,7 +130,7 @@ const hasGraph = computed(() => stackPreviewHasGraph(scopedPreview.value))
         <li data-stack-graph-legend="join">{{ STACK_COPY.previewGraphJoinLegend }}</li>
       </ul>
     </details>
-    <p v-if="rows.length === 0" class="text-gc-13 text-tx2">{{ STACK_COPY.previewEmpty }}</p>
+    <GcEmptyState v-if="rows.length === 0" icon="branch" :line="STACK_COPY.previewEmpty" />
     <div v-else class="overflow-x-auto rounded-gc-6 border border-bd">
       <table class="w-full text-left text-gc-12">
         <thead class="bg-bg2 text-tx3">
@@ -159,7 +160,7 @@ const hasGraph = computed(() => stackPreviewHasGraph(scopedPreview.value))
     </div>
     <div class="flex flex-col gap-gc-6 border-t border-bd pt-gc-12">
       <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ STACK_COPY.previewNextSteps }}</h3>
-      <p v-if="!hasNextSteps" data-stack-next-steps-empty class="text-gc-12 text-tx3">{{ STACK_COPY.previewNextStepsEmpty }}</p>
+      <GcEmptyState v-if="!hasNextSteps" data-stack-next-steps-empty icon="check" :line="STACK_COPY.previewNextStepsEmpty" />
       <ul v-else class="flex flex-col gap-gc-4">
         <li v-for="branch in scopedNextSteps.pushBranches" :key="`push-${branch}`" data-stack-next-step="push" class="text-gc-12_5 text-tx2">
           {{ STACK_COPY.previewPush(branch) }}

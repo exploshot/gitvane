@@ -779,6 +779,7 @@ describe('GcAgentsView', () => {
     const prompts = wrapper.findAll('[data-ui="agent-tooling.prompt"]')
     expect(prompts).toHaveLength(1)
     expect(prompts[0]?.text()).toBe(AGENT_WORKBENCH_COPY.selectRun)
+    expect(prompts[0]?.classes()).toContain('gc-empty-state--stage')
     expect(wrapper.findAll('[data-ui^="agent-workspace.detail."]')).toHaveLength(0)
     expect(wrapper.find('[data-ui="agent-workspace.console.lines"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="agent-workspace.messages"]').exists()).toBe(false)
@@ -1582,6 +1583,9 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView()
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-runs.empty"]').text()).toContain(AGENT_RUN_COPY.empty)
+    expect(wrapper.get('[data-ui="agent-runs.empty"]').classes()).toContain('gc-empty-state--stage')
+    await wrapper.get('[data-ui="agent-runs.new-task"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-author.form"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-run-id]')).toHaveLength(0)
   })
 

@@ -77,6 +77,15 @@ describe('GcReviewCanvasCard', () => {
     expect(preview.find('.diff-line-body').exists()).toBe(true)
   })
 
+  it('uses the shared state for an empty loaded preview and omits failed previews', async () => {
+    const wrapper = mount(GcReviewCanvasCard, {
+      props: { section: section(), fileId: 'file-1', path, diff: { ...diffFile, hunks: [] } },
+    })
+    expect(wrapper.get('.review-canvas-preview [data-ui="empty-state"]').exists()).toBe(true)
+    await wrapper.setProps({ diffError: 'Failed to load diff' })
+    expect(wrapper.find('.review-canvas-preview').exists()).toBe(false)
+  })
+
   it('exposes the long-diff action in the card header when available', async () => {
     const wrapper = mount(GcReviewCanvasCard, { props: { section: section(), fileId: 'file-1', path, fullDetailAvailable: true } })
     expect(wrapper.get('.review-canvas-actions').find('.review-canvas-open-detail').exists()).toBe(true)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -53,7 +54,7 @@ async function confirmRevoke(): Promise<void> {
     <div v-if="error !== null"><GcButton data-ui="repo.grants.retry" size="default" variant="secondary" @click="load">{{ copy.retry }}</GcButton></div>
 
 
-    <p v-if="!loading && error === null && grants.length === 0" data-ui="repo.grants.empty" class="text-tx2">{{ copy.empty }}</p>
+    <GcEmptyState v-if="!loading && error === null && grants.length === 0" data-ui="repo.grants.empty" icon="folder" :line="copy.empty" />
 
     <ul v-if="grants.length > 0" data-ui="repo.grants.list" class="flex flex-col gap-gc-8">
       <GcGrantRow v-for="grant in grants" :key="grant.identity" ui="repo.grants.row">

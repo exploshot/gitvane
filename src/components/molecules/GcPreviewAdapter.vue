@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { PREVIEW_COPY as copy, PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
 import type { PreviewAdapterSnapshot } from '@/types/generated/bindings'
 
@@ -25,8 +26,8 @@ const emit = defineEmits<{ focus: [instanceId: string] }>()
       <p v-if="visibleAdapter?.buildMode === 'developmentSsrHydrated'">{{ copy.adapterSsr }}</p>
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
-        <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-else-if="mappedInstances.length === 0" data-state="unsupported">{{ visibleAdapter.adapterName === 'svelte' && visibleAdapter.instances.length > 0 ? copy.adapterNoChangedInstances : visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
+        <GcEmptyState v-if="!visibleAdapter.capabilities.includes('focus')" icon="file" :line="copy.adapterNoFocus" />
+        <GcEmptyState v-else-if="mappedInstances.length === 0" data-state="unsupported" icon="file" :line="visibleAdapter.adapterName === 'svelte' && visibleAdapter.instances.length > 0 ? copy.adapterNoChangedInstances : visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty" />
         <ul v-else>
           <li v-for="instance in mappedInstances" :key="instance.instanceId">
             <code>{{ visibleAdapter.adapterName === 'vue' && instance.source.evidence === 'runtimeComponent' ? instance.source.path : copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>

@@ -9,7 +9,6 @@ import type { ContextMenuAction } from '@/constants/contextMenu'
 import { useFuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
 import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
-import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
@@ -145,12 +144,9 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     <template v-if="loadState === 'ready' && valid">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
       <GcFileSearch v-if="!knownClean" v-model="fileQuery" :matched="filtered.length" :total="rows.length" />
-      <p v-if="!clean && fileQuery.trim() && !filtered.length" class="p-gc-12 text-gc-12 text-tx3">{{ FILE_SEARCH_COPY.empty }}</p>
+      <GcEmptyState v-if="!clean && fileQuery.trim() && !filtered.length" icon="search" :line="FILE_SEARCH_COPY.empty" />
       <GcWorkingTreeHeader v-if="!knownClean" :style="{ marginRight: `${scrollbarWidth}px` }" />
-      <div v-if="knownClean" data-ui="working-tree-notice" role="status" class="flex items-center gap-gc-8 px-gc-14 py-gc-12 text-gc-12 text-tx2">
-        <GcIcon name="check" size="row" class="text-green" aria-hidden="true" />
-        <span>{{ REPOSITORY_STATUS_COPY.clean }}</span>
-      </div>
+      <GcEmptyState v-if="knownClean" data-ui="working-tree-notice" role="status" icon="check" :line="REPOSITORY_STATUS_COPY.clean" />
       <ul v-else ref="listRef" data-ui="working-tree-scroll" class="min-h-0 flex-1 overflow-y-auto">
         <template v-for="group in REPOSITORY_STATUS_GROUPS" :key="group">
           <li class="border-b border-bd bg-panel">

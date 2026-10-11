@@ -3,8 +3,8 @@ import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStackSectionHeader from '@/components/molecules/GcStackSectionHeader.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.vue'
 import { STACK_COPY, STACK_LIST_LABEL, STACK_OPERATION_STATE_TONES } from '@/constants/stacks'
 import { STACK_VIEW_COPY } from '@/constants/stackView'
@@ -52,7 +52,7 @@ const emit = defineEmits<{
                 <GcStatusPill v-for="latest in (state.discoveryState === 'available' ? state.operationsByStack[candidate.id] ?? [] : []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />
               </GcIsland>
             </nav>
-      <div v-if="repositoryReady && state.loadState === 'ready' && visibleStacks.length === 0" class="sp-list-empty"><GcIcon name="branch" size="card" class="text-ac" /><strong>{{ STACK_VIEW_COPY.noStacks }}</strong><span>{{ STACK_VIEW_COPY.noStacksDetail }}</span></div>
+      <GcEmptyState v-if="repositoryReady && state.loadState === 'ready' && visibleStacks.length === 0" data-stack-list-empty layout="stage" icon="branch" :line="STACK_VIEW_COPY.noStacks" :detail="STACK_VIEW_COPY.noStacksDetail" />
       <p v-if="repositoryReady && state.loadState === 'ready'" class="sp-list-footer">{{ visibleStacks.length === 0 ? STACK_VIEW_COPY.nativeStackCount(0) : STACK_VIEW_COPY.stackListFooter }}</p>
 
       <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'"
@@ -87,9 +87,6 @@ const emit = defineEmits<{
 .sp-health-dot.is-healthy { background: var(--gc-green); box-shadow: 0 0 0 var(--gc-size-3) var(--gc-passed); }
 .sp-health-dot.is-unavailable { background: var(--gc-tx3); box-shadow: 0 0 0 var(--gc-size-3) var(--gc-elev2); }
 .sp-list-footer { margin-top: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-14) var(--gc-size-6) 0; color: var(--gc-tx3); font-size: var(--gc-size-11); line-height: var(--gc-line-description); }
-.sp-list-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--gc-size-8); color: var(--gc-tx3); text-align: center; }
-.sp-list-empty strong { color: var(--gc-tx2); }
-.sp-list-empty span { max-width: var(--gc-size-180); }
 .sp-stack-card { --gc-island-border: var(--gc-bd); --gc-island-background: var(--gc-elev); }
 .sp-stack-card.is-selected { --gc-island-border: var(--gc-repo-card-border); --gc-island-background: var(--gc-repo-card-active); box-shadow: inset var(--gc-size-3) 0 0 var(--gc-ac); }
 .sp-stack-card:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }

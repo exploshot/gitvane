@@ -111,7 +111,8 @@ describe('GcReviewDetailPane', () => {
 
   it('keeps the diff pane quiet while its request is in flight', () => {
     const wrapper = mountPane({ loading: true })
-    expect(wrapper.get('.review-detail-pane-placeholder').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.get('[data-ui="empty-state"]').text()).toBe(REVIEW_DETAIL_PANE_COPY.loading)
+    expect(wrapper.get('[data-ui="empty-state"]').classes()).toContain('gc-empty-state--stage')
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/Loading/i)
     expect(wrapper.findComponent(GcReviewCommentableDiff).exists()).toBe(false)
@@ -146,6 +147,7 @@ describe('GcReviewDetailPane', () => {
     const wrapper = mountPane({ diff: null })
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).toContain(REVIEW_DETAIL_PANE_COPY.empty)
+    expect(wrapper.get('[data-ui="empty-state"]').classes()).toContain('gc-empty-state--stage')
     wrapper.unmount()
   })
 

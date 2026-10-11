@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
@@ -210,7 +211,7 @@ function requestBreakLease(leaseId: string): void {
           {{ WORKTREE_COPY.refresh }}
         </GcButton>
       </div>
-      <p v-if="repoPath === null" class="text-tx3">{{ WORKTREE_COPY.idle }}</p>
+      <GcEmptyState v-if="repoPath === null" icon="folder" :line="WORKTREE_COPY.idle" />
       <div v-else-if="loadState === 'error'" />
       <p v-else-if="!repositoryReady" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryLoading }}</p>
       <template v-else>
@@ -252,7 +253,7 @@ function requestBreakLease(leaseId: string): void {
         />
         <template v-if="worktreeLoadState === 'ready'">
           <GcButton :disabled="busy || !canPrune" @click="store.requestWorktreePrune()">{{ WORKTREE_COPY.prune }}</GcButton>
-          <p v-if="worktreeRows.length === 0" class="text-tx3">{{ WORKTREE_COPY.empty }}</p>
+          <GcEmptyState v-if="worktreeRows.length === 0" icon="folder" :line="WORKTREE_COPY.empty" />
           <ul v-else class="flex flex-col gap-gc-12">
             <GcContextMenu v-for="entry in rowsWithLease" :key="entry.row.worktree.path" as="li" :label="entry.row.worktree.path"
               :actions="worktreeActions(entry.row, entry.blockedReason)" @select="chooseWorktreeAction($event, entry.row)">

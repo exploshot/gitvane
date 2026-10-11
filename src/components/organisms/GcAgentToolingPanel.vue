@@ -84,7 +84,7 @@ function activate(active: boolean): void {
           <dt>{{ copy.configurationDigest }}</dt><dd>{{ tooling.preview.configurationDigest }}</dd>
           <dt>{{ copy.fence }}</dt><dd>{{ tooling.preview.fence }}</dd>
         </dl>
-        <p v-if="allowedTools.length === 0">{{ copy.noAllowedTools }}</p>
+        <GcEmptyState v-if="allowedTools.length === 0" icon="agents" :line="copy.noAllowedTools" />
         <ul>
           <li v-for="row in tooling.preview.policyDecisions" :key="row.tool" class="flex items-center gap-gc-8 py-gc-4 text-gc-12 text-tx2">
             <label>
@@ -116,7 +116,7 @@ function activate(active: boolean): void {
           <option v-for="server in orphanedServers" :key="server.serverId" :value="server.serverId">{{ server.serverId }}</option>
         </GcSelect>
       </label>
-      <p v-if="configuredServers.length === 0 && orphanedServers.length === 0 && !tooling.loading && !tooling.configurationError">{{ copy.noServers }}</p>
+      <GcEmptyState v-if="configuredServers.length === 0 && orphanedServers.length === 0 && !tooling.loading && !tooling.configurationError" icon="agents" :line="copy.noServers" />
       <p v-if="selectedServer?.definition" class="break-all text-gc-11_5 text-tx3" data-ui="agent-tooling.effective-digest">
         {{ copy.definitionDigest }}: {{ selectedServer.effectiveDigest }}
       </p>

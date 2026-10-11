@@ -111,13 +111,13 @@ defineProps<{
                   <template v-if="entry.measuredCostCount > 0">({{ entry.measuredCostCount }} / {{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.reportedAmountRuns }})</template>
                 </span>
               </div>
-              <p v-if="runStats.value.byAgentType.length === 0">{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p>
+              <GcEmptyState v-if="runStats.value.byAgentType.length === 0" icon="agents" :line="AGENT_WORKBENCH_COPY.statsEmpty" />
             </GcIsland>
             <GcIsland
               v-else-if="runStats?.state === 'repositoryUnavailable'"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-unavailable"
-            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p></GcIsland>
+            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><GcEmptyState icon="agents" :line="AGENT_WORKBENCH_COPY.statsEmpty" /></GcIsland>
             <GcIsland
               v-else-if="runStatsFailed"
               class="agents-metric-card"
@@ -142,9 +142,7 @@ defineProps<{
                   <span :style="{ width: `${runCount === 0 ? 0 : entry.count / runCount * 100}%` }" />
                 </div>
               </div>
-              <p v-if="metricIsolation.length === 0">
-                {{ AGENT_WORKBENCH_COPY.noRuns }}
-              </p>
+              <GcEmptyState v-if="metricIsolation.length === 0" icon="agents" :line="AGENT_WORKBENCH_COPY.noRuns" />
             </GcIsland>
             <GcIsland v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card agents-metric-throughput">
               <h4>
@@ -168,9 +166,7 @@ defineProps<{
                   <span :style="{ width: `${runCount === 0 ? 0 : entry[1] / runCount * 100}%` }" />
                 </div>
               </div>
-              <p v-if="metricThroughput.length === 0">
-                {{ AGENT_WORKBENCH_COPY.noRuns }}
-              </p>
+              <GcEmptyState v-if="metricThroughput.length === 0" icon="agents" :line="AGENT_WORKBENCH_COPY.noRuns" />
             </GcIsland>
           </div>
           <GcIsland

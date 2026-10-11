@@ -213,14 +213,14 @@ onBeforeUnmount(() => {
     <div v-else-if="detail" data-ui="agent-history.ready">
       <p class="text-gc-12 text-tx2">{{ detail.run.state === 'failed' || detail.run.state === 'recoveryBlocked' ? '' : detail.run.state }} · {{ detail.run.runId }}</p>
       <h3 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.steps }}</h3>
-      <p v-if="detail.steps.length === 0">{{ AGENT_RUN_COPY.noSteps }}</p>
+      <GcEmptyState v-if="detail.steps.length === 0" icon="agents" :line="AGENT_RUN_COPY.noSteps" />
       <ol v-else data-ui="agent-history.steps">
         <li v-for="step in detail.steps" :key="step.sequence" class="py-gc-4 text-gc-12">
           {{ step.sequence }} · {{ step.kind }} · {{ step.state === 'failed' ? '' : step.state }}
         </li>
       </ol>
       <h3 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.artifacts }}</h3>
-      <p v-if="detail.artifacts.length === 0">{{ AGENT_RUN_COPY.noArtifacts }}</p>
+      <GcEmptyState v-if="detail.artifacts.length === 0" icon="file" :line="AGENT_RUN_COPY.noArtifacts" />
       <ul v-else data-ui="agent-history.artifacts">
         <li v-for="artifact in detail.artifacts" :key="artifact.id" class="py-gc-4 text-gc-12">
           {{ artifact.kind }} · {{ artifact.sizeBytes }} B · SHA-256 {{ artifact.sha256Hex }}
@@ -237,7 +237,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-else-if="availablePool" data-ui="agent-history.pool-ready">
         <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolBindings }}</h4>
-        <p v-if="availablePool.bindings.length === 0">{{ AGENT_RUN_COPY.poolNoBindings }}</p>
+        <GcEmptyState v-if="availablePool.bindings.length === 0" icon="agents" :line="AGENT_RUN_COPY.poolNoBindings" />
         <ol v-else data-ui="agent-history.pool-bindings">
           <li v-for="binding in availablePool.bindings" :key="binding.generation" class="border-b border-bd py-gc-8 text-gc-12">
             <p class="font-semibold">{{ AGENT_RUN_COPY.poolBinding }} {{ binding.generation }} · {{ binding.accountId }}</p>
@@ -250,7 +250,7 @@ onBeforeUnmount(() => {
           </li>
         </ol>
         <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolAccounts }}</h4>
-        <p v-if="availablePool.accounts.length === 0">{{ AGENT_RUN_COPY.poolNoAccounts }}</p>
+        <GcEmptyState v-if="availablePool.accounts.length === 0" icon="agents" :line="AGENT_RUN_COPY.poolNoAccounts" />
         <ul v-else data-ui="agent-history.pool-accounts">
           <li v-for="account in availablePool.accounts" :key="account.accountId" class="border-b border-bd py-gc-8 text-gc-12">
             <p class="font-semibold">{{ account.accountId }}</p>
@@ -259,7 +259,7 @@ onBeforeUnmount(() => {
           </li>
         </ul>
         <h4 class="mt-gc-12 text-gc-12 font-semibold">{{ AGENT_RUN_COPY.poolCapacity }}</h4>
-        <p v-if="capacitySeries.length === 0">{{ AGENT_RUN_COPY.poolNoCapacity }}</p>
+        <GcEmptyState v-if="capacitySeries.length === 0" icon="clock" :line="AGENT_RUN_COPY.poolNoCapacity" />
         <ol v-else class="max-h-72 overflow-auto" data-ui="agent-history.pool-capacity">
           <li v-for="(sample, index) in capacitySeries" :key="index" class="py-gc-4 text-gc-12">
             <time>{{ formatTime(sample.observedAtMs) }}</time> · {{ AGENT_RUN_COPY.poolEligible }}: {{ sample.eligibleSlots }} · {{ AGENT_RUN_COPY.poolCooling }}: {{ sample.coolingSlots }}

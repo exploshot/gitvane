@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { ref, watch } from 'vue'
 import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
@@ -106,7 +107,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
     </div>
     <p v-if="busy" class="mt-gc-8 text-gc-12 text-tx2">{{ COPY.loading }}</p>
     <div v-if="mode === 'history' && !busy && failure === null" class="mt-gc-8">
-      <p v-if="history.length === 0" class="text-gc-12 text-tx2">{{ COPY.noHistory }}</p>
+      <GcEmptyState v-if="history.length === 0" icon="clock" :line="COPY.noHistory" />
       <div v-for="entry in history" :key="entry.sha" class="flex gap-gc-8 py-gc-4 text-gc-12">
         <GcButton size="text" variant="link" type="button" class="font-mono" @click="emit('navigate', entry.sha)">{{ entry.sha.slice(0, FILE_INSPECTION_SHA_PREFIX_LENGTH) }}</GcButton>
         <GcButton unstyled type="button" class="min-w-0 flex-1 truncate text-left text-tx" :title="COPY.openDiff" @click="openDiff(entry)">{{ entry.summary }}</GcButton>
@@ -116,7 +117,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
     <GcCommitDiffPreview v-if="diff !== null && diffPath !== null && diffTarget !== null && repoPath !== null && mode === 'history'"
       :file="diff" :path="diffPath" :repo-path="repoPath" :target="diffTarget" />
     <div v-if="mode === 'blame' && !busy && failure === null" class="mt-gc-8 overflow-x-auto">
-      <p v-if="blame?.lines.length === 0" class="text-gc-12 text-tx2">{{ COPY.noLines }}</p>
+      <GcEmptyState v-if="blame?.lines.length === 0" icon="file" :line="COPY.noLines" />
       <div v-for="line in blame?.lines ?? []" :key="line.number" class="flex gap-gc-8 font-mono text-gc-11_5 whitespace-pre">
         <span class="text-tx3">{{ line.number }}</span>
         <GcButton size="text" variant="link" type="button" :title="line.summary" @click="emit('navigate', line.sha)">{{ line.sha.slice(0, FILE_INSPECTION_SHA_PREFIX_LENGTH) }}</GcButton>

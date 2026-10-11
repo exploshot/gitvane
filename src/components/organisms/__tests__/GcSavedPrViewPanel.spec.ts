@@ -330,6 +330,7 @@ describe('GcSavedPrViewPanel', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-ui="saved-pr-views.no-account"]').text()).toBe(SAVED_PR_VIEW_COPY.noAccount)
+    expect(wrapper.get('[data-ui="saved-pr-views.no-account"]').classes()).toContain('gc-empty-state--inline')
     expect(wrapper.findAll('[data-ui="saved-pr-views.row"]')).toHaveLength(0)
     expect(mockCommands.listSavedPrViews).not.toHaveBeenCalled()
   })

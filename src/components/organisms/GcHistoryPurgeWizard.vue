@@ -256,7 +256,7 @@ function addSelectedAuditPaths(): void {
           <h3 class="font-semibold">{{ copy.affectedRefs }}</h3>
           <ul><li v-for="change in activeReport.refsUpdated" :key="change.refName" class="break-all font-mono">{{ change.refName }} → {{ change.newOid }}</li></ul>
           <h3 class="font-semibold">{{ copy.remotes }}</h3>
-          <p v-if="activeReport.remotesContaining.length === 0">{{ copy.noRemotes }}</p>
+          <GcEmptyState v-if="activeReport.remotesContaining.length === 0" icon="remote" :line="copy.noRemotes" />
           <ul v-else><li v-for="remote in activeReport.remotesContaining" :key="remote.refName" class="break-all font-mono">{{ remote.refName }}</li></ul>
           <p>{{ copy.backup }}</p>
           <p>{{ copy.lfs }}</p>

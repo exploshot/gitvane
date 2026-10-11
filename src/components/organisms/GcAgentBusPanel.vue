@@ -69,7 +69,7 @@ function releaseHeld(entry: BusConversationEntry): void {
           <p v-if="bus.reviewBridge?.threadId === bus.selectedThreadId" data-ui="agent-bus.review-ref">
             {{ bus.reviewBridge.reviewRef }} · {{ bus.reviewBridge.principalId }}
           </p>
-          <p v-if="bus.selectedThreadId === null">{{ AGENT_BUS_COPY.selectThread }}</p>
+          <GcEmptyState v-if="bus.selectedThreadId === null" icon="messageSquare" :line="AGENT_BUS_COPY.selectThread" layout="stage" />
           <template v-else>
             <ol class="grid gap-gc-8">
               <li v-for="item in selected" :key="item.message.id" class="rounded border border-bd p-gc-8">

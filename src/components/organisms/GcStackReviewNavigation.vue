@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, watch } from 'vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
@@ -22,7 +23,7 @@ const groups = computed(() => state.value?.navigation ? [
     <GcMenuItem :disabled="disabled || state?.busy" @click="stacks.discover(id)">{{ copy.discover }}</GcMenuItem>
 
     <template v-if="state && !state.busy && !state.error && !state.navigation">
-      <p v-if="state.choices.length === 0">{{ copy.empty }}</p>
+      <GcEmptyState v-if="state.choices.length === 0" icon="branch" :line="copy.empty" />
       <div v-else :aria-label="copy.choose">
         <GcMenuItem v-for="stack in state.choices" :key="stack.id" :disabled="disabled"
           @click="stacks.associate(id, stack.id)">{{ stack.id }} · {{ stack.trunkBranch }} · {{ state.repoPath }}</GcMenuItem>

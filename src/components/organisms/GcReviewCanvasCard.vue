@@ -3,6 +3,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_CARD_COPY, REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -116,15 +117,14 @@ function openFullDetail(event: MouseEvent): void {
         </GcButton>
       </div>
     </div>
-    <div v-if="density !== '0.1x' && !expanded" class="review-canvas-preview" data-review-canvas-no-pan :aria-busy="!diffError && previewPending">
-      <div v-if="diffError" class="review-canvas-preview-empty" />
-      <div v-else-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true">
+    <div v-if="density !== '0.1x' && !expanded && !diffError" class="review-canvas-preview" data-review-canvas-no-pan :aria-busy="previewPending">
+      <div v-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true">
         <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-preview-skeleton-line" />
       </div>
       <template v-else-if="previewLines.length > 0">
         <GcDiffLine v-for="(line, index) in previewLines" :key="index" :line="line" :data-review-new-line="markStatus === 'changed' && line.origin === 'addition' ? true : undefined" />
       </template>
-      <p v-else class="review-canvas-preview-empty">{{ REVIEW_CANVAS_NODE_COPY.diffEmpty }}</p>
+      <GcEmptyState v-else icon="fileDiff" :line="REVIEW_CANVAS_NODE_COPY.diffEmpty" />
     </div>
     <GcButton size="roundStep" variant="raised"
       type="button"
@@ -287,5 +287,4 @@ function openFullDetail(event: MouseEvent): void {
 }
 .review-canvas-preview-pending { display: grid; align-content: start; gap: var(--gc-size-8); height: 100%; padding: var(--gc-size-10); }
 .review-canvas-preview-skeleton-line { height: var(--gc-size-12); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
-.review-canvas-preview-empty { padding: var(--gc-size-10); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 </style>

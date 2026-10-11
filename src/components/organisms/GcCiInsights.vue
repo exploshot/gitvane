@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -85,7 +86,7 @@ onBeforeUnmount(() => { generation += 1 })
               <time>{{ copy.time(point.completedAtSeconds) }}</time> · {{ copy.seconds(point.durationSeconds) }}
             </li>
           </ol>
-          <p v-else>{{ copy.noDurations }}</p>
+          <GcEmptyState v-else icon="clock" :line="copy.noDurations" />
         </div>
         <h4>{{ copy.slowestJobs }}</h4>
         <table v-if="result.data.slowestJobs.length">
@@ -96,7 +97,7 @@ onBeforeUnmount(() => { generation += 1 })
             </tr>
           </tbody>
         </table>
-        <p v-else>{{ copy.noDurations }}</p>
+        <GcEmptyState v-else icon="clock" :line="copy.noDurations" />
       </template>
     </template>
   </section>

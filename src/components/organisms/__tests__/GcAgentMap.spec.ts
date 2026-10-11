@@ -32,6 +32,7 @@ describe('GcAgentMap', () => {
     expect(wrapper.findAll('.agents-map-node').length).toBeGreaterThan(0)
     expect(wrapper.get('.agents-map-node.root').text()).toContain(AGENT_MAP_COPY.orchestrator)
     expect(wrapper.get('[data-ui="agent-workspace.map.empty"]').text()).toContain(AGENT_MAP_COPY.emptyTitle)
+    expect(wrapper.get('[data-ui="agent-workspace.map.empty"]').classes()).toContain('gc-empty-state--stage')
     expect(wrapper.find('.agents-map-node.worktree').exists()).toBe(false)
     await wrapper.get('[data-ui="agent-workspace.map.empty"] button').trigger('click')
     expect(wrapper.emitted('newTask')).toHaveLength(1)

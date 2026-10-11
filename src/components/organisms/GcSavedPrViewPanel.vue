@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
 import { ref, watch } from 'vue'
 
@@ -93,9 +94,9 @@ async function confirmRemoval(id: string): Promise<void> {
     </GcExplorerSectionHeader>
 
     <div v-show="open" :aria-busy="loadState === 'loading'" :data-ui="`${NAMESPACE}.body`">
-      <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.noAccount }}</p>
+      <GcEmptyState v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" icon="pullRequests" :line="SAVED_PR_VIEW_COPY.noAccount" />
       <template v-else-if="loadError !== null"></template>
-      <p v-else-if="loadState !== 'loading' && entries.length === 0" :data-ui="`${NAMESPACE}.empty`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.empty }}</p>
+      <GcEmptyState v-else-if="loadState !== 'loading' && entries.length === 0" :data-ui="`${NAMESPACE}.empty`" icon="pullRequests" :line="SAVED_PR_VIEW_COPY.empty" />
       <template v-else-if="entries.length > 0">
         <ul
           ref="listRef"

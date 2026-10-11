@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, ref, toRef, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -219,13 +220,12 @@ function onFileListKeydown(event: KeyboardEvent): void {
             </GcButton>
           </div>
         </div>
-        <p
+        <GcEmptyState
           v-if="scopedFiles.length === 0 && (files.length > 0
             || expectedFileCount === 0 && (filesPageError === null || filesPageError === undefined))"
-          class="p-gc-12 text-gc-13 text-tx3"
-        >
-          {{ stackScope && files.length > 0 ? REVIEW_FILE_TREE_COPY.emptyScope : REVIEW_DIFF_COPY.noFiles }}
-        </p>
+          icon="file"
+          :line="stackScope && files.length > 0 ? REVIEW_FILE_TREE_COPY.emptyScope : REVIEW_DIFF_COPY.noFiles"
+        />
       </GcIsland>
 </template>
 

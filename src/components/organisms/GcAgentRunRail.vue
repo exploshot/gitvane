@@ -23,6 +23,7 @@ defineEmits<{
   'update:ownershipOpen': [value: boolean]
   retry: []
   'select-run': [runId: AgentRunId]
+  'new-task': []
 }>()
 </script>
 
@@ -46,7 +47,7 @@ defineEmits<{
                 :placeholder="AGENT_WORKBENCH_COPY.searchRuns"
                 data-ui="agent-workspace.search" />
             </div>
-            <div class="agents-rail-list">
+            <div class="agents-rail-list" :class="{ 'agents-rail-list--empty': agentRuns.phase === 'ready' && runList.length === 0 }">
               <div v-if="agentRuns.phase === 'repositoryUnavailable'" data-ui="agent-runs.unavailable" />
               <div v-else-if="agentRuns.phase === 'authorization'" data-ui="agent-runs.authorization" />
               <div
@@ -70,13 +71,15 @@ defineEmits<{
                 data-ui="agent-runs.empty"
                 icon="agents"
                 :line="AGENT_RUN_COPY.empty"
-              />
-              <p
-                v-else-if="matchingRuns.length === 0"
-                class="agents-rail-state"
+                layout="stage"
               >
-                {{ AGENT_WORKBENCH_COPY.noMatches }}
-              </p>
+                <GcButton variant="primary" size="row" data-ui="agent-runs.new-task" @click="$emit('new-task')">{{ AGENT_WORKBENCH_COPY.newTask }}</GcButton>
+              </GcEmptyState>
+              <GcEmptyState
+                v-else-if="matchingRuns.length === 0"
+                icon="search"
+                :line="AGENT_WORKBENCH_COPY.noMatches"
+              />
               <template
                 v-for="group in AGENT_RAIL_GROUPS"
                 :key="group"
@@ -146,9 +149,7 @@ defineEmits<{
                 class="agents-ownership"
                 data-ui="agent-runs.worktrees"
               >
-                <p v-if="agentRuns.owners.length === 0">
-                  {{ AGENT_WORKBENCH_COPY.ownershipEmpty }}
-                </p>
+                <GcEmptyState v-if="agentRuns.owners.length === 0" icon="folder" :line="AGENT_WORKBENCH_COPY.ownershipEmpty" />
                 <ul v-else>
                   <li
                     v-for="row in agentRuns.owners"

@@ -125,7 +125,7 @@ const {
           <GcAgentRunRail v-model:run-query="runQuery" v-model:ownership-open="ownershipOpen"
             :agent-runs="agentRuns" :run-list="runList" :matching-runs="matchingRuns"
             :selected-run-id="selectedRunId" :run-title="runTitle" :run-group="runGroup"
-            @retry="retryAgentRuns" @select-run="selectRun" />
+            @retry="retryAgentRuns" @select-run="selectRun" @new-task="taskModalOpen = true" />
           <GcIsland
             as="main"
             class="agents-main"
@@ -222,7 +222,9 @@ const {
               <GcEmptyState
                 v-else
                 icon="agents"
+                layout="stage"
                 :line="AGENT_WORKBENCH_COPY.selectRun"
+                class="agents-detail-prompt"
                 data-ui="agent-tooling.prompt"
               />
               <nav
@@ -314,12 +316,7 @@ const {
                         </span>
                       </li>
                     </ol>
-                    <p
-                      v-if="detail.steps.length === 0"
-                      class="agents-muted"
-                    >
-                      {{ AGENT_RUN_COPY.noSteps }}
-                    </p>
+                    <GcEmptyState v-if="detail.steps.length === 0" icon="agents" :line="AGENT_RUN_COPY.noSteps" />
                   </div>
                   <div
                     v-show="detailTab === 'timeline'"
@@ -342,9 +339,7 @@ const {
                         </span>
                       </li>
                     </ol>
-                    <p v-if="detail.steps.length === 0">
-                      {{ AGENT_RUN_COPY.noSteps }}
-                    </p>
+                    <GcEmptyState v-if="detail.steps.length === 0" icon="agents" :line="AGENT_RUN_COPY.noSteps" />
                   </div>
                 </template>
                 <div v-if="selectedRun" v-show="detailTab === 'events'">
@@ -500,6 +495,7 @@ const {
 .agents-rail-header input, .agents-task-modal input, .agents-task-modal textarea { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .agents-rail-list { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-8); }
 .agents-rail-state { padding: var(--gc-size-12); color: var(--gc-tx2); }
+.agents-rail-list--empty { display: flex; flex-direction: column; }
 .agents-run-group h4 { display: flex; justify-content: space-between; padding: var(--gc-size-12) var(--gc-size-4) var(--gc-size-6); text-transform: uppercase; letter-spacing: .04em; font-size: calc(var(--gc-size-10) + var(--gc-ui-font-offset)); color: var(--gc-tx3); }
 .agents-run-card { display: flex; flex-direction: column; align-items: stretch; gap: var(--gc-size-6); width: 100%; text-align: left; padding: var(--gc-size-10); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); margin-bottom: var(--gc-size-6); }
 .agents-run-card.selected { border-color: var(--gc-ac); background: var(--gc-acbg); box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
@@ -518,6 +514,7 @@ const {
 .agents-ownership li { display: grid; gap: var(--gc-size-4); border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8) 0; }
 .agents-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .agents-detail { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-16); }
+.agents-detail > .agents-detail-prompt { min-height: 100%; max-width: none; }
 .agents-detail-title { display: flex; align-items: center; gap: var(--gc-size-10); }
 .agents-detail-name { flex: 1; min-width: 0; }
 .agents-detail-name h3 { font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 650; }

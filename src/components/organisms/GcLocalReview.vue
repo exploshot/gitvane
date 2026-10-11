@@ -307,7 +307,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
       </template>
     </div>
     <div v-else-if="review.section === 'comments'" class="local-review-section" data-ui="local-review.comments">
-      <p v-if="!review.threadsLoading && review.threads.length === 0">{{ copy.noComments }}</p>
+      <GcEmptyState v-if="!review.threadsLoading && review.threads.length === 0" icon="messageSquare" :line="copy.noComments" />
       <article v-for="thread in review.threads" :key="thread.id" class="local-review-thread" data-ui="local-review.thread">
         <p class="font-mono">{{ thread.anchor.filePath }}:{{ thread.anchor.lineStart }}</p>
         <p v-for="comment in thread.comments" :key="comment.id">
@@ -330,14 +330,14 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
         {{ agentCopy.start }}
       </GcButton>
       <p v-if="agentUnavailable !== 'repositoryUnavailable'">{{ agentCopy.checkNotice }}</p>
-      <p v-if="agentUnavailable !== 'repositoryUnavailable' && !agentLoading && agentReports.length === 0">{{ agentCopy.noReports }}</p>
+      <GcEmptyState v-if="agentUnavailable !== 'repositoryUnavailable' && !agentLoading && agentReports.length === 0" icon="agents" :line="agentCopy.noReports" />
       <article v-for="report in agentUnavailable === 'repositoryUnavailable' ? [] : agentReports" :key="report.runId" class="local-review-thread" data-ui="local-review.agent-report">
         <strong>{{ agentCopy.apiAudit }}</strong>
         <p>{{ report.apiAudit }}</p>
         <strong>{{ agentCopy.dependencyAudit }}</strong>
         <p>{{ report.dependencyAudit }}</p>
         <strong>{{ agentCopy.pending }}</strong>
-        <p v-if="report.suggestions.length === 0">{{ agentCopy.noSuggestions }}</p>
+        <GcEmptyState v-if="report.suggestions.length === 0" icon="check" :line="agentCopy.noSuggestions" />
         <article v-for="suggestion in report.suggestions" :key="suggestion.id" class="local-review-thread" data-ui="local-review.agent-suggestion">
           <p class="font-mono">{{ suggestion.filePath }}:{{ suggestion.line }}</p>
           <p>{{ suggestion.body }}</p>

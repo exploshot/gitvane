@@ -46,6 +46,7 @@ export const REVIEW_DETAIL_PANE_COPY = {
   close: 'Close review pane',
   collapsedRailLabel: 'Review pane collapsed',
   empty: 'Select a change to review its diff.',
+  loading: 'Loading diff…',
   unmarkReviewed: 'Clear reviewed mark',
   reviewedAtOlderHead: 'Needs re-check · reviewed at an older head',
   changedSinceReview: 'Changed since your review',

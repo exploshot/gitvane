@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -157,9 +158,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         <GcIcon name="close" />
       </GcButton>
     </header>
-    <p v-if="store.selection === null">
-      {{ COPY.empty }}
-    </p>
+    <GcEmptyState v-if="store.selection === null" icon="file" :line="COPY.empty" layout="stage" />
     <section class="grid gap-gc-6">
       <h3 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
         {{ COPY.security }}
@@ -272,9 +271,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       />
     </template>
     <template v-if="insight !== null">
-      <p v-if="insight.findings.length === 0">
-        {{ COPY.noFindings }}
-      </p>
+      <GcEmptyState v-if="insight.findings.length === 0" icon="check" :line="COPY.noFindings" />
       <article
         v-for="finding in insight.findings"
         :key="finding.identifier.primary"
@@ -370,9 +367,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
           {{ store.comparison.status === 'clear' ? DEPENDENCY_STATUS_COPY.clear : '' }}
         </p>
       </div>
-      <p class="leading-gc-description">
-        {{ COPY.noComparison }}
-      </p>
+      <GcEmptyState icon="fileDiff" :line="COPY.noComparison" />
       <section
         v-for="side in comparisonEvidence"
         :key="side.id"
@@ -383,9 +378,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         <h4 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
           {{ side.label }}
         </h4>
-        <p v-if="side.bundles.length === 0">
-          {{ COPY.noEvidence }}
-        </p>
+        <GcEmptyState v-if="side.bundles.length === 0" icon="file" :line="COPY.noEvidence" />
         <GcDefinitionList
           v-for="(bundle, index) in side.bundles"
           :key="index"

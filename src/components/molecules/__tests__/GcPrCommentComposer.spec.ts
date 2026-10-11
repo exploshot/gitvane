@@ -48,6 +48,7 @@ describe('GcPrCommentComposer', () => {
     expect(tabs[1]!.attributes('aria-selected')).toBe('true')
     expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0'])
     expect(wrapper.find('.rv-composer-preview').exists()).toBe(true)
+    expect(wrapper.get('.rv-composer-preview').classes()).toContain('gc-empty-state--inline')
 
     await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' })
     expect(document.activeElement).toBe(tabs[0]!.element)

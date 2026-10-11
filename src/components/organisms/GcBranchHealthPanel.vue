@@ -218,7 +218,7 @@ async function deleteSelected(): Promise<void> {
           <GcButton variant="danger" size="sm" class="ml-auto" data-ui="branch-health.delete-selected"
             :disabled="deleting || selectedEntries.length === 0" @click="confirming = true">{{ copy.deleteSelected(selectedEntries.length) }}</GcButton>
         </div>
-        <GcEmptyState v-if="eligibleCount === 0" icon="branch" :line="copy.nothingToClean" :detail="copy.nothingToCleanHint" role="status" />
+        <GcEmptyState v-if="eligibleCount === 0" icon="branch" layout="stage" :line="copy.nothingToClean" :detail="copy.nothingToCleanHint" role="status" />
         <div class="branch-health-table" role="table" :aria-label="copy.cleanup">
           <div class="branch-health-row branch-health-head" role="row">
             <span role="columnheader" :aria-label="copy.selection" />

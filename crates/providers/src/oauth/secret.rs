@@ -7,6 +7,7 @@ use crate::contract::{
     credential_owner::CredentialOwner,
     identity::AccountScope,
 };
+use crate::credential_store;
 
 pub const ENVELOPE_VERSION: u8 = 1;
 pub const MAX_ENVELOPE_BYTES: usize = 16 * 1024;
@@ -189,21 +190,11 @@ pub trait OAuthCredentialStore: Send + Sync {
 
 pub struct OsOAuthCredentialStore;
 
-impl OsOAuthCredentialStore {
-    // see NGG-226: entry delegates to pure CredentialOwner factory derivation.
-    fn entry(scope: &AccountScope) -> Result<keyring::Entry> {
-        let owner = CredentialOwner::for_oauth(scope);
-        keyring::Entry::new(owner.service(), owner.account())
-            .map_err(|_| credential_error(scope, "OS credential store is unavailable"))
-    }
-}
-
 impl OAuthCredentialStore for OsOAuthCredentialStore {
     fn load(&self, scope: &AccountScope) -> Result<OAuthCredentialEnvelope> {
-        let mut bytes = Self::entry(scope)?.get_secret().map_err(|error| match error {
-            keyring::Error::NoEntry => credential_error(scope, "OAuth credential is not connected"),
-            _ => credential_error(scope, "OS credential store could not read the OAuth credential"),
-        })?;
+        let owner = CredentialOwner::for_oauth(scope);
+        let mut bytes = credential_store::read(owner.service(), owner.account())?
+            .ok_or_else(|| credential_error(scope, "OAuth credential is not connected"))?;
         let envelope = OAuthCredentialEnvelope::decode(&bytes);
         bytes.fill(ERASED_BYTE);
         envelope
@@ -211,20 +202,14 @@ impl OAuthCredentialStore for OsOAuthCredentialStore {
 
     fn save(&self, scope: &AccountScope, envelope: &OAuthCredentialEnvelope) -> Result<()> {
         let mut bytes = envelope.encode()?;
-        let saved = Self::entry(scope)?.set_secret(&bytes).map_err(|_| {
-            credential_error(scope, "OS credential store could not save the OAuth credential")
-        });
+        let owner = CredentialOwner::for_oauth(scope);
+        let saved = credential_store::write(owner.service(), owner.account(), &bytes);
         bytes.fill(ERASED_BYTE);
         saved
     }
 
     fn disconnect(&self, scope: &AccountScope) -> Result<()> {
-        match Self::entry(scope)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(credential_error(
-                scope,
-                "OS credential store could not remove the OAuth credential",
-            )),
-        }
+        let owner = CredentialOwner::for_oauth(scope);
+        credential_store::delete(owner.service(), owner.account())
     }
 }

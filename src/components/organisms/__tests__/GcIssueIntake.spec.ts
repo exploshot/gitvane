@@ -1,4 +1,5 @@
 import { useMessagesStore } from '@/stores/messages'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -287,6 +288,17 @@ it('shows typed unavailable when no repository is open', async () => {
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).toContain(copy.noRepository)
   expect(ipc.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+})
+
+it('shows keychain unavailability with a retry action', async () => {
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
+    code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/keychain' } })
+  await flushPromises()
+  expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
+  expect(wrapper.get('[data-ui="issues.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+  expect(wrapper.get('[data-ui="issues.credential-store-unavailable"] button').text()).toBe(CREDENTIAL_STORE_COPY.retry)
 })
 
 it('shows a typed unavailable remote session without a provider error toast', async () => {

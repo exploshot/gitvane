@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
 } from '@/constants/providers'
@@ -24,6 +25,7 @@ interface ProviderState {
   unavailable: ProviderAccountUnavailable[]
   error: string | null
   accountLoadDetails: string | null
+  accountLoadCode: string | null
   busy: boolean
   connecting: boolean
   availability: ProviderOAuthAvailability | null
@@ -53,7 +55,7 @@ function pause(milliseconds: number): Promise<void> {
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
     accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0,
-    unavailable: [], error: null, accountLoadDetails: null,
+    unavailable: [], error: null, accountLoadDetails: null, accountLoadCode: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
   }),
@@ -71,6 +73,7 @@ export const useProvidersStore = defineStore('providers', {
       const request = ++this.accountLoadGeneration
       this.accountsLoading = true
       this.accountLoadDetails = null
+      this.accountLoadCode = null
       const toasts = useToastStore()
       try {
         const result = await commands.listProviderAccounts()
@@ -79,6 +82,7 @@ export const useProvidersStore = defineStore('providers', {
           this.accountsLoaded = false
           const message = PROVIDER_COPY.operationFailed
           this.accountLoadDetails = result.error.message
+          this.accountLoadCode = ipcErrorCode(result.error) ?? null
           this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
           return
@@ -105,10 +109,14 @@ export const useProvidersStore = defineStore('providers', {
         for (const account of result.data.unavailable) useMessagesStore().add({
           key: `provider-account:${account.connectionId}`,
           identity: { kind: 'provider-account', subject: account.connectionId },
+          failure: { kind: 'provider-account', code: 'errorCode' in account && typeof account.errorCode === 'string' ? account.errorCode : undefined,
+            provider: account.connectionId },
           severity: 'warning', source: PROVIDER_COPY.operationFailed,
-          text: PROVIDER_COPY.operationFailed, detail: account.detail,
+          text: 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+            ? CREDENTIAL_STORE_COPY.unavailable : PROVIDER_COPY.operationFailed, detail: account.detail,
         })
         this.accountLoadDetails = null
+        this.accountLoadCode = null
         this.error = null
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
       } catch (reason: unknown) {
@@ -116,6 +124,7 @@ export const useProvidersStore = defineStore('providers', {
           this.accountsLoaded = false
           const message = PROVIDER_COPY.operationFailed
           this.accountLoadDetails = errorMessage(reason, message)
+          this.accountLoadCode = ipcErrorCode(reason) ?? null
           this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
         }

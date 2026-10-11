@@ -5,6 +5,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { retryCredentialStore } from '@/api/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
@@ -37,11 +39,14 @@ const workspace = useWorkspaceStore()
 const localSelected = ref(false)
 const filtersOpen = ref(false)
 const {
-  bucket, rows, counts, loading, error, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
+  bucket, rows, counts, loading, error, errorCode, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
   accountTruncated, filter, filterFields, savedFilterId, savedFilters, pendingSaveCount,
   hiddenCount,
 } = storeToRefs(store)
-const { accounts, accountsLoading } = storeToRefs(useProvidersStore())
+const providerStore = useProvidersStore()
+const { accounts, accountsLoading } = storeToRefs(providerStore)
+const providerCredentialUnavailable = computed(() => providerStore.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+  || providerStore.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE))
 const allCount = computed(() => {
   if (bucket.value === null) return rows.value.length
   const identities = PR_INBOX_BUCKETS.flatMap(entry => store.pages[entry]?.items ?? [])
@@ -59,7 +64,8 @@ function openLocal(id: string, title: string): void {
   shell.navigate({ view: 'review', surface: shell.repositorySurface })
 }
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
-  subject: () => copy.loading })
+  subject: () => copy.loading, failure: () => error.value,
+  cancelled: () => errorCode.value === CREDENTIAL_STORE_UNAVAILABLE_CODE })
 
 const titleText = ref('')
 const repositoryText = ref('')
@@ -241,7 +247,10 @@ async function saveFilter(): Promise<void> {
       </div>
     </template>
     <template v-else>
-    <GcEmptyState v-if="accounts.length === 0 && !accountsLoading" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
+    <GcEmptyState v-if="accounts.length === 0 && !accountsLoading && providerCredentialUnavailable" data-ui="pr-inbox.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
+      <GcButton @click="retryCredentialStore(() => providerStore.loadAccounts())">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
+    </GcEmptyState>
+    <GcEmptyState v-else-if="accounts.length === 0 && !accountsLoading" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
     <template v-else-if="accounts.length > 0">
 
     <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
@@ -262,6 +271,9 @@ async function saveFilter(): Promise<void> {
     </div>
 
     <div v-if="rows.length === 0 && loading" />
+    <GcEmptyState v-else-if="rows.length === 0 && errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE" data-ui="pr-inbox.credential-store-unavailable" icon="warning" :line="CREDENTIAL_STORE_COPY.unavailable" :detail="CREDENTIAL_STORE_COPY.detail">
+      <GcButton @click="retryCredentialStore(() => store.load())">{{ CREDENTIAL_STORE_COPY.retry }}</GcButton>
+    </GcEmptyState>
     <div v-else-if="rows.length === 0 && displayedError !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
       <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>
     </div>

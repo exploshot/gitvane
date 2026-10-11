@@ -59,6 +59,16 @@ fn provider_account_mismatch_maps_to_credential_without_losing_diagnostic() {
 }
 
 #[test]
+fn credential_store_unavailable_maps_to_its_ipc_code() {
+    let error = Error::CredentialStoreUnavailable {
+        reason: shared_errors::CredentialStoreUnavailableReason::PromptPending,
+    };
+    let ipc = IpcError::from(&error);
+    assert_eq!(ipc.code, IpcErrorCode::CredentialStoreUnavailable);
+    assert_eq!(error.code(), "credential_store_unavailable");
+}
+
+#[test]
 fn agent_lease_and_remote_grant_errors_keep_distinct_ipc_codes() {
     let cases = [
         (Error::AgentLeaseAdvisoryBusy, IpcErrorCode::AgentLeaseAdvisoryBusy),

@@ -120,6 +120,23 @@ pub enum TransportCause {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialStoreUnavailableReason {
+    Locked,
+    PromptPending,
+    Denied,
+}
+
+impl std::fmt::Display for CredentialStoreUnavailableReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Locked => "locked",
+            Self::PromptPending => "waiting for approval",
+            Self::Denied => "denied",
+        })
+    }
+}
+
 impl std::fmt::Display for TransportCause {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
@@ -475,6 +492,9 @@ pub enum Error {
 
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
+
+    #[error("credential store unavailable: {reason}")]
+    CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason },
 
     #[error("credential file refused: {reason}")]
     CredentialFile { reason: &'static str },

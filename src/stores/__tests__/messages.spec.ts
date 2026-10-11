@@ -4,10 +4,24 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.useRealTimers()
+})
+
+it('records credential store unavailability once per account for the session', () => {
+  const messages = useMessagesStore()
+  for (const account of ['one', 'one', 'two']) messages.add({
+    key: 'keychain', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
+    severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.',
+  })
+  expect(messages.items).toHaveLength(2)
+  messages.clear()
+  messages.add({ key: 'again', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'one' },
+    severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.' })
+  expect(messages.items).toHaveLength(0)
 })
 
 it('deduplicates errors within the window and updates one toast', () => {

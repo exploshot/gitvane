@@ -6,6 +6,7 @@ import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
@@ -16,6 +17,7 @@ import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 export type RepositoryProviderLink =
   | { kind: 'notLinked'; reason: NotLinkedReason }
   | { kind: 'authorization'; message: string; code?: string }
+  | { kind: 'credentialStoreUnavailable'; message: string; code: string }
   | { kind: 'unavailable'; scope: 'repository' | 'remoteSession'; message: string; code?: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
@@ -23,6 +25,10 @@ export type RepositoryProviderLink =
 
 async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts(providers)
+  if (providers.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+    || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
+    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
+  }
   if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.accountLoadDetails ?? providers.error }
   const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
@@ -32,6 +38,9 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
 }
 
 function unavailableForCode(code: string): RepositoryProviderLink | null {
+  if (code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+    return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code }
+  }
   if (code === REPOSITORY_SESSION_ERROR_CODE) {
     return { kind: 'authorization', message: REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session, code }
   }

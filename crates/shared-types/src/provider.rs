@@ -496,6 +496,7 @@ pub struct ProviderProfile {
 pub struct ProviderAccountUnavailable {
     pub connection_id: String,
     pub detail: String,
+    pub error_code: String,
     pub can_disconnect: bool,
 }
 

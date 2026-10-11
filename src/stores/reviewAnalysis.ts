@@ -2,6 +2,8 @@ import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { clearCredentialStoreCooldown } from '@/api/credentialStore'
 
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
@@ -222,6 +224,9 @@ function repositoryUnavailable(reason: unknown, operation: ReviewAnalysisOperati
 }
 
 export function reviewAnalysisMessage(reason: unknown, operation: ReviewAnalysisOperation = 'read'): ReviewAnalysisFailure {
+  if (ipcErrorCode(reason) === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+    return { message: CREDENTIAL_STORE_COPY.unavailable, recovery: null }
+  }
   if (reason instanceof ReviewAnalysisLocalError) return { message: reason.message, recovery: null }
   if (repositoryUnavailable(reason, operation)) {
     return { message: REVIEW_REPOSITORY_UNAVAILABLE, recovery: 'linkLocalRepository' }
@@ -266,7 +271,8 @@ function failureToastKey(review: WorkspaceReview): string {
 }
 
 function failureToast(reason: unknown, key: string): void {
-  useMessagesStore().add({ key, severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: reviewAnalysisMessage(reason).message })
+  useMessagesStore().add({ key, failure: { kind: 'review-analysis', code: ipcErrorCode(reason) },
+    severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: reviewAnalysisMessage(reason).message })
 }
 
 type FailureToastUpdate =
@@ -606,6 +612,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           disabled: () => !canRetry(),
           run: async () => {
             if (!canRetry()) return
+            if (record.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) await clearCredentialStoreCooldown()
             const current = this.active
             if (current.error !== null || current.manifest === null
               || Object.values(current.pageRecoveries).includes('reanalyze')) {

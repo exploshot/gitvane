@@ -39,6 +39,8 @@ import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { ipcErrorCode } from '@/utils/ipcError'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import type {
   PrInboxAccountStatus,
   PrInboxBucket,
@@ -90,6 +92,7 @@ interface PullRequestInboxState {
   nextPollAt: number
   pollIntervalMs: number
   error: string | null
+  errorCode: string | null
   statusRefreshError: string | null
   syncError: string | null
   unfilteredCounts: Record<PrInboxBucket, number> | null
@@ -148,6 +151,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     nextPollAt: PR_INBOX_POLL.immediateAt,
     pollIntervalMs: PR_INBOX_POLL.floorMs,
     error: null,
+    errorCode: null,
     statusRefreshError: null,
     syncError: null,
     unfilteredCounts: null,
@@ -277,6 +281,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const buckets = bucket === null ? PR_INBOX_BUCKETS : [bucket]
       const filter = this.filter
       this.loading = true
+      this.errorCode = null
       this.pages = { authored: null, reviewRequested: null }
       this.rankedRows = []
       this.rankingError = null
@@ -295,6 +300,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           identity: { kind: 'pr-inbox-load', subject: `${page.bucket}:truncated` },
           severity: 'warning', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.truncated })
         this.error = null
+        this.errorCode = null
         const page = pages[0]!
         if (this.filter.query === null && this.filter.includeDrafts) {
           this.unfilteredCounts = { authored: page.authoredCount, reviewRequested: page.reviewRequestedCount }
@@ -350,11 +356,15 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         }
       } catch (reason: unknown) {
         if (generation === this.generation) {
-          const message = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
+          const code = ipcErrorCode(reason)
+          const message = code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? CREDENTIAL_STORE_COPY.unavailable
+            : reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
             ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
           this.error = message
+          this.errorCode = code ?? null
           useMessagesStore().add({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY,
             identity: { kind: 'pr-inbox-load', subject: bucket ?? 'all' },
+            failure: { kind: 'pr-inbox-load', code, provider: 'inbox' },
             severity: 'error', source: PR_INBOX_COPY.tabs, text: message })
         }
       } finally {

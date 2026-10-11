@@ -14,6 +14,7 @@ import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPu
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -132,6 +133,16 @@ beforeEach(() => {
 })
 
 describe('GcRepositoryPullRequestsPanel', () => {
+  it('shows keychain unavailability with a retry action', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+    } })
+    const { wrapper } = mountPanel('/repos/keychain')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('credentialStoreUnavailable'))
+    expect(wrapper.get('[data-ui="pr-panel.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="pr-panel.credential-store-unavailable"] button').text()).toBe(CREDENTIAL_STORE_COPY.retry)
+  })
   it('words the unrecognized remote reason grammatically', () => {
     const copy = COPY.notLinkedReason.unrecognizedRemotes
     expect(copy).not.toContain('checkout remotes')

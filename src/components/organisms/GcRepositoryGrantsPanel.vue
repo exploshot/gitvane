@@ -9,6 +9,7 @@ import { useRepositoryGrants } from '@/composables/useRepositoryGrants'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { RepositoryGrantView } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const { grants, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,

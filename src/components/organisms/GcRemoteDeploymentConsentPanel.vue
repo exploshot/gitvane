@@ -10,6 +10,7 @@ import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY as copy, remoteDeploymentConsentK
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const {
   grants, listing, listError, list, revokingKey, staleKey, revoke,

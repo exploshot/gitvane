@@ -4297,7 +4297,7 @@ async fn recovered_terminal_settlement_completes_model_account_lease() {
     fixture.services = fixture
         .services
         .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
-        .with_terminal_transition_failures_for_test(Arc::clone(&failures));
+        .with_terminal_settlement_failures_for_test(Arc::clone(&failures));
 
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start");
     let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
@@ -7961,8 +7961,14 @@ async fn reconciliation_retries_recovery_retirement_after_terminal_commit() {
 
 #[tokio::test]
 async fn restart_retires_terminal_microvm_recovery_record() {
-    let fixture = microvm_fixture().await;
+    let mut fixture = microvm_fixture().await;
+    fixture.services = fixture.services.with_runner_for_test(Arc::new(PersistedRetirementRunner {
+        store: Arc::clone(&fixture.store),
+        fail_retirement: true,
+        retirements: Arc::new(AtomicUsize::new(0)),
+    }));
     let prepared = prepare_for_restart_with_isolation(&fixture, IsolationClass::MicroVm).await;
+    assert_eq!(prepared.run.required_isolation, IsolationClass::MicroVm);
     let fence = prepared.lease_fence.expect("run fence");
     let description = SessionDescription::new(
         prepared.run.run_id,

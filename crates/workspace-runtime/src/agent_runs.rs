@@ -357,6 +357,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     terminal_transition_failures: Arc<AtomicUsize>,
     #[cfg(feature = "test-support")]
+    terminal_settlement_failures: Arc<AtomicUsize>,
+    #[cfg(feature = "test-support")]
     before_limit_pool: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     fallback_after_account_acquire: Option<Arc<RunGate>>,
@@ -532,6 +534,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             terminal_transition_failures: Arc::new(AtomicUsize::new(0)),
             #[cfg(feature = "test-support")]
+            terminal_settlement_failures: Arc::new(AtomicUsize::new(0)),
+            #[cfg(feature = "test-support")]
             before_limit_pool: None,
             #[cfg(feature = "test-support")]
             fallback_after_account_acquire: None,
@@ -563,6 +567,15 @@ impl RunServices {
         failures: Arc<AtomicUsize>,
     ) -> Self {
         self.terminal_transition_failures = failures;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_terminal_settlement_failures_for_test(
+        mut self,
+        failures: Arc<AtomicUsize>,
+    ) -> Self {
+        self.terminal_settlement_failures = failures;
         self
     }
 
@@ -657,7 +670,32 @@ impl RunServices {
         Err(persistence())
     }
 
-    async fn reconcile_terminal_recovery(&self) {
+    async fn settle_terminal(
+        &self,
+        current: &AgentRunRecord,
+        entry: &LiveRun,
+        now: i64,
+    ) -> Result<AgentRunRecord> {
+        #[cfg(feature = "test-support")]
+        if self
+            .terminal_settlement_failures
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_sub(1))
+            .is_ok()
+        {
+            return Err(persistence());
+        }
+        self.lifecycle
+            .settle(
+                current.run.run_id,
+                current.run.revision,
+                entry.permit.as_ref(),
+                entry.handle.as_ref(),
+                now,
+            )
+            .await
+    }
+
+    async fn reconcile_terminal_recovery(&self) -> Result<()> {
         let pending = self.terminal_recovery.lock().await.iter().copied().collect::<Vec<_>>();
         for run_id in pending {
             let mut entries = self.live.lock().await;
@@ -681,17 +719,7 @@ impl RunServices {
                         continue;
                     }
                 };
-                match self
-                    .lifecycle
-                    .settle(
-                        run_id,
-                        current.run.revision,
-                        entry.permit.as_ref(),
-                        entry.handle.as_ref(),
-                        now,
-                    )
-                    .await
-                {
+                match self.settle_terminal(&current, entry, now).await {
                     Ok(settled) => {
                         if !matches!(
                             settled.run.state,
@@ -703,11 +731,8 @@ impl RunServices {
                             );
                             continue;
                         }
-                        if let Some(lease) = entry.account_lease.as_mut()
-                            && let Err(error) = lease.complete()
-                        {
-                            eprintln!("model account lease settlement retry failed: {error}");
-                            continue;
+                        if let Some(lease) = entry.account_lease.as_mut() {
+                            lease.complete()?;
                         }
                         entry.account_lease = None;
                         self.pending_terminal_settlements.lock().await.remove(&run_id);
@@ -725,11 +750,8 @@ impl RunServices {
                         RunState::Completed | RunState::Failed | RunState::Cancelled
                     )
                 {
-                    if let Some(lease) = entry.account_lease.as_mut()
-                        && let Err(error) = lease.complete()
-                    {
-                        eprintln!("model account lease recovery completion failed: {error}");
-                        continue;
+                    if let Some(lease) = entry.account_lease.as_mut() {
+                        lease.complete()?;
                     }
                     entry.account_lease = None;
                     if let Err(error) = cleanup_live(self.lifecycle.as_ref(), entry, &current).await
@@ -760,6 +782,7 @@ impl RunServices {
                 Err(error) => eprintln!("agent run terminal recovery failed: {error}"),
             }
         }
+        Ok(())
     }
 
     async fn hand_off_terminal_recovery(&self, run_id: AgentRunId) {
@@ -2528,17 +2551,7 @@ impl RunServices {
                             }
                         }
                         Ok(None) => match terminal_result {
-                            Ok(()) => {
-                                lifecycle
-                                    .settle(
-                                        run_id,
-                                        current.run.revision,
-                                        entry.permit.as_ref(),
-                                        entry.handle.as_ref(),
-                                        now,
-                                    )
-                                    .await
-                            }
+                            Ok(()) => services.settle_terminal(&current, entry, now).await,
                             Err(error) => {
                                 eprintln!("agent run terminal observation failed: {error}");
                                 lifecycle
@@ -3631,7 +3644,7 @@ impl RunServices {
             (false, false)
         };
         if scope == ReconcileScope::All && self.reconciled.load(Ordering::Acquire) {
-            self.reconcile_terminal_recovery().await;
+            self.reconcile_terminal_recovery().await?;
             self.retry_pending_recovery_proofs().await;
         }
         let mut cursor = None;
@@ -3932,7 +3945,9 @@ impl RunServices {
                 if Arc::strong_count(&services.queue_lifetime) == 1 {
                     break;
                 }
-                services.reconcile_terminal_recovery().await;
+                if let Err(error) = services.reconcile_terminal_recovery().await {
+                    eprintln!("agent run terminal recovery retry failed: {error}");
+                }
                 services.retry_pending_recovery_proofs().await;
                 if let Err(error) = services.retry_unsettled_microvm_recoveries().await {
                     eprintln!("agent run microVM retirement retry failed: {error}");

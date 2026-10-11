@@ -204,6 +204,10 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         .matches(PROVIDER_RESPONSE_ARM_PREFIX)
         .count();
     assert!(provider_response_code_count > 1, "ProviderResponse splits the provider code");
+    let micro_vm_refused_code_count = include_str!("../../crates/shared-errors/src/code.rs")
+        .matches("Error::MicroVmRefused {")
+        .count();
+    assert!(micro_vm_refused_code_count > 1, "MicroVmRefused splits the microVM code");
     let transport_cause_count = enum_variants(source, TRANSPORT_CAUSE_ENUM).len();
     assert!(transport_cause_count > 1, "{TRANSPORT_CAUSE_ENUM} splits the transport code");
     let agent_run_source = include_str!("../../crates/shared-errors/src/agent_run.rs");
@@ -232,6 +236,8 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             - dynamic_remote_call_count
             - provider_response_variant_count
             + provider_response_code_count
+            + micro_vm_refused_code_count
+            - 1
             + transport_cause_count
             + agent_run_reason_count
             + agent_tooling_reason_count

@@ -6,7 +6,7 @@ use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, 
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
 };
-use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
+use shared_types::agent_runtime::{AgentRun, AgentRunRequest, IsolationClass};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::SqlStore;
@@ -267,7 +267,9 @@ pub fn initialize_run_services(
             }),
             _,
         ) => {
-            if agents::os_sandbox::available() {
+            if agents::os_sandbox::available()
+                && services.select_runner(IsolationClass::DirectProcess).is_err()
+            {
                 services = services.with_os_sandbox_runner()?;
             }
         }

@@ -14,6 +14,10 @@ const CHILD_OUTSIDE: &str = "GITVANE_OS_SANDBOX_TEST_OUTSIDE";
 const CHILD_SSH: &str = "GITVANE_OS_SANDBOX_TEST_SSH";
 const CHILD_PORT: &str = "GITVANE_OS_SANDBOX_TEST_PORT";
 const CHILD_TEST_NAME: &str = "os_sandbox::os_sandbox_child_probe";
+#[cfg(target_os = "linux")]
+const BWRAP_PROGRAM: &str = "/usr/bin/bwrap";
+#[cfg(target_os = "linux")]
+const BWRAP_WORKTREE: &str = "/worktree";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 
 fn fixture() -> (TempDir, PathBuf, PathBuf, PathBuf) {
@@ -34,9 +38,17 @@ fn run_probe(mode: &str, worktree: &Path, outside: &Path, ssh: &Path, port: u16)
     let arguments = [OsString::from("--exact"), OsString::from(CHILD_TEST_NAME)];
     let mut command =
         os_sandbox::command(worktree, &executable, &arguments).expect("sandbox command");
+    #[cfg(target_os = "linux")]
+    let child_worktree = if command.get_program() == std::ffi::OsStr::new(BWRAP_PROGRAM) {
+        Path::new(BWRAP_WORKTREE)
+    } else {
+        worktree
+    };
+    #[cfg(not(target_os = "linux"))]
+    let child_worktree = worktree;
     let status = command
         .env(CHILD_MODE, mode)
-        .env(CHILD_WORKTREE, worktree)
+        .env(CHILD_WORKTREE, child_worktree)
         .env(CHILD_OUTSIDE, outside)
         .env(CHILD_SSH, ssh)
         .env(CHILD_PORT, port.to_string())

@@ -317,7 +317,7 @@ fn missing_vm_bundle_refuses_launch() {
         MicroVmBundle::locate(&home.root, &home.home),
         Err(shared_errors::Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::InvalidGuestDigest,
+            reason: MicroVmRefusal::GuestImageNotPublished,
         })
     ));
     let profiles = parse(&bytes(&catalog(vec![entry("codex", HELPER)]))).unwrap();

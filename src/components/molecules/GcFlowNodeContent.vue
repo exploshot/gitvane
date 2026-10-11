@@ -9,7 +9,7 @@ defineProps<{ node: NodeCanvasNode; view: boolean }>()
 <template>
   <span class="node-canvas-icon"><GcIcon name="agents" size="row" /></span>
   <strong>{{ node.label }}</strong>
-  <small>{{ node.subtitle }}<span v-if="node.attemptLabel"> · {{ node.attemptLabel }}</span><span v-if="node.durationLabel"> · {{ node.durationLabel }}</span></small>
+  <small>{{ node.subtitle }}</small>
   <GcStatusPill v-if="view" class="node-canvas-status" :tone="node.state === 'done' ? 'passed' : node.state === 'failed' || node.state === 'attention' ? 'failed' : node.state === 'running' || node.state === 'waiting' ? 'running' : 'neutral'" :label="node.state"><GcIcon :name="node.state === 'done' ? 'check' : node.state === 'failed' ? 'failed' : node.state === 'attention' ? 'warning' : 'clock'" size="chip" /></GcStatusPill>
 </template>
 

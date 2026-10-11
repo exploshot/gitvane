@@ -98,7 +98,6 @@ describe('GcNodeCanvas', () => {
     expect(edges).toHaveLength(1)
     const wrapper = mount(GcNodeCanvas, { props: { graph: { ...invalid, edges }, mode: 'edit', selectedId: null } })
     expect(wrapper.find('.node-canvas-wire.invalid').exists()).toBe(true)
-    expect(wrapper.text()).toContain('Invalid connection')
   })
 
   it('marks duplicate connections from one outcome', () => {
@@ -121,26 +120,16 @@ describe('GcNodeCanvas', () => {
   it('keeps read-only mode selectable and without editor ports', async () => {
     const wrapper = mount(GcNodeCanvas, { props: { graph: graph(), mode: 'view', selectedId: null } })
     expect(wrapper.find('.node-canvas-port').exists()).toBe(false)
+    expect(wrapper.findAll('.node-canvas-output-label')).toHaveLength(3)
+    expect(wrapper.find('.node-canvas-wire-label').exists()).toBe(false)
     expect(wrapper.find('[data-ui="flow.add-node"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="Auto layout"]').exists()).toBe(false)
     await wrapper.get('[data-node="worker"]').trigger('click')
     await wrapper.get('[data-ui="node-canvas"]').trigger('keydown', { key: 'Delete' })
     expect(wrapper.emitted('select')).toEqual([['worker']])
     expect(wrapper.emitted('deleteNodes')).toBeUndefined()
   })
 
-  it('emits approve and reject for a waiting checkpoint on the canvas', async () => {
-    const data = graph()
-    const nodes = data.nodes.map(node => node.id === 'worker'
-      ? { ...node, state: 'waiting' as const, checkpoint: true, attemptLabel: '2/2' }
-      : node)
-    expect(nodes).toHaveLength(2)
-    const wrapper = mount(GcNodeCanvas, { props: { graph: { ...data, nodes }, mode: 'view', selectedId: null } })
-    await wrapper.get('[data-node="worker"] [aria-label="Approve"]').trigger('click')
-    await wrapper.get('[data-node="worker"] [aria-label="Reject"]').trigger('click')
-    expect(wrapper.emitted('approve')).toEqual([['worker']])
-    expect(wrapper.emitted('reject')).toEqual([['worker']])
-    expect(wrapper.get('[data-node="worker"]').text()).toContain('2/2')
-  })
   it('fits once the host measures both dimensions and refits a changed graph', async () => {
     const observers: { callback: ResizeObserverCallback; element: Element | null }[] = []
     class MeasuredObserver {

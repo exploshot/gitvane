@@ -23,9 +23,6 @@ export interface NodeCanvasNode {
   readonly input: boolean
   readonly outputs: readonly NodeCanvasPort[]
   readonly problems: readonly string[]
-  readonly attemptLabel?: string
-  readonly durationLabel?: string
-  readonly checkpoint?: boolean
 }
 
 export interface NodeCanvasEdge {
@@ -35,7 +32,6 @@ export interface NodeCanvasEdge {
   readonly to: string
   readonly label: string
   readonly taken: boolean
-  readonly takenCount?: number
 }
 
 export interface NodeCanvasGraph {

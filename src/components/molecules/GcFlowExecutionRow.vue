@@ -7,7 +7,7 @@ import { FLOW_FAILURE_STATES } from '@/constants/flows'
 import type { StatusTone } from '@/constants/shell'
 import type { FlowExecution } from '@/types/generated/bindings'
 
-const props = defineProps<{ execution: FlowExecution; selected: boolean; now: number }>()
+const props = defineProps<{ execution: FlowExecution; selected: boolean; now: number; compact?: boolean }>()
 const emit = defineEmits<{ select: [id: string] }>()
 const elapsed = computed(() => Math.max(0, props.now - props.execution.createdAtMs))
 const relativeTime = computed(() => elapsed.value >= FLOW_DAY_MS ? FLOW_COPY.timeDays(Math.floor(elapsed.value / FLOW_DAY_MS))
@@ -24,7 +24,7 @@ const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.
 </script>
 
 <template>
-  <GcButton class="flow-execution-row" size="content" variant="ghost" type="button" :data-execution="execution.id" :aria-current="selected ? 'true' : undefined" @click="emit('select', execution.id)">
+  <GcButton class="flow-execution-row" :class="{ compact }" size="content" variant="ghost" type="button" :data-execution="execution.id" :aria-current="selected ? 'true' : undefined" @click="emit('select', execution.id)">
     <GcStatusPill :tone="tone" :label="FLOW_COPY.executionStates[execution.state]" />
     <span class="flow-execution-title">{{ execution.package.title }}</span>
     <span class="flow-execution-node">{{ nodeLabel }}</span>
@@ -37,6 +37,11 @@ const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.
 .flow-execution-row { display: grid; grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) auto auto; align-items: center; gap: var(--gc-size-12); width: 100%; padding: var(--gc-size-12); text-align: left; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flow-execution-row[aria-current="true"] { background: var(--gc-acbg); }
 .flow-execution-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.flow-execution-row.compact { grid-template-columns: minmax(0, 1fr) auto; gap: var(--gc-size-4); padding: var(--gc-size-8) var(--gc-size-16); }
+.flow-execution-row.compact .flow-execution-title { grid-column: 1; grid-row: 1; }
+.flow-execution-row.compact time { grid-column: 2; grid-row: 1; }
+.flow-execution-row.compact > :first-child { grid-column: 1; grid-row: 2; justify-self: start; }
+.flow-execution-row.compact .flow-execution-node, .flow-execution-row.compact > span:last-child { display: none; }
 .flow-execution-node, time, .flow-execution-row > span:last-child { color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
 @media (max-width: 900px) { .flow-execution-row { grid-template-columns: auto 1fr auto; } .flow-execution-node, .flow-execution-row > span:last-child { display: none; } }
 </style>

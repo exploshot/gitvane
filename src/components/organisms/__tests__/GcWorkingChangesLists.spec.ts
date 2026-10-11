@@ -398,7 +398,9 @@ describe('background refresh', () => {
     expect(unstaged().get('.changes-disclosure').attributes('aria-busy')).not.toBe('true')
     expect(staged().get('.changes-disclosure').attributes('aria-busy')).not.toBe('true')
     const expanded = wrapper.findAll('.changes-disclosure').map(button => button.attributes('aria-expanded'))
-    expect(expanded).toEqual(['true', 'true'])
+    expect(expanded).toEqual(['false', 'false'])
+    expect(unstaged().classes()).toContain('collapsed')
+    expect(staged().classes()).toContain('collapsed')
 
     await resolve(1, [file('staged.ts')])
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)

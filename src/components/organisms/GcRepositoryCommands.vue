@@ -12,7 +12,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_HEADER_COPY as headerCopy } from '@/constants/repositoryHeader'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_KINDS, REPOSITORY_COMMAND_PANEL, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_COMPACT_GROUPS, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_NETWORK_MENU_KINDS, REPOSITORY_COMMAND_PANEL, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
 import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
@@ -116,14 +116,15 @@ async function focusPanel(): Promise<void> {
   const target = field ?? panel.value?.querySelector<HTMLElement>('button:not(:disabled)')
   target?.focus()
 }
-function anchorButton(): HTMLButtonElement | null {
-  const selector = props.compact ? '[data-ui="repo.command.overflow"] button' : '[data-ui="repo.command.branch"]'
+function anchorButton(kind: RepositoryCommandKind): HTMLButtonElement | null {
+  const selector = props.compact && (kind === 'pull' || kind === 'push')
+    ? '[data-ui="repo.command.overflow"] button' : `[data-ui="repo.command.${kind}"]`
   return root.value?.querySelector<HTMLButtonElement>(selector) ?? null
 }
 async function openBranch(start: string): Promise<void> {
   if (props.locked || busy.value) return
   actions.clearFeedback()
-  trigger.value = anchorButton()
+  trigger.value = anchorButton('branch')
   active.value = 'branch'
   startPoint.value = start
   await focusPanel()
@@ -133,7 +134,7 @@ function onCommandClick(kind: RepositoryCommandKind, event: MouseEvent): void {
 }
 function openFromMenu(kind: RepositoryCommandKind): Promise<void> {
   if (active.value === kind) return focusPanel()
-  return toggle(kind, props.compact ? anchorButton() : root.value?.querySelector<HTMLButtonElement>(`[data-ui="repo.command.${kind}"]`) ?? null)
+  return toggle(kind, anchorButton(kind))
 }
 function onCommandShortcut(event: KeyboardEvent): void {
   const entry = REPOSITORY_COMMAND_SHORTCUTS.find(candidate => matchesKeyboardShortcut(event, candidate.shortcut))
@@ -233,17 +234,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" data-ui="repo.commands" :data-busy="busy ? 'true' : undefined" class="repository-commands" @keydown.esc.stop.prevent="close()">
-    <GcMenuButton v-if="compact" :label="headerCopy.overflow" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" panel-class="command-menu">
-      <GcIcon name="moreHorizontal" size="control" />
-      <template #panel>
-        <button v-for="kind in REPOSITORY_COMMAND_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`"
-          :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</button>
-        <div role="separator" class="menu-separator" />
-        <button type="button" role="menuitem" data-ui="repo.branch-menu.rebase" @click="emit('rebaseInteractive')">{{ headerCopy.rebaseInteractive }}</button>
-        <button type="button" role="menuitem" data-ui="repo.branch-menu.compare" @click="emit('compareWithCurrent')">{{ headerCopy.compareWithCurrent }}</button>
-      </template>
-    </GcMenuButton>
-    <div v-for="group in compact ? [] : REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
+    <div v-for="group in compact ? REPOSITORY_COMMAND_COMPACT_GROUPS : REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
       <template v-for="kind in group.commands" :key="kind">
         <GcTooltip v-slot="{ describedBy }" :text="copy[kind]">
           <button type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
@@ -261,6 +252,13 @@ onBeforeUnmount(() => {
           </template>
         </GcMenuButton>
       </template>
+    </div>
+    <div v-if="compact" class="command-group network-split" role="group" :aria-label="copy.networkCommands">
+      <button type="button" data-ui="repo.command.fetch" :disabled="commandDisabled('fetch')" @click="onCommandClick('fetch', $event)">{{ copy.fetch }}</button>
+      <GcMenuButton :label="copy.networkCommands" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" panel-class="command-menu">
+        <GcIcon name="chevronDown" size="tiny" />
+        <template #panel><button v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</button></template>
+      </GcMenuButton>
     </div>
     <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
       <header><b>{{ copy[active] }}</b><button type="button" @click="close()">{{ copy.close }}</button></header>

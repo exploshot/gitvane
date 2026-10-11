@@ -52,17 +52,17 @@ describe('useGraphColumns', () => {
   it('progressively hides metadata while protecting readable refs and message space', () => {
     const columns = useGraphColumns()
     columns.availableWidth.value = 720
-    expect(columns.widths.value.when).toBe(0)
+    expect(columns.widths.value.when).toBeGreaterThan(0)
     expect(columns.widths.value.author).toBeGreaterThan(0)
     expect(columns.widths.value.sha).toBeGreaterThan(0)
-    columns.availableWidth.value = 680
+    columns.availableWidth.value = 600
     expect(columns.widths.value.author).toBe(0)
     expect(columns.widths.value.sha).toBeGreaterThan(0)
-    columns.availableWidth.value = 600
+    columns.availableWidth.value = 520
     expect(columns.widths.value.sha).toBe(0)
-    expect(columns.widths.value.refs).toBe(GRAPH_COLUMN_DEFAULTS.refs)
-    expect(columns.widths.value.message).toBeGreaterThanOrEqual(GRAPH_COLUMN_DEFAULTS.message)
-    expect(graphMinimumWidth(columns.widths.value)).toBe(600)
+    expect(columns.widths.value.refs).toBeLessThan(GRAPH_COLUMN_DEFAULTS.refs)
+    expect(columns.widths.value.message).toBeGreaterThanOrEqual(GRAPH_COLUMN_MINIMUMS.message)
+    expect(graphMinimumWidth(columns.widths.value)).toBe(520)
   })
 
   it('restores explicit column widths when a constrained center panel grows again', () => {
@@ -86,10 +86,19 @@ describe('useGraphColumns', () => {
     const columns = useGraphColumns()
     columns.requiredRail.value = COMMIT_GRAPH_MAX_RAIL_WIDTH_PX
     columns.availableWidth.value = 300
-    expect(columns.widths.value.refs).toBe(GRAPH_COLUMN_DEFAULTS.refs)
+    expect(columns.widths.value.refs).toBe(GRAPH_COLUMN_MINIMUMS.refs)
     expect(columns.widths.value.graph).toBe(COMMIT_GRAPH_MAX_RAIL_WIDTH_PX)
     expect(columns.widths.value.message).toBe(GRAPH_COLUMN_MINIMUMS.message)
     expect(graphMinimumWidth(columns.widths.value)).toBeGreaterThan(columns.availableWidth.value)
+  })
+
+  it('caps lanes and gives commit messages the remaining width in a narrow pane', () => {
+    const columns = useGraphColumns()
+    columns.requiredRail.value = 1000
+    columns.availableWidth.value = 430
+    expect(columns.widths.value.graph).toBeLessThanOrEqual(COMMIT_GRAPH_MAX_RAIL_WIDTH_PX)
+    expect(columns.widths.value.message).toBeGreaterThanOrEqual(GRAPH_COLUMN_MINIMUMS.message)
+    expect(columns.widths.value.refs).toBeLessThan(GRAPH_COLUMN_DEFAULTS.refs)
   })
 
 })

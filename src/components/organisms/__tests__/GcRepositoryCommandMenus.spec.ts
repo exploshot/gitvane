@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
-import { REPOSITORY_COMMAND_KINDS } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_KINDS } from '@/constants/repositoryCommands'
 import { REPOSITORY_HEADER_COPY as copy } from '@/constants/repositoryHeader'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -80,17 +80,16 @@ describe('branch toolbar menu', () => {
 })
 
 describe('narrow-width overflow', () => {
-  it('collapses every command into one overflow menu instead of inline buttons', async () => {
+  it('keeps local actions and Fetch visible while grouping Pull and Push', async () => {
     const wrapper = setup({ compact: true })
     expect(REPOSITORY_COMMAND_KINDS.length).toBeGreaterThan(0)
-    for (const kind of REPOSITORY_COMMAND_KINDS) expect(wrapper.find(`[data-ui="repo.command.${kind}"]`).exists()).toBe(false)
-    expect(wrapper.find('[data-ui="repo.command.branch-menu"]').exists()).toBe(false)
+    for (const kind of ['commit', 'branch', 'fetch']) expect(wrapper.find(`[data-ui="repo.command.${kind}"]`).exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.command.branch-menu"]').exists()).toBe(true)
     await wrapper.get('[data-ui="repo.command.overflow"] button').trigger('click')
     await flushPromises()
-    const overflow = REPOSITORY_COMMAND_KINDS.map(kind => menuItem(`repo.overflow.${kind}`))
-    expect(overflow).toHaveLength(REPOSITORY_COMMAND_KINDS.length)
-    expect(menuItem('repo.branch-menu.rebase').textContent?.trim()).toBe(copy.rebaseInteractive)
-    expect(menuItem('repo.branch-menu.compare').textContent?.trim()).toBe(copy.compareWithCurrent)
+    expect(menuItem('repo.overflow.pull').textContent?.trim()).toBe(REPOSITORY_COMMAND_COPY.pull)
+    expect(menuItem('repo.overflow.push').textContent?.trim()).toBe(REPOSITORY_COMMAND_COPY.push)
+    expect(document.querySelectorAll('[data-ui="repo.overflow.pull"], [data-ui="repo.overflow.push"]')).toHaveLength(2)
   })
 
   it('reports a pending command on the commands root so compact callers can wait for it', async () => {
@@ -99,9 +98,7 @@ describe('narrow-width overflow', () => {
     const wrapper = setup({ compact: true })
     const root = wrapper.get('[data-ui="repo.commands"]')
     expect(root.attributes('data-busy')).toBeUndefined()
-    await wrapper.get('[data-ui="repo.command.overflow"] button').trigger('click')
-    await flushPromises()
-    menuItem('repo.overflow.branch').click()
+    await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
     await flushPromises()
     const inputs = wrapper.findAll('form:not(.delete-branch) input')
     expect(inputs).toHaveLength(2)
@@ -116,12 +113,12 @@ describe('narrow-width overflow', () => {
     expect(wrapper.get('[data-ui="repo.commands"]').attributes('data-busy')).toBeUndefined()
   })
 
-  it('opens a command panel anchored to the overflow trigger', async () => {
+  it('opens a command panel anchored to the split menu trigger', async () => {
     const wrapper = setup({ compact: true })
     const trigger = wrapper.get<HTMLButtonElement>('[data-ui="repo.command.overflow"] button')
     await trigger.trigger('click')
     await flushPromises()
-    menuItem('repo.overflow.branch').click()
+    menuItem('repo.overflow.pull').click()
     await flushPromises()
     expect(wrapper.find('.command-panel').exists()).toBe(true)
     await wrapper.get('.command-panel header button').trigger('click')

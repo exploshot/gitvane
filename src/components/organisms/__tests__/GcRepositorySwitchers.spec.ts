@@ -42,6 +42,17 @@ async function search(value: string) {
 }
 
 describe('GcRepositorySwitchers', () => {
+  it('keeps the full branch name available in its tooltip', async () => {
+    const { wrapper, store } = mountSwitchers()
+    const longName = 'feature/repository-quality-assurance'
+    store.branches = [{ ...makeBranch(longName, childCommit.sha), isHead: true }]
+    await flushPromises()
+    const trigger = wrapper.get('[data-ui="branch.switch"]')
+    trigger.element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    expect(document.getElementById(trigger.attributes('aria-describedby') ?? '')?.textContent).toContain(longName)
+  })
+
   it('distinguishes a pending branch read and lost session from detached HEAD', async () => {
     const { wrapper, store } = mountSwitchers()
     store.$patch({ branches: [], branchesLoaded: false })

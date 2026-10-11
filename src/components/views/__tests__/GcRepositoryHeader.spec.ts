@@ -12,6 +12,7 @@ import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { INDEX_COPY } from '@/constants/indexedHistory'
+import { HISTORY_SEARCH_COPY } from '@/constants/historySearch'
 import { COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import { DETAIL_SHA_LENGTH, REF_ICONS, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
@@ -29,7 +30,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const HEAD_SHA = childCommit.sha
-const E2E_WINDOW_WORKSPACE_PX = 1188
+const E2E_WINDOW_WORKSPACE_PX = 1464
 const E2E_COMPACT_MARGIN_PX = 64
 const unmerged: StatusEntry = { path: 'story.txt', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 const observed: { callback: ResizeObserverCallback; target: Element | null }[] = []
@@ -105,6 +106,30 @@ function clickMenuItem(dataUi: string): void {
 }
 
 describe('merged repository header', () => {
+  it('keeps code search hidden until opened from the History toolbar', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-search"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="repo.history.code-search"]').trigger('click')
+    expect(wrapper.get('[data-ui="history-search"] .history-search-form').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="repo.history.code-search"]').attributes('aria-pressed')).toBe('true')
+    await wrapper.get('[data-ui="history-search.pattern"]').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('[data-ui="history-search"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="repo.history.code-search"]').attributes('aria-label')).toBe(HISTORY_SEARCH_COPY.open)
+  })
+
+  it('shows a remote count with full names in a menu', async () => {
+    const { wrapper, repository } = mountView()
+    repository.remoteEntries = [{ name: 'gitlab', sanitizedUrl: 'https://example.test/a' }, { name: 'origin', sanitizedUrl: 'https://example.test/b' }]
+    repository.remoteEntriesLoaded = true
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.remotes"]').text()).toContain(REPOSITORY_HEADER_COPY.remotes(repository.remoteEntries.length))
+    await wrapper.get('[data-ui="repo.remotes"] button').trigger('click')
+    const items = document.querySelectorAll('[data-ui="menu-button.panel"] [role="menuitem"]')
+    expect(items).toHaveLength(repository.remoteEntries.length)
+    expect([...items].map(item => item.getAttribute('title'))).toEqual(['gitlab', 'origin'])
+  })
+
   it('replaces the tool tab row with a view switcher inside the header', async () => {
     const { wrapper } = mountView()
     await flushPromises()
@@ -425,7 +450,8 @@ describe('merged repository header', () => {
     resizeWorkspace(REPOSITORY_HEADER_COMPACT_BELOW_PX - 1)
     await nextTick()
     expect(wrapper.find('[data-ui="repo.command.overflow"]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="repo.command.fetch"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="repo.command.fetch"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.command.commit"]').exists()).toBe(true)
     expect(wrapper.get('[data-ui="repo.refresh"]').text()).not.toContain(WORKBENCH_COPY.refresh)
     expect(wrapper.get('[data-ui="repo.refresh"]').attributes('aria-label')).toBe(WORKBENCH_COPY.refresh)
     expect(wrapper.find('[data-ui="repo.view-switcher"]').exists()).toBe(true)

@@ -1,9 +1,9 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
-import { BRANCH_HEALTH_COPY, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_COPY, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import type { BranchHygieneVerdict } from '@/types/generated/bindings'
@@ -47,9 +47,17 @@ function mountPanel(repoPath: string | null = '/repo') {
     { name: 'other', fullName: 'refs/heads/other', kind: 'localBranch', remoteName: null,
       targetSha: tip, isHead: false, upstream: null, ahead: 0, behind: 0 },
   ]
-  return mount(GcBranchHealthPanel, { props: { repoPath, active: true } })
+  return mount(GcBranchHealthPanel, { props: { repoPath, active: true }, attachTo: document.body })
 }
 
+async function confirmDelete(): Promise<void> {
+  const button = document.querySelector<HTMLButtonElement>('[data-ui="branch-health.confirm-delete"]')
+  expect(button).not.toBeNull()
+  button?.click()
+  await flushPromises()
+}
+
+enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia())
   commands.classifyBranchHygiene.mockReset().mockResolvedValue({ status: 'ok', data: report() })
@@ -63,6 +71,8 @@ it('lists ranked health and opens a branch in the graph while protecting worktre
   expect(wrapper.get('[data-ui="branch-health.status.old"]').text()).toBe(BRANCH_HEALTH_COPY.reason.stale)
   expect(wrapper.get('[data-ui="branch-health.status.linked"]').text()).toBe(BRANCH_HEALTH_COPY.worktreeProtected)
   expect(wrapper.get('[data-ui="branch-health.status.main"]').text()).toBe(BRANCH_HEALTH_COPY.protected)
+  expect(wrapper.get('[data-ui="branch-health.status.old"]').classes()).toContain('bg-failed')
+  expect(wrapper.get('[data-ui="branch-health.delete-selected"]').attributes('disabled')).toBeDefined()
   expect(useMessagesStore().items).toHaveLength(0)
   expect(wrapper.findAll('button[aria-label^="Open "]').map(button => button.text())).toEqual(['old', 'linked', 'recent', 'main'])
   expect(wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('linked')}"]`).attributes('disabled')).toBeDefined()
@@ -72,11 +82,24 @@ it('lists ranked health and opens a branch in the graph while protecting worktre
   expect(wrapper.emitted('openGraph')).toEqual([[tip], [baseTip]])
 })
 
+it('shows skeleton rows while the heavy branch read is pending', async () => {
+  let finish: ((value: unknown) => void) | undefined
+  commands.classifyBranchHygiene.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const wrapper = mountPanel()
+  expect(wrapper.get('[aria-label="Loading branch health…"]')).toBeTruthy()
+  expect(wrapper.findAll('.branch-health-skeleton-row')).toHaveLength(BRANCH_HEALTH_SKELETON_ROWS)
+  finish?.({ status: 'ok', data: report() })
+  await flushPromises()
+  expect(wrapper.find('.branch-health-skeleton').exists()).toBe(false)
+  expect(wrapper.findAll('.branch-health-row[role="row"]')).toHaveLength(report().health.rows.length + 1)
+})
+
 it('reloads against a selected base and configurable stale threshold', async () => {
   const wrapper = mountPanel()
   await flushPromises()
   await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.base}"]`).setValue('refs/heads/other')
-  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).setValue(7)
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).setValue('7')
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).trigger('blur')
   await flushPromises()
   expect(commands.classifyBranchHygiene).toHaveBeenLastCalledWith('/repo', 'refs/heads/other', 7)
 })
@@ -90,8 +113,7 @@ it('requires confirmation before bulk deletion through the hygiene mutation', as
   expect(commands.removeBranchAndWorktree).not.toHaveBeenCalled()
   await wrapper.get('[data-ui="branch-health.delete-selected"]').trigger('click')
   expect(commands.removeBranchAndWorktree).not.toHaveBeenCalled()
-  await wrapper.get('[data-ui="branch-health.confirm-delete"]').trigger('click')
-  await flushPromises()
+  await confirmDelete()
   expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith('/repo', 'refs/heads/main', {
     branchName: 'old', observedTipOid: tip, observedVerdict: verdict,
   })
@@ -133,8 +155,7 @@ it('allows selecting a gone branch whose content landed without unique commits',
   expect(uniqueSelector.attributes('disabled')).toBeDefined()
   await selector.setValue(true)
   await wrapper.get('[data-ui="branch-health.delete-selected"]').trigger('click')
-  await wrapper.get('[data-ui="branch-health.confirm-delete"]').trigger('click')
-  await flushPromises()
+  await confirmDelete()
   expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith('/repo', 'refs/heads/main', {
     branchName: 'gone', observedTipOid: goneTip, observedVerdict: goneVerdict,
   })

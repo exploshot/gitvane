@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcSelect from '@/components/atoms/GcSelect.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import { searchHistory } from '@/api/historySearch'
 import { isSuperseded } from '@/utils/superseded'
 import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS, HISTORY_SEARCH_SHORT_SHA_CHARS } from '@/constants/historySearch'
@@ -12,12 +14,17 @@ import type { HistorySearchHit, HistorySearchOutcome, JobId } from '@/types/gene
 import { issueJobId } from '@/utils/jobId'
 
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
-const emit = defineEmits<{ reveal: [sha: string] }>()
+const emit = defineEmits<{ reveal: [sha: string]; close: [] }>()
+const patternInput = ref<HTMLInputElement | null>(null)
+onMounted(() => patternInput.value?.focus())
 const tasks = useBackgroundTasksStore()
 const toasts = useToastStore()
 const requestOwner = {}
 const queryKey = `${HISTORY_SEARCH_JOB_KEY}:${crypto.randomUUID()}`
 const mode = ref<'occurrences' | 'changedLines'>('occurrences')
+function selectMode(value: string): void {
+  if (value === 'occurrences' || value === 'changedLines') mode.value = value
+}
 const pattern = ref('')
 const path = ref('')
 const hits = ref<HistorySearchHit[]>([])
@@ -125,18 +132,13 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <section class="shrink-0 border-b border-bd p-gc-6 text-gc-12" data-ui="history-search">
+  <section class="shrink-0 border-b border-bd p-gc-6 text-gc-12" data-ui="history-search" @keydown.esc.stop.prevent="emit('close')">
     <form class="history-search-form" @submit.prevent="submit">
-      <label class="history-search-field">{{ copy.heading }}
-        <select v-model="mode" data-ui="history-search.mode"><option value="occurrences">{{ copy.stringMode }}</option><option value="changedLines">{{ copy.regexMode }}</option></select>
-      </label>
-      <label class="history-search-field">{{ copy.pattern }}
-        <input v-model="pattern" data-ui="history-search.pattern" :placeholder="copy.patternPlaceholder">
-      </label>
-      <label class="history-search-field">{{ copy.path }}
-        <input v-model="path" data-ui="history-search.path" :placeholder="copy.pathPlaceholder">
-      </label>
-      <GcButton data-ui="history-search.submit" :disabled="!available || repoPath === null || state === 'running'" @click="submit">{{ copy.search }}</GcButton>
+      <GcSelect :model-value="mode" size="compact" data-ui="history-search.mode" :aria-label="copy.heading" @update:model-value="selectMode"><option value="occurrences">{{ copy.stringMode }}</option><option value="changedLines">{{ copy.regexMode }}</option></GcSelect>
+      <input ref="patternInput" v-model="pattern" data-ui="history-search.pattern" :aria-label="copy.pattern" :placeholder="copy.patternPlaceholder">
+      <input v-model="path" data-ui="history-search.path" :aria-label="copy.path" :placeholder="copy.pathPlaceholder">
+      <GcButton data-ui="history-search.submit" size="sm" :disabled="!available || repoPath === null || state === 'running'" @click="submit">{{ copy.search }}</GcButton>
+      <GcIconButton icon="close" :label="copy.close" data-ui="history-search.close" @click="emit('close')" />
     </form>
     <p v-if="state === 'ready' && hits.length === 0" role="status">{{ copy.empty }}</p>
     <ol v-if="hits.length > 0" class="max-h-40 overflow-y-auto">
@@ -146,8 +148,7 @@ async function submit(): Promise<void> {
 </template>
 
 <style scoped>
-.history-search-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--gc-size-8); }
-.history-search-field { display: grid; flex: 1; min-width: var(--gc-size-150); gap: var(--gc-size-4); color: var(--gc-tx2); font-size: var(--gc-size-11); }
-.history-search-field input, .history-search-field select { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); padding: var(--gc-size-5) var(--gc-size-8); color: var(--gc-tx); }
-.history-search-field input:focus-visible, .history-search-field select:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); }
+.history-search-form { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; }
+.history-search-form input { min-width: 0; flex: 1; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); padding: var(--gc-size-5) var(--gc-size-8); color: var(--gc-tx); }
+.history-search-form input:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); }
 </style>

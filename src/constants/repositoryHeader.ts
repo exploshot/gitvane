@@ -38,7 +38,7 @@ export const CONFLICTS_VIEW_TAB: RepositoryViewTab = { id: 'conflicts', label: '
 export const COMPARE_VIEW_TAB: RepositoryViewTab = { id: 'compare', label: 'Compare', title: surfaceTitle('compare'), icon: surfaceIcon('compare') }
 export const REBASE_MODE_SURFACE: RepositorySurface = 'rebase'
 export const REBASE_MODE_ICON: IconName = surfaceIcon(REBASE_MODE_SURFACE)
-export const REPOSITORY_HEADER_COMPACT_BELOW_PX = 1100
+export const REPOSITORY_HEADER_COMPACT_BELOW_PX = 1400
 
 export const REPOSITORY_HEADER_COPY = {
   views: 'Repository views',
@@ -48,6 +48,8 @@ export const REPOSITORY_HEADER_COPY = {
   compareWithCurrent: 'Compare with current…',
   deleteBranch: 'Delete branch…',
   overflow: 'Repository actions',
+  remotes: (count: number) => pluralize(count, 'remote'),
+  remotesMenu: 'Configured remotes',
   compareSelected: 'Compare',
   compareSelectedTitle: 'Compare the two selected commits',
   compareRangeTitle: 'Compare the selected range endpoints',

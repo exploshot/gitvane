@@ -2,6 +2,7 @@ export const DEFAULT_STALE_AFTER_DAYS = 30
 export const MIN_STALE_AFTER_DAYS = 1
 export const MAX_STALE_AFTER_DAYS = 3650
 export const BRANCH_HEALTH_LOCAL_REF_PREFIX = 'refs/heads/'
+export const BRANCH_HEALTH_SKELETON_ROWS = 6
 
 export const BRANCH_HEALTH_COPY = {
   heading: 'Branch health',
@@ -11,6 +12,8 @@ export const BRANCH_HEALTH_COPY = {
   ahead: 'Ahead',
   behind: 'Behind',
   status: 'Status',
+  branch: 'Branch',
+  selection: 'Select',
   debt: 'Debt',
   cleanup: 'Cleanup queue',
   merged: 'Merged, still present',
@@ -27,6 +30,7 @@ export const BRANCH_HEALTH_COPY = {
   confirm: (count: number) => `Delete ${count} selected branches?`,
   confirmDelete: 'Delete branches',
   cancel: 'Cancel',
+  invalidDays: 'Enter a whole number within the allowed range.',
   unknown: 'Unavailable',
   days: (days: number) => `${days} d`,
   mutationFailed: 'Branch cleanup could not finish.',

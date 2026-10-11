@@ -326,6 +326,7 @@ pub struct RunServices {
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
+    pending_terminal_settlements: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
@@ -500,6 +501,7 @@ impl RunServices {
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             abandoned_authors: Arc::new(AsyncMutex::new(HashSet::new())),
             terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
+            pending_terminal_settlements: Arc::new(AsyncMutex::new(HashSet::new())),
             pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -664,7 +666,40 @@ impl RunServices {
                     continue;
                 }
             };
+            if current.run.state == RunState::Running
+                && self.pending_terminal_settlements.lock().await.contains(&run_id)
+            {
+                let Some(entry) = entries.get(&run_id) else {
+                    continue;
+                };
+                let now = match now_ms() {
+                    Ok(now) => now.max(current.run.updated_at_ms),
+                    Err(error) => {
+                        eprintln!("agent run terminal settlement clock failed: {error}");
+                        continue;
+                    }
+                };
+                match self
+                    .lifecycle
+                    .settle(
+                        run_id,
+                        current.run.revision,
+                        entry.permit.as_ref(),
+                        entry.handle.as_ref(),
+                        now,
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        self.pending_terminal_settlements.lock().await.remove(&run_id);
+                        self.queue_notify.notify_one();
+                    }
+                    Err(error) => eprintln!("agent run terminal settlement retry failed: {error}"),
+                }
+                continue;
+            }
             if current.run.state != RunState::Running {
+                self.pending_terminal_settlements.lock().await.remove(&run_id);
                 if let Some(entry) = entries.get(&run_id)
                     && matches!(
                         current.run.state,
@@ -782,7 +817,7 @@ impl RunServices {
                 run.run.state,
                 RunState::Completed | RunState::Failed | RunState::Cancelled
             ) || run.run.required_isolation != IsolationClass::MicroVm
-                || run.lease_fence != Some(record.run_fence)
+                || !run.lease_fence.is_some_and(|fence| record.run_fence <= fence)
                 || !attempted.insert(record.session.run_id)
             {
                 continue;
@@ -1471,6 +1506,11 @@ impl RunServices {
             && self.runner.isolation() == IsolationClass::DirectProcess
         {
             IsolationClass::DirectProcess
+        } else if request.required_isolation == IsolationClass::MicroVm
+            && self.runner_configured
+            && self.runner.isolation() == IsolationClass::MicroVm
+        {
+            IsolationClass::MicroVm
         } else {
             required
         };
@@ -2383,6 +2423,8 @@ impl RunServices {
                     } else {
                         Ok(None)
                     };
+                    let retry_completed_settlement =
+                        terminal_confirmed && matches!(&idle_session, Ok(None));
                     let settled = match idle_session {
                         Ok(Some(session_id)) => {
                             match lifecycle
@@ -2536,6 +2578,13 @@ impl RunServices {
                         Err(error) => {
                             eprintln!("agent run settlement failed: {error}");
                             if terminal_confirmed {
+                                if retry_completed_settlement {
+                                    services
+                                        .pending_terminal_settlements
+                                        .lock()
+                                        .await
+                                        .insert(run_id);
+                                }
                                 services.hand_off_terminal_recovery(run_id).await;
                             }
                         }
@@ -2748,7 +2797,9 @@ impl RunServices {
             .leases
             .register_worktree(authority)
             .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
-        let guest_mcp = if prepared.run.required_isolation == IsolationClass::MicroVm {
+        let guest_mcp = if prepared.run.required_isolation == IsolationClass::MicroVm
+            || prepared.run.kind == RunKind::LocalTask
+        {
             self.guest_mcp_admission(
                 GuestMcpRun { run_id, run_kind: prepared.run.kind },
                 repository_identity.as_str(),

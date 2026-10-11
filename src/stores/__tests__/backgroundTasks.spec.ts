@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 
 const REPO = '/repo'
 
@@ -52,6 +53,9 @@ describe('background tasks store', () => {
     tasks.setPhase(queued, 'running')
     expect(tasks.queued).toHaveLength(0)
     expect(tasks.running.map(task => task.id)).toEqual([queued])
+    const runningTask = tasks.running[0]!
+    expect(runningTask.queuedWaitMs).toBe(BACKGROUND_TASK_REVEAL_MS)
+    expect(runningTask.startedAt - runningTask.queuedAt).toBe(BACKGROUND_TASK_REVEAL_MS)
   })
 
   it('never reveals a task that settles inside the reveal delay', async () => {
@@ -155,6 +159,21 @@ describe('background tasks store', () => {
     tasks.retry(id)
     expect(run).toHaveBeenCalledOnce()
     expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('surfaces a failed request while an identical request is pending', () => {
+    const tasks = useBackgroundTasksStore()
+    const toasts = useToastStore()
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, detail: 'dirty.txt' })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, detail: 'dirty.txt' })
+    expect(second).toBe(first)
+    tasks.fail(first, 'first request failed', null)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures.map(failure => failure.message)).toEqual(['first request failed'])
+    expect(toasts.items.map(toast => toast.message)).toEqual(['first request failed'])
+    tasks.settle(second)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.message)).toEqual(['first request failed'])
   })
 
   it('abandons a tracked run whose outcome is abandoned without clearing an earlier failure', async () => {

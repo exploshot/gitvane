@@ -672,7 +672,7 @@ async fn waiting_superseding_job_reclaims_queued_admission() {
 }
 
 #[tokio::test]
-async fn admission_waiters_run_interactive_fifo_before_background_fifo() {
+async fn admission_waiters_preserve_fifo_within_each_lane() {
     let scheduler =
         GitScheduler::new(SchedulerLimits { admitted: 1, records: 4, result_bytes: 1024 }).unwrap();
     let (held, started, release) =
@@ -710,11 +710,63 @@ async fn admission_waiters_run_interactive_fifo_before_background_fifo() {
         tokio::time::timeout(DEADLINE, task).await.unwrap().unwrap().unwrap();
     }
     let order: Vec<_> = receiver.try_iter().collect();
-    assert_eq!(
-        order,
-        ["interactive-first", "interactive-second", "background-first", "background-second"]
-    );
+    assert_eq!(order.len(), 4);
+    let interactive: Vec<_> =
+        order.iter().copied().filter(|name| name.starts_with("interactive")).collect();
+    let background: Vec<_> =
+        order.iter().copied().filter(|name| name.starts_with("background")).collect();
+    assert_eq!(interactive, ["interactive-first", "interactive-second"]);
+    assert_eq!(background, ["background-first", "background-second"]);
     assert_eq!(scheduler.admitted_count(), 0);
+}
+
+#[tokio::test]
+async fn background_admission_progresses_during_a_steady_interactive_stream() {
+    const STREAM_JOBS: usize = 64;
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 4, records: 128, result_bytes: 1024 })
+            .unwrap();
+    let mut holders = Vec::new();
+    let mut releases = Vec::new();
+    for index in 0..4 {
+        let name = format!("interactive-held-{index}");
+        let (held, started, release) =
+            hold_read(scheduler.clone(), GitOperationKind::Read, &name, &name);
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        holders.push(held);
+        releases.push(release);
+    }
+    assert_eq!(holders.len(), 4);
+    let background_id = job("background-stream-waiter");
+    let queued_id = background_id.clone();
+    let background_scheduler = scheduler.clone();
+    let background = tokio::spawn(async move {
+        background_scheduler
+            .run(GitOperationKind::BackgroundRead, None, Some(queued_id), |_| Ok(()))
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&background_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    let stream_scheduler = scheduler.clone();
+    let stream = tokio::spawn(async move {
+        for _ in 0..STREAM_JOBS {
+            stream_scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await?;
+        }
+        Ok::<(), Error>(())
+    });
+    releases.remove(0).send(()).unwrap();
+    holders.remove(0).await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, background).await.unwrap().unwrap().unwrap();
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    for holder in holders {
+        holder.await.unwrap().unwrap();
+    }
+    tokio::time::timeout(DEADLINE, stream).await.unwrap().unwrap().unwrap();
 }
 
 #[tokio::test]

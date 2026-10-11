@@ -52,6 +52,8 @@ describe('GcBackgroundTasks', () => {
     await nextTick()
     expect(panel()?.querySelectorAll('[data-ui="background-tasks.queued-task"]')).toHaveLength(0)
     expect(panel()?.querySelectorAll('[data-ui="background-tasks.task"]')).toHaveLength(1)
+    expect(panel()?.querySelector('[data-ui="background-tasks.queued-wait"]')?.textContent)
+      .toBe(BACKGROUND_TASK_COPY.waited(BACKGROUND_TASK_REVEAL_MS))
   })
 
   it('shows a workspace restore in Background jobs until it settles', async () => {

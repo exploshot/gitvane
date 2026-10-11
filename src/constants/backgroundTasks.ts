@@ -15,10 +15,12 @@ export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
 export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
 export const BACKGROUND_TASK_FAILURE_LIMIT = 5
 export const BACKGROUND_TASK_PERCENT = 100
+export const BACKGROUND_TASK_FAILURE_TOAST_KEY_PREFIX = 'background-task-'
 
 const SECONDS_PER_MINUTE = 60
 const MILLISECONDS_PER_SECOND = 1_000
 const SECOND_DIGITS = 2
+const QUEUED_LABEL = 'Queued'
 
 function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
   switch (kind) {
@@ -49,6 +51,13 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
   }
 }
 
+function formatElapsed(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / MILLISECONDS_PER_SECOND))
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
+  const remainder = seconds % SECONDS_PER_MINUTE
+  return minutes === 0 ? `${seconds}s` : `${minutes}m ${String(remainder).padStart(SECOND_DIGITS, '0')}s`
+}
+
 export const BACKGROUND_TASK_COPY = {
   label: taskLabel,
   failed: (kind: BackgroundTaskKind, subject: string | null) => `${taskLabel(kind, subject)} failed`,
@@ -57,7 +66,7 @@ export const BACKGROUND_TASK_COPY = {
   trigger: 'Background tasks',
   heading: 'Background tasks',
   running: 'Running',
-  queued: 'Queued',
+  queued: QUEUED_LABEL,
   failures: 'Recent failures',
   idle: 'No background tasks',
   finished: 'Background tasks finished',
@@ -75,12 +84,8 @@ export const BACKGROUND_TASK_COPY = {
   percent: (value: number) => `${value}%`,
   count: (completed: number, total: number | null) => total === null
     ? completed.toLocaleString(UI_LOCALE) : `${completed.toLocaleString(UI_LOCALE)} / ${total.toLocaleString(UI_LOCALE)}`,
-  elapsed: (milliseconds: number) => {
-    const seconds = Math.max(0, Math.floor(milliseconds / MILLISECONDS_PER_SECOND))
-    const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
-    const remainder = seconds % SECONDS_PER_MINUTE
-    return minutes === 0 ? `${seconds}s` : `${minutes}m ${String(remainder).padStart(SECOND_DIGITS, '0')}s`
-  },
+  elapsed: formatElapsed,
+  waited: (milliseconds: number) => `${QUEUED_LABEL} ${formatElapsed(milliseconds)}`,
   announceRunning: (label: string, others: number) => others === 0 ? label : `${label}, ${others} more`,
   announceQueued: (label: string, others: number) => others === 0 ? `${label} queued` : `${label} queued, ${others} more`,
   announceFailure: (label: string, message: string) => `${label}: ${message}`,

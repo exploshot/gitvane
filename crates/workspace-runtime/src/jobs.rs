@@ -65,6 +65,7 @@ const MUTATION_REPOSITORY_CAPACITY: usize = 1;
 const ADMISSION_CAPACITY: usize = 128;
 const JOB_CAPACITY: usize = 512;
 const INTERACTIVE_ADMISSION_RESERVE_DIVISOR: usize = 2;
+const BACKGROUND_ADMISSION_RESERVE: usize = 1;
 const SEQUENCE_MARKS_PER_RECORD: usize = 256;
 const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
@@ -131,6 +132,7 @@ struct Inner {
     admission_changed: Arc<Notify>,
     reads: Arc<Semaphore>,
     interactive_capacity: usize,
+    background_capacity: usize,
     refresh: Arc<Semaphore>,
     indexed: Arc<Semaphore>,
     heavy: Arc<Semaphore>,
@@ -346,6 +348,7 @@ impl GitScheduler {
                 admission_changed: Arc::new(Notify::new()),
                 reads: Arc::new(Semaphore::new(interactive)),
                 interactive_capacity: interactive,
+                background_capacity: background,
                 refresh: Arc::new(Semaphore::new(interactive)),
                 indexed: Arc::new(Semaphore::new(interactive)),
                 heavy: Arc::new(Semaphore::new(interactive)),
@@ -908,7 +911,7 @@ impl GitScheduler {
                 let slot = match state.read_slots.get(&key).and_then(Weak::upgrade) {
                     Some(slot) => slot,
                     None => {
-                        let slot = Arc::new(Semaphore::new(interactive));
+                        let slot = Arc::new(Semaphore::new(self.inner.interactive_capacity));
                         state.read_slots.insert(key, Arc::downgrade(&slot));
                         slot
                     }
@@ -948,7 +951,7 @@ impl GitScheduler {
                     {
                         Some(slot) => slot,
                         None => {
-                            let slot = Arc::new(Semaphore::new(background));
+                            let slot = Arc::new(Semaphore::new(self.inner.background_capacity));
                             state.background_repository_slots.insert(path, Arc::downgrade(&slot));
                             slot
                         }
@@ -1111,8 +1114,7 @@ async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> 
             JobLane::Background => registry.background_waiters.front(),
         }
         .is_some_and(|waiting| std::ptr::eq(Arc::as_ptr(waiting), record));
-        if first && (record.lane == JobLane::Interactive || registry.interactive_waiters.is_empty())
-        {
+        if first {
             let background = if record.lane == JobLane::Background {
                 match Arc::clone(&inner.background_admission).try_acquire_owned() {
                     Ok(permit) => Some(permit),
@@ -1122,10 +1124,18 @@ async fn acquire_admission(inner: &Inner, record: &Record) -> Result<(), Error> 
             } else {
                 None
             };
-            if record.lane == JobLane::Interactive
+            let available = inner.admission.available_permits();
+            let interactive_reserved = (inner.limits.admitted
+                / INTERACTIVE_ADMISSION_RESERVE_DIVISOR)
+                .min(inner.limits.admitted.saturating_sub(BACKGROUND_ADMISSION_RESERVE));
+            let background_admitted =
+                BACKGROUND_ADMISSION_CAPACITY - inner.background_admission.available_permits();
+            if (record.lane == JobLane::Interactive
+                && (registry.background_waiters.is_empty()
+                    || background_admitted > 0
+                    || available > BACKGROUND_ADMISSION_RESERVE))
                 || (background.is_some()
-                    && inner.admission.available_permits()
-                        > inner.limits.admitted / INTERACTIVE_ADMISSION_RESERVE_DIVISOR)
+                    && background_admitted <= inner.limits.admitted - interactive_reserved)
             {
                 let shared = match Arc::clone(&inner.admission).try_acquire_owned() {
                     Ok(permit) => Some(permit),

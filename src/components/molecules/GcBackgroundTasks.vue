@@ -201,6 +201,7 @@ onBeforeUnmount(() => {
               <GcIcon name="spinner" size="tiny" class="motion-safe:animate-spin text-ac" aria-hidden="true" />
               <span class="min-w-0 flex-1 truncate" data-ui="background-tasks.task-label">{{ label(task) }}</span>
               <span class="shrink-0 font-mono text-tx3" data-ui="background-tasks.elapsed">{{ copy.elapsed(now - task.startedAt) }}</span>
+              <span v-if="task.queuedWaitMs !== null" class="shrink-0 font-mono text-tx3" data-ui="background-tasks.queued-wait">{{ copy.waited(task.queuedWaitMs) }}</span>
               <button
                 v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="gc-settings-button shrink-0"
                 :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
@@ -228,7 +229,7 @@ onBeforeUnmount(() => {
           <ul :aria-label="copy.queued" class="flex flex-col gap-gc-2">
             <li v-for="task in queued" :key="task.id" data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
               <span class="min-w-0 flex-1 truncate">{{ label(task) }}</span>
-              <span class="shrink-0 font-mono text-tx3">{{ copy.elapsed(now - task.startedAt) }}</span>
+              <span class="shrink-0 font-mono text-tx3">{{ copy.elapsed(now - task.queuedAt) }}</span>
             </li>
           </ul>
         </template>

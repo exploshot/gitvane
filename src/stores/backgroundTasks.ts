@@ -2,9 +2,10 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_FAILURE_TOAST_KEY_PREFIX, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import type { ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
+import { useToastStore } from '@/stores/toasts'
 
 export type BackgroundTaskId = number
 export type BackgroundFailureId = number
@@ -33,6 +34,8 @@ export interface BackgroundTask {
   identityKey: string | null
   detail: string | null
   startedAt: number
+  queuedAt: number
+  queuedWaitMs: number | null
   revealed: boolean
   progress: BackgroundTaskProgress | null
   cancel: (() => void) | null
@@ -102,6 +105,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const failures = ref<BackgroundTaskFailure[]>([])
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const owners = new Map<BackgroundTaskId, number>()
+  const failedRows = new Set<BackgroundTaskId>()
   let nextId = 0
 
   const running = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'running'))
@@ -129,10 +133,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
     const id = ++nextId
     owners.set(id, 1)
+    const queuedAt = Date.now()
     tasks.value = [...tasks.value, {
       id, phase: start.phase ?? 'running', kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,
-      startedAt: Date.now(), revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
+      startedAt: queuedAt, queuedAt, queuedWaitMs: null,
+      revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
     }]
     revealTimers.set(id, setTimeout(() => {
       revealTimers.delete(id)
@@ -144,7 +150,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function setPhase(id: BackgroundTaskId, phase: 'queued' | 'running'): void {
     const task = find(id)
-    if (task !== undefined) task.phase = phase
+    if (task === undefined || task.phase === phase) return
+    task.phase = phase
+    if (phase === 'running') {
+      task.startedAt = Date.now()
+      task.queuedWaitMs = task.startedAt - task.queuedAt
+    }
   }
 
   function release(id: BackgroundTaskId): BackgroundTask | undefined {
@@ -175,18 +186,21 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function settle(id: BackgroundTaskId): void {
     const task = release(id)
-    if (task !== undefined) clearFailures(task)
+    if (task !== undefined && !failedRows.delete(id)) clearFailures(task)
   }
 
   function abandon(id: BackgroundTaskId): void {
-    release(id)
+    if (release(id) !== undefined) failedRows.delete(id)
   }
 
   function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[], clearFailures = true): void {
     const owns = (entry: { identityKey: string | null; kind: BackgroundTaskKind }): boolean =>
       entry.identityKey === identityKey && (kinds === undefined || kinds.includes(entry.kind))
     const owned = tasks.value.filter(owns)
-    for (const task of owned) remove(task.id)
+    for (const task of owned) {
+      remove(task.id)
+      failedRows.delete(task.id)
+    }
     if (clearFailures) failures.value = failures.value.filter(failure => !owns(failure))
   }
 
@@ -202,8 +216,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {
-    const task = release(id)
-    return task === undefined ? null : recordFailure(task, message, retry)
+    const task = find(id)
+    if (task === undefined) return null
+    failedRows.add(id)
+    if (release(id) !== undefined) failedRows.delete(id)
+    const failureId = recordFailure(task, message, retry)
+    useToastStore().show({ key: `${BACKGROUND_TASK_FAILURE_TOAST_KEY_PREFIX}${failureId}`, kind: 'error', message })
+    return failureId
   }
 
   function cancel(id: BackgroundTaskId): void {

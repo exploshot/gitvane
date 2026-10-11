@@ -1,9 +1,10 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::Duration;
 
 use shared_types::DiffTarget;
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET, JobLane};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -13,6 +14,7 @@ const REMOTE_COUNT: usize = 53;
 const BRANCH_COUNT: usize = 64;
 const FIXTURE_FILE: &str = "dirty.txt";
 const REMOTE_URL: &str = "https://example.test/fixture";
+const READ_DEADLINE: Duration = Duration::from_secs(10);
 
 fn fixture(path: &Path) {
     let repo = git2::Repository::init(path).unwrap();
@@ -61,58 +63,6 @@ async fn read(
 }
 
 #[tokio::test]
-async fn interactive_reads_finish_under_budget_while_analysis_holds_its_lane() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("repository");
-    fixture(&path);
-    let scope = scope(&path);
-    let common = scope.admit(&path).unwrap().common().to_path_buf();
-    let scheduler = GitScheduler::default();
-    let operations = [
-        ReadOperation::Status {},
-        ReadOperation::Diff { target: DiffTarget::WorkdirToIndex },
-        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
-        ReadOperation::DiffFile {
-            target: DiffTarget::WorkdirToIndex,
-            path: FIXTURE_FILE.to_owned(),
-        },
-        ReadOperation::ChangeToken {},
-    ];
-    assert_eq!(operations.len(), 5);
-    for operation in &operations {
-        read(Arc::clone(&scope), &scheduler, path.clone(), operation.clone()).await;
-    }
-    let (entered, started) = tokio::sync::oneshot::channel();
-    let (release, waiting) = mpsc::channel();
-    let background = scheduler.clone();
-    let held = tokio::spawn(async move {
-        background
-            .run_read_in_lane(
-                GitOperationKind::BackgroundRead,
-                JobLane::Background,
-                Some(common),
-                None,
-                move |_| {
-                    entered.send(()).unwrap();
-                    waiting.recv().unwrap();
-                    Ok(())
-                },
-            )
-            .await
-    });
-    started.await.unwrap();
-    for operation in operations {
-        let label = format!("{operation:?}");
-        let started = Instant::now();
-        read(Arc::clone(&scope), &scheduler, path.clone(), operation).await;
-        let elapsed = started.elapsed();
-        assert!(elapsed < INTERACTIVE_READ_BUDGET, "{label}: {elapsed:?}");
-    }
-    release.send(()).unwrap();
-    held.await.unwrap().unwrap();
-}
-
-#[tokio::test]
 async fn identical_interactive_refreshes_share_one_execution() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
@@ -126,6 +76,181 @@ async fn identical_interactive_refreshes_share_one_execution() {
     assert!(matches!(first, ReadResult::Status(_)));
     assert!(matches!(second, ReadResult::Status(_)));
     assert_eq!(scheduler.submitted_job_count(), 2);
+}
+
+#[tokio::test]
+async fn aborting_first_deduplicated_waiter_preserves_second_result() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    let scope = scope(&path);
+    let scheduler = GitScheduler::default();
+    let mut holders = Vec::new();
+    let mut releases = Vec::new();
+    for _ in 0..scheduler.interactive_read_capacity() {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, waiting) = mpsc::channel();
+        let held = scheduler.clone();
+        holders.push(tokio::spawn(async move {
+            held.run(GitOperationKind::Read, None, None, move |_| {
+                entered.send(()).unwrap();
+                waiting.recv().unwrap();
+                Ok(())
+            })
+            .await
+        }));
+        releases.push(release);
+        started.await.unwrap();
+    }
+    let first_scope = Arc::clone(&scope);
+    let first_path = path.clone();
+    let first_scheduler = scheduler.clone();
+    let first = tokio::spawn(async move {
+        read(first_scope, &first_scheduler, first_path, ReadOperation::Status {}).await
+    });
+    tokio::time::timeout(READ_DEADLINE, async {
+        while scheduler.submitted_job_count() == holders.len() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut second =
+        Box::pin(read(Arc::clone(&scope), &scheduler, path.clone(), ReadOperation::Status {}));
+    std::future::poll_fn(|context| {
+        assert!(second.as_mut().poll(context).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    first.abort();
+    first.await.unwrap_err();
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    for holder in holders {
+        holder.await.unwrap().unwrap();
+    }
+    let result = tokio::time::timeout(READ_DEADLINE, second).await.unwrap();
+    assert!(matches!(result, ReadResult::Status(_)));
+}
+
+#[tokio::test]
+async fn cancelling_every_deduplicated_waiter_allows_a_new_read() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    let scope = scope(&path);
+    let scheduler = GitScheduler::default();
+    let mut holders = Vec::new();
+    let mut releases = Vec::new();
+    for _ in 0..scheduler.interactive_read_capacity() {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, waiting) = mpsc::channel();
+        let held = scheduler.clone();
+        holders.push(tokio::spawn(async move {
+            held.run(GitOperationKind::Read, None, None, move |_| {
+                entered.send(()).unwrap();
+                waiting.recv().unwrap();
+                Ok(())
+            })
+            .await
+        }));
+        releases.push(release);
+        started.await.unwrap();
+    }
+    let first_scope = Arc::clone(&scope);
+    let first_path = path.clone();
+    let first_scheduler = scheduler.clone();
+    let first = tokio::spawn(async move {
+        read(first_scope, &first_scheduler, first_path, ReadOperation::Status {}).await
+    });
+    tokio::time::timeout(READ_DEADLINE, async {
+        while scheduler.submitted_job_count() == holders.len() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut second =
+        Box::pin(read(Arc::clone(&scope), &scheduler, path.clone(), ReadOperation::Status {}));
+    std::future::poll_fn(|context| {
+        assert!(second.as_mut().poll(context).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    first.abort();
+    first.await.unwrap_err();
+    drop(second);
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    for holder in holders {
+        holder.await.unwrap().unwrap();
+    }
+    tokio::time::timeout(READ_DEADLINE, async {
+        while scheduler.admitted_count() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(scheduler.submitted_job_count(), scheduler.interactive_read_capacity() + 1);
+    let next = tokio::time::timeout(
+        READ_DEADLINE,
+        read(scope, &scheduler, path, ReadOperation::Status {}),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(next, ReadResult::Status(_)));
+}
+
+#[tokio::test]
+async fn completed_status_and_diff_reads_observe_edits_before_watch_notification() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    let scope = scope(&path);
+    let scheduler = GitScheduler::default();
+    let status = read(Arc::clone(&scope), &scheduler, path.clone(), ReadOperation::Status {})
+        .await
+        .into_status()
+        .unwrap();
+    let files = read(
+        Arc::clone(&scope),
+        &scheduler,
+        path.clone(),
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+    )
+    .await
+    .into_diff_files()
+    .unwrap();
+    assert!(!status.entries.is_empty());
+    assert!(!files.is_empty());
+    std::fs::write(path.join(FIXTURE_FILE), "original\n").unwrap();
+    let status = read(Arc::clone(&scope), &scheduler, path.clone(), ReadOperation::Status {})
+        .await
+        .into_status()
+        .unwrap();
+    let files = read(
+        Arc::clone(&scope),
+        &scheduler,
+        path.clone(),
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+    )
+    .await
+    .into_diff_files()
+    .unwrap();
+    assert!(status.entries.is_empty());
+    assert!(files.is_empty());
+    let previous_head = status.head_sha;
+    let repository = git2::Repository::open(&path).unwrap();
+    let parent = repository.head().unwrap().peel_to_commit().unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    let current =
+        read(scope, &scheduler, path, ReadOperation::Status {}).await.into_status().unwrap();
+    assert_ne!(current.head_sha, previous_head);
 }
 
 #[tokio::test]

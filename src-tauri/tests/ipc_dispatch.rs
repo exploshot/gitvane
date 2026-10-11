@@ -13,7 +13,9 @@ use ngg::{
 };
 use proc_macro2::TokenTree;
 use shared_types::BranchRef;
+use shared_types::DiffTarget;
 use syn::visit::Visit;
+use workspace_runtime::jobs::INTERACTIVE_READ_BUDGET;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
 async fn read(repo_path: String, operation: ReadOperation) -> Result<ReadResult, IpcError> {
@@ -31,6 +33,68 @@ async fn get_repository_change_token(repo_path: String) -> Result<String, IpcErr
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
 const WORKER_DEADLINE: Duration = Duration::from_secs(20);
 const HEAVY_READ_SLOTS: usize = 2;
+const READ_REMOTE_COUNT: usize = 53;
+const READ_BRANCH_COUNT: usize = 64;
+const READ_FIXTURE_FILE: &str = "dirty.txt";
+const READ_REMOTE_URL: &str = "https://example.test/fixture";
+
+#[tokio::test]
+async fn cold_ipc_reads_finish_under_budget_while_background_analysis_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    let repo = git2::Repository::init(&path).unwrap();
+    std::fs::write(path.join(READ_FIXTURE_FILE), "original\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(READ_FIXTURE_FILE)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let head = repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    for number in 0..READ_REMOTE_COUNT {
+        repo.remote(&format!("remote-{number}"), READ_REMOTE_URL).unwrap();
+    }
+    for number in 0..READ_BRANCH_COUNT {
+        repo.reference(&format!("refs/heads/branch-{number}"), head, false, "fixture").unwrap();
+    }
+    assert_eq!(repo.remotes().unwrap().len(), READ_REMOTE_COUNT);
+    assert!(repo.branches(Some(git2::BranchType::Local)).unwrap().count() >= READ_BRANCH_COUNT);
+    std::fs::write(path.join(READ_FIXTURE_FILE), "changed\n").unwrap();
+    let identity = ngg::ipc::dispatch::repository_identity_from_directory(&path).unwrap();
+    ngg::ipc::dispatch::grant_repository_to_scope(
+        identity,
+        &path,
+        ngg::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let background = tokio::spawn(run_git_operation(GitOperationKind::BackgroundRead, move || {
+        entered.send(()).unwrap();
+        waiting.recv_timeout(WORKER_DEADLINE).unwrap();
+        Ok(())
+    }));
+    started.await.unwrap();
+    let operations = [
+        ReadOperation::Status {},
+        ReadOperation::Diff { target: DiffTarget::WorkdirToIndex },
+        ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+        ReadOperation::DiffFile {
+            target: DiffTarget::WorkdirToIndex,
+            path: READ_FIXTURE_FILE.to_owned(),
+        },
+    ];
+    assert_eq!(operations.len(), 4);
+    let repo_path = path.to_str().unwrap().to_owned();
+    for operation in operations {
+        let label = format!("{operation:?}");
+        let started = std::time::Instant::now();
+        read(repo_path.clone(), operation).await.unwrap();
+        let elapsed = started.elapsed();
+        assert!(elapsed < INTERACTIVE_READ_BUDGET, "{label}: {elapsed:?}");
+    }
+    release.send(()).unwrap();
+    background.await.unwrap().unwrap();
+}
 
 const LIB_MODULE: &str = "src/lib.rs";
 const COLLECT_COMMANDS_MACRO: &str = "collect_commands";

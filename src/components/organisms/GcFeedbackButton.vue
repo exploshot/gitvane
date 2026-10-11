@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -88,7 +89,7 @@ async function submit(): Promise<void> {
   <GcModal :open="open" :title="copy.title" @close="close">
     <form v-if="!receipt" class="flex min-w-0 flex-col gap-gc-12" @submit.prevent="submit">
       <p class="text-gc-12 text-tx2">{{ copy.privacy }}</p>
-      <label class="flex items-center gap-gc-6"><input v-model="anonymous" type="checkbox" :disabled="sending" data-ui="feedback.anonymous">{{ copy.anonymous }}</label>
+      <label class="flex items-center gap-gc-6"><GcCheckbox v-model="anonymous" :label="copy.anonymous" :disabled="sending" data-ui="feedback.anonymous" />{{ copy.anonymous }}</label>
       <p v-if="anonymous" class="text-gc-12 text-tx2">{{ copy.anonymousHint }}</p>
       <label v-else class="flex flex-col gap-gc-4">{{ copy.email }}<GcTextInput v-model="email" type="email" required :maxlength="limits.email" :disabled="sending" autocomplete="email" data-ui="feedback.email" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -48,8 +49,7 @@ async function changeScope(event: Event): Promise<void> {
   if (tooling.scope !== null) select.value = tooling.scope
 }
 
-function toggleTool(tool: GitVaneTool, event: Event): void {
-  const checked = (event.target as HTMLInputElement).checked
+function toggleTool(tool: GitVaneTool, checked: boolean): void {
   selectedTools.value = checked ? [...selectedTools.value, tool] : selectedTools.value.filter(value => value !== tool)
 }
 
@@ -88,8 +88,8 @@ function activate(active: boolean): void {
         <ul>
           <li v-for="row in tooling.preview.policyDecisions" :key="row.tool" class="flex items-center gap-gc-8 py-gc-4 text-gc-12 text-tx2">
             <label>
-              <input v-if="row.decision === 'allowed'" type="checkbox" :checked="selectedTools.includes(row.tool)"
-                :disabled="tooling.busy" :aria-label="copy.tools[row.tool]" @change="toggleTool(row.tool, $event)" />
+              <GcCheckbox v-if="row.decision === 'allowed'" :model-value="selectedTools.includes(row.tool)"
+                :disabled="tooling.busy" :label="copy.tools[row.tool]" @update:model-value="toggleTool(row.tool, $event)" />
               {{ copy.tools[row.tool] }}
             </label>
             <span :data-ui="`agent-tooling.decision.${row.tool}`">{{ toolDecisionLabel(row.decision) }}</span>

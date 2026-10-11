@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { FLOW_COPY, FLOW_FAILURE_STATES } from '@/constants/flows'
@@ -21,13 +22,13 @@ const steps = computed(() => props.events.map((event, index) => {
 <template>
   <ol class="flow-step-list" data-ui="flow.simulation-steps">
     <li v-for="(step, index) in steps" :key="index" :class="{ current: currentStep === index }">
-      <button type="button" class="flow-step-row" :aria-current="currentStep === index ? 'step' : undefined"
+      <GcButton unstyled type="button" class="flow-step-row" :aria-current="currentStep === index ? 'step' : undefined"
         :aria-label="`${FLOW_COPY.step} ${step.number}: ${step.label}`"
         :data-ui="currentStep === index ? 'flow.simulation-step' : undefined" @click="emit('select', index)">
         <span class="flow-step-number" aria-hidden="true">{{ step.number }}</span>
         <span class="flow-step-label">{{ step.label }}</span>
         <GcStatusPill :tone="step.tone" :label="step.outcome" />
-      </button>
+      </GcButton>
     </li>
   </ol>
 </template>

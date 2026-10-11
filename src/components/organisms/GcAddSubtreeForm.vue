@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref } from 'vue'
 
@@ -52,7 +53,7 @@ defineExpose({ reset })
       <GcTextInput v-model="gitRef" type="text" :placeholder="SUBTREE_DEFAULT_REF" :data-ui="`${props.namespace}.ref`" :disabled="pending" />
     </label>
     <label>
-      <input v-model="squash" type="checkbox" :data-ui="`${props.namespace}.squash`" :disabled="pending">
+      <GcCheckbox v-model="squash" :label="SUBMODULE_COPY.addSubtreeSquashLabel" :data-ui="`${props.namespace}.squash`" :disabled="pending" />
       {{ SUBMODULE_COPY.addSubtreeSquashLabel }}
     </label>
     <GcButton type="submit" :data-ui="`${props.namespace}.submit`" :disabled="pending">{{ SUBMODULE_COPY.addSubtreeSubmit }}</GcButton>

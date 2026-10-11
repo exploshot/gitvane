@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcRadio from '@/components/atoms/GcRadio.vue'
 import { computed, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -71,14 +72,13 @@ watch([() => props.operation, () => props.consequence], () => {
       <fieldset v-if="showMainlinePicker" data-ui="destructive-confirmation.mainline" class="flex flex-col gap-gc-4">
         <legend class="text-gc-11 text-tx2">{{ DESTRUCTIVE_CONFIRMATION_COPY.mainlineLegend }}</legend>
         <label v-for="candidate in mainlineCandidates" :key="candidate.index" class="flex min-w-0 items-center gap-gc-6 text-gc-12 text-tx">
-          <input
-            type="radio"
+          <GcRadio
             data-ui="destructive-confirmation.mainline-option"
             :name="mainlineName"
             :value="candidate.index"
             :checked="candidate.index === selectedMainlineIndex"
             @change="emit('update:selectedMainlineIndex', candidate.index)"
-          >
+          />
           <span class="min-w-0 truncate font-mono">{{ DESTRUCTIVE_CONFIRMATION_COPY.mainlineOption(candidate.index, candidate.oid, candidate.summary) }}</span>
         </label>
       </fieldset>

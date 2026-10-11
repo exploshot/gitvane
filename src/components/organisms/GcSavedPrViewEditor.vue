@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -191,11 +192,6 @@ function onOperatorChange(event: Event): void {
   if (target instanceof HTMLSelectElement && (target.value === 'and' || target.value === 'or')) operator.value = target.value
 }
 
-function onNegatedChange(index: number, event: Event): void {
-  const target = event.target
-  if (target instanceof HTMLInputElement) setNegated(index, target.checked)
-}
-
 function onRawQueryInput(event: Event): void {
   const target = event.target
   if (!(target instanceof HTMLTextAreaElement)) return
@@ -288,7 +284,7 @@ function submit(): void {
             />
           </label>
           <label class="saved-view-clause-negated">
-            <input type="checkbox" :data-ui="`${namespace}.clause.negated`" :checked="clause.negated === true" @change="onNegatedChange(index, $event)">
+            <GcCheckbox :label="SAVED_PR_VIEW_COPY.negateCondition" :data-ui="`${namespace}.clause.negated`" :model-value="clause.negated === true" @update:model-value="setNegated(index, $event)" />
             <span>{{ SAVED_PR_VIEW_COPY.negateCondition }}</span>
           </label>
           <GcButton unstyled

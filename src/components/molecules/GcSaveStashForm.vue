@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { ref } from 'vue'
 
@@ -30,7 +31,7 @@ defineExpose({ reset })
       <GcTextInput v-model="message" type="text" :data-ui="`${props.namespace}.message`" :disabled="pending" />
     </label>
     <label>
-      <input v-model="includeUntracked" type="checkbox" :data-ui="`${props.namespace}.include-untracked`" :disabled="pending">
+      <GcCheckbox v-model="includeUntracked" :label="STASH_COPY.includeUntrackedLabel" :data-ui="`${props.namespace}.include-untracked`" :disabled="pending" />
       {{ STASH_COPY.includeUntrackedLabel }}
     </label>
     <GcButton type="submit" :data-ui="`${props.namespace}.submit`" :disabled="pending">{{ STASH_COPY.submit }}</GcButton>

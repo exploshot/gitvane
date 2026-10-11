@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
@@ -275,7 +276,7 @@ onBeforeUnmount(() => {
         </form>
         <form class="delete-branch" @submit.prevent="deleteBranch">
           <label>{{ copy.deleteBranch }}<GcSelect v-model="deleteTarget" :disabled="pending"><option value="" disabled>{{ copy.chooseBranch }}</option><option v-for="branch in deletableBranches" :key="branch.fullName" :value="branch.name">{{ branch.name }}</option></GcSelect></label>
-          <label class="checkbox"><input v-model="deleteConfirmed" type="checkbox" :disabled="pending || !deleteTarget">{{ copy.confirmDelete }}</label>
+          <label class="checkbox"><GcCheckbox v-model="deleteConfirmed" :label="copy.confirmDelete" :disabled="pending || !deleteTarget" />{{ copy.confirmDelete }}</label>
           <GcButton unstyled class="command-submit" type="submit" :disabled="busy || !deleteTarget || !deleteConfirmed">{{ copy.deleteBranch }}</GcButton>
         </form>
       </template>
@@ -301,8 +302,8 @@ onBeforeUnmount(() => {
         <label>{{ copy.remote }}<GcSelect v-model="remote" required :disabled="pending || remotesLoading"><option value="" disabled>{{ copy.remote }}</option><option v-for="entry in remotes" :key="entry.name" :value="entry.name">{{ entry.name }} · {{ entry.sanitizedUrl }}</option></GcSelect></label>
         <p v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length">{{ copy.noRemotes }} <GcButton :disabled="busy" @click="actions.loadRemotes">{{ copy.retry }}</GcButton></p>
         <template v-if="active === 'fetch'">
-          <label class="checkbox"><input v-model="prune" type="checkbox" :disabled="pending">{{ copy.prune }}</label>
-          <label class="checkbox"><input v-model="tags" type="checkbox" :disabled="pending">{{ copy.tags }}</label>
+          <label class="checkbox"><GcCheckbox v-model="prune" :label="copy.prune" :disabled="pending" />{{ copy.prune }}</label>
+          <label class="checkbox"><GcCheckbox v-model="tags" :label="copy.tags" :disabled="pending" />{{ copy.tags }}</label>
         </template>
         <template v-else><p v-if="branchUnavailable || repository.branchesLoaded">{{ branchLabel }}</p><p>{{ copy.pushHint }}</p></template>
         <GcButton unstyled class="command-submit" type="submit" :disabled="busy || remotesLoading || !remote || active === 'push' && !repository.currentBranch">{{ copy[active] }}</GcButton>

@@ -1,0 +1,18 @@
+import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { describe, expect, it } from 'vitest'
+import GcSettingsPerformance from '@/components/organisms/GcSettingsPerformance.vue'
+import { PERFORMANCE_FIELDS } from '@/constants/performance'
+import { useSettingsStore } from '@/stores/settings'
+
+describe('GcSettingsPerformance', () => {
+  it('renders every bounded runtime value and its default', () => {
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.loaded = true
+    const wrapper = mount(GcSettingsPerformance, { global: { plugins: [pinia] } })
+    expect(PERFORMANCE_FIELDS.length).toBeGreaterThanOrEqual(4)
+    expect(wrapper.findAll('input')).toHaveLength(PERFORMANCE_FIELDS.length)
+    for (const field of PERFORMANCE_FIELDS) expect(wrapper.text()).toContain(`Default: ${field.defaultValue}`)
+  })
+})

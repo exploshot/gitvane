@@ -94,7 +94,7 @@ beforeEach(() => {
   commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: submoduleInspection() })
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
   commands.listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
-  commands.getAppSettings.mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' } } })
+  commands.getAppSettings.mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } } })
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
   commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: null })
   commands.saveWorkspaceSession.mockResolvedValue({ status: 'ok', data: null })

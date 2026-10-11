@@ -1,7 +1,4 @@
 export const GRAPH_PAGES = {
-  size: 5000,
-  maxPages: 40,
-  nodeLimit: 200_000,
   tokenLimit: 128,
   yieldDelayMs: 0,
   cancelFailed: 'Could not cancel the history request.',

@@ -5,8 +5,9 @@ import type { Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY, repositoryPollingMessage } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
 import type { RepositoryWatchStatus } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 
@@ -34,6 +35,7 @@ function invalidation(value: unknown): value is Invalidation {
 // owner must call the returned stop() explicitly to release the watcher.
 export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, revision: Ref<number>, onInvalidation: () => void) {
   const store = useRepositoryStore()
+  const settings = useSettingsStore()
   let active = true
   let epoch = 0
   let current: Subscription | null = null
@@ -44,10 +46,14 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     store.setTabWatchStatus(tabId, status)
   }
 
+  function pollingMessage(): string {
+    return repositoryPollingMessage(settings.settings.performance.refreshIntervalMs)
+  }
+
   function unavailable(reason: unknown): void {
     const detail = typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
       ? reason.message : errorMessage(reason, String(reason))
-    setStatus({ kind: 'polling', message: `${REPOSITORY_WATCH_COPY.polling} ${detail}` })
+    setStatus({ kind: 'polling', message: `${pollingMessage()} ${detail}` })
   }
 
   function markRepositoryUnavailable(reason: UnavailableReason | null = null, detail: string | null = null): void {
@@ -109,7 +115,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
 
   function start(): void {
     if (!isTauri()) {
-      setStatus({ kind: 'polling', message: REPOSITORY_WATCH_COPY.polling })
+      setStatus({ kind: 'polling', message: pollingMessage() })
       return
     }
     void listen<unknown>(EVENT_NAME, event => {

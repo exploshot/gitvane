@@ -85,6 +85,7 @@ export function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
+    performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} },
     ...overrides,
   }
 }

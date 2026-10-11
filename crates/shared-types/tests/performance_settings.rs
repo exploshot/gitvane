@@ -1,0 +1,34 @@
+use shared_types::{KeyboardSettings, PerformanceSettings};
+
+#[test]
+fn performance_settings_validate_every_range() {
+    let defaults = PerformanceSettings::default();
+    assert!(defaults.validate().is_ok());
+    let mut invalid = defaults.clone();
+    invalid.graph_page_size = 0;
+    assert!(invalid.validate().is_err());
+    invalid = defaults.clone();
+    invalid.graph_node_limit = u32::MAX;
+    assert!(invalid.validate().is_err());
+    invalid = defaults.clone();
+    invalid.refresh_interval_ms = 0;
+    assert!(invalid.validate().is_err());
+    invalid = defaults;
+    invalid.reconciliation_interval_ms = u32::MAX;
+    assert!(invalid.validate().is_err());
+}
+
+#[test]
+fn keyboard_settings_reject_unknown_ids_and_invalid_chords() {
+    let mut settings = KeyboardSettings::default();
+    settings.bindings.insert("repo-fetch".to_owned(), "Mod+Alt+KeyY".to_owned());
+    assert!(settings.validate().is_ok());
+    settings.bindings.insert("unknown-shortcut".to_owned(), "Mod+KeyF".to_owned());
+    assert!(settings.validate().is_err());
+    settings.bindings.remove("unknown-shortcut");
+    settings.bindings.insert("repo-fetch".to_owned(), "Mod++".to_owned());
+    assert!(settings.validate().is_err());
+    settings.bindings.insert("repo-fetch".to_owned(), "Mod+Alt+KeyY".to_owned());
+    settings.bindings.insert("repo-pull".to_owned(), "Mod+Alt+KeyY".to_owned());
+    assert!(settings.validate().is_err());
+}

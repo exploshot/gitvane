@@ -16,6 +16,7 @@ const { density, theme, accent, fontSizePx, contentWidth, restoreSessionOnLaunch
 const repository = useRepositoryStore()
 const providers = useProvidersStore()
 const modelProviders = useModelProvidersStore()
+const settings = useSettingsStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
 const themeLabel = computed(() => THEME_OPTIONS.find(option => option.value === theme.value)?.label)
 const accentLabel = computed(() => ACCENT_OPTIONS.find(option => option.value === accent.value)?.label)
@@ -83,6 +84,10 @@ const sessionEffect = computed(() => {
         <h3>{{ SETTINGS_DETAIL_COPY.shortcuts }}</h3>
         <p class="gc-settings-effect-value">{{ KEYBOARD_SHORTCUTS.length }}</p>
         <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.keyboardEffect }}</p>
+      </section>
+      <section v-else-if="section.id === 'performance'" class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_DETAIL_COPY.performanceEffect }}</h3>
+        <p class="gc-settings-effect-value">{{ settings.settings.performance.graphPageSize }}</p>
       </section>
       <template v-else-if="section.id === 'storage'">
         <section class="gc-settings-effect-card">

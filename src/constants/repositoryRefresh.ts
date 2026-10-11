@@ -22,7 +22,7 @@ export type ReadLane = (typeof READ_LANE)[keyof typeof READ_LANE]
 const MILLISECONDS_PER_SECOND = 1_000
 
 export const REPOSITORY_WATCH_COPY = {
-  polling: `Native change notifications unavailable; checking for changes every ${REPOSITORY_REFRESH.intervalMs / MILLISECONDS_PER_SECOND} seconds.`,
+  polling: repositoryPollingMessage(REPOSITORY_REFRESH.intervalMs),
   starting: 'Starting native change notifications…',
   active: 'Native change notifications active; periodic reconciliation enabled.',
   invalidSubscription: 'Invalid native watcher subscription.',
@@ -30,6 +30,10 @@ export const REPOSITORY_WATCH_COPY = {
   invalidEvent: 'Invalid native watcher event.',
   unavailable: 'The repository path can no longer be opened.',
 } as const
+
+export function repositoryPollingMessage(intervalMs: number): string {
+  return `Native change notifications unavailable; checking for changes every ${intervalMs / MILLISECONDS_PER_SECOND} seconds.`
+}
 
 export const REPOSITORY_UNAVAILABLE_REASON_COPY = {
   missing: 'The repository directory is missing.',

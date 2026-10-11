@@ -2,6 +2,9 @@ import { defineStore } from 'pinia'
 
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
+import { KEYBOARD_BINDING_COPY, KEYBOARD_SHORTCUTS, keyboardBindingConflict, setActiveKeyboardBindings, validKeyboardChord } from '@/constants/keyboardShortcuts'
+import { DEFAULT_PERFORMANCE_SETTINGS, PERFORMANCE_COPY, PERFORMANCE_FIELDS } from '@/constants/performance'
+import type { PerformanceKey } from '@/constants/performance'
 import { ACCENT_DOCUMENT_ATTRIBUTE, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
@@ -35,6 +38,8 @@ function defaultSettings(): AppSettings {
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
+    performance: { ...DEFAULT_PERFORMANCE_SETTINGS },
+    keyboard: { bindings: {} },
   }
 }
 
@@ -129,6 +134,7 @@ export const useSettingsStore = defineStore('settings', {
             toasts.show({ key: SETTINGS_TOAST_KEYS.load, kind: 'error', message: SETTINGS_COPY.loadFailed })
             return false
           }
+          setActiveKeyboardBindings(result.data.keyboard.bindings)
           this.settings = result.data
           this.loaded = true
           this.error = null
@@ -192,6 +198,7 @@ export const useSettingsStore = defineStore('settings', {
       const previous = this.settings
       const generation = ++this.persistGeneration
       this.settings = next
+      setActiveKeyboardBindings(next.keyboard.bindings)
       applyAppearance(next.appearance)
       this.saving = true
       const toasts = useToastStore()
@@ -217,6 +224,7 @@ export const useSettingsStore = defineStore('settings', {
       this.error = message
       if (generation !== this.persistGeneration) return
       this.settings = previous
+      setActiveKeyboardBindings(previous.keyboard.bindings)
       applyAppearance(previous.appearance)
     },
     persist(mutate: (current: AppSettings) => AppSettings): Promise<boolean> {
@@ -248,6 +256,42 @@ export const useSettingsStore = defineStore('settings', {
     },
     setContentWidth(contentWidth: AppSettings['appearance']['contentWidth']): Promise<boolean> {
       return this.persist(current => ({ ...current, appearance: { ...current.appearance, contentWidth } }))
+    },
+    setPerformanceValue(key: PerformanceKey, value: number): Promise<boolean> {
+      const field = PERFORMANCE_FIELDS.find(candidate => candidate.key === key)
+      if (field === undefined || !Number.isSafeInteger(value) || value < field.min || value > field.max) {
+        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: PERFORMANCE_COPY.invalid })
+        return Promise.resolve(false)
+      }
+      return this.persist(current => ({ ...current, performance: { ...current.performance, [key]: value } }))
+    },
+    resetPerformanceValue(key: PerformanceKey): Promise<boolean> {
+      const field = PERFORMANCE_FIELDS.find(candidate => candidate.key === key)
+      if (field === undefined) return Promise.resolve(false)
+      return this.setPerformanceValue(key, field.defaultValue)
+    },
+    setKeyboardBinding(id: string, chord: string): Promise<boolean> {
+      if (!KEYBOARD_SHORTCUTS.some(shortcut => shortcut.id === id) || !validKeyboardChord(chord)) {
+        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: KEYBOARD_BINDING_COPY.unknown })
+        return Promise.resolve(false)
+      }
+      const conflict = keyboardBindingConflict(id, chord, this.settings.keyboard.bindings)
+      if (conflict !== null) {
+        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: conflict })
+        return Promise.resolve(false)
+      }
+      return this.persist(current => ({ ...current, keyboard: { bindings: { ...current.keyboard.bindings, [id]: chord } } }))
+    },
+    resetKeyboardBinding(id: string): Promise<boolean> {
+      if (!KEYBOARD_SHORTCUTS.some(shortcut => shortcut.id === id)) return Promise.resolve(false)
+      return this.persist(current => {
+        const bindings = { ...current.keyboard.bindings }
+        delete bindings[id]
+        return { ...current, keyboard: { bindings } }
+      })
+    },
+    resetKeyboardBindings(): Promise<boolean> {
+      return this.persist(current => ({ ...current, keyboard: { bindings: {} } }))
     },
     setRestoreSessionOnLaunch(restoreSessionOnLaunch: boolean): Promise<boolean> {
       return this.persist((current) => ({ ...current, general: { ...current.general, restoreSessionOnLaunch } }))

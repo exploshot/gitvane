@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { isGraphPage, useGraphPages } from '@/composables/useGraphPages'
 import { GRAPH_PAGES } from '@/constants/graphPages'
+import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
 import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
 import type { CommitNode, GraphPage } from '@/types/generated/bindings'
 
 const { getCommitGraphPage, cancelJob, issueJobSequence } = vi.hoisted(() => ({ getCommitGraphPage: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
@@ -31,6 +33,13 @@ beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.re
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 
 describe('history snapshot paging', () => {
+  it('uses the saved page size at the request source', async () => {
+    useSettingsStore().settings.performance.graphPageSize = 100
+    const { pages } = setup()
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+    expect(await pages.loadMore()).toBe(true)
+    expect(getCommitGraphPage.mock.calls[0]?.[1].limit).toBe(100)
+  })
   it('replaces the legacy window once and appends matching cursor pages without duplication', async () => {
     const { repository, pages } = setup()
     getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1), node(2)], 'page-2')))
@@ -39,7 +48,7 @@ describe('history snapshot paging', () => {
     expect(repository.commitGraph).toHaveLength(2)
     expect(await pages.loadMore()).toBe(true)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha, node(2).sha, node(3).sha])
-    expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: { snapshotId: 'snapshot-a', position: 'page-2' }, limit: GRAPH_PAGES.size, seedFilter: null, pinnedSha: null })
+    expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: { snapshotId: 'snapshot-a', position: 'page-2' }, limit: DEFAULT_PERFORMANCE_SETTINGS.graphPageSize, seedFilter: null, pinnedSha: null })
     expect(pages.more.value).toBe(false)
     expect(pages.message.value).toBe(GRAPH_PAGES.complete)
   })
@@ -233,7 +242,7 @@ it('replaces unfiltered history on solo, rejects a late response, and clears bac
   const filter = { hiddenRefs: [], soloRef: 'refs/heads/topic' }
   seedGraphFilter('/repo', filter)
   await vi.waitFor(() => expect(repository.commitGraph.map(value => value.sha)).toEqual([node(2).sha]))
-  expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: null, limit: GRAPH_PAGES.size, seedFilter: filter, pinnedSha: null })
+  expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: null, limit: DEFAULT_PERFORMANCE_SETTINGS.graphPageSize, seedFilter: filter, pinnedSha: null })
   finish(respond(page([node(1)], null)))
   expect(await old).toBe(false)
   expect(repository.commitGraph).toHaveLength(1)

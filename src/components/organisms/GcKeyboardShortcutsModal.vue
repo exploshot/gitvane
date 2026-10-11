@@ -9,14 +9,17 @@ import {
   KEYBOARD_SHORTCUTS,
   KEYBOARD_SHORTCUTS_COPY as copy,
   keyboardShortcutChord,
+  resolvedKeyboardShortcut,
 } from '@/constants/keyboardShortcuts'
 import type { KeyboardShortcut, KeyboardShortcutGroup } from '@/constants/keyboardShortcuts'
+import { useSettingsStore } from '@/stores/settings'
 
 defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 const query = ref('')
 const isMac = reservesMacOsChromeInset()
+const settings = useSettingsStore()
 
 const filtered = computed<readonly KeyboardShortcut[]>(() => {
   const term = query.value.trim().toLowerCase()
@@ -51,7 +54,7 @@ function close(): void {
         <div v-for="shortcut in entry.shortcuts" :key="shortcut.id" data-ui="keyboard-shortcuts.row" class="flex items-center justify-between gap-gc-12 text-gc-12_5 text-tx2">
           <span>{{ shortcut.label }}</span>
           <span class="flex shrink-0 items-center gap-gc-4">
-            <GcKeyCap v-for="(token, index) in keyboardShortcutChord(shortcut, isMac)" :key="index" :token="token" />
+            <GcKeyCap v-for="(token, index) in keyboardShortcutChord(resolvedKeyboardShortcut(shortcut, settings.settings.keyboard.bindings), isMac)" :key="index" :token="token" />
           </span>
         </div>
       </section>

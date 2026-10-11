@@ -60,6 +60,7 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
+const SETTINGS_ABOUT: &str = "Inspect and change application settings";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
 const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
@@ -148,6 +149,11 @@ const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = SETTINGS_ABOUT)]
+    Settings {
+        #[command(subcommand)]
+        command: repo::SettingsCommand,
+    },
     #[command(about = FLOW_ABOUT)]
     Flow {
         #[command(subcommand)]
@@ -639,6 +645,12 @@ where
         return schema::run();
     }
     let command = match command {
+        Command::Settings { command } => {
+            if global.remote.is_some() || global.daemon.is_some() {
+                return Err(repo::remote_settings_refusal());
+            }
+            return repo::run_app_settings(command);
+        }
         Command::Flow { command } => return flow::run(command).await,
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
@@ -728,8 +740,10 @@ where
         Command::Graph { command: Some(command), .. } => graph::insight_kind(command),
         _ => None,
     };
-    if matches!(&command, Command::Repo { command: repo::RepoCommand::Settings { .. } })
-        && (global.remote.is_some() || global.daemon.is_some())
+    if matches!(
+        &command,
+        Command::Repo { command: repo::RepoCommand::Settings { .. } } | Command::Settings { .. }
+    ) && (global.remote.is_some() || global.daemon.is_some())
     {
         return Err(repo::remote_settings_refusal());
     }
@@ -812,6 +826,7 @@ async fn dispatch(
         Command::Agent { command } => agent::run(command, target).await,
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
+        Command::Settings { command } => repo::run_app_settings(command),
         Command::Pr { command } => pr::run(command, target).await,
         Command::Preview { command: preview::PreviewCommand::Mapping } => {
             preview::run_mapping(target).await

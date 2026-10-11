@@ -1,10 +1,12 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 
 import { handleReviewKeyboardEvent, isReviewKeyboardTargetEditable, isReviewKeyboardTargetInteractive, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import type { ReviewKeyboardHandlers } from '@/composables/useReviewKeyboard'
 import { REVIEW_SHORTCUTS } from '@/constants/reviewShortcuts'
+import { setActiveKeyboardBindings } from '@/constants/keyboardShortcuts'
+import { isMacOsPlatform } from '@/composables/usePlatform'
 import type { ReviewShortcut, ReviewShortcutId } from '@/constants/reviewShortcuts'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 
@@ -12,6 +14,17 @@ interface RecordedCall {
   handler: string
   mode: ReviewMode | null
 }
+
+afterEach(() => setActiveKeyboardBindings({}))
+
+it('uses a custom review binding and releases its old key', () => {
+  setActiveKeyboardBindings({ 'review-mode-files': 'Mod+KeyY' })
+  const state = recorder()
+  const custom = new KeyboardEvent('keydown', { key: 'y', code: 'KeyY', metaKey: isMacOsPlatform(), ctrlKey: !isMacOsPlatform() })
+  expect(handleReviewKeyboardEvent(custom, state.handlers)).toBe(true)
+  expect(state.calls[0]).toEqual({ handler: 'setMode', mode: 'files' })
+  expect(handleReviewKeyboardEvent(new KeyboardEvent('keydown', { key: '1' }), state.handlers)).toBe(false)
+})
 
 interface Recorder {
   calls: RecordedCall[]

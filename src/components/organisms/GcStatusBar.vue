@@ -10,16 +10,21 @@ import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
-import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT, resolvedKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useSettingsStore } from '@/stores/settings'
 
 const { displayRepositoryPath, loadState, status, currentBranch, branchLoadError, refreshError } = storeToRefs(useRepositoryStore())
 const branchUnavailable = computed(() => loadState.value === 'error' || branchLoadError.value !== null
   || (refreshError.value !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(refreshError.value.code)))
 const shell = useShellStore()
 const { shortcutsModalOpen } = storeToRefs(shell)
-const shortcutsButtonLabel = `${keyboardShortcutChord(OPEN_SHORTCUTS_MODAL_SHORTCUT, reservesMacOsChromeInset()).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`
+const settings = useSettingsStore()
+const shortcutsButtonLabel = computed(() => {
+  const shortcut = resolvedKeyboardShortcut(OPEN_SHORTCUTS_MODAL_SHORTCUT, settings.settings.keyboard.bindings)
+  return `${keyboardShortcutChord(shortcut, reservesMacOsChromeInset()).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`
+})
 
 function openShortcutsModal(): void {
   shortcutsModalOpen.value = true

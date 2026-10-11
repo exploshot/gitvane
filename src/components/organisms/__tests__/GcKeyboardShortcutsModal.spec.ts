@@ -1,6 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import GcKeyboardShortcutsModal from '@/components/organisms/GcKeyboardShortcutsModal.vue'
 import { KEYBOARD_SHORTCUTS, KEYBOARD_SHORTCUTS_COPY } from '@/constants/keyboardShortcuts'
@@ -9,10 +10,12 @@ enableAutoUnmount(afterEach)
 afterEach(() => { document.body.innerHTML = '' })
 
 function mountModal(open: boolean) {
+  setActivePinia(createPinia())
   return mount(GcKeyboardShortcutsModal, { props: { open }, global: { stubs: { teleport: true } } })
 }
 
 function mountModalTeleported(open: boolean) {
+  setActivePinia(createPinia())
   return mount(GcKeyboardShortcutsModal, { props: { open }, attachTo: document.body })
 }
 

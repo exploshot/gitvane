@@ -9,6 +9,9 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
@@ -38,6 +41,39 @@ function deferred() {
 }
 
 describe('worktree inspection', () => {
+  it('falls back to the main worktree when the selected worktree disappears', async () => {
+    const { store, inspection } = setup()
+    const refresh = vi.spyOn(store, 'loadWorktrees').mockResolvedValue(undefined)
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    await inspection.inspect(tree.path)
+    expect(inspection.path.value).toBe(tree.path)
+    store.worktreeRows = []
+    store.worktreeLoadState = 'ready'
+    await nextTick()
+    expect(inspection.path.value).toBeNull()
+    expect(store.repoPath).toBe('/repo')
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+
+  it('refreshes the worktree list after a missing-worktree diff response without publishing a failure', async () => {
+    const { store, inspection } = setup()
+    const refresh = vi.spyOn(store, 'loadWorktrees').mockResolvedValue(undefined)
+    listDiffFiles.mockResolvedValue({ status: 'error', error: {
+      code: 'worktree_not_a_working_tree', message: 'Worktree was removed',
+    } })
+    await inspection.inspect(tree.path)
+    await nextTick()
+    expect(inspection.path.value).toBeNull()
+    expect(store.repoPath).toBe('/repo')
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+
   it('loads deferred status only for the inspected worktree before choosing its diff', async () => {
     const { store, inspection } = setup()
     const expected = row().state

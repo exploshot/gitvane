@@ -1331,7 +1331,7 @@ pub async fn get_review_analysis_manifest(
     service: State<'_, Arc<ReviewRepositoryService>>,
     credentials: State<'_, Arc<dyn RepositoryCredentials>>,
     queue: State<'_, Arc<ReviewPrecomputeQueue>>,
-) -> Result<ReviewAnalysisManifest, IpcError> {
+) -> Result<Option<ReviewAnalysisManifest>, IpcError> {
     let target = resolve_review_target(&review, &store, &provider).await?;
     let (table, _) = review_order_table_for(&target, &store).await?;
     let order_rule_digest = table.digest();
@@ -1386,7 +1386,16 @@ pub async fn get_review_analysis_manifest(
             return Err(IpcError::from(failure));
         }
     }
-    result
+    optional_review_analysis_manifest(result)
+}
+
+fn optional_review_analysis_manifest(
+    result: Result<ReviewAnalysisManifest, IpcError>,
+) -> Result<Option<ReviewAnalysisManifest>, IpcError> {
+    match result {
+        Err(error) if error.code == IpcErrorCode::NotFound => Ok(None),
+        other => other.map(Some),
+    }
 }
 
 pub(crate) async fn get_review_analysis_page_impl(

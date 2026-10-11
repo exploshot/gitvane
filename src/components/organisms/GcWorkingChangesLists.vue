@@ -24,6 +24,7 @@ import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED
 import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
 import type { FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
+import { WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
 import { diffTargetKey } from '@/composables/useDiffTarget'
 import type { DiffFileSummary, DiffTarget } from '@/types/generated/bindings'
@@ -202,14 +203,23 @@ async function loadPeer(): Promise<void> {
   try {
     const result = await repository.listDiffFiles(path, { kind: comparison })
     if (!current()) return
-    if (result.status === 'error') { peerError.value = result.error.message; peerErrorCode.value = result.error.code; return }
+    if (result.status === 'error') {
+      peerError.value = result.error.message
+      peerErrorCode.value = result.error.code
+      if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) void repository.loadWorktrees()
+      return
+    }
     if (!isDiffFileSummaryArray(result.data)) { peerError.value = copy.invalidDiff; return }
     peerEntries.value = result.data
     peerCounts.start(path, { kind: comparison }, result.data, current, sameScope)
     if (!expanded.value[comparison]) peerCounts.pause()
     prioritizePeer()
   } catch (reason: unknown) {
-    if (current()) { peerError.value = errorMessage(reason, copy.diffFailed); peerErrorCode.value = ipcErrorCode(reason) ?? null }
+    if (current()) {
+      peerError.value = errorMessage(reason, copy.diffFailed)
+      peerErrorCode.value = ipcErrorCode(reason) ?? null
+      if (peerErrorCode.value !== null && WORKTREE_MISSING_ERROR_CODES.has(peerErrorCode.value)) void repository.loadWorktrees()
+    }
   } finally {
     if (current()) { peerLoading.value = false; peerSettled.value = true }
   }

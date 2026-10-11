@@ -480,9 +480,7 @@ describe('review analysis store', () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
-      mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce({
-        status: 'error', error: { code: 'not_found', message: 'review analysis manifest is pending' },
-      })
+      mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce(ok(null))
       mockCommands.getReviewPrecomputeProgress.mockResolvedValueOnce(ok({
         phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
         stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
@@ -508,7 +506,7 @@ describe('review analysis store', () => {
       let manifestReady = false
       mockCommands.getReviewAnalysisManifest.mockImplementation(async () => manifestReady
         ? ok(paged(analysis()))
-        : { status: 'error', error: { code: 'not_found', message: 'review analysis manifest is pending' } })
+        : ok(null))
       mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
         phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
         stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
@@ -558,7 +556,7 @@ describe('review analysis store', () => {
           phase: 'analyzing', filesDone: 1, filesTotal: 10,
           stacksDone: 0, stacksTotal: 3, stacksPersisted: 0,
         })
-        return { status: 'error', error: { code: 'not_found', message: 'pending' } }
+        return ok(null)
       })
       mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
         phase: 'analyzing', filesDone: 7, filesTotal: 10,
@@ -581,9 +579,7 @@ describe('review analysis store', () => {
   })
 
   it('reports the precompute diagnostic when its progress query fails', async () => {
-    mockCommands.getReviewAnalysisManifest.mockResolvedValue({
-      status: 'error', error: { code: 'not_found', message: 'pending' },
-    })
+    mockCommands.getReviewAnalysisManifest.mockResolvedValue(ok(null))
     mockCommands.getReviewPrecomputeProgress.mockResolvedValue({
       status: 'error', error: { code: 'validation', message: 'authoritative diff failed' },
     })
@@ -1159,9 +1155,7 @@ describe('review analysis store', () => {
   })
 
   it('shows no review plan yet without a message when the manifest is absent', async () => {
-    mockCommands.getReviewAnalysisManifest.mockResolvedValue({
-      status: 'error', error: { code: 'not_found', message: 'review analysis manifest is missing' },
-    })
+    mockCommands.getReviewAnalysisManifest.mockResolvedValue(ok(null))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     expect(store.active.analysis).toBeNull()

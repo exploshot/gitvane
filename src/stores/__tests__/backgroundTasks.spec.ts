@@ -22,6 +22,16 @@ afterEach(() => {
 })
 
 describe('background tasks store', () => {
+  it('abandons a vanished-worktree task without a failure, message, or toast', () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'component-progress', repoPath: REPO })
+    tasks.fail(id, 'Worktree was removed', null, true, 'worktree_not_a_working_tree')
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
   it('registers a task, reveals it after the reveal delay and settles it', async () => {
     const tasks = useBackgroundTasksStore()
     const id = tasks.begin({ kind: 'refresh', repoPath: REPO })

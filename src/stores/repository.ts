@@ -35,7 +35,7 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { READ_LANE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { READ_LANE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -1029,7 +1029,7 @@ export const useRepositoryStore = defineStore('repository', {
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
         if (isSchedulerSaturated(failure)) tasks.abandon(task)
         else if (failure !== null) tasks.fail(task, failure.message, slice?.state.loadState === 'ready'
-          ? retryAlways(() => { void this.refreshRepository(scope) }) : null)
+          ? retryAlways(() => { void this.refreshRepository(scope) }) : null, true, failure.code)
         else if (refreshed) tasks.settle(task)
         else tasks.abandon(task)
       })
@@ -1114,7 +1114,7 @@ export const useRepositoryStore = defineStore('repository', {
             live.state.loadState = 'error'
           }
           if (isSchedulerSaturated(result.error)) tasks.abandon(task)
-          else tasks.fail(task, result.error.message, null)
+          else tasks.fail(task, result.error.message, null, true, result.error.code)
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
           tasks.fail(task, SHELL_COPY.invalidDto, null)
@@ -1133,7 +1133,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.loadState = 'error'
         }
         if (isSchedulerSaturated(error)) tasks.abandon(task)
-        else tasks.fail(task, error.message, null)
+        else tasks.fail(task, error.message, null, true, error.code)
       } finally {
         const entries = statusTaskEntries(toRaw(this))
         if (entries.get(taskKey) === task) entries.delete(taskKey)
@@ -1161,19 +1161,23 @@ export const useRepositoryStore = defineStore('repository', {
           const live = current()
           if (live === null) return
           live.state.stagingBatch = { ...live.state.stagingBatch, progress: { verb, current: index + 1, total: targets.length } }
-          let message: string | null = null
+          let failure: IpcError | null = null
           try {
             const completed = await this.mutateFile(path, verb, owner)
             const settled = current()
             if (settled === null) return
-            if (!completed) message = settled.state.stagingError?.message ?? STAGING_COPY.failed
+            if (!completed) failure = settled.state.stagingError ?? { code: 'validation', message: STAGING_COPY.failed }
           } catch (reason: unknown) {
-            message = toIpcError(reason, STAGING_COPY.failed).message
+            failure = repositoryIpcError(reason, STAGING_COPY.failed)
           }
           const settled = current()
           if (settled === null) return
-          if (message !== null) {
-            settled.state.stagingBatch = { ...settled.state.stagingBatch, failures: [...settled.state.stagingBatch.failures, { path, message }] }
+          if (failure !== null) {
+            if (WORKTREE_MISSING_ERROR_CODES.has(failure.code)) {
+              void this.loadWorktrees(owner)
+              return
+            }
+            settled.state.stagingBatch = { ...settled.state.stagingBatch, failures: [...settled.state.stagingBatch.failures, { path, message: failure.message }] }
             return
           }
           tasks.report(task, index + 1, targets.length)
@@ -1902,7 +1906,10 @@ export const useRepositoryStore = defineStore('repository', {
         const settled = current()
         if (settled === null) tasks.abandon(task)
         else if (isSchedulerSaturated(settled.state.commitDiffError)) tasks.abandon(task)
-        else if (settled.state.commitDiffError !== null) tasks.fail(task, settled.state.commitDiffError.message, null)
+        else if (settled.state.commitDiffError !== null) {
+          tasks.fail(task, settled.state.commitDiffError.message, null, true, settled.state.commitDiffError.code)
+          if (WORKTREE_MISSING_ERROR_CODES.has(settled.state.commitDiffError.code)) void this.loadWorktrees(scope)
+        }
         else tasks.settle(task)
       }
     },
@@ -2000,7 +2007,8 @@ export const useRepositoryStore = defineStore('repository', {
         if (settled === null) tasks.abandon(task)
         else if (isSchedulerSaturated(settled.state.diffError)) tasks.abandon(task)
         else if (settled.state.diffLoadState === 'error' && settled.state.diffError !== null) {
-          tasks.fail(task, settled.state.diffError.message, retryAlways(() => { void this.loadDiff(true, scope) }))
+          tasks.fail(task, settled.state.diffError.message, retryAlways(() => { void this.loadDiff(true, scope) }), true, settled.state.diffError.code)
+          if (WORKTREE_MISSING_ERROR_CODES.has(settled.state.diffError.code)) void this.loadWorktrees(scope)
         } else tasks.settle(task)
       }
     },
@@ -2092,7 +2100,7 @@ export const useRepositoryStore = defineStore('repository', {
             loaded.handles.graphStale = true
             tasks.abandon(task)
           }
-          else tasks.fail(task, loaded.state.graphLoadError.message, null)
+          else tasks.fail(task, loaded.state.graphLoadError.message, null, true, loaded.state.graphLoadError.code)
           return { status: 'ready' }
         }
         const error = loaded.state.error ?? loaded.state.graphLoadError
@@ -2106,7 +2114,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (error === null) tasks.abandon(task)
         else if (isSchedulerSaturated(error)) tasks.abandon(task)
         else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) tasks.abandon(task)
-        else tasks.fail(task, error.message, null)
+        else tasks.fail(task, error.message, null, true, error.code)
         return { status: 'unavailable', error }
       }).catch((reason: unknown): RepositoryLoadResult => {
         if (entries.get(scope)?.result !== result) {
@@ -2121,7 +2129,7 @@ export const useRepositoryStore = defineStore('repository', {
           markBindingsOutOfDate(loaded.state, error)
         }
         if (isSchedulerSaturated(error) || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) tasks.abandon(task)
-        else tasks.fail(task, error.message, null)
+        else tasks.fail(task, error.message, null, true, error.code)
         return { status: 'unavailable', error }
       }).finally(() => {
         if (entries.get(scope)?.result === result) entries.delete(scope)
@@ -2134,10 +2142,11 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ kind: 'worktree-prune', repoPath })
       try {
         const result = await commands.pruneWorktrees(repoPath)
-        if (result.status === 'error') tasks.fail(task, result.error.message, null)
+        if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
         else tasks.settle(task)
       } catch (reason) {
-        tasks.fail(task, toIpcError(reason, WORKTREE_COPY.failed).message, null)
+        const error = repositoryIpcError(reason, WORKTREE_COPY.failed)
+        tasks.fail(task, error.message, null, true, error.code)
       }
     },
     pendingRepositoryLoad(tabId: TabId): Promise<RepositoryLoadResult> | null {

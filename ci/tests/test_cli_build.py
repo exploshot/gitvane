@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from tools.ci import install_cli
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -30,6 +32,7 @@ class CliBuildMakeTests(unittest.TestCase):
         gate.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
         shutil.copyfile(ROOT / 'tools/ci/install_cli.py', gate.with_name('install_cli.py'))
+        shutil.copyfile(ROOT / 'tools/ci/read_dagger_var.py', gate.with_name('read_dagger_var.py'))
         sdk = root / 'SDK with spaces'
         for name in ['usr/include/stdio.h', 'usr/lib/libSystem.tbd']:
             path = sdk / name
@@ -42,6 +45,11 @@ class CliBuildMakeTests(unittest.TestCase):
             path = binary / refused
             path.write_text('#!/bin/sh\nexit 99\n')
             path.chmod(0o700)
+        git = binary / 'git'
+        git.write_text('#!/bin/sh\n'
+                       'test "$1" = rev-parse && test "$2" = --git-path || exit 99\n'
+                       'printf "%s/%s\\n" "$PWD" "$3"\n')
+        git.chmod(0o700)
         capture = root / 'arguments.json'
         lock = root / 'gate.lock'
         exporter = root / 'dagger-fixture'
@@ -60,8 +68,10 @@ class CliBuildMakeTests(unittest.TestCase):
         artifact = root / f'dist/cli/{expected or target}/gv'
         artifact.parent.mkdir(parents=True)
         artifact.write_bytes(b'previous')
+        artifact.chmod(0o700)
         helper = artifact.with_name('gitvane-structural-helper')
         helper.write_bytes(b'previous helper')
+        helper.chmod(0o700)
         command = ['make', 'build-cli', f'DAGGER_RUN={exporter}',
                    'DAGGER_ENGINE=tcp://fixture.invalid:1234',
                    f'GATE_LOCK={lock}', f'MACOS_SDK={sdk}']
@@ -73,7 +83,26 @@ class CliBuildMakeTests(unittest.TestCase):
                                                'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                                 capture_output=True, text=True)
         self.assertFalse(lock.exists(), result.stderr)
-        self.assertEqual(set(artifact.parent.iterdir()), {artifact, helper})
+        if result.returncode == 0:
+            releases = artifact.parent / install_cli.RELEASES
+            self.assertEqual(set(artifact.parent.iterdir()), {artifact, helper, releases})
+            for name in install_cli.BINARIES:
+                alias = artifact.parent / name
+                self.assertTrue(alias.is_symlink())
+                self.assertEqual(os.readlink(alias),
+                                 f'{install_cli.RELEASES}/{install_cli.CURRENT}/{name}')
+            current = releases / install_cli.CURRENT
+            previous = releases / install_cli.PREVIOUS
+            self.assertTrue(current.is_symlink())
+            self.assertTrue(previous.is_symlink())
+            self.assertEqual((current / 'gv').read_bytes(), b'new fixture binary')
+            self.assertEqual((current / 'gitvane-structural-helper').read_bytes(),
+                             b'new fixture helper')
+            self.assertEqual((previous / 'gv').read_bytes(), b'previous')
+            self.assertEqual((previous / 'gitvane-structural-helper').read_bytes(),
+                             b'previous helper')
+        else:
+            self.assertEqual(set(artifact.parent.iterdir()), {artifact, helper}, result.stderr)
         return result, capture, artifact, sdk
 
     def test_export_uses_sdk_and_publishes_executable(self):

@@ -1,3 +1,5 @@
+#[path = "../account_model_shape.rs"]
+mod account_model_shape;
 #[path = "../account_provider_map_shape.rs"]
 mod account_provider_map_shape;
 #[path = "../accounts_issues.rs"]

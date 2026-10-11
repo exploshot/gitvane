@@ -80,12 +80,12 @@ impl From<ModelToolArg> for AccountToolKind {
 pub enum ModelAccountCommand {
     #[command(about = "Connect a Claude or Codex subscription")]
     Connect {
-        #[arg(value_enum)]
+        #[arg(value_enum, help = "Model tool to connect")]
         tool: ModelToolArg,
     },
     #[command(about = "Add a keychain-backed API key account")]
     ApiKey {
-        #[arg(value_enum)]
+        #[arg(value_enum, help = "Model tool for the API key account")]
         tool: ModelToolArg,
         label: String,
         handle: String,

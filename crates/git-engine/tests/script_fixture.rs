@@ -23,7 +23,7 @@ fn executable_uses_prebuilt_inode_while_body_is_open_for_writing() {
 }
 
 const SHELL_PREFIX: &[u8] = concat!("#!", "/bin/sh").as_bytes();
-const EXPECTED_SHELL_FILE_COUNT: usize = 73;
+const EXPECTED_SHELL_FILE_COUNT: usize = 77;
 const MIN_SHELL_FILE_POPULATION: usize = 30;
 const IGNORED_SIDECAR_OUTPUT: &str = "src-tauri/binaries";
 

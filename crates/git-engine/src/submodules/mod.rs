@@ -380,7 +380,7 @@ where
             require_parent_source_url(&repository, &url)?;
             if matches!(endpoint, RemoteEndpoint::Local) {
                 return submodule
-                    .update(false, None)
+                    .update(true, None)
                     .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error));
             }
             if let Some(source) = submodule_update_source(repo_path, path)?

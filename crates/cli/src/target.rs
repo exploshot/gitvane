@@ -15,7 +15,7 @@ use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, Rem
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
 };
-use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobProgress};
+use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
@@ -527,14 +527,21 @@ impl Target {
     }
 
     pub async fn cancel_job(&self, request: &JobCancelRequest) -> Result<JobProgress, Failure> {
+        let current = self.job_progress(&request.job).await?;
+        if !matches!(&current.phase, JobPhase::Queued | JobPhase::Running) {
+            return Ok(current);
+        }
         match self {
             Self::Local(local) => {
-                match local.scope.with_valid_admission(&local.job_admission, || {
-                    local.scheduler.cancel_for_repository(request, local.job_admission.common())
-                }) {
-                    Ok(progress) => return Ok(progress),
-                    Err(Error::JobNotFound { .. }) => {}
-                    Err(error) => return Err(error.into()),
+                if !request.job.query_key.starts_with(REMOTE_JOB_KEY_PREFIX) {
+                    return local
+                        .scope
+                        .with_valid_admission(&local.job_admission, || {
+                            local
+                                .scheduler
+                                .cancel_for_repository(request, local.job_admission.common())
+                        })
+                        .map_err(Into::into);
                 }
                 let remote = local.job_owner(&request.job).await?;
                 match remote.request(RepositoryOperation::JobCancel(request.clone())).await? {

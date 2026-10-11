@@ -3145,6 +3145,8 @@ fn initialize_and_list_match_the_clap_tree() {
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
         "mcp",
+        "account.model.connect",
+        "account.model.api-key",
         "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",

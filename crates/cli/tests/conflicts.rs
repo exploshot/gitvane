@@ -209,7 +209,13 @@ fn conflicts_list_refuses_aggregate_conflict_content_above_limit() {
     assert!(expected_conflicts > 0);
     assert!(expected_conflicts * (ours.len() + theirs.len()) > CONFLICT_LIST_CONTENT_LIMIT_BYTES);
 
-    let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
+    let output = gv_in(&fixture.path, ["--json", "conflicts", "list"]);
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(event["event"], "slowGitJob");
+    }
+    let exit = output.status.code().unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(exit, 4);
     common::assert_failure(&reply, "output_limit_exceeded", "refused");
 }

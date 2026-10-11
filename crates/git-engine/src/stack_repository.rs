@@ -517,6 +517,10 @@ impl StackRepository {
                 candidates.iter().find_map(|(other_name, other)| {
                     if other_name == branch_name
                         || !other.own_commits.contains(&candidate.tip)
+                        || !other
+                            .positions
+                            .iter()
+                            .any(|position| candidate.own_commits.contains(position))
                         || first_parent_lines
                             .get(other_name)
                             .is_some_and(|line| line.contains(&candidate.tip))
@@ -887,6 +891,7 @@ fn branch_fork_in<'a>(
         .find(|position| {
             *position != child.tip
                 && child.own_commits.contains(position)
+                && !child.positions.contains(position)
                 && !child.committed_positions.contains(position)
         })
         .map(|fork| (parent_name, fork))

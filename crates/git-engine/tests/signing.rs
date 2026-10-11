@@ -67,7 +67,7 @@ fn signed_commit_and_tag_use_fixed_argv_and_record_signature() {
         repo.find_commit(repo.head().expect("head").target().expect("oid")).expect("commit");
     let odb = repo.odb().expect("odb");
     let raw = odb.read(commit.id()).expect("object");
-    assert!(String::from_utf8_lossy(raw.data()).contains(SIGNATURE));
+    assert!(String::from_utf8_lossy(raw.data()).replace("\n ", "\n").contains(SIGNATURE));
     let tag = create_tag(
         path,
         &TagCreateRequest {
@@ -134,7 +134,7 @@ fn signed_commit_runs_pre_commit_hook_and_honours_author_date() {
     assert_eq!(commit.author().when().seconds(), AUTHOR_TIMESTAMP);
     let odb = repo.odb().expect("odb");
     let raw = odb.read(commit.id()).expect("object");
-    assert!(String::from_utf8_lossy(raw.data()).contains(SIGNATURE));
+    assert!(String::from_utf8_lossy(raw.data()).replace("\n ", "\n").contains(SIGNATURE));
 }
 
 #[test]

@@ -159,7 +159,8 @@ function onKeydown(event: KeyboardEvent): void {
             :aria-setsize="displayItems.length"
             :aria-posinset="range.first + index + 1"
             :tabindex="range.first + index === selectedIndex ? 0 : -1"
-            class="absolute inset-x-0 flex flex-col justify-center gap-gc-5 overflow-hidden"
+            layout="stacked"
+            class="absolute inset-x-0 gap-gc-5 overflow-hidden"
             :style="{ top: `${(range.first + index) * rowHeightPx}px`, height: `${rowHeightPx}px` }"
             @click="selectPreview(range.first + index)"
           >

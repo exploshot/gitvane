@@ -1,0 +1,251 @@
+<script setup lang="ts">
+import GcCard from '@/components/atoms/GcCard.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY, AGENT_STATS_PERCENT } from '@/constants/agentRuns'
+import type { AgentRunDetail, AgentRunId, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
+
+defineProps<{
+  phase: string
+  runStats: RepositoryAgentRunStatsOutcome | null
+  runStatsFailed: boolean
+  runCount: number
+  runningCount: number
+  queuedCount: number
+  attentionCount: number
+  metricIsolation: { label: string; count: number }[]
+  metricThroughput: [string, number][]
+  detail: AgentRunDetail | null
+  selectedRunId: AgentRunId | null
+  selectedRunUnavailable: boolean
+  historyPhase: string
+  completedSteps: number
+  artifactBytes: number
+  agentCost: (costMicrosUsd: number | null) => string
+}>()
+</script>
+
+<template>
+        <div
+          
+          class="agents-page"
+          data-ui="agent-workspace.metrics"
+        >
+          <div class="agents-panel-head">
+            <div>
+              <h3>
+                {{ AGENT_WORKBENCH_COPY.metricsTitle }}
+              </h3>
+              <p>
+                {{ AGENT_WORKSPACE_COPY.title }}
+              </p>
+            </div>
+          </div>
+          <div v-if="phase !== 'ready'" />
+          <div
+            v-else-if="runStats?.state !== 'repositoryUnavailable'"
+            class="agents-stats"
+          >
+            <GcCard>
+              <small>
+                {{ AGENT_WORKBENCH_COPY.runLedger }}
+              </small>
+              <strong>
+                {{ runCount }}
+              </strong>
+            </GcCard>
+            <GcCard>
+              <small>
+                {{ AGENT_RUN_COPY.groups.running }}
+              </small>
+              <strong>
+                {{ runningCount }}
+              </strong>
+            </GcCard>
+            <GcCard>
+              <small>
+                {{ AGENT_WORKBENCH_COPY.attention }}
+              </small>
+              <strong>
+                {{ attentionCount }}
+              </strong>
+            </GcCard>
+            <GcCard>
+              <small>
+                {{ AGENT_RUN_COPY.groups.queued }}
+              </small>
+              <strong>
+                {{ queuedCount }}
+              </strong>
+            </GcCard>
+          </div>
+          <div
+            v-if="phase === 'ready'"
+            class="agents-metrics-columns"
+          >
+            <GcCard
+              v-if="runStats?.state === 'ready'"
+              class="agents-metric-card"
+              data-ui="agent-workspace.metrics.types"
+            >
+              <h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4>
+              <div
+                v-for="entry in runStats.value.byAgentType"
+                :key="entry.kind"
+                class="agents-meter-row"
+              >
+                <strong>{{ AGENT_WORKBENCH_COPY.runKinds[entry.kind] }}</strong>
+                <span>{{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.runsLabel }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.successRate }}:
+                  {{ entry.measuredDurationCount === 0 ? AGENT_WORKBENCH_COPY.unknown : `${Math.round(entry.completedCount / entry.measuredDurationCount * AGENT_STATS_PERCENT)}%` }}
+                </span>
+                <span>{{ AGENT_WORKBENCH_COPY.averageDuration }}:
+                  {{ entry.measuredDurationCount === 0 ? AGENT_WORKBENCH_COPY.unknown : `${Math.round(entry.totalDurationMs / entry.measuredDurationCount)} ${AGENT_WORKSPACE_COPY.milliseconds}` }}
+                </span>
+                <span>{{ AGENT_WORKBENCH_COPY.inputTokens }}: {{ entry.inputTokens ?? '' }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.outputTokens }}: {{ entry.outputTokens ?? '' }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.cachedInputTokens }}: {{ entry.cachedInputTokens ?? '' }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.cacheCreationInputTokens }}: {{ entry.cacheCreationInputTokens ?? '' }}</span>
+                <span>{{ entry.measuredUsageCount }} / {{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.reportedUsageRuns }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.reportedCost }}:
+                  {{ agentCost(entry.costMicrosUsd) }}
+                  <template v-if="entry.measuredCostCount > 0">({{ entry.measuredCostCount }} / {{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.reportedAmountRuns }})</template>
+                </span>
+              </div>
+              <p v-if="runStats.value.byAgentType.length === 0">{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p>
+            </GcCard>
+            <GcCard
+              v-else-if="runStats?.state === 'repositoryUnavailable'"
+              class="agents-metric-card"
+              data-ui="agent-workspace.metrics.types-unavailable"
+            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p></GcCard>
+            <GcCard
+              v-else-if="runStatsFailed"
+              class="agents-metric-card"
+              data-ui="agent-workspace.metrics.types-error"
+            ><h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4><p>{{ AGENT_WORKBENCH_COPY.statsFailed }}</p></GcCard>
+            <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
+              <h4>
+                {{ AGENT_WORKBENCH_COPY.whereWorkRan }}
+              </h4>
+              <div
+                v-for="entry in metricIsolation"
+                :key="entry.label"
+                class="agents-meter-row"
+              >
+                <span>
+                  {{ entry.label }}
+                </span>
+                <strong>
+                  {{ entry.count }}
+                </strong>
+                <div class="agents-meter">
+                  <span :style="{ width: `${runCount === 0 ? 0 : entry.count / runCount * 100}%` }" />
+                </div>
+              </div>
+              <p v-if="metricIsolation.length === 0">
+                {{ AGENT_WORKBENCH_COPY.noRuns }}
+              </p>
+            </GcCard>
+            <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card agents-metric-throughput">
+              <h4>
+                {{ AGENT_WORKBENCH_COPY.throughput }}
+              </h4>
+              <p class="agents-muted">
+                {{ AGENT_WORKBENCH_COPY.runsStartedPerDay }}
+              </p>
+              <div
+                v-for="entry in metricThroughput"
+                :key="entry[0]"
+                class="agents-meter-row"
+              >
+                <span>
+                  {{ entry[0] }}
+                </span>
+                <strong>
+                  {{ entry[1] }}
+                </strong>
+                <div class="agents-meter">
+                  <span :style="{ width: `${runCount === 0 ? 0 : entry[1] / runCount * 100}%` }" />
+                </div>
+              </div>
+              <p v-if="metricThroughput.length === 0">
+                {{ AGENT_WORKBENCH_COPY.noRuns }}
+              </p>
+            </GcCard>
+          </div>
+          <GcCard
+            v-if="detail && runStats?.state !== 'repositoryUnavailable'"
+            class="agents-metric-card"
+            data-ui="agent-workspace.metrics.inspector"
+          >
+            <h4>
+              {{ selectedRunId }}
+            </h4>
+            <dl
+              class="agents-metric-values"
+              data-ui="agent-workspace.metrics.values"
+            >
+              <div>
+                <dt>
+                  {{ AGENT_WORKSPACE_COPY.lifecycle }}
+                </dt>
+                <dd>
+                  {{ detail.run.state === 'failed' || detail.run.state === 'recoveryBlocked' ? '' : detail.run.state }}
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  {{ AGENT_WORKSPACE_COPY.stepCount }}
+                </dt>
+                <dd>
+                  {{ detail.steps.length }}
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  {{ AGENT_WORKSPACE_COPY.completedSteps }}
+                </dt>
+                <dd>
+                  {{ completedSteps }}
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  {{ AGENT_WORKSPACE_COPY.artifactCount }}
+                </dt>
+                <dd>
+                  {{ detail.artifacts.length }}
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  {{ AGENT_WORKSPACE_COPY.artifactBytes }}
+                </dt>
+                <dd>
+                  {{ artifactBytes }}
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  {{ AGENT_WORKSPACE_COPY.recordedSpan }}
+                </dt>
+                <dd>
+                  {{ detail.run.updatedAtMs - detail.run.createdAtMs }} {{ AGENT_WORKSPACE_COPY.milliseconds }}
+                </dd>
+              </div>
+            </dl>
+            <p v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null">
+              {{ AGENT_WORKSPACE_COPY.moreRecords }}
+            </p>
+          </GcCard>
+          <GcCard
+            v-else-if="selectedRunId !== null && runStats?.state !== 'repositoryUnavailable'"
+            class="agents-metric-card"
+            data-ui="agent-workspace.metrics.inspector"
+          >
+            <h4>{{ selectedRunId }}</h4>
+            <div v-if="selectedRunUnavailable || historyPhase === 'unavailable' || historyPhase === 'error'" />
+            <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
+          </GcCard>
+        </div>
+</template>

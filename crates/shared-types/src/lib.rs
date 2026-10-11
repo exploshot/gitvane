@@ -331,11 +331,12 @@ pub use branch_integration::{
 };
 
 pub use durable::{
-    AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings, AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
+    AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings, AppSettings,
+    AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, GeneralSettings,
-    IsolationBackendPreference,
-    KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity, WorkspaceReview,
-    WorkspaceSession, WorkspaceTab, WorktreeSettings,
+    IsolationBackendPreference, KeyboardSettings, PerformanceSettings, SandboxingSettings,
+    StoreIdentity, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    WorktreeSettings,
 };
 
 pub use signing::{
@@ -1142,6 +1143,13 @@ where
     deserializer.deserialize_map(ExplorerSectionsVisitor)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryScrollAnchor {
+    pub sha: String,
+    pub offset: u32,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeViewState {
@@ -1149,7 +1157,7 @@ pub struct WorktreeViewState {
     pub graph_seed_filter: Option<GraphSeedFilter>,
     pub working_comparison: WorktreeInspectionComparison,
     #[serde(default)]
-    pub graph_scroll_top: u32,
+    pub graph_scroll_anchor: Option<HistoryScrollAnchor>,
     #[serde(default)]
     pub diff_scroll_top: u32,
     #[serde(default)]

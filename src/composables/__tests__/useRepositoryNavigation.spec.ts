@@ -167,7 +167,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+      path: diffFile.newPath, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 48, diffScrollLeft: 12,
     }
     repository.$patch({
       repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
@@ -305,7 +305,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+      path: diffFile.newPath, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 48, diffScrollLeft: 12,
     }
     repository.$patch({
       repoPath: SLOW_REPO, loadState: 'error', selectedSha: childCommit.sha,
@@ -341,7 +341,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+      path: diffFile.newPath, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 48, diffScrollLeft: 12,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
       selectedSha: childCommit.sha, selectedPath: diffFile.newPath, historySelection })
@@ -379,7 +379,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+      path: diffFile.newPath, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 48, diffScrollLeft: 12,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
       selectedPath: diffFile.newPath, historySelection, commitGraph: [childCommit, rootCommit] })
@@ -461,7 +461,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+      path: diffFile.newPath, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 48, diffScrollLeft: 12,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
       selectedPath: diffFile.newPath, historySelection, commitGraph: [childCommit, rootCommit] })
@@ -585,7 +585,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+      path: null, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', selectedSha: childCommit.sha,
       historySelection, commitGraph: [childCommit, rootCommit] })
@@ -628,7 +628,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+      path: null, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', historySelection, commitGraph: [rootCommit] })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
@@ -662,7 +662,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+      path: null, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [rootCommit], historySelection })
     const second = workspace.openRepositoryTab(SECOND_REPO)
@@ -712,7 +712,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: childCommit.sha,
-      path: null, node: childCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+      path: null, node: childCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
       selectedSha: childCommit.sha, historySelection })
@@ -801,7 +801,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+      path: null, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
       selectedSha: childCommit.sha, historySelection })
@@ -836,7 +836,7 @@ describe('useRepositoryNavigation', () => {
     const repository = useRepositoryStore()
     const historySelection = {
       repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
-      path: null, node: rootCommit, graphScrollTop: 240, diffScrollTop: 0, diffScrollLeft: 0,
+      path: null, node: rootCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
     }
     repository.$patch({ repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
       selectedSha: childCommit.sha, historySelection })
@@ -886,7 +886,7 @@ describe('useRepositoryNavigation', () => {
       selectedSha: childCommit.sha, selectedPath: diffFile.newPath,
       historySelection: {
         repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: childCommit.sha,
-        path: diffFile.newPath, node: childCommit, graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+        path: diffFile.newPath, node: childCommit, graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       },
     })
     vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
@@ -1271,7 +1271,7 @@ const parentView: RepositoryTabViewRecord = {
   surface: 'history', search: 'author:alice', graphReveal: { kind: 'commit', sha: 'chosen' },
   workingPath: 'selected.ts', workingRowKey: 'unstaged:selected.ts', diffClosed: false,
   explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerQuery: 'vendor',
-  graphScrollTop: 360, diffScrollTop: 120, diffScrollLeft: 40,
+  graphScrollAnchor: null, diffScrollTop: 120, diffScrollLeft: 40,
   explorerCollapsed: false, inspectorCollapsed: false, focused: true,
 }
 

@@ -22,6 +22,7 @@ import type { HistoryReorderDrop } from '@/composables/historyReorder'
 import { useHistoryReorderModifier } from '@/composables/useHistoryReorderModifier'
 import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
+import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_WORKSPACE_COPY, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
@@ -44,6 +45,16 @@ const commitHover = ref<InstanceType<typeof GcCommitHoverHost> | null>(null)
 const commitCardSha = ref<string | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
+watch(() => props.commits, async (commits, previous) => {
+  const first = previous[0]
+  const container = containerRef.value
+  if (first === undefined || commits[0]?.sha === first.sha || !commits.some(commit => commit.sha === first.sha)
+    || container === null || container.clientHeight <= 0 || container.scrollTop >= COMMIT_ROW_HEIGHT_PX) return
+  await nextTick()
+  if (containerRef.value !== container) return
+  container.scrollTop = 0
+  scrollTop.value = 0
+})
 let pendingReveal = false
 const baseRows = computed(() => graphDisplayRows(props.commits, new Map(), props.worktrees, props.layout))
 let previousBaseRows: GraphDisplayRow[] | null = null
@@ -54,6 +65,23 @@ const displayRows = computed(() => {
   previousBaseRows = base
   previousDisplayRows = rows
   return rows
+})
+watch(containerRef, (container, _, onCleanup) => {
+  if (container === null) return
+  onCleanup(registerHistoryScrollSurface(container, {
+    capture: top => {
+      const position = Math.round(top)
+      if (position < COMMIT_ROW_HEIGHT_PX) return null
+      const index = Math.floor(position / COMMIT_ROW_HEIGHT_PX)
+      const row = displayRows.value[index]
+      return row?.kind === 'commit' ? { sha: row.commit.sha, offset: position - index * COMMIT_ROW_HEIGHT_PX } : null
+    },
+    restore: anchor => {
+      if (anchor === null) return 0
+      const index = displayRows.value.findIndex(row => row.kind === 'commit' && row.commit.sha === anchor.sha)
+      return index < 0 ? 0 : index * COMMIT_ROW_HEIGHT_PX + anchor.offset
+    },
+  }))
 })
 watch(() => props.query.trim().length > 0 && !props.searchComplete, incomplete => {
   if (incomplete) useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: props.repositoryKey,

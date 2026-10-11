@@ -254,7 +254,7 @@ export interface RepositoryTabState {
     sha: string
     path: string | null
     node: CommitNode | null
-    graphScrollTop: number
+    graphScrollAnchor: { sha: string; offset: number } | null
     diffScrollTop: number
     diffScrollLeft: number
   } | null

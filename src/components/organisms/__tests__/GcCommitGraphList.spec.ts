@@ -124,6 +124,17 @@ function expectCoverage(wrapper: ReturnType<typeof mountList>, top: number, heig
 }
 
 describe('GcCommitGraphList', () => {
+  it('keeps newly prepended commits visible while the list is pinned to the first row', async () => {
+    const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
+    const wrapper = mountList(commits)
+    wrapper.element.scrollTop = COMMIT_ROW_HEIGHT_PX - 1
+    await wrapper.trigger('scroll')
+    const updated = [makeCommit(FIXTURE_SIZE), ...commits]
+    await wrapper.setProps({ commits: updated, layout: fixtureLayout(updated) })
+    expect(wrapper.element.scrollTop).toBe(0)
+    expect(renderedIndices(wrapper)).toContain(0)
+  })
+
   it('marks every selected commit as pressed when more than two commits are selected', async () => {
     const commits = [makeCommit(0), makeCommit(1), makeCommit(2)]
     const wrapper = mountList(commits)

@@ -178,7 +178,7 @@ fn empty_view_state(worktree_path: String) -> WorktreeViewState {
     WorktreeViewState {
         graph_seed_filter: None,
         working_comparison: WorktreeInspectionComparison::WorkdirToIndex,
-        graph_scroll_top: 0,
+        graph_scroll_anchor: None,
         diff_scroll_top: 0,
         diff_scroll_left: 0,
         worktree_path,
@@ -210,7 +210,7 @@ fn merge_view_patch(
     const FIELDS: &[&str] = &[
         "graphSeedFilter",
         "workingComparison",
-        "graphScrollTop",
+        "graphScrollAnchor",
         "diffScrollTop",
         "diffScrollLeft",
         "surface",

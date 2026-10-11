@@ -6,6 +6,7 @@ import { clearGraphSeedFilters } from '@/composables/graphSeedFilter'
 import { clearGraphPins } from '@/composables/graphPin'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_KEYS } from '@/constants/explorer'
 import { VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
+import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 
 const { getWorktreeViewState, patchWorktreeViewState } = vi.hoisted(() => ({ getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn() }))
@@ -14,7 +15,7 @@ const scopes: ReturnType<typeof effectScope>[] = []
 function fixture(path = '/repo'): WorktreeViewState {
   return { worktreePath: path, surface: 'history', search: '', explorerQuery: '', graphReveal: null,
     selectedSha: null, workingPath: null, workingRowKey: null, workingComparison: 'workdirToIndex', inspection: null,
-    graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0, explorerSections: {},
+    graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0, explorerSections: {},
     layout: { explorerWidth: 220, inspectorWidth: 360, diffHeight: 360, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false } }
 }
 function setup(initiallyReady = true) {
@@ -149,6 +150,7 @@ describe('worktree view patches', () => {
     const legacy = fixture() as Omit<WorktreeViewState, 'explorerSections'> & { explorerSections?: Record<string, boolean> }
     delete legacy.explorerSections
     expect(normalizeWorktreeViewState(legacy)?.explorerSections).toEqual({})
+    expect(normalizeWorktreeViewState({ ...fixture(), graphScrollAnchor: undefined, graphScrollTop: 840 })?.graphScrollAnchor).toBeNull()
     expect(normalizeWorktreeViewState({ ...fixture(), explorerSections: { 'section:tags': 'false' } })).toBeNull()
     expect(normalizeWorktreeViewState({ ...fixture(), explorerSections: { ['x'.repeat(EXPLORER_EXPANSION_MAX_KEY_BYTES + 1)]: true } })).toBeNull()
     const tooMany = Object.fromEntries(Array.from({ length: EXPLORER_EXPANSION_MAX_KEYS + 1 }, (_, index) => [`section:${index}`, false]))
@@ -158,7 +160,9 @@ describe('worktree view patches', () => {
   it('rejects malformed state and oversized scroll coordinates', () => {
     const valid = fixture()
     expect(isWorktreeViewState(valid)).toBe(true)
-    expect(isWorktreeViewState({ ...valid, graphScrollTop: -1 })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, graphScrollAnchor: -1 })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, graphScrollAnchor: { sha: '', offset: 0 } })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, graphScrollAnchor: { sha: 'abc', offset: COMMIT_ROW_HEIGHT_PX } })).toBe(false)
     expect(isWorktreeViewState({ ...valid, diffScrollTop: Number.MAX_SAFE_INTEGER })).toBe(false)
     expect(isWorktreeViewState({ ...valid, inspection: { path: '/repo', comparison: 'invalid', selectedPath: null } })).toBe(false)
     expect(isWorktreeViewState({ ...valid, layout: null })).toBe(false)

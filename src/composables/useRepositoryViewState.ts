@@ -11,6 +11,7 @@ import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REPOSITORY_LOSS_ERROR_CODES, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { retainOpenWorktreeTabs } from '@/utils/worktreeLoadCache'
+import { captureHistoryScrollAnchor, historyScrollTop, historyScrollSurface } from '@/composables/historyScrollAnchor'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 import type { useRepositoryViewBase } from '@/composables/useRepositoryViewBase'
 
@@ -20,7 +21,7 @@ export function useRepositoryViewState(
 ) {
 const {
   repository, workspace, inspection, toasts, leftWidth, rightWidth, diffHeight, leftCollapsed,
-  rightCollapsed, settingsOpen, tab, search, explorerQuery, workspaceElement, graphScrollTop, diffScrollTop,
+  rightCollapsed, settingsOpen, tab, search, explorerQuery, workspaceElement, graphScrollAnchor, diffScrollTop,
   diffScrollLeft, graphReveal, focused, diffClosed, workingPath, workingRowKey, filePath, diffContextKey,
   workingComparison, selectRef, repoPath, selectedSha, selectedPath, commitDiffError, status, diffFileSummaries,
   diffTarget, diffLoadState, diffError, surface, inspectionPath, inspectionComparison, inspectionFiles, inspectionSelectedPath,
@@ -62,7 +63,7 @@ function snapshotRepositoryView(): RepositoryTabViewRecord {
     surface: tab.value, search: search.value, graphReveal: graphReveal.value,
     workingPath: workingPath.value, workingRowKey: workingRowKey.value, diffClosed: diffClosed.value,
     explorerWidth: leftWidth.value, inspectorWidth: rightWidth.value, diffHeight: diffHeight.value,
-    explorerQuery: explorerQuery.value, graphScrollTop: graphScrollTop.value,
+    explorerQuery: explorerQuery.value, graphScrollAnchor: graphScrollAnchor.value,
     diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
     explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, focused: focused.value,
   }
@@ -78,7 +79,7 @@ function applyRepositoryView(view: RepositoryTabViewRecord | null): void {
   rightWidth.value = view?.inspectorWidth ?? REPO_LAYOUT.inspector
   diffHeight.value = view?.diffHeight ?? REPO_LAYOUT.diff
   explorerQuery.value = view?.explorerQuery ?? ''
-  graphScrollTop.value = view?.graphScrollTop ?? 0
+  graphScrollAnchor.value = view?.graphScrollAnchor ?? null
   diffScrollTop.value = view?.diffScrollTop ?? 0
   diffScrollLeft.value = view?.diffScrollLeft ?? 0
   leftCollapsed.value = view?.explorerCollapsed ?? false
@@ -97,7 +98,7 @@ watch(
     viewOwnerTab = currentTabId
     settingsOpen.value = false
     applyRepositoryView(previousTabId === currentTabId || currentTabId === null ? null : workspace.repositoryViewFor(currentTabId))
-    void restoreScroll({ graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value },
+    void restoreScroll({ graphScrollAnchor: graphScrollAnchor.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value },
       () => generation === viewRestoreGeneration && repository.activeTabId === currentTabId)
   },
 )
@@ -106,7 +107,11 @@ function scrollPosition(value: number): number { return Math.max(0, Math.min(VIE
 function captureScroll(event: Event): void {
   const element = event.target
   if (!(element instanceof HTMLElement)) return
-  if (element.matches(VIEW_STATE_SELECTORS.graph)) graphScrollTop.value = scrollPosition(element.scrollTop)
+  if (element.matches(VIEW_STATE_SELECTORS.graph)) {
+    const surface = historyScrollSurface(element)
+    graphScrollAnchor.value = surface === undefined
+      ? captureHistoryScrollAnchor(repository.commitGraph, element.scrollTop) : surface.capture(element.scrollTop)
+  }
   if (element.matches(VIEW_STATE_SELECTORS.diff)) {
     diffScrollTop.value = scrollPosition(element.scrollTop)
     diffScrollLeft.value = scrollPosition(element.scrollLeft)
@@ -121,14 +126,14 @@ function captureView(): WorktreeViewState {
     workingRowKey: workingRowKey.value,
     workingComparison: diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex',
     inspection: inspectionPath.value === null ? null : { path: inspectionPath.value, comparison: inspectionComparison.value, selectedPath: inspectionSelectedPath.value },
-    graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
+    graphScrollAnchor: graphScrollAnchor.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
     explorerSections: tabId === null ? {} : normalizeExplorerExpansions(workspace.explorerExpansionFor(tabId)),
     layout: { explorerWidth: Math.round(leftWidth.value), inspectorWidth: Math.round(rightWidth.value), diffHeight: Math.round(diffHeight.value),
       explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, diffClosed: diffClosed.value },
   }
 }
-async function restoreScroll(state: Pick<NormalizedWorktreeViewState, 'graphScrollTop' | 'diffScrollTop' | 'diffScrollLeft'>, current: () => boolean): Promise<void> {
-  graphScrollTop.value = state.graphScrollTop
+async function restoreScroll(state: Pick<NormalizedWorktreeViewState, 'graphScrollAnchor' | 'diffScrollTop' | 'diffScrollLeft'>, current: () => boolean): Promise<void> {
+  graphScrollAnchor.value = state.graphScrollAnchor
   diffScrollTop.value = state.diffScrollTop
   diffScrollLeft.value = state.diffScrollLeft
   for (let frame = 0; frame < VIEW_STATE_RENDER_FRAMES && current(); frame += 1) {
@@ -140,7 +145,8 @@ async function restoreScroll(state: Pick<NormalizedWorktreeViewState, 'graphScro
     }
     const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
     const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff)
-    if (graph && graph.clientHeight > 0) { graph.scrollTop = state.graphScrollTop; graph.dispatchEvent(new Event('scroll')) }
+    if (graph && graph.clientHeight > 0) { graph.scrollTop = historyScrollSurface(graph)?.restore(state.graphScrollAnchor)
+      ?? historyScrollTop(repository.commitGraph, state.graphScrollAnchor); graph.dispatchEvent(new Event('scroll')) }
     if (diff && diff.clientHeight > 0) { diff.scrollTop = state.diffScrollTop; diff.scrollLeft = state.diffScrollLeft; diff.dispatchEvent(new Event('scroll')) }
     return
   }
@@ -303,7 +309,8 @@ watch(tab, async value => {
   if (value !== 'history' || restoringView.value) return
   await nextTick()
   const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
-  if (graph) { graph.scrollTop = graphScrollTop.value; graph.dispatchEvent(new Event('scroll')) }
+  if (graph) { graph.scrollTop = historyScrollSurface(graph)?.restore(graphScrollAnchor.value)
+    ?? historyScrollTop(repository.commitGraph, graphScrollAnchor.value); graph.dispatchEvent(new Event('scroll')) }
 })
 return {
   viewPersistence, restoreScroll, captureScroll, restoringView, viewStateError, viewStateNotice,

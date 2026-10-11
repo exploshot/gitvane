@@ -8,10 +8,11 @@ import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/api/ipcCommands'
 import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
+import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 
 export type NormalizedWorktreeViewState = WorktreeViewState & {
   explorerSections: Record<string, boolean>
-  graphScrollTop: number
+  graphScrollAnchor: { sha: string; offset: number } | null
   diffScrollTop: number
   diffScrollLeft: number
 }
@@ -26,6 +27,8 @@ const object = (value: unknown): value is Record<string, unknown> => typeof valu
 const stringOrNull = (value: unknown): boolean => value === null || typeof value === 'string'
 const uint = (value: unknown): boolean => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= VIEW_STATE_MAX_UNSIGNED
 const comparison = (value: unknown): boolean => value === 'workdirToIndex' || value === 'indexToHead'
+const scrollAnchor = (value: unknown): boolean => value === null || object(value)
+  && typeof value.sha === 'string' && value.sha.length > 0 && uint(value.offset) && value.offset < COMMIT_ROW_HEIGHT_PX
 export function isWorktreeViewState(value: unknown): value is WorktreeViewState {
   if (!object(value) || !object(value.layout)) return false
   const layout = value.layout
@@ -35,7 +38,7 @@ export function isWorktreeViewState(value: unknown): value is WorktreeViewState 
     && typeof value.search === 'string' && typeof value.explorerQuery === 'string'
     && stringOrNull(value.selectedSha) && stringOrNull(value.workingPath) && stringOrNull(value.workingRowKey)
     && comparison(value.workingComparison)
-    && (value.graphScrollTop === undefined || uint(value.graphScrollTop))
+    && (value.graphScrollAnchor === undefined || scrollAnchor(value.graphScrollAnchor))
     && (value.diffScrollTop === undefined || uint(value.diffScrollTop))
     && (value.diffScrollLeft === undefined || uint(value.diffScrollLeft))
     && (value.graphSeedFilter === undefined || isGraphSeedFilter(value.graphSeedFilter))
@@ -50,7 +53,7 @@ export function normalizeWorktreeViewState(value: unknown): NormalizedWorktreeVi
   if (!object(value) || value.explorerSections !== undefined && !isExplorerExpansionMapShape(value.explorerSections)) return null
   const normalized = { ...value, explorerSections: normalizeExplorerExpansions(value.explorerSections) }
   if (!isWorktreeViewState(normalized)) return null
-  return { ...normalized, graphScrollTop: normalized.graphScrollTop ?? 0, diffScrollTop: normalized.diffScrollTop ?? 0, diffScrollLeft: normalized.diffScrollLeft ?? 0 }
+  return { ...normalized, graphScrollAnchor: normalized.graphScrollAnchor ?? null, diffScrollTop: normalized.diffScrollTop ?? 0, diffScrollLeft: normalized.diffScrollLeft ?? 0 }
 }
 type ViewChanges = WorktreeViewPatch['changes']
 type NestedChanges = Record<string, boolean | number | null>

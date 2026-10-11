@@ -20,7 +20,7 @@ fn view(path: &Path) -> WorktreeViewState {
         inspection: None,
         pinned_ref: None,
         explorer_sections: [("section:tags".into(), false)].into(),
-        graph_scroll_top: 840,
+        graph_scroll_anchor: None,
         diff_scroll_top: 128,
         diff_scroll_left: 24,
         layout: RepositoryPaneLayout {

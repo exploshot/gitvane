@@ -1547,7 +1547,7 @@ describe('repository view tab round trips', () => {
       worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
       graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: null,
-      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       explorerSections: { 'section:tags': false, 'section:stashes': true },
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
@@ -1572,14 +1572,14 @@ describe('repository view tab round trips', () => {
     await flushPromises()
     expect(store.selectedSha).toBeNull()
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
-    expect(store.historySelection?.graphScrollTop).toBe(scrollTop)
+    expect(store.historySelection?.graphScrollAnchor).toBeNull()
     graph.element.scrollTop = 900
     await wrapper.get('[data-ui="repo.history"]').trigger('click')
     await flushPromises()
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(store.selectedPath).toBe('retained.ts')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
-    expect(graph.element.scrollTop).toBe(scrollTop)
+    expect(graph.element.scrollTop).toBe(0)
     expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollTop).toBe(140)
     expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollLeft).toBe(36)
   })
@@ -1599,7 +1599,7 @@ describe('repository view tab round trips', () => {
       worktreePath: '/repo-a', surface: 'changes', search: '', explorerQuery: '',
       graphReveal: null, selectedSha: null, workingPath: savedPath, workingRowKey: null,
       workingComparison: target, inspection: null,
-      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       explorerSections: { 'section:tags': false, 'remote:origin': true },
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
@@ -1650,7 +1650,7 @@ describe('repository view tab round trips', () => {
       worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
       graphReveal: { kind: 'worktree', path: '/pruned' }, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/pruned', comparison: 'workdirToIndex', selectedPath: null },
-      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       explorerSections: { 'section:tags': false, 'remote:origin': true },
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
@@ -1677,7 +1677,7 @@ describe('repository view tab round trips', () => {
       worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
       graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: null,
-      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
@@ -1700,7 +1700,7 @@ describe('repository view tab round trips', () => {
       worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
       graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null },
-      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
@@ -1733,7 +1733,7 @@ describe('repository view tab round trips', () => {
       worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
       graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null },
-      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
@@ -1783,7 +1783,7 @@ describe('repository view tab round trips', () => {
     expect(wrapper.getComponent(GcRepositoryDiffPanel).props('focused')).toBe(true)
     expect(wrapper.get('.explorer-column').attributes('style')).toContain('280px')
     expect(wrapper.get('.repo-inspector').attributes('style')).toContain(`${REPO_LAYOUT.rail}px`)
-    expect(wrapper.get<HTMLElement>('[data-ui="history-scroll"]').element.scrollTop).toBe(480)
+    expect(wrapper.get<HTMLElement>('[data-ui="history-scroll"]').element.scrollTop).toBe(0)
     expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollTop).toBe(140)
     expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollLeft).toBe(36)
     expect(workspace.repositoryViewFor(second)?.search).toBe('author:bob')
@@ -1845,7 +1845,7 @@ describe('repository view tab round trips', () => {
       worktreePath: '/repo-a', surface: 'history', search: 'saved query', explorerQuery: 'linked',
       graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'indexToHead', selectedPath: 'retained.ts' },
-      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
@@ -1883,7 +1883,7 @@ describe('repository view tab round trips', () => {
       worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
       graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'indexToHead', selectedPath: 'lost.ts' },
-      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0,
       explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }

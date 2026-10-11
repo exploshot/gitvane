@@ -320,7 +320,7 @@ const savedView: RepositoryTabViewRecord = {
   surface: 'changes', search: 'author:alice', graphReveal: { kind: 'commit', sha: 'chosen' },
   workingPath: 'selected.ts', workingRowKey: 'unstaged:selected.ts', diffClosed: true,
   explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerQuery: 'feature',
-  graphScrollTop: 360, diffScrollTop: 120, diffScrollLeft: 40,
+  graphScrollAnchor: null, diffScrollTop: 120, diffScrollLeft: 40,
   explorerCollapsed: true, inspectorCollapsed: false, focused: true,
 }
 const savedInspection: WorktreeInspectionViewRecord = {
@@ -334,7 +334,7 @@ describe('workspace view records', () => {
     store.setRepositoryView(first, { ...savedView })
     store.setInspectionView(first, { ...savedInspection })
     const second = store.openRepositoryTab(SECOND_REPO)
-    const secondView = { ...savedView, search: 'author:bob', workingPath: 'other.ts', graphScrollTop: 90 }
+    const secondView = { ...savedView, search: 'author:bob', workingPath: 'other.ts', graphScrollAnchor: null }
     store.setRepositoryView(second, secondView)
     expect(store.tabCount).toBe(2)
     store.activateTab(first)

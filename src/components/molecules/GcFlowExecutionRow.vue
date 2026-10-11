@@ -19,7 +19,7 @@ const duration = computed(() => durationMillis.value >= FLOW_MINUTE_MS
   ? FLOW_COPY.durationMinutes(Math.floor(durationMillis.value / FLOW_MINUTE_MS))
   : FLOW_COPY.durationSeconds(Math.floor(durationMillis.value / FLOW_MILLIS_PER_SECOND)))
 const nodeLabel = computed(() => props.execution.definition.nodes.find(node => node.id === props.execution.currentNodeId)?.label ?? props.execution.currentNodeId)
-const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.state) ? 'failed'
+const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.state) ? 'danger'
   : props.execution.state === 'completed' ? 'passed' : props.execution.state === 'stopped' ? 'neutral' : 'running')
 </script>
 

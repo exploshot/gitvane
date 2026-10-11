@@ -104,7 +104,7 @@ function toggleRestorePoint(operationId: string) {
               </GcEmptyState>
             </div>
             </div>
-            <div class="sp-empty-bottom"><GcStatusPill tone="passed" :label="STACK_VIEW_COPY.healthyTrunk" /><span>{{ STACK_VIEW_COPY.readyForBranch }}</span></div>
+            <div class="sp-empty-bottom"><GcStatusPill tone="success" :label="STACK_VIEW_COPY.healthyTrunk" /><span>{{ STACK_VIEW_COPY.readyForBranch }}</span></div>
           </GcIsland>
           <GcButton v-if="state.loadState === 'ready' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
 
@@ -128,9 +128,9 @@ function toggleRestorePoint(operationId: string) {
         <div class="sp-mode-row"><GcSegmentedControl :label="STACK_VIEW_COPY.mode" :model-value="presentationMode" :options="modeOptions" @update:model-value="chooseMode" /><GcSectionHeader variant="eyebrow" :title="STACK_ROW_COPY.summary" /></div>
         <div class="sp-summary" role="status" data-stack-summary>
           <template v-if="summaryCounts.complete">
-            <GcStatusPill tone="passed" :label="STACK_ROW_COPY.inSyncCount(summaryCounts.inSync)"><span class="sp-metric-dot" /></GcStatusPill>
-            <GcStatusPill tone="running" :label="STACK_ROW_COPY.restackCount(summaryCounts.restack)"><span class="sp-metric-dot" /></GcStatusPill>
-            <GcStatusPill tone="neutral" :label="STACK_ROW_COPY.driftCount(summaryCounts.drifted)" class="sp-drift"><span class="sp-metric-dot" /></GcStatusPill>
+            <GcStatusPill tone="success" :label="STACK_ROW_COPY.inSyncCount(summaryCounts.inSync)" dot />
+            <GcStatusPill tone="warning" :label="STACK_ROW_COPY.restackCount(summaryCounts.restack)" dot />
+            <GcStatusPill tone="info" :label="STACK_ROW_COPY.driftCount(summaryCounts.drifted)" dot />
           </template>
           <time v-if="state.lastRefreshedAt !== null" :datetime="dateTime(state.lastRefreshedAt)" class="sp-updated">{{ STACK_ROW_COPY.lastRefresh(relativeTimestamp(state.lastRefreshedAt)) }}</time>
           <span v-else class="sp-updated">{{ STACK_ROW_COPY.neverRefreshed }}</span>
@@ -165,7 +165,7 @@ function toggleRestorePoint(operationId: string) {
                 :paused="pausedBranches.has(row.branchName)" :skipped="skippedRows.has(row.branchName)"
                 :frozen="stack.frozenBranches?.includes(row.branchName) === true"
                 :merge-base-collapse="nodeMergeBaseCollapse(row.branchName)" :join="nodeJoin(row.branchName)" />
-              <GcStatusPill v-else tone="passed" :label="STACK_VIEW_COPY.trunk" />
+              <GcStatusPill v-else tone="success" :label="STACK_VIEW_COPY.trunk" />
             </template>
             <template #pull-request="{ row }">
               <GcStatusPill v-if="row.node !== null" :tone="pullRequestStatus(row.branchName).tone" :label="pullRequestStatus(row.branchName).label" />
@@ -180,7 +180,7 @@ function toggleRestorePoint(operationId: string) {
               <div v-if="row.node !== null" class="sp-row-details" :data-stack-row-details="row.branchName">
                 <div class="sp-row-meta">
                   <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} {{ rowSummary(row.branchName)?.tipOid?.slice(0, STACK_SHORT_OID_LENGTH) ?? '' }}</span>
-                  <GcStatusPill v-if="rowSummary(row.branchName)?.checkedOut" tone="passed" :label="STACK_ROW_COPY.checkedOut" />
+                  <GcStatusPill v-if="rowSummary(row.branchName)?.checkedOut" tone="success" :label="STACK_ROW_COPY.checkedOut" />
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-ahead-behind>{{ STACK_ROW_COPY.aheadBehind(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span>
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-change-size>{{ STACK_ROW_COPY.changeSize(rowSummary(row.branchName)!.filesChanged, rowSummary(row.branchName)!.additions, rowSummary(row.branchName)!.deletions) }}</span>
                   <span v-if="row.node.providerBinding && !pullRequestStatus(row.branchName).unavailable" data-stack-pr-state>{{ row.node.providerBinding.provider }} #{{ row.node.providerBinding.changeRequestNumber }} · {{ rowSummary(row.branchName)?.pullRequest?.state }}</span>
@@ -241,7 +241,7 @@ function toggleRestorePoint(operationId: string) {
               </table>
               <GcStatusPill
                 :data-stack-operation-state="operation.state.kind"
-                :tone="operation.state.kind === 'completed' && skipped.roots.length > 0 ? 'running' : STACK_OPERATION_STATE_TONES[operation.state.kind]"
+                :tone="operation.state.kind === 'completed' && skipped.roots.length > 0 ? 'warning' : STACK_OPERATION_STATE_TONES[operation.state.kind]"
                 :label="operationLabel(operation)"
               />
               <template v-if="operation.state.kind === 'paused' && selectedPause !== null">
@@ -332,7 +332,7 @@ function toggleRestorePoint(operationId: string) {
             <strong class="sp-detail-branch font-mono">{{ selectedNode.branchName }}</strong>
             <GcStatusPill v-if="selectedGate !== null" :tone="STACK_JOIN_GATE_TONES[selectedGate]" :label="STACK_JOIN_GATE_LABELS[selectedGate]" />
             <dl>
-              <dt>{{ STACK_VIEW_COPY.state }}</dt><dd><GcStatusPill :tone="rowOutcome(selectedNode.branchName) === 'inSync' ? 'passed' : 'neutral'" :label="rowOutcome(selectedNode.branchName) === null ? STACK_COPY.nodeNotChecked : STACK_OUTCOME_LABELS[rowOutcome(selectedNode.branchName)!]" /></dd>
+              <dt>{{ STACK_VIEW_COPY.state }}</dt><dd><GcStatusPill :tone="rowOutcome(selectedNode.branchName) === 'inSync' ? 'success' : 'neutral'" :label="rowOutcome(selectedNode.branchName) === null ? STACK_COPY.nodeNotChecked : STACK_OUTCOME_LABELS[rowOutcome(selectedNode.branchName)!]" /></dd>
               <template v-for="edge in selectedEdges" :key="edge.parentBranch"><dt>{{ STACK_VIEW_COPY.parent }}</dt><dd>{{ edge.parentBranch }}</dd><dt>{{ STACK_VIEW_COPY.fork }}</dt><dd :title="edge.forkOid">{{ edge.forkOid.slice(0, STACK_SHORT_OID_LENGTH) }}</dd></template>
               <dt>{{ STACK_VIEW_COPY.tip }}</dt><dd :title="selectedNode.tipOid">{{ selectedNode.tipOid.slice(0, STACK_SHORT_OID_LENGTH) }}</dd>
               <dt>{{ STACK_VIEW_COPY.children }}</dt><dd>{{ selectedChildren.join(', ') }}</dd>
@@ -445,8 +445,6 @@ function toggleRestorePoint(operationId: string) {
 .sp-mode-row { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); }
 .sp-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); color: var(--gc-tx2); margin-top: var(--gc-size-14); padding-top: var(--gc-size-14); border-top: 1px solid var(--gc-bd2); }
 .sp-summary strong { color: var(--gc-tx); }
-.sp-metric-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: 50%; background: currentColor; }
-.sp-drift { background: var(--gc-ref-blue); color: var(--gc-blue); }
 .sp-updated { margin-left: auto; white-space: nowrap; }
 .sp-title h2 { font-size: var(--gc-size-24); }
 .sp-title-name, .sp-name-editor { display: flex; align-items: center; gap: var(--gc-size-8); flex-wrap: wrap; }

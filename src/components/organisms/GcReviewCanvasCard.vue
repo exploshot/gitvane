@@ -7,8 +7,8 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_CARD_COPY, REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcReviewBadge from '@/components/atoms/GcReviewBadge.vue'
-import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY, REVIEW_CANVAS_NODE_COPY } from '@/constants/reviewAnalysis'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY, REVIEW_CANVAS_NODE_COPY, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES } from '@/constants/reviewAnalysis'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import type { DiffFile, ReviewDensity, ReviewSection } from '@/types/generated/bindings'
@@ -85,7 +85,7 @@ function openFullDetail(event: MouseEvent): void {
         <span class="review-canvas-heading">
           <span v-if="stepNumber !== undefined" class="review-canvas-step-number" :aria-label="REVIEW_CANVAS_CARD_COPY.step(stepNumber)">{{ stepNumber }}</span>
           <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
-          <GcReviewBadge variant="kind" :value="section.changeKind" />
+          <GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[section.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[section.changeKind]" :data-review-kind="section.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[section.changeKind]" />
         </span>
         <span class="review-canvas-title" :title="section.title">{{ section.title }}</span>
         <span class="review-canvas-path" :title="pathLabel">{{ pathLabel }}</span>
@@ -257,7 +257,6 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-card[data-density='0.1x'] .review-canvas-path { display: none; }
 .review-canvas-card[data-density='0.1x'] .review-canvas-surface { padding: var(--gc-size-6) var(--gc-size-8); gap: var(--gc-size-2); }
 .review-canvas-card[data-density='0.1x'] .review-canvas-title { font-size: var(--gc-size-11); }
-.review-canvas-card[data-density='0.1x'] .review-canvas-heading :deep(.gc-review-kind-badge) { font-size: var(--gc-size-9); padding: 0 var(--gc-size-4); }
 .review-canvas-card[data-density='0.1x'] .review-canvas-actions { padding-top: var(--gc-size-6); }
 .review-canvas-preview :deep(.diff-line-body) { height: var(--gc-size-24); line-height: var(--gc-size-24); }
 .review-canvas-preview :deep([data-content]) { overflow: hidden; text-overflow: ellipsis; white-space: pre; }

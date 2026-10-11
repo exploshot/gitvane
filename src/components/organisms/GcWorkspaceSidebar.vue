@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
@@ -10,7 +11,7 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcExplorerRefRow from '@/components/organisms/GcExplorerRefRow.vue'
 import GcExplorerStashRow from '@/components/molecules/GcExplorerStashRow.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
-import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
+import GcExplorerWorktreeControl from '@/components/molecules/GcExplorerWorktreeControl.vue'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
@@ -172,7 +173,7 @@ const {
                 <GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" class="shrink-0" />
                 <GcIcon name="remote" size="nav" class="shrink-0" />
                 <span class="shrink-0 text-tx">{{ row.name }}</span>
-                <span class="min-w-0 truncate text-gc-10 text-tx3">{{ providerLabel(row.url) }}</span>
+                <GcStatusPill tone="info" :label="providerLabel(row.url)" class="min-w-0" />
               </GcButton>
               <GcButton size="row" type="button" data-ui="explorer-remote-fetch" :aria-label="EXPLORER_COPY.fetchRemote(row.name)" :title="EXPLORER_COPY.fetchRemote(row.name)"
                 :disabled="fetchPending || !remoteNames.includes(row.name)"
@@ -208,7 +209,7 @@ const {
                 />
                 <span v-else class="min-w-0 truncate" />
                 <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
-                <GcExplorerWorktreeBadge v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
+                <GcExplorerWorktreeControl v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
                   :unloaded="row.tree.row.state === null && row.tree.row.error === null" @inspect="emit('inspectWorktree', $event)" />
                 <GcButton v-if="agentRunOwners[row.tree.row.worktree.path]" size="row"
                   :data-ui="`explorer-agent-run.${agentRunOwners[row.tree.row.worktree.path]}`"

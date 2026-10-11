@@ -24,13 +24,13 @@ describe('remoteConnectionPresentationKey', () => {
 
 describe('remoteConnectionTone and remoteConnectionLabel', () => {
   it('gives connected/syncing/disconnected their own tone and label', () => {
-    expect(remoteConnectionTone(CONNECTED)).toBe('passed')
+    expect(remoteConnectionTone(CONNECTED)).toBe('success')
     expect(remoteConnectionLabel(CONNECTED)).toBe('Connected')
-    expect(remoteConnectionTone(SYNCING)).toBe('running')
+    expect(remoteConnectionTone(SYNCING)).toBe('warning')
     expect(remoteConnectionLabel(SYNCING)).toBe('Syncing')
-    expect(remoteConnectionTone(RECONNECTING)).toBe('running')
+    expect(remoteConnectionTone(RECONNECTING)).toBe('warning')
     expect(remoteConnectionLabel(RECONNECTING)).toBe('Reconnecting')
-    expect(remoteConnectionTone(DISCONNECTED_TRANSPORT_LOST)).toBe('failed')
+    expect(remoteConnectionTone(DISCONNECTED_TRANSPORT_LOST)).toBe('danger')
     expect(remoteConnectionLabel(DISCONNECTED_TRANSPORT_LOST)).toBe('Disconnected')
   })
 })

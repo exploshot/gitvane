@@ -35,7 +35,6 @@ export const EXPLORER_COPY = {
   remoteDetails: (host: string, path: string) => `${host} · ${path}`,
   statusUnknown: 'Status unavailable',
   remotesLoading: 'Loading remotes…',
-  statusUnknownMarker: '…',
   missing: 'Worktree missing',
   inspectUnloaded: 'View changes',
   clean: 'Clean',

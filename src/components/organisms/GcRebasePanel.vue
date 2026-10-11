@@ -76,7 +76,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
 
         
         <div v-if="session.execution" role="status" class="flex flex-col gap-gc-8 rounded-gc-8 border p-gc-12" :class="session.execution.pause ? 'border-amber bg-running' : 'border-bd bg-passed'">
-          <GcStatusPill :tone="session.recovery?.phase === 'aborted' ? 'neutral' : session.execution.pause ? 'running' : 'passed'" :label="session.recovery?.phase === 'aborted' ? REBASE_COPY.aborted : session.execution.pause ? REBASE_COPY.paused : REBASE_COPY.completed" />
+          <GcStatusPill :tone="session.recovery?.phase === 'aborted' ? 'neutral' : session.execution.pause ? 'warning' : 'success'" :label="session.recovery?.phase === 'aborted' ? REBASE_COPY.aborted : session.execution.pause ? REBASE_COPY.paused : REBASE_COPY.completed" />
           <template v-if="session.recovery">
             <p class="text-gc-13 text-tx">{{ REBASE_RECOVERY_PHASES[session.recovery.phase] }}</p>
           </template>

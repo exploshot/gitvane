@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
@@ -94,9 +95,9 @@ onBeforeUnmount(removeListeners)
     >
       <GcIcon name="warning" size="tiny" aria-hidden="true" />
       <span>{{ copy.trigger }}</span>
-      <span v-if="unread.error > 0" data-ui="messages.badge" class="rounded-gc-4 bg-red px-gc-4 font-mono text-bg" aria-hidden="true">{{ unread.error }}</span>
-      <span v-if="unread.warning > 0" data-ui="messages.badge" class="rounded-gc-4 bg-amber px-gc-4 font-mono text-bg" aria-hidden="true">{{ unread.warning }}</span>
-      <span v-if="unread.info > 0" data-ui="messages.badge" class="rounded-gc-4 bg-ac px-gc-4 font-mono text-bg" aria-hidden="true">{{ unread.info }}</span>
+      <GcStatusPill v-if="unread.error > 0" data-ui="messages.badge" tone="danger" :label="String(unread.error)" aria-hidden="true" />
+      <GcStatusPill v-if="unread.warning > 0" data-ui="messages.badge" tone="warning" :label="String(unread.warning)" aria-hidden="true" />
+      <GcStatusPill v-if="unread.info > 0" data-ui="messages.badge" tone="info" :label="String(unread.info)" aria-hidden="true" />
     </GcButton>
     <GcPopover :open="open" :anchor="trigger?.getElement()" :label="copy.heading" @element="panel = $event" @close="close(true)"
         :id="panelId" :aria-labelledby="headingId"

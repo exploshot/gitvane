@@ -1,4 +1,4 @@
-import type { IconName } from '@/constants/shell'
+import type { IconName, StatusTone } from '@/constants/shell'
 import type {
   FileHotspot,
   IpcReviewRepositoryRefusal,
@@ -15,6 +15,14 @@ import type {
 import { pluralize } from '@/utils/pluralize'
 
 export type ReviewKindGroup = 'code' | 'support' | 'noise'
+
+export const REVIEW_KIND_TONES: Record<ReviewKindGroup, StatusTone> = {
+  code: 'accent', support: 'info', noise: 'neutral',
+}
+
+export const REVIEW_PRIORITY_TONES: Record<ReviewPriority, StatusTone> = {
+  primary: 'accent', secondary: 'info', skim: 'neutral',
+}
 
 export const REVIEW_UNKNOWN_COUNT = '—'
 export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'

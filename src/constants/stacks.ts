@@ -53,11 +53,11 @@ export const STACK_PROVISIONAL_VERDICTS: ReadonlySet<StackNodePreviewVerdict> = 
 
 export const STACK_NODE_VERDICT_TONES = {
   unchanged: 'neutral',
-  clean: 'passed',
-  autoResolved: 'passed',
-  needsResolution: 'running',
-  joinTreeDiverged: 'running',
-  blockedByUpstreamConflict: 'failed',
+  clean: 'success',
+  autoResolved: 'success',
+  needsResolution: 'warning',
+  joinTreeDiverged: 'warning',
+  blockedByUpstreamConflict: 'danger',
 } as const satisfies Record<StackNodePreviewVerdict, StackTone>
 
 export const STACK_RESOLUTION_TIER_LABELS = {
@@ -68,8 +68,8 @@ export const STACK_RESOLUTION_TIER_LABELS = {
 
 export const STACK_RESOLUTION_TIER_TONES = {
   cherryPick: 'neutral',
-  syntheticAnchor: 'passed',
-  structural: 'passed',
+  syntheticAnchor: 'success',
+  structural: 'success',
 } as const satisfies Record<StackResolutionTier, StackTone>
 
 export const STACK_RESOLUTION_TIER_EXPLAINERS = {
@@ -85,7 +85,7 @@ export const STACK_RESOLUTION_PROVENANCE_LABELS = {
 
 export const STACK_RESOLUTION_PROVENANCE_TONES = {
   automatic: 'neutral',
-  humanApproved: 'passed',
+  humanApproved: 'success',
 } as const satisfies Record<StackResolutionProvenance, StackTone>
 
 export const STACK_RESOLUTION_PROVENANCE_EXPLAINERS = {
@@ -101,8 +101,8 @@ export const STACK_JOIN_GATE_LABELS = {
 } as const satisfies Record<StackJoinGate, string>
 
 export const STACK_JOIN_GATE_TONES = {
-  open: 'passed',
-  blocked: 'failed',
+  open: 'success',
+  blocked: 'danger',
 } as const satisfies Record<StackJoinGate, StackTone>
 
 export const STACK_GRAPH_TONE_MARK_CLASSES = {
@@ -123,12 +123,12 @@ export const STACK_OPERATION_STATE_LABELS = {
 } as const satisfies Record<StackOperationState['kind'], string>
 
 export const STACK_OPERATION_STATE_TONES = {
-  planned: 'draft',
-  running: 'running',
-  paused: 'running',
-  completed: 'passed',
+  planned: 'neutral',
+  running: 'warning',
+  paused: 'warning',
+  completed: 'success',
   aborted: 'neutral',
-  failed: 'failed',
+  failed: 'danger',
 } as const satisfies Record<StackOperationState['kind'], StackTone>
 
 export const STACK_ABORTABLE_OPERATION_STATES: readonly StackOperationState['kind'][] = [
@@ -522,11 +522,11 @@ export const STACK_ANCHOR_VERDICT_LABELS = {
 } as const satisfies Record<StackSyntheticAnchorVerdict, string>
 
 export const STACK_ANCHOR_VERDICT_TONES = {
-  recovered: 'running',
-  declinedUpstreamPartiallyMerged: 'failed',
-  declinedUpstreamRebaseMerged: 'failed',
-  declinedForkPatchUnpaired: 'failed',
-  unrecorded: 'running',
+  recovered: 'warning',
+  declinedUpstreamPartiallyMerged: 'danger',
+  declinedUpstreamRebaseMerged: 'danger',
+  declinedForkPatchUnpaired: 'danger',
+  unrecorded: 'warning',
 } as const satisfies Record<StackSyntheticAnchorVerdict, StackTone>
 
 export const STACK_ANCHOR_VERDICT_EXPLAINERS = {

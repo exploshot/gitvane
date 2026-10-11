@@ -46,7 +46,7 @@ function invalid(): void {
   <GcSettingsGroup :title="copy.backendGroup">
     <GcSettingsRow :label="copy.backend"><span>{{ copy.microVm }}</span></GcSettingsRow>
     <GcSettingsRow :label="copy.effective" :description="effectiveDescription">
-      <GcStatusPill :tone="effective === copy.unavailable ? 'neutral' : 'passed'" :label="effective" />
+      <GcStatusPill :tone="effective === copy.unavailable ? 'neutral' : 'success'" :label="effective" />
     </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.networkGroup">

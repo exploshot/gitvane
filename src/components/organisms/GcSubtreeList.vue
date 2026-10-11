@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -77,7 +78,7 @@ function pull(subtree: SubtreeEntry): void {
 
 <template>
   <template v-if="subtreeState !== 'loading' && subtreeState !== 'idle'">
-    <span v-if="subtreeComplete === false" :data-ui="`${namespace}.subtrees-incomplete`" class="rounded-gc-4 border border-amber px-gc-4 text-amber" :title="copy.subtreesIncomplete" :aria-label="copy.subtreesIncomplete">{{ copy.subtreesIncompleteBadge }}</span>
+    <GcStatusPill v-if="subtreeComplete === false" :data-ui="`${namespace}.subtrees-incomplete`" tone="warning" :label="copy.subtreesIncompleteBadge" :title="copy.subtreesIncomplete" :aria-label="copy.subtreesIncomplete" />
     <GcEmptyState v-if="subtrees.length === 0 && subtreeComplete !== false && subtreeError === null" :data-ui="`${namespace}.subtrees-empty`" icon="folder" :line="copy.subtreesEmpty" />
     <template v-else>
       <ul>

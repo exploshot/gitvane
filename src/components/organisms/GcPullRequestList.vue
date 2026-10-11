@@ -176,7 +176,7 @@ function onKeydown(event: KeyboardEvent): void {
               <span class="shrink-0">{{ activityLabel(pr.providerUpdatedAt) }}</span>
               <span class="truncate">{{ checksLabel(pr) }}</span>
               <!-- see NGG-228: missing comment counts stay unavailable -->
-              <GcStatusPill v-if="pr.display.draft === true" tone="draft" :label="PR_DASHBOARD_COPY.draft" />
+              <GcStatusPill v-if="pr.display.draft === true" tone="neutral" :label="PR_DASHBOARD_COPY.draft" />
               <span v-if="pr.display.commentCount !== null" class="shrink-0">{{ PR_DASHBOARD_COPY.comments(pr.display.commentCount) }}</span>
             </span>
             <span class="flex min-w-0 items-center gap-gc-8 text-gc-10_5 text-tx3">
@@ -188,7 +188,7 @@ function onKeydown(event: KeyboardEvent): void {
                   <code v-else :title="pr.baseOid">{{ pr.baseOid.slice(0, PR_BRANCH_OID_LENGTH) }}</code>
                 </template>
               </span>
-              <span v-for="label in pr.labels ?? []" :key="label" class="max-w-gc-96 truncate rounded-gc-20 bg-elev2 px-gc-7 py-gc-2 text-tx2">{{ label }}</span>
+              <GcStatusPill v-for="label in pr.labels ?? []" :key="label" tone="neutral" :label="label" class="max-w-gc-96" />
               <span v-if="pr.display.description !== null" class="min-w-0 truncate">{{ pr.display.description }}</span>
             </span>
           </GcButton>

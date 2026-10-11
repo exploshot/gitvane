@@ -3,6 +3,7 @@ import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { onManualTablistKeydown, onTablistKeydown } from '@/composables/useTablistKeyboard'
 import type { IconName } from '@/constants/shell'
 
@@ -47,7 +48,7 @@ function onKeydown(event: KeyboardEvent): void {
       @click="emit('update:modelValue', tab.id)">
       <GcIcon v-if="tab.icon" :name="tab.icon" size="tiny" :data-ui="tab.iconDataUi" aria-hidden="true" />
       <span>{{ tab.label }}</span>
-      <span v-if="tab.count !== undefined && tab.count !== null" class="gc-tabs__count" :data-ui="tab.countDataUi">{{ tab.count }}</span>
+      <GcStatusPill v-if="tab.count !== undefined && tab.count !== null" tone="neutral" :label="String(tab.count)" :data-ui="tab.countDataUi" />
       <span v-if="tab.hint" class="gc-tabs__hint">{{ tab.hint }}</span>
     </GcButton>
   </div>
@@ -65,7 +66,6 @@ function onKeydown(event: KeyboardEvent): void {
 .gc-tabs--underline { border: 0; border-bottom: var(--gc-size-1) solid var(--gc-bd); border-radius: 0; background: transparent; }
 .gc-tabs--underline :deep(button) { border-radius: 0; border-bottom: var(--gc-size-2) solid transparent; }
 .gc-tabs--underline :deep(button[aria-selected='true']) { border-bottom-color: var(--gc-ac); background: transparent; color: var(--gc-tx); }
-.gc-tabs__count { padding: 0 var(--gc-size-4); border-radius: var(--gc-size-3); background: var(--gc-elev2); color: var(--gc-tx3); font-weight: 600; }
 .gc-tabs__hint { color: var(--gc-ac); font-size: var(--gc-size-10); letter-spacing: var(--gc-track-badge); }
 .gc-tabs__warning { color: var(--gc-amber) !important; }
 </style>

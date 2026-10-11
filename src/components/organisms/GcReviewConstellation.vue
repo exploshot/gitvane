@@ -295,7 +295,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
 <style scoped>
 .review-constellation {
   --gc-review-skim: var(--gc-tx2);
-  --gc-review-kind-noise: var(--gc-tx2);
   display: grid;
   width: 100%;
   height: 100%;
@@ -380,16 +379,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   font-family: var(--gc-font-mono);
   font-size: var(--gc-size-11_5);
   font-variant-numeric: tabular-nums;
-  pointer-events: auto;
-}
-.review-constellation-relation-status {
-  justify-self: start;
-  border: var(--gc-size-1) solid var(--gc-bd);
-  border-radius: var(--gc-review-overlay-radius);
-  background: var(--gc-review-overlay-bg);
-  padding: var(--gc-size-2) var(--gc-size-8);
-  color: var(--gc-tx2);
-  font-size: var(--gc-size-11_5);
   pointer-events: auto;
 }
 .review-constellation-edges { position: absolute; inset: 0; pointer-events: none; }

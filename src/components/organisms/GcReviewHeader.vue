@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, inject } from 'vue'
 
@@ -108,7 +109,7 @@ const selectedIssueRepository = computed({
       <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken @copy-error="reportOidCopyFailure" :oid="detail.request.headOid" /></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
-      <span v-if="draftNotice && !draftWarning" role="note" class="review-autosave-badge" :title="draftNotice">{{ savedLabel }}</span>
+      <GcStatusPill v-if="draftNotice && !draftWarning" role="note" tone="neutral" :label="savedLabel" :title="draftNotice" />
       <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
         {{ issueCopy.reviewRepository }}
         <GcSelect v-model="selectedIssueRepository">
@@ -162,7 +163,6 @@ a { color: var(--gc-ac); font-size: var(--gc-size-12); }
 }
 .review-supporting-meta code { font-family: var(--gc-font-mono); }
 .review-header-tabs { margin-top: var(--gc-size-8); }
-.review-autosave-badge { border-radius: var(--gc-size-8); background: var(--gc-elev2); padding: var(--gc-size-2) var(--gc-size-8); }
 .review-draft-warning { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gc-size-12); margin-top: var(--gc-size-10); padding: var(--gc-size-10) var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-amber); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); font-size: var(--gc-size-12); }
 .review-issue-repository { display: flex; align-items: center; gap: var(--gc-size-4); color: var(--gc-tx3); }
 .review-issue-repository select {

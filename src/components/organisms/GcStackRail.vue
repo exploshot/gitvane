@@ -47,7 +47,7 @@ const emit = defineEmits<{
                 <span class="sp-card-top"><strong class="truncate">{{ stackTitle(candidate) }}</strong><span class="sp-health-dot" :class="{ 'is-healthy': stackHealth(candidate) === 'healthy', 'is-unavailable': stackHealth(candidate) === 'unavailable' }" :aria-label="stackHealth(candidate) === 'healthy' ? STACK_VIEW_COPY.healthy : undefined" /></span>
                 <span v-if="candidate.displayName === null && stackRootLabel(candidate)" data-stack-root class="sp-card-trunk">{{ stackRootLabel(candidate) }}</span>
                 <span data-stack-trunk class="sp-card-trunk">{{ STACK_VIEW_COPY.trunkCard(candidate.trunkBranch) }}</span>
-                <span class="sp-card-meta"><span class="sp-kind">{{ provenanceLabel(candidate) }}</span><span class="sp-kind">{{ shapeLabel(candidate) }}</span><span>{{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span></span>
+                <span class="sp-card-meta"><GcStatusPill tone="neutral" :label="provenanceLabel(candidate)" /><GcStatusPill tone="neutral" :label="shapeLabel(candidate)" /><span>{{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span></span>
                 <GcStatusPill v-for="latest in (state.discoveryState === 'available' ? state.operationsByStack[candidate.id] ?? [] : []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />
               </GcIsland>
             </nav>
@@ -81,7 +81,6 @@ const emit = defineEmits<{
 .sp-card-top { font-size: var(--gc-size-13); color: var(--gc-tx); }
 .sp-card-trunk { margin: var(--gc-size-8) 0; font: var(--gc-size-10_5) var(--gc-font-mono); color: var(--gc-tx2); }
 .sp-card-meta { justify-content: flex-start; gap: var(--gc-size-6); color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.sp-kind { padding: var(--gc-size-2) var(--gc-size-7); border-radius: var(--gc-size-4); background: var(--gc-elev2); color: var(--gc-tx2); }
 .sp-health-dot { width: var(--gc-size-8); height: var(--gc-size-8); flex: none; border-radius: 50%; background: var(--gc-amber); box-shadow: 0 0 0 var(--gc-size-3) var(--gc-running); }
 .sp-health-dot.is-healthy { background: var(--gc-green); box-shadow: 0 0 0 var(--gc-size-3) var(--gc-passed); }
 .sp-health-dot.is-unavailable { background: var(--gc-tx3); box-shadow: 0 0 0 var(--gc-size-3) var(--gc-elev2); }

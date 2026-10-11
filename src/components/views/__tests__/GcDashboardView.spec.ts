@@ -66,7 +66,7 @@ describe('GcDashboardView', () => {
     const cards = wrapper.findAllComponents(GcRepoCard)
     expect(cards.length).toBeGreaterThan(0)
     for (const card of cards) {
-      expect(card.get('.repository-unavailable-badge').text()).toBe(WORKSPACE_COPY.unavailableBadge)
+      expect(card.get('[data-ui="repository-unavailable-badge"]').text()).toBe(WORKSPACE_COPY.unavailableBadge)
       expect(card.get('.repo-unavailable').text()).toBe(WORKSPACE_COPY.unavailable)
       expect(card.findAll('.repo-metric')).toHaveLength(0)
     }

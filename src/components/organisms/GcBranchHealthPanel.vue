@@ -104,10 +104,10 @@ function rowStatus(row: BranchHealthRow): string {
 }
 function rowTone(row: BranchHealthRow): StatusTone {
   if (row.protected) return 'neutral'
-  if (row.reason === 'unknown') return 'draft'
-  if (row.stale || row.reason === 'diverged') return 'failed'
-  if (row.reason === 'merged') return 'passed'
-  return 'running'
+  if (row.reason === 'unknown') return 'neutral'
+  if (row.stale || row.reason === 'diverged') return 'danger'
+  if (row.reason === 'merged') return 'success'
+  return 'warning'
 }
 
 async function load(): Promise<void> {

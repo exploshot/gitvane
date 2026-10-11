@@ -269,10 +269,10 @@ function requestBreakLease(leaseId: string): void {
                 <p v-if="entry.row.worktree.unavailableReason == null" class="break-all text-tx2">{{ entry.row.worktree.branchName === null ? WORKTREE_COPY.detached : entry.row.worktree.branchName }}</p>
                 <p v-if="entry.row.worktree.unavailableReason == null" class="break-all font-mono text-gc-11 text-tx3">{{ entry.row.worktree.headOid === null ? WORKTREE_COPY.unborn : entry.row.worktree.headOid }}</p>
                 <div class="flex flex-wrap gap-gc-6">
-                  <GcStatusPill v-if="entry.row.state?.isCurrent" tone="passed" :label="WORKTREE_COPY.current" data-worktree-state="current" />
+                  <GcStatusPill v-if="entry.row.state?.isCurrent" tone="success" :label="WORKTREE_COPY.current" data-worktree-state="current" />
                   <GcStatusPill v-if="entry.row.worktree.locked" tone="neutral" :label="WORKTREE_COPY.locked" data-worktree-state="locked" />
                   <GcStatusPill v-if="entry.row.worktree.prunable" tone="neutral" :label="WORKTREE_COPY.prunable" data-worktree-state="prunable" />
-                  <GcStatusPill v-if="entry.row.worktree.unavailableReason != null" tone="failed" label="" data-worktree-state="unavailable" />
+                  <GcStatusPill v-if="entry.row.worktree.unavailableReason != null" tone="danger" label="" data-worktree-state="unavailable" />
                 </div>
                 <div v-if="entry.lease !== null" data-ui="worktree-lease-badge" :data-lease-status="entry.lease.status" class="flex flex-col gap-gc-4 rounded-gc-8 border border-ac bg-acbg p-gc-8">
                   <GcStatusPill :tone="leaseStatusTone(entry.lease.status)" :label="AGENT_LEASE_COPY.statusTag(entry.lease.status)" data-worktree-state="leased" />

@@ -87,7 +87,7 @@ describe('GcRecentRepositories', () => {
     if (entry === undefined) return
     entry.availability = 'missing'
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.repository-unavailable-badge').text()).toBe(WORKSPACE_COPY.unavailableBadge)
+    expect(wrapper.get('[data-ui="repository-unavailable-badge"]').text()).toBe(WORKSPACE_COPY.unavailableBadge)
   })
 
   it('removes a repository from recents and offers an undo toast action', async () => {

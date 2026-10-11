@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -44,13 +45,13 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
 <template>
   <div class="rv-thread" data-ui="pr-comment-thread">
     <div class="rv-thread-header">
-      <span class="rv-thread-status" :class="{ resolved }">{{ statusLabel }}</span>
+      <GcStatusPill :tone="resolved ? 'success' : 'neutral'" :label="statusLabel" />
       <GcButton size="row" :disabled="resolveDisabled" @click="toggleResolved">{{ resolved ? copy.reopen : copy.resolve }}</GcButton>
     </div>
     <article v-for="comment in comments" :key="comment.id" class="rv-thread-comment">
       <header>
         <strong>{{ comment.author }}</strong>
-        <span class="rv-thread-role">{{ badge(comment.author) }}</span>
+        <GcStatusPill tone="neutral" :label="badge(comment.author)" />
         <time v-if="comment.createdAtSeconds !== null">{{ relativeLong(comment.createdAtSeconds, Date.now()) }}</time>
       </header>
       <div class="rv-thread-body" v-html="rendered(comment.body)" />
@@ -63,10 +64,7 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
 <style scoped>
 .rv-thread { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--gc-bd); border-radius: 8px; background: var(--gc-panel); font-size: 13px; }
 .rv-thread-header { display: flex; align-items: center; justify-content: space-between; }
-.rv-thread-status { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--gc-elev2); color: var(--gc-tx3); }
-.rv-thread-status.resolved { color: var(--gc-green, var(--gc-ac)); }
 .rv-thread-comment header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px; color: var(--gc-tx3); }
-.rv-thread-role { padding: 1px 6px; border-radius: 999px; background: var(--gc-elev2); }
 .rv-thread-body { margin-top: 4px; overflow-wrap: anywhere; }
 .rv-thread-body :deep(p) { white-space: pre-wrap; }
 .rv-thread-body :deep(code) { background: var(--gc-elev2); padding: 0 4px; border-radius: 3px; }

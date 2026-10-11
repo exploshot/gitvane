@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -45,7 +46,7 @@ const {
           </div>
           <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status" class="issue-notice">{{ copy.continue }}</p>
           <div v-if="displayIssues.length" class="issue-column-headings" aria-hidden="true">
-            <span class="issue-id">{{ copy.columnId }}</span><span class="issue-title">{{ copy.columnTitle }}</span><span class="issue-state">{{ copy.columnState }}</span><span class="issue-priority">{{ copy.columnPriority }}</span><span class="issue-assignee-heading">{{ copy.columnAssignee }}</span><span class="issue-source-heading">{{ copy.columnSource }}</span><span class="issue-updated">{{ copy.columnUpdated }}</span><span class="issue-actions">{{ copy.columnActions }}</span>
+            <span class="issue-id">{{ copy.columnId }}</span><span class="issue-title">{{ copy.columnTitle }}</span><span>{{ copy.columnState }}</span><span class="issue-priority">{{ copy.columnPriority }}</span><span class="issue-assignee-heading">{{ copy.columnAssignee }}</span><span class="issue-source-heading">{{ copy.columnSource }}</span><span class="issue-updated">{{ copy.columnUpdated }}</span><span class="issue-actions">{{ copy.columnActions }}</span>
           </div>
           <ul v-if="displayIssues.length" ref="listElement" class="issue-rows" role="listbox" :aria-label="copy.title">
             <li v-for="(entry, index) in displayIssues" :key="entry.key" :data-source="entry.source" :data-issue-key="entry.key"
@@ -55,7 +56,7 @@ const {
               @contextmenu.prevent="selectEntry(entry); menuKey = entry.key">
               <span class="issue-id">{{ entryId(entry) }}</span>
               <span class="issue-title" :title="entryTitle(entry)">{{ entryTitle(entry) }}</span>
-              <span class="issue-state" :class="`issue-state-${entryState(entry)}`">{{ entryStateLabel(entry) }}</span>
+              <GcStatusPill :tone="entryState(entry) === 'inProgress' ? 'accent' : 'neutral'" :label="entryStateLabel(entry)" class="max-w-gc-100" />
               <span class="issue-priority" :title="entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority">{{ entry.kind === 'tracker' ? entry.issue.priority?.name ?? copy.noPriority : copy.noPriority }}</span>
               <span class="issue-assignee">
                 <GcUserAvatar v-if="entryAssignee(entry) !== null" :initials="entryInitials(entry)" :label="entryAssignee(entry) ?? copy.noAssignee" size="row" />
@@ -131,15 +132,11 @@ const {
 .issue-row:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
 .issue-id { width: 72px; flex: none; overflow: hidden; color: var(--gc-tx3); font-family: monospace; text-overflow: ellipsis; white-space: nowrap; }
 .issue-title { min-width: 0; flex: 1; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.issue-state { max-width: 100px; flex: none; overflow: hidden; border-radius: 20px; padding: 2px 8px; color: var(--gc-tx2); background: var(--gc-elev); text-overflow: ellipsis; white-space: nowrap; }
-.issue-state-inProgress { color: var(--gc-ac2); background: var(--gc-acbg); }
-.issue-state-closed { color: var(--gc-tx3); }
 .issue-priority { width: 70px; flex: none; overflow: hidden; color: var(--gc-tx2); text-overflow: ellipsis; white-space: nowrap; }
 .issue-avatar-empty { display: inline-flex; width: 22px; height: 22px; flex: none; align-items: center; justify-content: center; border-radius: 50%; color: var(--gc-tx3); background: var(--gc-elev); font-size: 11px; }
 .issue-assignee { display: flex; width: var(--gc-size-72); flex: none; align-items: center; }
 .issue-avatar-empty { width: auto; height: auto; border-radius: 0; background: transparent; }
 .issue-column-headings { display: flex; align-items: center; gap: var(--gc-size-10); padding: var(--gc-size-6) var(--gc-size-14); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx3); font-size: var(--gc-size-11); }
-.issue-column-headings .issue-state { background: transparent; padding: 0; }
 .issue-assignee-heading { width: var(--gc-size-72); flex: none; }
 .issue-source-heading { width: var(--issue-source-width); flex: none; }
 .issue-column-headings .issue-actions { opacity: 1; }

@@ -17,7 +17,7 @@ import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
-import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
+import GcExplorerWorktreeControl from '@/components/molecules/GcExplorerWorktreeControl.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
@@ -274,7 +274,7 @@ async function chooseContextAction(action: string): Promise<void> {
       </GcTooltip>
       <GcIssueText v-for="reference in linkedIssues" :key="`${reference.start}:${reference.end}`" :text="branch.name.slice(reference.start, reference.end)" :reference="reference" class="shrink-0" />
       <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
-        <GcExplorerWorktreeBadge
+        <GcExplorerWorktreeControl
           v-for="tree in worktrees"
           :key="tree.row.worktree.path"
           :path="tree.row.worktree.path"

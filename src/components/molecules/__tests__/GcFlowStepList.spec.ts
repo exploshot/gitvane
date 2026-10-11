@@ -25,7 +25,7 @@ describe('GcFlowStepList', () => {
     expect(rows[1]?.classes()).toContain('current')
     expect(rows[1]?.get('button').attributes('aria-current')).toBe('step')
     expect(rows[0]?.get('button').attributes('aria-current')).toBeUndefined()
-    expect(rows[1]?.getComponent(GcStatusPill).props()).toMatchObject({ tone: 'failed', label: 'failed' })
+    expect(rows[1]?.getComponent(GcStatusPill).props()).toMatchObject({ tone: 'danger', label: 'failed' })
     expect(rows[2]?.getComponent(GcStatusPill).props('label')).toBe('done')
     await rows[2]?.get('button').trigger('click')
     expect(wrapper.emitted('select')).toEqual([[2]])

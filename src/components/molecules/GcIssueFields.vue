@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { relativeLong } from '@/composables/useRelativeTime'
@@ -55,7 +56,7 @@ function linkedReference(issueId: string, connectionId: string): IssueReference 
         <div v-if="tracker.createdAtMillis !== null"><dt class="text-tx3">{{ copy.created }}</dt><dd>{{ age(tracker.createdAtMillis) }}</dd></div>
         <div v-if="tracker.updatedAtMillis !== null"><dt class="text-tx3">{{ copy.updated }}</dt><dd>{{ age(tracker.updatedAtMillis) }}</dd></div>
       </dl>
-      <div v-if="tracker.labels.length"><p class="mb-gc-4 text-gc-10 text-tx3">{{ copy.tags }}</p><ul class="flex flex-wrap gap-gc-5"><li v-for="tag in tracker.labels" :key="tag" class="rounded-gc-3 bg-elev px-gc-6 py-gc-2">{{ tag }}</li></ul></div>
+      <div v-if="tracker.labels.length"><p class="mb-gc-4 text-gc-10 text-tx3">{{ copy.tags }}</p><ul class="flex flex-wrap gap-gc-5"><li v-for="tag in tracker.labels" :key="tag"><GcStatusPill tone="neutral" :label="tag" /></li></ul></div>
       <div v-if="tracker.linkedIssues.length"><p class="mb-gc-4 text-gc-10 text-tx3">{{ copy.linkedIssues }}</p><ul class="space-y-gc-4"><li v-for="linked in tracker.linkedIssues" :key="`${linked.linkType}:${linked.issueId}`"><span class="text-tx3">{{ linked.linkType }} · </span><GcIssueText :text="linked.issueId" :reference="linkedReference(linked.issueId, tracker.connectionId)" /> {{ linked.summary }}<span v-if="linked.state" class="text-tx3"> · {{ linked.state.name }}</span><span v-else-if="linked.resolvedAtMillis !== null" class="text-tx3"> · {{ copy.resolved }}</span></li></ul></div>
       <dl v-if="tracker.subtaskProgress || tracker.estimateMinutes !== null || tracker.spentMinutes !== null || tracker.commentCount !== null || tracker.latestComment" class="grid grid-cols-2 gap-gc-8">
         <div v-if="tracker.subtaskProgress"><dt class="text-tx3">{{ copy.subtasks }}</dt><dd>{{ copy.progress(tracker.subtaskProgress.resolved, tracker.subtaskProgress.total) }}</dd></div>
@@ -72,7 +73,7 @@ function linkedReference(issueId: string, connectionId: string): IssueReference 
         <div v-if="provider.updatedAtMillis !== null"><dt class="text-tx3">{{ copy.updated }}</dt><dd>{{ age(provider.updatedAtMillis) }}</dd></div>
       </dl>
       <div><p class="mb-gc-6 text-gc-10 text-tx3">{{ copy.assignees }}</p><p v-if="provider.assignees.length === 0">{{ copy.unassigned }}</p><ul v-else class="flex flex-wrap gap-gc-8"><li v-for="assignee in provider.assignees" :key="assignee">{{ assignee }}</li></ul></div>
-      <div v-if="provider.labels.length"><p class="mb-gc-4 text-gc-10 text-tx3">{{ copy.tags }}</p><ul class="flex flex-wrap gap-gc-5"><li v-for="tag in provider.labels" :key="tag" class="rounded-gc-3 bg-elev px-gc-6 py-gc-2">{{ tag }}</li></ul></div>
+      <div v-if="provider.labels.length"><p class="mb-gc-4 text-gc-10 text-tx3">{{ copy.tags }}</p><ul class="flex flex-wrap gap-gc-5"><li v-for="tag in provider.labels" :key="tag"><GcStatusPill tone="neutral" :label="tag" /></li></ul></div>
       <dl v-if="provider.commentCount !== null"><div><dt class="text-tx3">{{ copy.comments }}</dt><dd>{{ provider.commentCount }}</dd></div></dl>
     </template>
   </div>

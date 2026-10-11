@@ -2,7 +2,8 @@ import { isTauri } from '@tauri-apps/api/core'
 
 export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'agents' | 'settings'
 export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'pencil' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical' | 'listOrdered' | 'gitCompare' | 'undo' | 'redo' | 'refresh' | 'palette' | 'key' | 'globe' | 'shield' | 'database' | 'gauge' | 'info'
-export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
+export type StatusTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'
+export type StatusPillSize = 'sm' | 'md'
 
 declare global {
   interface Window {
@@ -133,11 +134,17 @@ export const BUTTON_VARIANTS = {
 } as const
 
 export const STATUS_TONES = {
-  running: 'bg-running text-amber',
-  passed: 'bg-passed text-green',
-  failed: 'bg-failed text-red',
-  draft: 'bg-elev2 text-tx3',
-  neutral: 'bg-elev2 text-tx2',
+  neutral: 'border-bd bg-elev2 text-tx2',
+  accent: 'border-ac bg-acbg text-ac2',
+  success: 'border-green bg-passed text-green',
+  warning: 'border-amber bg-running text-amber',
+  danger: 'border-red bg-failed text-red',
+  info: 'border-ref-blue-edge bg-ref-blue text-blue',
+} as const
+
+export const STATUS_PILL_SIZES = {
+  sm: 'h-gc-19 px-gc-7 text-gc-10_5',
+  md: 'h-gc-24 px-gc-9 text-gc-11_5',
 } as const
 
 export const MIN_HIT_TARGET_CLASSES = 'inline-flex h-gc-24 w-gc-24 shrink-0 items-center justify-center'

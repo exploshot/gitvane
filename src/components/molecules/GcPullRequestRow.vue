@@ -26,7 +26,7 @@ defineEmits<{ open: [] }>()
           <span v-else-if="provider.changesCount !== null" data-ui="pr-inbox.file-count">{{ copy.fileCount(provider.changesCount) }}</span>
         </template>
         <template v-else-if="local">
-          <span data-ui="pr-inbox.local-badge" class="pr-local-badge">{{ LOCAL_PULL_REQUEST_COPY.localBadge }}</span>
+          <GcStatusPill data-ui="pr-inbox.local-badge" tone="neutral" :label="LOCAL_PULL_REQUEST_COPY.localBadge" />
           <span>{{ shortLocalOid(local.base_oid) }} → {{ shortLocalOid(local.head_oid) }}</span>
         </template>
       </span>
@@ -34,9 +34,9 @@ defineEmits<{ open: [] }>()
     <span class="pr-statuses">
       <template v-if="provider">
         <GcStatusPill v-if="provider.pullRequest.reviewDecision !== null && provider.pullRequest.reviewDecision !== PR_REVIEW_DECISION_DEFAULT" :tone="PR_REVIEW_DECISION_TONE[provider.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[provider.pullRequest.reviewDecision]" data-ui="pr-inbox.review-state" />
-        <GcStatusPill v-if="provider.isDraft" tone="draft" :label="copy.draft" data-ui="pr-inbox.draft-state" />
+        <GcStatusPill v-if="provider.isDraft" tone="neutral" :label="copy.draft" data-ui="pr-inbox.draft-state" />
       </template>
-      <GcStatusPill v-else-if="local" tone="draft" :label="LOCAL_PULL_REQUEST_COPY.state[local.state]" />
+      <GcStatusPill v-else-if="local" tone="neutral" :label="LOCAL_PULL_REQUEST_COPY.state[local.state]" />
     </span>
   </GcButton>
 </template>
@@ -50,6 +50,5 @@ defineEmits<{ open: [] }>()
 .pr-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .pr-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-ci-failed { color: var(--gc-red); }
-.pr-local-badge { border-radius: var(--gc-size-10); background: var(--gc-elev2); padding: 0 var(--gc-size-6); color: var(--gc-tx2); }
 .pr-statuses { display: flex; align-items: center; gap: var(--gc-size-5); }
 </style>

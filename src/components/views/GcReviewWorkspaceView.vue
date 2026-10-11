@@ -553,8 +553,8 @@ watch(mode, (next) => {
       class="review-content"
     >
       <template v-if="localTab && localReview">
-        <GcCard v-if="localReview.error && localReview.record === null" class="recovery">
-          <GcMessageRelay :message="localReview.error" />
+        <GcCard v-if="localReview.error && localReview.record === null" class="recovery" role="alert">
+          <p>{{ localReview.error }}</p>
           <GcButton @click="back">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton>
           <GcButton :disabled="localReview.loading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton>
         </GcCard>
@@ -575,8 +575,9 @@ watch(mode, (next) => {
       <GcCard
         v-if="record.detail === null && (!account || record.error)"
         class="recovery"
+        role="alert"
       >
-        <GcMessageRelay :message="!account ? REVIEW_TAB_COPY.unavailable : record.error" />
+        <p>{{ !account ? REVIEW_TAB_COPY.unavailable : record.error }}</p>
         <GcButton @click="back">
           {{ REVIEW_TAB_COPY.accounts }}
         </GcButton>

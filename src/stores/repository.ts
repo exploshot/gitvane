@@ -1170,7 +1170,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.stagingBatch = { ...live.state.stagingBatch, pending: false, progress: null }
           const failure = live.state.stagingBatch.failures[0]
           if (failure === undefined) tasks.settle(task)
-          else tasks.fail(task, failure.message, null)
+          else tasks.fail(task, STAGING_COPY.failureDetail(failure.path, failure.message), null)
         }
       }
     },

@@ -84,7 +84,7 @@ describe('GcRepositoryGrantsPanel', () => {
     await flushPromises()
     const error = wrapper.find('[data-ui="repo.grants.error"]')
     expect(error.exists()).toBe(true)
-    expect(error.text()).not.toContain(IPC_ERROR.message)
+    expect(error.text()).toContain(IPC_ERROR.message)
     expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
   })
 
@@ -164,7 +164,7 @@ describe('GcRepositoryGrantsPanel', () => {
     await flushPromises()
     const error = wrapper.find('[data-ui="repo.grants.error"]')
     expect(error.exists()).toBe(true)
-    expect(error.text()).not.toContain(IPC_ERROR.message)
+    expect(error.text()).toContain(IPC_ERROR.message)
     expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
   })
 })

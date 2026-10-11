@@ -1209,7 +1209,7 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('git')
     expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
-    expect(useMessagesStore().items.at(-1)?.text).toContain(STACK_ROW_COPY.branchDetailsError)
+    expect(wrapper.get('[data-stack-row-load-error]').text()).toContain(STACK_ROW_COPY.branchDetailsError)
   })
 
   it('NGG-1721 routes a missing repository from provider projection to the shared unavailable state', async () => {
@@ -2859,13 +2859,13 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_COPY.upstreamMergeCheckFailed)
+    expect(wrapper.get('[data-stack-upstream-merge-error]').text()).toContain(STACK_COPY.upstreamMergeCheckFailed)
 
     await wrapper.get('[data-stack-retry-upstream-merge]').trigger('click')
     await flushPromises()
 
     expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length * 2)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_COPY.upstreamMergeCheckFailed)
+    expect(wrapper.get('[data-stack-upstream-merge-error]').text()).toContain(STACK_COPY.upstreamMergeCheckFailed)
   })
 
   it('says when the merge scan did not cover every stack and clears the notice once it does', async () => {
@@ -3683,7 +3683,7 @@ describe('stack QA regressions', () => {
     resolveRead(ipcFailure())
     await flushPromises()
     expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.branchDetailsLoading)).toHaveLength(0)
-    expect(useMessagesStore().items.at(-1)?.text).toContain(STACK_ROW_COPY.branchDetailsError)
+    expect(wrapper.get('[data-stack-row-load-error]').text()).toContain(STACK_ROW_COPY.branchDetailsError)
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_A_SHA,
       ahead: 1, behind: 0, filesChanged: 1, additions: 1, deletions: 0,

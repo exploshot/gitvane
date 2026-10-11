@@ -92,6 +92,7 @@ async function submit(): Promise<void> {
       <label class="flex flex-col gap-gc-4">{{ copy.description }}<textarea v-model="description" :maxlength="limits.description" :disabled="sending" rows="6" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" /></label>
       <label class="flex flex-col gap-gc-4">{{ copy.type }}<select v-model="kindId" required :disabled="sending || loading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"><option v-for="kind in kinds" :key="kind.id" :value="kind.id">{{ kind.name }}</option></select></label>
       <p v-if="loading" role="status">{{ copy.loading }}</p>
+      <p v-if="error && kinds.length === 0" role="alert" class="text-red">{{ error }}</p>
       <button v-if="kinds.length === 0 && !loading" type="button" class="text-ac" @click="load">{{ copy.retry }}</button>
       <button type="submit" :disabled="sending || loading || kinds.length === 0 || !emailValid" class="rounded-gc-6 bg-ac p-gc-8 text-on-accent disabled:opacity-50">{{ sending ? copy.sending : copy.send }}</button>
     </form>

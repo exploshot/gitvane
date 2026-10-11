@@ -96,8 +96,8 @@ function dismiss(): void {
   </div>
   <GcMessageRelay v-if="reparentError !== null" :message="`${STACK_COPY.upstreamMergeReparentFailed} ${reparentError}`" />
   <GcMessageRelay v-if="reparentedNotice !== null" severity="info" :message="reparentedNotice" />
-  <div v-if="state?.upstreamMergeError" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
-    <GcMessageRelay :message="`${STACK_COPY.upstreamMergeCheckFailed} ${stackRefusalMessage(state.upstreamMergeError)}`" />
+  <div v-if="state?.upstreamMergeError" role="alert" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
+    <p data-stack-upstream-merge-error class="min-w-0 flex-1 text-gc-12 text-tx3">{{ STACK_COPY.upstreamMergeCheckFailed }} {{ stackRefusalMessage(state.upstreamMergeError) }}</p>
     <GcButton data-stack-retry-upstream-merge @click="emit('continueScan')">{{ STACK_COPY.upstreamMergeCheckRetry }}</GcButton>
   </div>
   <div v-if="state?.upstreamMergeScanIncomplete" role="status" class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">

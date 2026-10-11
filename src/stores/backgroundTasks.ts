@@ -160,7 +160,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function recordFailure(start: BackgroundTaskStart, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId {
-    useMessagesStore().add({ key: message, severity: 'error', source: MESSAGE_COPY.backgroundSource, text: message })
+    useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey, message]),
+      severity: 'error', source: MESSAGE_COPY.backgroundSource, text: message })
     const failure: BackgroundTaskFailure = {
       id: ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,

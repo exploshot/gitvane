@@ -53,8 +53,6 @@ const repository = useRepositoryStore()
 const messages = useMessagesStore()
 const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
 const bulkPending = computed(() => props.stagingBatch?.pending === true)
-const bulkFailures = computed(() => props.stagingBatch?.failures ?? [])
-let seenBulkFailures = new Set<string>()
 const query = computed({ get: () => props.query, set: value => emit('update:query', value) })
 const comparisons: WorkingComparison[] = ['workdirToIndex', 'indexToHead']
 const groupId = `working-changes-${useId()}`
@@ -71,16 +69,6 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => peerLoading.
   identityKey: () => peerComparison.value, failure: () => peerError.value })
 const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
-watch(() => JSON.stringify(bulkFailures.value), () => {
-  const current = new Set<string>()
-  for (const failure of bulkFailures.value) {
-    const key = `${props.repoPath}:${failure.path}:${failure.message}`
-    current.add(key)
-    if (!seenBulkFailures.has(key)) messages.add({ key, severity: 'error', source: copy.changes,
-      text: STAGING_COPY.failureDetail(failure.path, failure.message) })
-  }
-  seenBulkFailures = current
-}, { immediate: true })
 watch(() => workdirFileError.value?.message, failure => {
   if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: copy.changes, text: failure,
     detail: workdirFileError.value?.code })
@@ -265,7 +253,8 @@ onScopeDispose(() => { generation += 1 })
         </div>
         <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message" data-changes-empty>{{ query.trim() ? FILE_SEARCH_COPY.empty : group.empty }}</p>
       </div>
-      <div v-if="group.error" class="changes-error">
+      <div v-if="group.error" class="changes-error" role="alert">
+        <span>{{ group.error }}</span>
         <button type="button" @click="loadPeer">{{ copy.retry }}</button>
       </div>
     </section>

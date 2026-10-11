@@ -138,6 +138,7 @@ export interface ReviewAnalysisRecord {
   manifest: ReviewAnalysisManifest | null
   pages: Record<number, ReviewAnalysisPage>
   pageErrors: Record<number, string>
+  pageErrorDetails: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
   pageExpansions: Record<number, Set<string>>
@@ -347,6 +348,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     manifest: null,
     pages: {},
     pageErrors: {},
+    pageErrorDetails: {},
     pageRecoveries: {},
     pageLoading: {},
     pageExpansions: {},
@@ -588,12 +590,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && Object.keys(this.active.pageTaskIds).length === 0
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
         && useMessagesStore().items.some(item => item.id === toastId)
+      const detail = record.error === null ? record.pageErrorDetails[failedPages[0]!] :
+        record.repositoryRefusal === null ? undefined : record.errorDetails ?? undefined
       toastId = useMessagesStore().add({
         key: activeToastKey,
         severity: 'error',
         source: MESSAGE_COPY.operationSource,
         text: message,
-        ...(record.repositoryRefusal === null ? {} : { detail: record.errorDetails ?? undefined }),
+        detail,
         action: {
           label: REVIEW_ANALYSIS_COPY.retry,
           disabled: () => !canRetry(),
@@ -803,6 +807,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pages = {}
       record.fileDiffs = {}
       record.pageErrors = {}
+      record.pageErrorDetails = {}
       record.pageRecoveries = {}
       record.pageLoading = {}
       record.pageExpansions = {}
@@ -891,6 +896,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const generation = record.pageGeneration
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
+      delete record.pageErrorDetails[ordinal]
       delete record.pageRecoveries[ordinal]
       clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
       this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
@@ -951,6 +957,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (current()) {
           const reportedMessage = reviewAnalysisMessage(reason).message
           record.pageErrors[ordinal] = reportedMessage
+          record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           const recovery = pageRecovery(reason)
           record.pageRecoveries[ordinal] = recovery
           if (repositoryUnavailable(reason, 'read')) {
@@ -1089,6 +1096,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
+        record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.pageExpansions = {}
@@ -1204,6 +1212,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
+        record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.pageExpansions = {}

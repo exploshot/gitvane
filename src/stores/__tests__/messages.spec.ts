@@ -58,14 +58,33 @@ it('shows informational messages in a toast and the footer history', () => {
   expect(toasts.items).toMatchObject([{ kind: 'success', message: 'Scan complete' }])
 })
 
-it('coalesces the same backend detail observed by two surfaces', () => {
+it('keeps different operation keys separate despite identical text', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
   messages.add({ key: 'repository:scheduler', severity: 'error', source: 'Repository', text: 'scheduler saturated' })
   vi.advanceTimersByTime(MESSAGE_DEDUPE_MS - 1)
   messages.add({ key: 'graph:scheduler', severity: 'error', source: 'Graph', text: 'scheduler saturated' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.items.map(item => item.key)).toEqual(['repository:scheduler', 'graph:scheduler'])
+  expect(toasts.items).toHaveLength(2)
+})
+
+it('keeps different keys separate when the same text has a different severity', () => {
+  const messages = useMessagesStore()
+  messages.add({ key: 'scan:warning', severity: 'warning', source: 'Scan', text: 'Unavailable' })
+  messages.add({ key: 'sync:error', severity: 'error', source: 'Sync', text: 'Unavailable' })
+  expect(messages.items).toHaveLength(2)
+  expect(messages.unread.warning).toBe(1)
+  expect(messages.unread.error).toBe(1)
+})
+
+it('increments a repeated key even when its text or severity changes', () => {
+  vi.useFakeTimers()
+  const messages = useMessagesStore()
+  messages.add({ key: 'sync:failure', severity: 'warning', source: 'Sync', text: 'Unavailable' })
+  vi.advanceTimersByTime(MESSAGE_DEDUPE_MS - 1)
+  messages.add({ key: 'sync:failure', severity: 'error', source: 'Sync', text: 'Still unavailable' })
   expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(1)
-  expect(toasts.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ count: 2, severity: 'error', text: 'Still unavailable' })
 })

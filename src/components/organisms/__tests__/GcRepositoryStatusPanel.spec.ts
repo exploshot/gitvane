@@ -306,7 +306,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
     expect(useMessagesStore().items.at(-1)?.text).toContain(error.message)
-    expect(wrapper.text()).not.toContain(error.message)
+    expect(wrapper.text()).toContain(error.message)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 

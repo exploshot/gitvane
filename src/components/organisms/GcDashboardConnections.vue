@@ -107,7 +107,10 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
       <button type="button" :aria-pressed="bucket === 'reviewRequested'" @click="emit('update:bucket', 'reviewRequested')">{{ DASHBOARD_POLISH_COPY.reviewRequests }}</button>
       <button type="button" :aria-pressed="bucket === 'authored'" @click="emit('update:bucket', 'authored')">{{ DASHBOARD_POLISH_COPY.authoredRequests }}</button>
     </div>
-    <GcMessageRelay v-if="error || syncError" :message="error ?? syncError" />
+    <div v-if="error || syncError" role="alert" class="border-t border-bd px-gc-16 py-gc-12 text-gc-12 text-tx2">
+      <p>{{ error ? copy.unavailable : copy.refreshFailed }}</p>
+      <p class="mt-gc-8 break-words">{{ error ?? syncError }}</p>
+    </div>
     <GcMessageRelay v-if="eventError" :message="eventError" />
     <div ref="groupsElement" class="dashboard-pr-groups" :class="{ 'dashboard-pr-groups-filtered': bucket !== null }">
       <section v-for="group in groups" :key="group.bucket" class="dashboard-pr-group" :data-pr-bucket="group.bucket">

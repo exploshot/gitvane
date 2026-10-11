@@ -64,14 +64,14 @@ function prefixes(connectionId: string): void {
   <section class="issue-settings" :aria-label="copy.title" :aria-busy="tracker.loading || tracker.pending">
     <h3>{{ copy.title }}</h3>
     <p v-if="validation" role="alert">{{ validation }}</p>
-    <GcMessageRelay v-if="tracker.error" :message="tracker.error" />
+    <p v-if="tracker.error" role="alert">{{ tracker.error }}</p>
     <button v-if="tracker.error" :disabled="tracker.pending" @click="tracker.load">{{ copy.retry }}</button>
     <GcMessageRelay v-if="tracker.notice" severity="info" :message="tracker.notice" />
     <aside v-if="tracker.recovery" role="alert" class="partial">
       <strong>{{ copy.partial }}</strong>
       <p>{{ tracker.recovery.connection.label }} · {{ tracker.recovery.connection.baseUrl }}</p>
-      <GcMessageRelay :message="tracker.recovery.metadataError.message" />
-      <GcMessageRelay v-if="tracker.recovery.cleanupError" :message="tracker.recovery.cleanupError.message" />
+      <p>{{ tracker.recovery.metadataError.message }}</p>
+      <p v-if="tracker.recovery.cleanupError">{{ tracker.recovery.cleanupError.message }}</p>
       <button :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</button>
       <button :disabled="tracker.pending" @click="edit(tracker.recovery.connection)">{{ copy.retry }}</button>
     </aside>

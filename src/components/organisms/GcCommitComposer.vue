@@ -311,6 +311,7 @@ defineExpose({ focus })
         <label>{{ copy.authorEmail }}<input v-model="email" data-ui="commit.authorEmail" type="email" required :disabled="pending || identityLoading || !active" @input="onAuthorInput"></label>
       </div>
       <p>{{ copy.authorHint }}</p>
+      <p v-if="identityError" role="alert" class="command-error">{{ copy.identityFailed }} {{ identityError }}</p>
     </details>
     <button class="command-submit" data-ui="commit.submit" type="submit" :disabled="commitBlocked">{{ amend ? copy.amend : copy.commit }}</button>
   </form>

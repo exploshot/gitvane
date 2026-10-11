@@ -151,8 +151,7 @@ function exportMarkdown(): void {
         <GcButton data-ui="release-load" :disabled="repoPath === null || tagNames.length < 2 || state === 'loading'" @click="load">{{ RELEASE_COPY.load }}</GcButton>
       </form>
       <p v-if="tagNames.length < 2" data-ui="release-no-tags">{{ RELEASE_COPY.noTags }}</p>
-      <p v-if="state === 'unavailable' && (repoPath === null || error === RELEASE_COPY.noTags)" role="status" data-ui="release-unavailable">{{ error }}</p>
-      <GcMessageRelay v-else-if="state === 'unavailable'" :message="error" />
+      <p v-if="state === 'unavailable'" role="status" data-ui="release-unavailable">{{ error }}</p>
       <template v-if="state === 'ready' && report !== null">
         <p v-if="report.groups.length === 0" data-ui="release-empty">{{ RELEASE_COPY.empty }}</p>
         <section v-if="report.breakingChanges.length > 0" data-ui="release-breaking">

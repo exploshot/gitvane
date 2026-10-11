@@ -300,8 +300,8 @@ function dismissHandoff(): void {
     </div>
     <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importHandoffDismiss }}</GcButton>
   </div>
-  <div v-if="state?.importDetectionError" data-stack-import-detection-error class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
-    <GcMessageRelay :message="`${STACK_COPY.importDetectionFailed} ${stackRefusalMessage(state.importDetectionError)}`" />
+  <div v-if="state?.importDetectionError" role="alert" data-stack-import-detection-error class="flex items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
+    <p class="min-w-0 flex-1 text-gc-12 text-red">{{ STACK_COPY.importDetectionFailed }} {{ stackRefusalMessage(state.importDetectionError) }}</p>
     <GcButton data-stack-retry-import-detection :disabled="state.importBusy || state.importDetectionBusy" @click="retryDetection">{{ STACK_COPY.importDetectionRetry }}</GcButton>
   </div>
 </template>

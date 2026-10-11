@@ -56,7 +56,7 @@ async function add(profile: AccountProfile): Promise<void> {
 </script>
 
 <template>
-  <GcMessageRelay v-if="providers.error" :message="providers.error" />
+  <p v-if="providers.error" class="gc-settings-description" role="alert">{{ providers.error }}</p>
   <GcMessageRelay v-if="eventError" :message="eventError" />
   <GcSettingsGroup v-for="lane in MODEL_PROVIDER_LANES" :key="lane.id" :title="lane.label">
     <template v-if="providers.snapshot">

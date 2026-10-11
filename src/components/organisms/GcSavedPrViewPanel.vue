@@ -97,7 +97,7 @@ async function confirmRemoval(id: string): Promise<void> {
       <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" :role="accountFailure === null ? undefined : 'status'" class="saved-view-panel-note">
         {{ accountFailure === null ? SAVED_PR_VIEW_COPY.noAccount : SAVED_PR_VIEW_COPY.accountUnresolved(accountFailure) }}
       </p>
-      <GcMessageRelay v-else-if="loadError !== null" :message="loadError" />
+      <p v-else-if="loadError !== null" role="alert" :data-ui="`${NAMESPACE}.error`" class="saved-view-panel-note">{{ loadError }}</p>
       <p v-else-if="loadState !== 'loading' && entries.length === 0" :data-ui="`${NAMESPACE}.empty`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.empty }}</p>
       <template v-else-if="entries.length > 0">
         <GcMessageRelay v-if="countError !== null" :message="countError" />

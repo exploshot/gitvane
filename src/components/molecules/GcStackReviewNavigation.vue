@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
@@ -15,7 +14,7 @@ const groups = computed(() => state.value?.navigation ? [
 <template>
   <nav :aria-label="copy.title" :aria-busy="state?.busy" class="stack-review">
     <GcButton :disabled="disabled || state?.busy" @click="stacks.discover(id)">{{ copy.discover }}</GcButton>
-    <GcMessageRelay v-if="state?.error" :message="state?.error" />
+    <p v-if="state?.error" role="alert">{{ state.error }}</p>
     <template v-if="state && !state.busy && !state.error && !state.navigation">
       <p v-if="state.choices.length === 0">{{ copy.empty }}</p>
       <div v-else :aria-label="copy.choose">

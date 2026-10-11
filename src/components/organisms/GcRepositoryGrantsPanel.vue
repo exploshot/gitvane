@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { onMounted, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -45,8 +44,8 @@ async function confirmRevoke(): Promise<void> {
     <GcButton data-ui="repo.grants.authorize" :disabled="authorizing || revokingIdentity !== null" @click="authorize">{{ authorizing ? copy.authorizing : copy.authorize }}</GcButton>
 
 
-    <div v-if="error !== null" data-ui="repo.grants.error" class="flex items-center gap-gc-8 text-red">
-      <GcMessageRelay :message="error.message" />
+    <div v-if="error !== null" data-ui="repo.grants.error" role="alert" class="flex items-center gap-gc-8 text-red">
+      <span>{{ error.message }}</span>
       <GcButton data-ui="repo.grants.retry" size="default" variant="secondary" @click="load">{{ copy.retry }}</GcButton>
     </div>
 

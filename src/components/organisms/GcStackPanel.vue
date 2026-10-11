@@ -790,7 +790,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
       <GcStackRecoveryBanner v-if="repositoryReady && state.discoveryState === 'available'" :repo-path="repoPath" @review="showRecoveries = true" />
             <div v-if="repositoryReady && showRecoveries && state.discoveryState === 'available'" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
               <GcSectionLabel :label="STACK_COPY.recoveryBannerHeading" />
-              <GcMessageRelay v-if="state.recoveryLoadState === 'error'" :message="errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed" />
+              <p v-if="state.recoveryLoadState === 'error'" role="alert" data-stack-recovery-load-error class="text-gc-12 text-red">
+                {{ errorMessage(state.recoveryError) ?? STACK_COPY.recoveryLoadFailed }}
+              </p>
               <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
                 <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ group.heading }}</h3>
                 <button
@@ -809,7 +811,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
       <div id="stack-import-review" />
       <div v-show="!importReview || !repositoryReady" class="sp-main-content">
       <GcEmptyState v-if="!repositoryReady" icon="branch" :line="repositoryUnavailableCopy" data-stack-unavailable />
-          <GcMessageRelay v-else-if="state.loadState === 'error'" :message="errorMessage(state.loadError) ?? STACK_COPY.loadFailed" />
+          <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
+            {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
+          </p>
           <GcMessageRelay v-if="state.loadState === 'error' && restoredNotice !== null" severity="info" :message="restoredNotice" />
           <div v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryRejected.length > 0" role="status" data-stack-discovery-rejected>
             <p>{{ STACK_COPY.discoveryRejected }}</p>
@@ -914,7 +918,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <GcButton data-stack-check-merges variant="ghost" :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
           <GcButton data-stack-more class="sp-more" variant="secondary" :aria-label="STACK_VIEW_COPY.moreActions" @click="showRecoveries = !showRecoveries">{{ STACK_VIEW_COPY.moreGlyph }}</GcButton>
         </div></GcIsland>
-        <GcMessageRelay v-if="state.branchSummaryState === 'error'" :message="STACK_ROW_COPY.branchDetailsError" />
+        <p v-if="state.branchSummaryState === 'error'" role="alert" data-stack-row-load-error class="text-gc-12 text-red">{{ STACK_ROW_COPY.branchDetailsError }}</p>
         <GcButton v-if="state.branchSummaryState === 'error'" data-stack-row-retry @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
         <p v-if="branchSummaryPartial" role="status" data-stack-row-partial>{{ STACK_ROW_COPY.partial }}</p>
         <GcMessageRelay v-if="visibleReconciliationError !== null" :message="errorMessage(visibleReconciliationError)" />
@@ -1167,7 +1171,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <GcMessageRelay v-if="state.checkoutRefreshError" :message="`${STACK_COPY.refreshCheckoutFailed} ${errorMessage(state.checkoutRefreshError)}`" />
           <GcIsland data-stack-restore-points class="sp-detail flex flex-col gap-gc-8">
             <GcSectionLabel :label="STACK_COPY.restorePointsHeading" />
-            <GcMessageRelay v-if="state.restorePointLoadState === 'error'" :message="errorMessage(state.restorePointError) ?? STACK_COPY.restorePointsLoadFailed" />
+            <p v-if="state.restorePointLoadState === 'error'" role="alert" data-stack-restore-points-error class="text-gc-12 text-red">
+              {{ errorMessage(state.restorePointError) ?? STACK_COPY.restorePointsLoadFailed }}
+            </p>
             <p v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty class="text-gc-12 text-tx2">
               {{ STACK_COPY.restorePointsEmpty }}
             </p>

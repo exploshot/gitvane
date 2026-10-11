@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcMessageRelay from '@/components/molecules/GcMessageRelay'
 import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -25,5 +24,7 @@ const failed = computed(() => state.value?.recoveryLoadState === 'error')
     </div>
     <GcButton data-stack-review-recovery @click="$emit('review')">{{ STACK_COPY.recoveryBannerAction }}</GcButton>
   </div>
-  <GcMessageRelay v-else-if="failed" :message="STACK_COPY.recoveryLoadFailed" />
+  <p v-else-if="failed" role="alert" data-stack-recovery-error class="border-b border-bd px-gc-12 py-gc-8 text-gc-12 text-red">
+    {{ STACK_COPY.recoveryLoadFailed }}
+  </p>
 </template>

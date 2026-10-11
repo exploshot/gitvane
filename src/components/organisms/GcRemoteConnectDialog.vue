@@ -249,8 +249,9 @@ defineExpose({ show, close })
           {{ copy.hostsLoading }}
         </p>
 
-        <div v-else-if="sshHosts.state.value === 'error'" data-ui="remote-connect.hosts-error" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12">
-          <GcMessageRelay :message="sshHosts.error.value ?? copy.hostsReadFailed" />
+        <div v-else-if="sshHosts.state.value === 'error'" role="alert" data-ui="remote-connect.hosts-error" class="flex flex-col gap-gc-6 rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12">
+          <div class="flex items-center gap-gc-6 text-tx"><GcIcon name="warning" size="control" />{{ copy.hostsReadFailed }}</div>
+          <p class="text-tx2">{{ sshHosts.error.value }}</p>
           <button type="button" data-ui="remote-connect.hosts-retry" class="self-start text-ac" @click="sshHosts.load">{{ copy.retry }}</button>
         </div>
 

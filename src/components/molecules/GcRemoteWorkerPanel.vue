@@ -40,7 +40,7 @@ async function launch(): Promise<void> {
 <template>
   <section :aria-label="WORKER_COPY.heading" data-ui="remote-worker-panel" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-8">
     <h3 class="font-semibold">{{ WORKER_COPY.heading }}</h3>
-    <GcMessageRelay v-if="!workers.ready && workers.connectionError" :message="workers.connectionError" />
+    <p v-if="!workers.ready && workers.connectionError" role="alert" class="text-red">{{ workers.connectionError }}</p>
     <p v-if="profiles?.loading !== true && profiles?.error === null && profiles.profiles.length === 0" class="text-tx3">{{ WORKER_COPY.empty }}</p>
     <form v-if="profiles !== undefined && profiles.profiles.length > 0" class="flex flex-col gap-gc-8" @submit.prevent="launch">
       <label class="flex flex-col gap-gc-4">{{ WORKER_COPY.profile }}

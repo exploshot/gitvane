@@ -198,10 +198,12 @@ function updateAction(event: Event): void {
           <template #panel><slot name="stack-navigation" /></template>
         </GcMenuButton>
       </div>
-      <GcMessageRelay v-if="finishReviewUnavailable" :message="finishReviewUnavailable" />
-      <GcMessageRelay v-if="isDraftUnavailable" :message="drafts.records[id]?.error ?? draftCopy.unavailable" />
+      <p v-if="finishReviewUnavailable" role="alert">{{ finishReviewUnavailable }}</p>
+      <p v-if="isDraftUnavailable" role="alert" :data-ui="drafts.records[id]?.syncState === 'authorization' ? 'review-draft.authorization' : 'review-draft.unavailable'">{{ drafts.records[id]?.error ?? draftCopy.unavailable }}</p>
       <div v-if="isInterrupted" class="discard-review-confirm" role="alert" :aria-label="draftCopy.interruptedTitle">
         <p><strong>{{ draftCopy.interruptedTitle }}</strong> {{ draftCopy.interruptedBody }}</p>
+        <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>
+        <p v-if="drafts.records[id]?.submitError">{{ drafts.records[id]?.submitError }}</p>
         <div class="discard-review-confirm-actions">
           <GcButton data-ui="review-draft.discard-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
           <GcButton data-ui="review-draft.check-interrupted" :disabled="unconfirmedBusy || drafts.records[id]?.submitting || submitting" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>
@@ -209,6 +211,8 @@ function updateAction(event: Event): void {
       </div>
       <div v-if="isUnconfirmed && !isDraftUnavailable" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
         <p><strong>{{ draftCopy.unconfirmedTitle }}</strong> {{ draftCopy.unconfirmedBody }}</p>
+        <p v-if="drafts.records[id]?.error">{{ drafts.records[id]?.error }}</p>
+        <p v-if="drafts.records[id]?.submitError">{{ drafts.records[id]?.submitError }}</p>
         <div class="discard-review-confirm-actions">
           <GcButton :disabled="unconfirmedBusy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
           <GcButton :disabled="unconfirmedBusy" @click="reconcileDraftSubmission">{{ draftCopy.reconcileSubmission }}</GcButton>

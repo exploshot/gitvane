@@ -132,7 +132,10 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
       </aside>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <p v-if="loadState === 'idle'" data-conflict-idle class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.idle }}</p>
-        <div v-else-if="loadState === 'error'" />
+        <div v-else-if="loadState === 'error'" role="alert" data-conflict-error class="p-gc-12 text-gc-13 text-red">
+          <p>{{ CONFLICT_COPY.errorHeading }}</p>
+          <p v-if="error">{{ error.code }}: {{ error.message }}</p>
+        </div>
         <div v-else-if="loadState === 'loading'" />
         <p v-else-if="readyToContinue" role="status" data-conflict-ready class="p-gc-12 text-gc-13 text-green">
           {{ rebaseRequest !== null ? CONFLICT_COPY.readyRebase : CONFLICT_COPY.readyMerge }}

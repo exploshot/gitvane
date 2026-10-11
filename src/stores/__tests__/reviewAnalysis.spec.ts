@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
@@ -23,11 +24,13 @@ import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, revi
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
+import GcMessages from '@/components/molecules/GcMessages.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -181,6 +184,22 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps a missing review account explanation on its recovery card without publishing a message', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'provider-tab', kind: 'review', reviewSource: 'provider', repoPath: null,
+    review, localReview: null, label: 'Provider review', available: true }]
+  workspace.activeTabId = 'provider-tab'
+  useProvidersStore().accountsLoading = true
+  useReviewTabsStore().register('provider-tab', review)
+  const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+  await flushPromises()
+  expect(wrapper.get('.recovery[role="alert"]').text()).toContain(REVIEW_TAB_COPY.unavailable)
+  expect(useMessagesStore().items).toHaveLength(0)
+  wrapper.unmount()
+})
 
 describe('review analysis store', () => {
   it('reports precompute detail and percentage on the existing analysis task', () => {
@@ -1777,6 +1796,8 @@ it('rejects overlapping page files and incomplete manifest coverage', async () =
 })
 
 it('requires re-analysis when a stored stack page fails validation', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   const plan = visibleDiffAnalysis()
   expect(plan.files).toHaveLength(3)
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
@@ -1787,7 +1808,12 @@ it('requires re-analysis when a stored stack page fails validation', async () =>
   await store.load(review, headOid)
   expect(store.active.pageRecoveries[0]).toBe('reanalyze')
   expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
-  expect(useToastStore().items[0]?.details).toBeUndefined()
+  expect(store.active.pageErrorDetails[0]).toBe('review analysis stack page is missing')
+  expect(useMessagesStore().items.some(item => item.detail === 'review analysis stack page is missing')).toBe(true)
+  const footer = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await footer.get('[data-ui="messages.trigger"]').trigger('click')
+  expect(document.body.querySelector('[data-ui="messages.panel"]')?.textContent).toContain('review analysis stack page is missing')
+  footer.unmount()
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
   await store.requestPage(0, true)
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
@@ -1806,7 +1832,7 @@ it('requires re-analysis when the manifest disappears during a page read', async
   await store.load(review, headOid)
   expect(store.active.pageRecoveries[0]).toBe('reanalyze')
   expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
-  expect(useToastStore().items[0]?.details).toBeUndefined()
+  expect(useMessagesStore().items.some(item => item.detail === 'review analysis manifest is missing')).toBe(true)
   await store.requestPage(0, true)
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
 })

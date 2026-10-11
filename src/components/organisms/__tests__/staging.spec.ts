@@ -4,12 +4,15 @@ import { fileURLToPath } from 'node:url'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
+import { workingListScope } from '@/composables/useDiffTarget'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { STAGING_COPY, hunkControlLabel } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -18,6 +21,7 @@ import type { DiffTarget } from '@/types/generated/bindings'
 const { commands } = vi.hoisted(() => ({ commands: {
   stageFile: vi.fn(), unstageFile: vi.fn(), stageHunk: vi.fn(),
   unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
+  getDiffFileStats: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
@@ -155,6 +159,32 @@ describe('NGG-80 staging surfaces', () => {
     expect(mutate).toHaveBeenCalledWith('staged.ts', 'unstage', 'owner')
     expect(mutate).toHaveBeenCalledTimes(3)
     expect(wrapper.findAll('[data-staging-verb="stage"]').length).toBeGreaterThan(0)
+  })
+
+  it('publishes one bulk failure with both status and working changes panels mounted', async () => {
+    const { store, global } = setup(true)
+    commands.stageFile.mockResolvedValue({ status: 'error', error: { code: 'staging', message: 'Locked' } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const target = { kind: 'workdirToIndex' } as const
+    const panels = defineComponent({
+      setup: () => () => h('div', [
+        h(GcRepositoryStatusPanel),
+        h(GcWorkingChangesLists, {
+          repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {}, selectedPath: null,
+          loadedFor: workingListScope('/repo', target), target, query: '', revision: 1,
+          stagingBatch: store.stagingBatch,
+        }),
+      ]),
+    })
+    const wrapper = mount(panels, { global })
+    expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
+    expect(wrapper.findComponent(GcWorkingChangesLists).exists()).toBe(true)
+    await store.mutateFiles(['new.ts'], 'stage')
+    await flushPromises()
+    expect(commands.stageFile).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items).toMatchObject([
+      { source: MESSAGE_COPY.backgroundSource, text: STAGING_COPY.failureDetail('new.ts', 'Locked'), count: 1 },
+    ])
   })
 
   it.each<{ target: DiffTarget; verbs: string[] }>([

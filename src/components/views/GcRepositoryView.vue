@@ -113,7 +113,7 @@ watch(() => [repoPath.value, repository.error?.code, repository.error?.message, 
     }
   }, { immediate: true })
 watch(() => stagingError.value?.message, failure => {
-  if (failure) messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
+  if (failure && !repository.stagingBatch.pending) messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
 })
 watch(() => branchIntegration.error, failure => {
   if (failure && (branchIntegration.mergeRequest !== null || branchIntegration.rebaseRequest !== null)) {

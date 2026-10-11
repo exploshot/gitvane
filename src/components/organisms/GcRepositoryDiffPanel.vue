@@ -92,7 +92,6 @@ function onInput(event: Event): void {
 </script>
 
 <template>
-  <GcMessageRelay v-if="error" :message="error.message" />
   <GcMessageRelay v-if="editorError && editorError !== SOURCE_EDIT_COPY.tooLarge" :message="editorError" />
   <section
     class="repo-diff"
@@ -196,7 +195,9 @@ function onInput(event: Event): void {
         v-else-if="error"
         data-ui="repo.diff.error"
         class="editor-error"
+        role="alert"
       >
+        {{ error.message }}
         <button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button>
       </p>
       <p
@@ -269,7 +270,9 @@ function onInput(event: Event): void {
         v-else-if="error"
         data-ui="repo.diff.error"
         class="p-gc-12 text-red"
+        role="alert"
       >
+        {{ error.message }}
         <button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button>
       </p>
       <p

@@ -50,26 +50,14 @@ const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
 const knownClean = computed(() => loadState.value === 'ready' && valid.value && clean.value && stagingError.value === null && !stagingBatch.value.pending)
 const bulkPending = computed(() => stagingBatch.value.pending)
-const bulkFailures = computed(() => stagingBatch.value.failures)
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
-let seenBulkFailures = new Set<string>()
-watch(() => JSON.stringify(bulkFailures.value), () => {
-  const current = new Set<string>()
-  for (const failure of bulkFailures.value) {
-    const key = `${repoPath.value}:${failure.path}:${failure.message}`
-    current.add(key)
-    if (!seenBulkFailures.has(key)) messages.add({ key, severity: 'error', source: REPOSITORY_STATUS_COPY.heading,
-      text: STAGING_COPY.failureDetail(failure.path, failure.message) })
-  }
-  seenBulkFailures = current
-}, { immediate: true })
 watch(() => workdirFileError.value?.message, failure => {
   if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure,
     detail: workdirFileError.value?.code })
 })
-watch(() => [store.error, stagingError.value] as const, failures => {
+watch(() => [store.error, stagingError.value] as const, ([repositoryFailure, stagingFailure]) => {
   const seen = new Set<string>()
-  for (const failure of failures) {
+  for (const failure of [repositoryFailure, stagingBatch.value.pending ? null : stagingFailure]) {
     if (failure !== null && !seen.has(failure.message) && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
       seen.add(failure.message)
       messages.add({ key: `status-panel:${repoPath.value}:${failure.message}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure.message })
@@ -211,10 +199,10 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
       <GcEmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
       <div v-else-if="loadState === 'loading'" />
       <div v-else-if="loadState === 'error'" role="alert">
-        <GcEmptyState icon="failed" :line="ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.heading : REPOSITORY_COPY.errorHeading" />
+        <GcEmptyState icon="failed" :line="ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.heading : REPOSITORY_COPY.errorHeading" :detail="ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.recovery : store.error?.message" />
       </div>
       <div v-else-if="status === null && stagingError === null" />
-      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" />
+      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />
     </div>
   </section>
 </template>

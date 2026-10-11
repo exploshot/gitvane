@@ -5,11 +5,10 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import { SUBMODULE_COPY as copy } from '@/constants/submodules'
-import { useToastStore } from '@/stores/toasts'
 
 const props = defineProps<{ oid: string }>()
+const emit = defineEmits<{ copyError: [] }>()
 const feedback = ref<'idle' | 'copied'>('idle')
-const COPY_FAILURE_TOAST_KEY = 'oid-copy-failure'
 let copyRequest = 0
 watch(() => props.oid, () => { copyRequest++; feedback.value = 'idle' }, { flush: 'sync' })
 onBeforeUnmount(() => { copyRequest++ })
@@ -21,7 +20,7 @@ async function copyOid(): Promise<void> {
     await navigator.clipboard.writeText(props.oid)
     if (request === copyRequest) feedback.value = 'copied'
   } catch {
-    if (request === copyRequest) useToastStore().show({ key: COPY_FAILURE_TOAST_KEY, kind: 'error', message: copy.copyFailed })
+    if (request === copyRequest) emit('copyError')
   }
 }
 </script>

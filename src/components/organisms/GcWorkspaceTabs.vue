@@ -5,7 +5,7 @@ import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
-import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
+import GcWorkspaceTab from '@/components/organisms/GcWorkspaceTab.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { TabDragRect } from '@/composables/useWorkspaceTabDrag'

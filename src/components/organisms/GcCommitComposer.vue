@@ -4,7 +4,7 @@ import { commands } from '@/types/generated/bindings'
 import type { MessageInsights, MessageUnavailableReason, MessageWarning } from '@/types/generated/bindings'
 
 import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
-import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
+import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'

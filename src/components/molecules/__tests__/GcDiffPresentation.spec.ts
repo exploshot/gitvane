@@ -2,7 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcDependencySegments from '@/components/atoms/GcDependencySegments.vue'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { dependencyLineKey } from '@/constants/dependencyInsights'

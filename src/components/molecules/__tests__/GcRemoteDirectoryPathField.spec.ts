@@ -4,7 +4,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
 
-import GcRemoteDirectoryPathField from '@/components/molecules/GcRemoteDirectoryPathField.vue'
+import GcRemoteDirectoryPathField from '@/components/organisms/GcRemoteDirectoryPathField.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
 import { REMOTE_CONNECT_COPY, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS } from '@/constants/remoteConnect'
 import { expectNoClippingAncestor, expectSurfaceStaysMountedAfterActivation } from '@/tests/harness/invariants'

@@ -6,11 +6,11 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
+import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
 import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
-import GcFileInspection from '@/components/molecules/GcFileInspection.vue'
+import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
 import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { commitDiffTarget } from '@/composables/useDiffTarget'
@@ -36,6 +36,9 @@ const emit = defineEmits<{ navigate: [sha: string]; selectFile: [path: string] }
 const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
 const toasts = useToastStore()
+function reportHashCopyFailure(sha: string): void {
+  toasts.show({ key: `commit-hash:${sha}`, kind: 'error', message: COMMIT_HASH_COPY.failed })
+}
 const {
   selectedCommit, selectedSha, selectedPath, selectedDiffFile,
   commitDiffFileSummaries, commitDiffLoadState, commitDiffError,
@@ -162,6 +165,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
               <GcCommitHash
                 :sha="selectedCommit.sha"
                 @navigate="emit('navigate', $event)"
+                @copy-failure="reportHashCopyFailure"
               />
             </dd>
           </div>
@@ -182,6 +186,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
                 :sha="parent"
                 :explanation="index === 0 ? COMMIT_HASH_COPY.previousHint : COMMIT_HASH_COPY.mergedHint"
                 @navigate="emit('navigate', $event)"
+                @copy-failure="reportHashCopyFailure"
               />
             </dd>
           </div>

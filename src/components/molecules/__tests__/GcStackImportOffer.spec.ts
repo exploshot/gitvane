@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcStackImportOffer from '@/components/molecules/GcStackImportOffer.vue'
+import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'

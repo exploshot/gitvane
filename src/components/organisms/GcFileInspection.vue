@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
+import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
 import { FILE_INSPECTION_COPY as COPY, FILE_INSPECTION_SHA_PREFIX_LENGTH, SECONDS_TO_MILLISECONDS } from '@/constants/fileInspection'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry } from '@/types/generated/bindings'
 import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
-import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 
 const props = defineProps<{ repoPath: string | null; path: string | null; revision: string | null }>()
 const emit = defineEmits<{ navigate: [sha: string] }>()
@@ -20,10 +20,10 @@ const busy = ref(false)
 const failure = ref<string | null>(null)
 let generation = 0
 const readCommands = commandsForOwner({})
-const toasts = useToastStore()
+const messages = useMessagesStore()
 function fail(reason: string): void {
   failure.value = reason
-  toasts.show({ key: `file-inspection:${props.repoPath}:${props.path}`, kind: 'error', message: COPY.unavailable, details: reason })
+  messages.add({ key: `file-inspection:${props.repoPath}:${props.path}`, severity: 'error', source: COPY.unavailable, text: COPY.unavailable, detail: reason })
 }
 
 watch(() => [props.repoPath, props.path, props.revision], () => {

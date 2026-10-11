@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { parse } from 'postcss'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
+import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import { REVIEW_CANVAS_NODE_COPY } from '@/constants/reviewAnalysis'
@@ -40,7 +40,7 @@ describe('constellation card density', () => {
     expect(wrapper.get('.review-canvas-step-number').text()).toBe('4')
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.get('.review-canvas-preview-pending').attributes('aria-hidden')).toBe('true')
-    const source = readFileSync(resolve('src/components/molecules/GcReviewCanvasCard.vue'), 'utf8')
+    const source = readFileSync(resolve('src/components/organisms/GcReviewCanvasCard.vue'), 'utf8')
     const css = /<style scoped>([\s\S]*?)<\/style>/.exec(source)?.[1]
     if (css === undefined) throw new Error('Missing card styles')
     const declarations: Record<string, string> = {}

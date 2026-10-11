@@ -4,7 +4,7 @@ import type { Pinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcReviewCommentableDiff from '@/components/molecules/GcReviewCommentableDiff.vue'
+import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'

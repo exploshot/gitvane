@@ -7,16 +7,14 @@ import { trapTab } from '@/composables/useFocusTrap'
 import { graphRefMenuPlacement } from '@/composables/useGraphRefMenu'
 import type { GraphRefAnchor, GraphRefEntry, GraphRefViewport } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_ITEM_ATTRIBUTE, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_OVERSCAN_ROWS, GRAPH_REF_MENU_ROW_HEIGHT_PX } from '@/constants/graphRefMenu'
-import { useMessagesStore } from '@/stores/messages'
 
 const props = defineProps<{
   entries: readonly GraphRefEntry[]; anchor: GraphRefAnchor; viewport: GraphRefViewport
   pending: boolean; error: string | null; menuId: string
 }>()
-const emit = defineEmits<{ act: [entry: GraphRefEntry]; hoverEnter: []; hoverLeave: [] }>()
-const messages = useMessagesStore()
+const emit = defineEmits<{ act: [entry: GraphRefEntry]; hoverEnter: []; hoverLeave: []; failure: [message: string] }>()
 watch(() => props.error, failure => {
-  if (failure) messages.add({ key: `graph-ref:${failure}`, severity: 'error', source: GRAPH_REF_MENU_COPY.heading, text: failure })
+  if (failure) emit('failure', failure)
 }, { immediate: true })
 
 const panelRef = ref<HTMLElement | null>(null)

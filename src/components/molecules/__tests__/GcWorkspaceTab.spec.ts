@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcAgentCountBadge from '@/components/atoms/GcAgentCountBadge.vue'
-import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
+import GcWorkspaceTab from '@/components/organisms/GcWorkspaceTab.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import {
   REPOSITORY_TAB_KIND,

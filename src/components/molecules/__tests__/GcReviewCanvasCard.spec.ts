@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
+import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'

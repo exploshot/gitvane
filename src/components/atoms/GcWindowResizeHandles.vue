@@ -2,14 +2,13 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ref, watch } from 'vue'
 import { describeWindowChromeFailure, usesLinuxWindowChrome } from '@/composables/useWindowChrome'
-import { PRIMARY_POINTER_BUTTON, WINDOW_CHROME_COPY, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
-import { useMessagesStore } from '@/stores/messages'
+import { PRIMARY_POINTER_BUTTON, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
 
 const enabled = usesLinuxWindowChrome()
 const error = ref<string | null>(null)
-const messages = useMessagesStore()
+const emit = defineEmits<{ failure: [message: string] }>()
 watch(error, failure => {
-  if (failure) messages.add({ key: `window:${failure}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
+  if (failure) emit('failure', failure)
 })
 async function resize(event: PointerEvent, edge: typeof WINDOW_RESIZE_EDGES[number]): Promise<void> {
   if (event.button !== PRIMARY_POINTER_BUTTON) return

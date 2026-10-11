@@ -1,17 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { STACK_COPY } from '@/constants/stacks'
-import { useStacksStore } from '@/stores/stacks'
 
-const props = defineProps<{ repoPath: string | null }>()
+defineProps<{ count: number }>()
 defineEmits<{ review: [] }>()
-
-const stacks = useStacksStore()
-const state = computed(() => props.repoPath === null ? null : stacks.stateFor(props.repoPath))
-const count = computed(() => (state.value?.incompleteOperations.length ?? 0) + (state.value?.recoverableOperations.length ?? 0))
 </script>
 
 <template>

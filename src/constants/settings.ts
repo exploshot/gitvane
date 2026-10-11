@@ -269,7 +269,7 @@ export const SETTINGS_DETAIL_COPY = {
   fontSize: 'Current font size',
   contentWidth: 'Current content width',
   shortcuts: 'Available shortcuts', keyboardEffect: 'Shortcuts can be changed in Settings.',
-  performanceEffect: 'History page size',
+  performanceEffect: 'Current performance',
   storeRecords: 'Cache records', application: 'This installation',
   disk: 'Disk usage unavailable', diskReason: 'The store reports record counts, not disk usage in bytes.',
   applicationUnavailable: 'Application identity has not been returned.',

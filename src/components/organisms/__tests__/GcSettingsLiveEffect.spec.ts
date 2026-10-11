@@ -50,9 +50,32 @@ describe('GcSettingsLiveEffect', () => {
     expect(agents.text()).toContain('3')
     expect(sandbox.text()).toContain('OS sandbox')
     expect(sandbox.text()).toContain('KVM is unavailable')
+    expect(sandbox.get('.bg-passed').text()).toBe('OS sandbox')
     expect(sandbox.text()).toContain('Off (OS sandbox)')
     expect(sandbox.text()).toContain('1 GiB')
     expect(sandbox.text()).not.toContain('On the roadmap')
+  })
+
+  it('uses a muted pill and typed reason when isolation is unavailable', () => {
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.agentStatus = { codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
+      fallbackReason: 'missingEntitlement', mcpEndpointEnabled: false, mcpEndpointAddress: null }
+    const wrapper = mount(GcSettingsLiveEffect, { props: { section: { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration' } }, global: { plugins: [pinia] } })
+    expect(wrapper.get('.bg-elev2.text-tx2').text()).toBe('Unavailable')
+    expect(wrapper.text()).toContain('Virtualization entitlement is unavailable on this host.')
+    expect(wrapper.find('.gc-settings-effect-value').exists()).toBe(false)
+  })
+
+  it('summarizes every persisted performance setting in human units', () => {
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.loaded = true
+    settings.settings.performance = { graphPageSize: 5000, graphNodeLimit: 200000,
+      refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }
+    const wrapper = mount(GcSettingsLiveEffect, { props: { section: { id: 'performance', label: 'Performance', group: 'system' } }, global: { plugins: [pinia] } })
+    expect(wrapper.findAll('dt')).toHaveLength(4)
+    expect(wrapper.findAll('dd').map(value => value.text())).toEqual(['5,000', '200,000', '15 s', '60 s'])
   })
 
 })

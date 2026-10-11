@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ACCENT_OPTIONS, AGENT_CLI_LABELS, AGENT_NETWORK_LABELS, AGENT_SETTINGS_COPY, CONTENT_WIDTH_OPTIONS, DENSITY_OPTIONS, MODEL_PROVIDER_COPY, NUMERIC_SETTING_GROUPING_LOCALE, SANDBOX_FALLBACK_REASONS, SANDBOX_SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, SIGNING_COPY, THEME_OPTIONS, WORKTREE_SETTINGS_EFFECT_COPY } from '@/constants/settings'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import { PERFORMANCE_FIELDS } from '@/constants/performance'
+import { ACCENT_OPTIONS, AGENT_CLI_LABELS, AGENT_NETWORK_LABELS, AGENT_SETTINGS_COPY, CONTENT_WIDTH_OPTIONS, DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SANDBOX_FALLBACK_REASONS, SANDBOX_SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, SIGNING_COPY, THEME_OPTIONS, WORKTREE_SETTINGS_EFFECT_COPY } from '@/constants/settings'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -11,7 +13,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useSigningStore } from '@/stores/signing'
 import { useModelProvidersStore } from '@/stores/modelProviders'
-import { numericDisplay } from '@/utils/settingsNumbers'
+import { groupedNumericValue, numericDisplay } from '@/utils/settingsNumbers'
 import type { NumericSettingUnit } from '@/utils/settingsNumbers'
 
 defineProps<{ section: SettingsSection }>()
@@ -52,7 +54,7 @@ const networkPolicy = computed(() => settings.agentStatus?.effectiveBackend === 
   : AGENT_NETWORK_LABELS[settings.settings.sandboxing.networkPolicy])
 function formatted(value: number, unit: NumericSettingUnit): string {
   const display = numericDisplay(value, unit)
-  return `${display.value}${display.suffix ? ` ${display.suffix}` : ''}`
+  return `${groupedNumericValue(display.value)}${display.suffix ? ` ${display.suffix}` : ''}`
 }
 </script>
 
@@ -130,7 +132,7 @@ function formatted(value: number, unit: NumericSettingUnit): string {
       </section>
       <section v-else-if="section.id === 'sandboxing'" class="gc-settings-effect-card">
         <h3>{{ SANDBOX_SETTINGS_COPY.liveGroup }}</h3>
-        <p class="gc-settings-effect-value">{{ sandboxBackend }}</p>
+        <GcStatusPill :tone="sandboxBackend === SANDBOX_SETTINGS_COPY.unavailable ? 'neutral' : 'passed'" :label="sandboxBackend" />
         <p v-if="sandboxReason" class="gc-settings-description">{{ sandboxReason }}</p>
         <template v-if="loaded">
           <h3 class="gc-settings-effect-subheading">{{ SANDBOX_SETTINGS_COPY.liveNetwork }}</h3>
@@ -144,7 +146,12 @@ function formatted(value: number, unit: NumericSettingUnit): string {
       </section>
       <section v-else-if="section.id === 'performance'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.performanceEffect }}</h3>
-        <p class="gc-settings-effect-value">{{ settings.settings.performance.graphPageSize.toLocaleString(NUMERIC_SETTING_GROUPING_LOCALE) }}</p>
+        <dl v-if="loaded">
+          <template v-for="field in PERFORMANCE_FIELDS" :key="field.key">
+            <dt>{{ field.label }}</dt>
+            <dd>{{ formatted(settings.settings.performance[field.key], field.unit) }}</dd>
+          </template>
+        </dl>
       </section>
       <template v-else-if="section.id === 'storage'">
         <section class="gc-settings-effect-card">

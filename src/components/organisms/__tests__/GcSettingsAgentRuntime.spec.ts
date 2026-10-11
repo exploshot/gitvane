@@ -60,4 +60,16 @@ describe('agent runtime settings', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('KVM is unavailable on this host · OS sandbox active')
   })
+
+  it('shows a typed probe reason without claiming the OS sandbox is active', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
+      fallbackReason: 'missingEntitlement', mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.get('.bg-elev2.text-tx2').text()).toBe('Unavailable')
+    expect(wrapper.text()).toContain('Virtualization entitlement is unavailable on this host.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
+  })
 })

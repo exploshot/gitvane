@@ -86,8 +86,10 @@ function expectRouteClearance(graph: NodeCanvasGraph, layout: ReturnType<typeof 
   let checked = 0
   for (const route of layout.routes) {
     const edge = graph.edges.find(item => item.id === route.id)!
-    for (const node of graph.nodes.filter(item => item.id !== edge.from && item.id !== edge.to)) {
+    for (const node of graph.nodes) {
       for (let index = 1; index < route.points.length; index += 1) {
+        if ((index === 1 && node.id === edge.from)
+          || (index === route.points.length - 1 && node.id === edge.to)) continue
         const from = route.points[index - 1]!
         const to = route.points[index]!
         const near = Math.max(from.x, to.x) > node.x - FLOW_CANVAS.routeClearance
@@ -154,7 +156,7 @@ describe('flow layout', () => {
     expect(layout.positions.get('package')!.x).toBeLessThan(layout.positions.get('plan')!.x)
     expect(layout.positions.get('plan')!.x).toBeLessThan(layout.positions.get('implement')!.x)
     const direct = layout.routes.find(route => route.id === 'package:received')!
-    expect(direct.points).toHaveLength(4)
+    expect(direct.points).toHaveLength(6)
     expect(direct.label).toBeUndefined()
   })
 
@@ -177,7 +179,8 @@ describe('flow layout', () => {
       expect(layout.positions.get(id)!.x).toBeLessThanOrEqual(lastMain.x)
     }
     expect(layout.positions.get('repair')!.y).toBeLessThan(layout.positions.get('review')!.y)
-    expect(layout.positions.get('attention')!.y).toBeGreaterThan(layout.positions.get('review')!.y)
+    expect(layout.positions.get('attention')!.x).toBeGreaterThan(layout.positions.get('repair')!.x)
+    expect(layout.positions.get('attention')!.y).toBe(layout.positions.get('repair')!.y)
   })
 
   it('places a defined Done terminal after the main path', () => {
@@ -189,6 +192,15 @@ describe('flow layout', () => {
     const layout = layoutFlow(withDone)
     expect(layout.positions.get('cleanup')!.y).toBe(layout.positions.get('integrate')!.y)
     expect(layout.positions.get('cleanup')!.x).toBeGreaterThan(layout.positions.get('integrate')!.x)
+  })
+
+  it('anchors control nodes to their feeder in either node order', () => {
+    expect(graph.nodes.length).toBe(9)
+    const forward = layoutFlow(graph)
+    const reversed = layoutFlow({ ...graph, nodes: [...graph.nodes].reverse() })
+    for (const id of ['repair', 'attention']) {
+      expect(reversed.positions.get(id)).toEqual(forward.positions.get(id))
+    }
   })
 
   it('keeps the default routes and merged back lane outside cards', () => {
@@ -206,16 +218,15 @@ describe('flow layout', () => {
     const back = layout.routes.filter(route => route.back)
     expect(back.length).toBeGreaterThan(0)
     expect(back.length).toBe(2)
-    expect(new Set(back.map(route => route.points[2]!.y)).size).toBeLessThanOrEqual(3)
-    expect(new Set(back.map(route => route.points[2]!.y)).size).toBe(1)
-    expect(back[0]!.points.slice(3)).toEqual(back[1]!.points.slice(3))
+    expect(new Set(back.map(route => route.points[3]!.y)).size).toBe(1)
+    expect(back[0]!.points.slice(4)).toEqual(back[1]!.points.slice(4))
     expect(layout.routes.filter(route => route.label !== undefined)).toHaveLength(0)
     for (const route of back) {
-      const left = Math.min(route.points[2]!.x, route.points[3]!.x)
-      const right = Math.max(route.points[2]!.x, route.points[3]!.x)
+      const left = Math.min(route.points[3]!.x, route.points[4]!.x)
+      const right = Math.max(route.points[3]!.x, route.points[4]!.x)
       const spanned = placed.nodes.filter(node => node.x < right && node.x + FLOW_CANVAS.nodeWidth > left)
       expect(spanned.length).toBeGreaterThan(0)
-      expect(route.points[2]!.y > Math.max(...spanned.map(node => node.y + flowNodeHeight(node)))).toBe(true)
+      expect(route.points[3]!.y < Math.min(...spanned.map(node => node.y))).toBe(true)
       const path = flowRoutePath(route.points)
       expect(path.match(/M /g)).toHaveLength(1)
       expect(path.match(/ Q /g)?.length).toBeGreaterThan(0)
@@ -239,9 +250,62 @@ describe('flow layout', () => {
     const back = layout.routes.filter(route => route.back)
     expect(back.length).toBeGreaterThan(0)
     expect(back.length).toBe(3)
-    expect(new Set(back.map(route => route.points[2]!.y)).size).toBe(1)
-    expect(back.every(route => route.points.slice(3).every((point, index) =>
-      point.x === back[0]!.points[index + 3]!.x && point.y === back[0]!.points[index + 3]!.y))).toBe(true)
+    expect(new Set(back.map(route => route.points[3]!.y)).size).toBe(1)
+    expect(back.every(route => route.points.slice(4).every((point, index) =>
+      point.x === back[0]!.points[index + 4]!.x && point.y === back[0]!.points[index + 4]!.y))).toBe(true)
+  })
+
+  it('sizes gutters for routed channels and keeps endpoint stubs fixed', () => {
+    expect(graph.nodes.length).toBe(9)
+    expect(graph.edges.length).toBe(11)
+    const layout = layoutFlow(graph)
+    const repair = layout.positions.get('repair')!
+    const implement = layout.positions.get('implement')!
+    const review = layout.positions.get('review')!
+    const repairNode = graph.nodes.find(item => item.id === 'repair')!
+    const rowChannels = graph.edges.filter(item =>
+      (item.from === 'repair' && item.to === 'implement')
+      || (item.from === 'implement' && item.to === 'repair')).length
+    expect(rowChannels).toBeGreaterThan(0)
+    expect(implement.y - repair.y - flowNodeHeight(repairNode)).toBeGreaterThanOrEqual(
+      Math.max(FLOW_CANVAS.nodeVerticalGap,
+        rowChannels * FLOW_CANVAS.routeChannelSpacing + 2 * FLOW_CANVAS.routeClearance))
+    const columnChannels = graph.nodes.find(item => item.id === 'implement')!.outputs.length
+    expect(columnChannels).toBeGreaterThan(0)
+    expect(review.x - implement.x - FLOW_CANVAS.nodeWidth).toBeGreaterThanOrEqual(
+      columnChannels * FLOW_CANVAS.routeChannelSpacing + 2 * FLOW_CANVAS.routeClearance)
+    const placed = { nodes: graph.nodes.map(item => ({ ...item, ...layout.positions.get(item.id)! })),
+      edges: graph.edges }
+    expectRouteClearance(placed, layout)
+    for (const route of layout.routes) {
+      const source = placed.nodes.find(item => item.id === graph.edges.find(edge => edge.id === route.id)!.from)!
+      const target = placed.nodes.find(item => item.id === graph.edges.find(edge => edge.id === route.id)!.to)!
+      expect(route.points[1]!.x - source.x - FLOW_CANVAS.nodeWidth).toBe(FLOW_CANVAS.routeStubLength)
+      expect(target.x - route.points[route.points.length - 2]!.x).toBe(FLOW_CANVAS.routeStubLength)
+    }
+  })
+
+  it('uses no more than two vertical channels per default gutter', () => {
+    expect(graph.nodes.length).toBe(9)
+    expect(graph.edges.length).toBe(11)
+    const layout = layoutFlow(graph)
+    const columns = [...new Set([...layout.positions.values()].map(point => point.x))].sort((a, b) => a - b)
+    expect(columns.length).toBeGreaterThan(1)
+    const gutters: [number, number][] = columns.slice(1).map((right, index) =>
+      [columns[index]! + FLOW_CANVAS.nodeWidth, right])
+    gutters.push([columns[columns.length - 1]! + FLOW_CANVAS.nodeWidth,
+      layout.bounds.left + layout.bounds.width])
+    let measured = 0
+    for (const [left, right] of gutters) {
+      const rails = new Set(layout.routes.flatMap(route => route.points.slice(1).flatMap((point, pointIndex) => {
+        const previous = route.points[pointIndex]!
+        return point.x === previous.x && point.y !== previous.y && point.x > left && point.x <= right
+          ? [point.x] : []
+      })))
+      expect(rails.size, `gutter ${left}–${right}`).toBeLessThanOrEqual(2)
+      measured += rails.size
+    }
+    expect(measured).toBeGreaterThan(0)
   })
 
   it('routes adjacent forward edges inside the node band', () => {
@@ -256,39 +320,21 @@ describe('flow layout', () => {
     for (const id of ids) {
       const route = layout.routes.find(item => item.id === id)!
       expect(route.back).toBe(false)
-      expect(route.points).toHaveLength(4)
+      expect(route.points).toHaveLength(6)
       expect(route.points.every(point => point.y >= top && point.y <= bottom)).toBe(true)
     }
     for (const id of ['repair:retry', 'repair:exhausted', 'integrate:passed']) {
       const route = layout.routes.find(item => item.id === id)!
       expect(route.back).toBe(false)
       expect(route.points[1]!.x).toBeGreaterThan(route.points[0]!.x)
-      expect(route.points[2]!.x).toBe(route.points[1]!.x)
+      expect(route.points[3]!.x).toBe(route.points[2]!.x)
       expect(route.points.every(point => point.y >= top && point.y <= bottom)).toBe(true)
     }
-    const stacked = ['implement:failed', 'repair:retry', 'implement:completed', 'repair:exhausted']
-      .map(id => layout.routes.find(route => route.id === id)!)
-    expect(stacked).toHaveLength(4)
-    const outgoingChannels = stacked.map(route => route.points[1]!.x).sort((left, right) => left - right)
-    expect(new Set(outgoingChannels).size).toBe(stacked.length)
-    for (let index = 1; index < outgoingChannels.length; index += 1) {
-      expect(outgoingChannels[index]! - outgoingChannels[index - 1]!).toBe(FLOW_CANVAS.routeChannelSpacing)
-    }
-    expect(FLOW_CANVAS.nodeHorizontalGap).toBeGreaterThanOrEqual(
-      2 * FLOW_CANVAS.routeClearance + (stacked.length - 1) * FLOW_CANVAS.routeChannelSpacing)
-    for (const route of stacked) {
-      const source = graph.edges.find(edge => edge.id === route.id)!.from
-      expect(route.points[1]!.x - layout.positions.get(source)!.x - FLOW_CANVAS.nodeWidth)
-        .toBeGreaterThanOrEqual(FLOW_CANVAS.routeClearance)
-    }
-    const leftRails = ['repair:retry', 'repair:exhausted', 'review:changes_needed']
-      .map(id => layout.routes.find(route => route.id === id)!)
-    expect(leftRails).toHaveLength(3)
-    const incomingChannels = leftRails.map(route => route.points[4]!.x).sort((left, right) => left - right)
-    expect(new Set(incomingChannels).size).toBe(leftRails.length)
-    for (let index = 1; index < incomingChannels.length; index += 1) {
-      expect(incomingChannels[index]! - incomingChannels[index - 1]!).toBe(FLOW_CANVAS.routeChannelSpacing)
-    }
+    const loop = ['implement:failed', 'repair:retry'].map(id => layout.routes.find(route => route.id === id)!)
+    expect(loop).toHaveLength(2)
+    expect(new Set(loop.map(route => route.points[2]!.x)).size).toBe(2)
+    expect(Math.abs(loop[0]!.points[3]!.y - loop[1]!.points[3]!.y))
+      .toBeGreaterThanOrEqual(FLOW_CANVAS.routeChannelSpacing)
   })
 
   it('orders nested back-edge spans without crossings', () => {
@@ -308,9 +354,9 @@ describe('flow layout', () => {
     const long = layout.routes.find(route => route.id === 'harvest:failed')!
     expect(short.back).toBe(true)
     expect(long.back).toBe(true)
-    expect(short.points[2]!.y).toBeLessThan(long.points[2]!.y)
-    expect(short.points[2]!.x).toBeLessThan(long.points[2]!.x)
-    expect(short.points[3]!.x).toBeGreaterThan(long.points[3]!.x)
+    expect(short.points[3]!.y).toBeGreaterThan(long.points[3]!.y)
+    expect(short.points[3]!.x).toBeLessThan(long.points[3]!.x)
+    expect(short.points[4]!.x).toBeGreaterThan(long.points[4]!.x)
     for (let first = 1; first < short.points.length; first += 1) {
       for (let second = 1; second < long.points.length; second += 1) {
         const a = short.points[first - 1]!
@@ -348,10 +394,10 @@ describe('flow layout', () => {
     const skip = { ...edge('package', 'received', 'integrate'), id: 'package:skip' }
     const layout = layoutFlow({ ...graph, edges: [...graph.edges, skip] })
     const route = layout.routes.find(item => item.id === skip.id)!
-    expect(route.points).toHaveLength(6)
+    expect(route.points).toHaveLength(8)
     const top = Math.min(...[...layout.positions.values()].map(point => point.y))
     const bottom = Math.max(...graph.nodes.map(node => layout.positions.get(node.id)!.y + flowNodeHeight(node)))
-    expect(route.points[2]!.y < top || route.points[2]!.y > bottom).toBe(true)
+    expect(route.points[3]!.y < top || route.points[3]!.y > bottom).toBe(true)
   })
 
   it('sizes compact cards from their output rows', () => {

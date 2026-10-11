@@ -54,6 +54,7 @@ const commands = vi.hoisted(() => ({
   getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   getCommitIndexStatus: vi.fn(), getCommitIdentity: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
+  resolveRepositoryProviderLink: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
   loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(),
@@ -360,6 +361,29 @@ describe('GcRepositoryView', () => {
     expect(commands.getCommitGraph).not.toHaveBeenCalled()
     expect(commands.listBranches).not.toHaveBeenCalled()
     expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalledWith(path)
+  })
+
+  it('does not start repository loaders for a missing recent checkout', async () => {
+    const path = '/missing-recent'
+    const pinia = createPinia()
+    commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path, openedAt: 1, availability: 'missing' }] })
+    await useRecentRepositories(pinia).load()
+    useRepositoryStore(pinia).$patch({ repoPath: path, loadState: 'error',
+      error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    await nextTick()
+
+    const loaderCommands = [commands.getCommitIndexStatus, commands.resolveRepositoryProviderLink,
+      commands.getRepositoryStatus, commands.listDiffFiles, commands.getDiffFile,
+      commands.getCommitIdentity, commands.listSubmodules, commands.listSubtrees]
+    expect(loaderCommands.length).toBeGreaterThanOrEqual(6)
+    expect(loaderCommands.filter(command => command.mock.calls.length > 0)).toHaveLength(0)
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
   })
 
   it('keeps the session grant for an available recent repository', async () => {

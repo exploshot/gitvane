@@ -59,6 +59,7 @@ import type {
   SubtreeListing,
 } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 
 export type SubmoduleLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -238,8 +239,9 @@ export function useSubmodules() {
   const uncancelledJobs = shallowRef<JobId[]>([])
   watch(subtreeError, error => {
     const path = repository.repoPath
-    if (error !== null && path !== null) useMessagesStore().add({ key: `subtree-list:${path}`,
+    if (error !== null && path !== null && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) useMessagesStore().add({ key: `subtree-list:${path}`,
       identity: { kind: 'submodule-inspection', subject: `${path}:subtree-list` },
+      failure: { kind: 'submodule-inspection', code: error.code, repository: path },
       severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message })
   })
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`

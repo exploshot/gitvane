@@ -309,7 +309,8 @@ const { path: inspectionPath, operationPath: inspectionOperationPath, comparison
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
 useBackgroundStatusTask({ kind: 'component-progress', active: () => inspectionLoading.value,
   repoPath: () => repoPath.value, subject: () => copy.loading,
-  identityKey: () => inspectionPath.value, failure: () => isSchedulerSaturated(inspectionError.value) ? null : inspectionError.value?.message ?? null })
+  identityKey: () => inspectionPath.value, failure: () => isSchedulerSaturated(inspectionError.value) ? null : inspectionError.value?.message ?? null,
+  failureCode: () => inspectionError.value?.code ?? null })
 const toasts = useToastStore()
 const submodules = useSubmodules()
 const stashStore = useStashStore()
@@ -321,16 +322,20 @@ const { entries: submoduleEntries, issues: submoduleIssues, truncation: submodul
 const submoduleActionPending = computed(() => submodulePath.value !== null && submodules.isActionPending(submodulePath.value))
 useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleListState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loading,
-  failure: () => isSchedulerSaturated(submoduleListError.value) ? null : submoduleListError.value?.message ?? null })
+  failure: () => isSchedulerSaturated(submoduleListError.value) ? null : submoduleListError.value?.message ?? null,
+  failureCode: () => submoduleListError.value?.code ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleInspectState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loadingInspection,
-  identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleInspectError.value) ? null : submoduleInspectError.value?.message ?? null })
+  identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleInspectError.value) ? null : submoduleInspectError.value?.message ?? null,
+  failureCode: () => submoduleInspectError.value?.code ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleSubtreeState.value === 'loading',
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.subtreesLoading,
-  failure: () => isSchedulerSaturated(submoduleSubtreeError.value) ? null : submoduleSubtreeError.value?.message ?? null })
+  failure: () => isSchedulerSaturated(submoduleSubtreeError.value) ? null : submoduleSubtreeError.value?.message ?? null,
+  failureCode: () => submoduleSubtreeError.value?.code ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleActionPending.value,
   repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.actionPending,
-  identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleActionError.value) ? null : submoduleActionError.value?.message ?? null })
+  identityKey: () => submodulePath.value, failure: () => isSchedulerSaturated(submoduleActionError.value) ? null : submoduleActionError.value?.message ?? null,
+  failureCode: () => submoduleActionError.value?.code ?? null })
 const isSubtreePullPending = (prefix: string): boolean => submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`)
 const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_ADD_ACTION_KEY))
 const inspectorContent = ref<HTMLElement | null>(null)
@@ -427,7 +432,7 @@ watch(() => [repository.activeTabId, repoPath.value, repository.diffGeneration, 
     if (!previous || current[0] !== previous[0] || current[1] !== previous[1] || current[4] !== previous[4] || current[5] !== previous[5]) workingCounts.stop()
     else workingCounts.invalidate()
     const path = repoPath.value
-    if (path === null || selectedSha.value !== null || inspectionPath.value !== null) return
+    if (path === null || repository.loadState !== 'ready' || repositoryUnavailable.value || selectedSha.value !== null || inspectionPath.value !== null) return
     const owner = repository.activeTabId
     const generation = repository.diffGeneration
     workingCounts.start(path, diffTarget.value, diffFileSummaries.value,
@@ -725,7 +730,9 @@ const stashListError = computed(() => stashRepoState.value.loadError)
 const stashMutationError = computed(() => stashRepoState.value.mutationError)
 const isSaveStashPending = computed(() => stashRepoState.value.savePending)
 function isStashActionPending(index: number): boolean { return stashStore.isPendingFor(repoPath.value, index) }
-watch(repoPath, (path) => { if (path !== null) void stashStore.load(path) }, { immediate: true })
+watch([repoPath, repositoryUnavailable, () => repository.loadState], ([path, unavailable, loadState]) => {
+  if (path !== null && loadState === 'ready' && !unavailable) void stashStore.load(path)
+}, { immediate: true })
 function saveStash(message: string, includeUntracked: boolean): void {
   if (repoPath.value !== null) void stashStore.save(repoPath.value, message, includeUntracked)
 }
@@ -792,10 +799,11 @@ function backToParent(): void {
   const parent = parentTab.value
   if (parent !== null) navigation.activateTab(parent.id)
 }
-watch(() => [repository.activeTabId, repository.activeTabEpoch, repoPath.value, repository.loadGeneration, repository.refreshRevision] as const,
+watch(() => [repository.activeTabId, repository.activeTabEpoch, repoPath.value, repository.loadGeneration, repository.refreshRevision,
+  repository.loadState, repositoryUnavailable.value] as const,
   (current, previous) => {
     if (previous && current.every((value, index) => value === previous[index])) return
-    if (repoPath.value === null) return
+    if (repoPath.value === null || repository.loadState !== 'ready' || repositoryUnavailable.value) return
     void submodules.reload()
   }, { immediate: true })
 function closeDiff(): void {

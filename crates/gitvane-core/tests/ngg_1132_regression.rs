@@ -92,11 +92,13 @@ async fn gitlab_review_actions_follow_token_write_scope() {
         assert!(detail.diagnostics.len() >= 2);
         assert!(detail.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == ProviderReviewDiagnosticKind::Files
-                && diagnostic.message == UNAVAILABLE
+                && diagnostic.message
+                    == Error::Validation { reason: UNAVAILABLE.to_owned() }.to_string()
         }));
         assert!(detail.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == ProviderReviewDiagnosticKind::Comments
-                && diagnostic.message == UNAVAILABLE
+                && diagnostic.message
+                    == Error::Validation { reason: UNAVAILABLE.to_owned() }.to_string()
         }));
     }
 }

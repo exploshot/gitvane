@@ -50,11 +50,13 @@ const AGENT_TOOLING_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     ("set_mcp_server_activation", "set_mcp_server_activation", "admit_path"),
     ("get_tooling_configuration_status", "get_tooling_configuration_status", "admit_path"),
 ];
-const CHOKEPOINTS: [&str; 15] = [
+const CHOKEPOINTS: [&str; 18] = [
     "admit_conflict_agent_repository",
     "run_repository_operation",
     "run_repository_identity_operation",
+    "run_repository_identity_job_operation",
     "run_repository_workdir_operation",
+    "run_repository_workdir_job_operation",
     "run_repository_job",
     "run_repository_read",
     "run_repository_read_in_lane",
@@ -66,6 +68,7 @@ const CHOKEPOINTS: [&str; 15] = [
     "run_repository_transport",
     "run_repository_review_commit_fetch",
     "run_history_query",
+    "run_history_query_job",
 ];
 const ENDPOINT_DISPATCH_MODULE: &str = "src/ipc/dispatch.rs";
 const STACK_COMMANDS_MODULE: &str = "src/stack_commands.rs";
@@ -406,7 +409,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 27] = [
 const CUSTOM_ADMITTED_MUTATIONS: [&str; 2] = ["MergeLocalPullRequest", "CleanupBranch"];
 const IPC_TRANSPORT_VARIANTS: [&str; 5] =
     ["Fetch", "PullAbortingConflicts", "Push", "PushRefspec", "DeleteRemoteBranch"];
-const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["Pull"];
+const CLI_DAEMON_ONLY_TRANSPORT: [&str; 2] = ["Pull", "UpdateSubmodule"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const RUN_LOCAL_CHECKS_COMMAND: &str = "run_local_checks";
 const RUN_LOCAL_CHECKS_DELEGATE: &str = "run_local_checks_with_runtime";
@@ -3131,7 +3134,8 @@ fn branch_hygiene_command_resolves_the_managed_history_index_service() {
         "Arc::new(ngg::history_index::HistoryIndexService::new(";
     const HISTORY_SERVICE_MANAGEMENT: &str =
         "manage_once(app, history_index, HISTORY_INDEX_ALREADY_MANAGED)?";
-    const HISTORY_SERVICE_USE: &str = "history_index: Some(history_index.runtime_service())";
+    const HISTORY_SERVICE_USE: &str =
+        "window.state::<Arc<crate::history_index::HistoryIndexService>>().runtime_service()";
     let command = include_str!("../src/branch_hygiene_commands.rs");
     let binary = include_str!("../src/main.rs");
     assert!(command.contains(HISTORY_SERVICE_TYPE));
@@ -4167,11 +4171,13 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
             .get(name)
             .unwrap_or_else(|| panic!("{name} must remain registered for Local PR read admission"));
         let calls = EngineScan::of_block(block);
-        let wrapper = if ["list_local_review_threads", "get_latest_local_check_run"].contains(&name)
-        {
-            "run_repository_identity_operation"
-        } else {
-            "run_repository_workdir_operation"
+        let wrapper = match name {
+            "list_local_review_threads" => "run_repository_identity_job_operation",
+            "get_latest_local_check_run" => "run_repository_identity_operation",
+            "open_local_pull_request" | "list_local_pull_requests" => {
+                "run_repository_workdir_job_operation"
+            }
+            _ => "run_repository_workdir_operation",
         };
         assert!(calls.calls.contains(wrapper));
         assert!(calls.dispatches, "{name} must retain the grant chokepoint");
@@ -4812,7 +4818,8 @@ fn indexed_history_engine_helpers_stay_inside_the_admitted_read_dispatch() {
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
             let scheduler_closure = self.scheduler_closure;
             let binding_closure = self.binding_closure;
-            self.scheduler_closure |= call.method == "run_read_in_lane";
+            self.scheduler_closure |=
+                call.method == "run_read_in_lane" || call.method == "run_read_in_lane_started";
             self.binding_closure |= call.method == "with_binding";
             syn::visit::visit_expr_method_call(self, call);
             self.scheduler_closure = scheduler_closure;
@@ -5339,7 +5346,9 @@ fn history_index_keeps_original_admission_through_background_dispatch() {
         .items
         .iter()
         .find_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == "run_history_query" => Some(function),
+            syn::Item::Fn(function) if function.sig.ident == "run_history_query_job" => {
+                Some(function)
+            }
             _ => None,
         })
         .expect("admitted query helper");
@@ -5395,7 +5404,10 @@ struct ScheduledReadClosures {
 }
 impl<'ast> Visit<'ast> for ScheduledReadClosures {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        if call.method == "run" || call.method == "run_read_in_lane" {
+        if call.method == "run"
+            || call.method == "run_read_in_lane"
+            || call.method == "run_read_in_lane_started"
+        {
             for argument in &call.args {
                 if let Expr::Closure(closure) = argument {
                     self.bodies.push((*closure.body).clone());
@@ -5539,19 +5551,23 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     execute.visit_block(&functions["execute_read_in_lane"].block);
     let mut scheduled = ScheduledReadClosures::default();
     scheduled.visit_block(&functions["execute_read_in_lane"].block);
-    assert_eq!(scheduled.bodies.len(), 2);
-    let mut admission = OrderedReadCalls::default();
-    admission.visit_expr(&scheduled.bodies[0]);
-    assert!(admission.calls.iter().any(|call| call == "admit"));
-    assert!(!admission.calls.iter().any(|call| call == "dispatch_read"));
+    assert_eq!(scheduled.bodies.len(), 1);
     let mut execution = OrderedReadCalls::default();
-    execution.visit_expr(&scheduled.bodies[1]);
+    execution.visit_expr(&scheduled.bodies[0]);
+    assert!(
+        execution.calls.iter().position(|call| call == "admit").unwrap()
+            < execution
+                .calls
+                .iter()
+                .position(|call| call == "validate_repository_admission")
+                .unwrap()
+    );
     assert!(
         execution.calls.iter().position(|call| call == "validate_repository_admission").unwrap()
             < execution.calls.iter().position(|call| call == "dispatch_read").unwrap()
     );
     let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
-    assert_eq!(execute.calls.iter().filter(|call| *call == "run_read_in_lane").count(), 2);
+    assert_eq!(execute.calls.iter().filter(|call| *call == "run_read_in_lane_started").count(), 1);
     assert!(position("admit") < position("validate_repository_admission"));
     assert!(position("validate_repository_admission") < position("dispatch_read"));
     assert!(position("checkpoint") < position("dispatch_read"));
@@ -5883,9 +5899,16 @@ fn scheduler_mutation_kind() -> String {
     impl<'ast> Visit<'ast> for SubmittedKinds {
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
             if call.method == "submit"
-                && let Some(Expr::Path(path)) = call.args.first()
+                && let Some(Expr::Struct(submission)) = call.args.first()
+                && submission.path.is_ident("JobSubmission")
             {
-                self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
+                for field in &submission.fields {
+                    if matches!(&field.member, syn::Member::Named(ident) if ident == "kind")
+                        && let Expr::Path(path) = &field.expr
+                    {
+                        self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
+                    }
+                }
             }
             syn::visit::visit_expr_method_call(self, call);
         }

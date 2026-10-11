@@ -6,7 +6,7 @@ use keyring::{
     mock::MockCredential,
 };
 use providers::{KeychainAccount, OsKeychain};
-use shared_errors::Error;
+use shared_errors::{CredentialStoreUnavailableReason, Error};
 
 const HOST: &str = "git.example.com";
 const PORT: u16 = 443;
@@ -88,7 +88,10 @@ fn assert_sanitized_error(user: &str) {
         Err(error) => error,
         Ok(_) => panic!("keychain failure did not propagate"),
     };
-    assert!(matches!(error, Error::Authentication { .. }));
+    assert!(matches!(
+        error,
+        Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Locked }
+    ));
     assert!(!format!("{error:?}").contains(ERROR_CANARY));
     assert!(!format!("{error}").contains(ERROR_CANARY));
 }

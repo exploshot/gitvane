@@ -403,11 +403,6 @@ fn account_view(
     if status.is_none() {
         availability = ModelProviderAvailability::Unavailable;
     }
-    if matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
-        && !tool_available(profile.tool)
-    {
-        availability = ModelProviderAvailability::Unavailable;
-    }
     let login_command = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
             match providers::model_provider_status::terminal_login_command(

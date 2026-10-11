@@ -27,6 +27,6 @@ fn diff_metadata_and_selected_body_have_separate_typed_commands() {
     assert!(list[0].contains("Promise<Result<DiffFileSummary[], IpcError>>"));
     assert!(detail[0].contains("path: string"));
     assert!(detail[0].contains("Promise<Result<DiffFile, IpcError>>"));
-    assert!(bindings.contains("TAURI_INVOKE(\"list_diff_files\", { repoPath, target })"));
-    assert!(bindings.contains("TAURI_INVOKE(\"get_diff_file\", { repoPath, target, path })"));
+    assert!(bindings.contains("TAURI_INVOKE(\"list_diff_files\", { repoPath, target, job })"));
+    assert!(bindings.contains("TAURI_INVOKE(\"get_diff_file\", { repoPath, target, path, job })"));
 }

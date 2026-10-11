@@ -24,6 +24,7 @@ const OTHER_ACCOUNT_ID: &str = "22222222-2222-2222-2222-222222222222";
 const MODEL_URL: &str = "https://api.anthropic.com/v1/messages";
 const TEST_HANDLE: &str = "keychain:egress-test";
 const API_ORIGIN: &str = "https://api.github.com:443";
+const API_REQUEST_URL: &str = "https://api.github.com/repos";
 const WEB_ORIGIN: &str = "https://github.com:443";
 const PROVIDER_ACCOUNT_ID: &str = "101";
 const PROXY_ORIGIN: &str = "https://proxy.example.test:443";
@@ -151,7 +152,7 @@ async fn disabled_agent_network_rejects_a_configured_provider_host() {
             EGRESS_REVISION,
             GatewayEgressRequest {
                 capability,
-                url: format!("{API_ORIGIN}/repos"),
+                url: API_REQUEST_URL.to_owned(),
                 method: GatewayEgressMethod::Get,
                 account_id: PROVIDER_ACCOUNT_ID.to_owned(),
                 body: Vec::new(),

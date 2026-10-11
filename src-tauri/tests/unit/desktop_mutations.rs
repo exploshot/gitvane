@@ -39,7 +39,7 @@ async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
 const WORKER_DEADLINE: Duration = Duration::from_secs(20);
-const SINGLE_INTERACTIVE_ADMISSION: usize = 1;
+const CONCURRENT_LANE_ADMISSION: usize = 2;
 fn initialize() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -123,7 +123,7 @@ async fn background_review_fetch_identity_bypasses_held_interactive_admission() 
     let root = tempfile::tempdir().unwrap();
     let path = repository(root.path(), "background-review-fetch");
     let scheduler = GitScheduler::new(SchedulerLimits {
-        admitted: SINGLE_INTERACTIVE_ADMISSION,
+        admitted: CONCURRENT_LANE_ADMISSION,
         ..SchedulerLimits::default()
     })
     .unwrap();

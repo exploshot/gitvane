@@ -1,6 +1,8 @@
 import type { StackBranchUnavailable, StackNodeOutcome, StackOperation, StackOperationStep } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
+export const STACK_RESTORE_POINT_PREVIEW_LIMIT = 3
+
 export const STACK_VIEW_COPY = {
   overview: 'Overview',
   mode: 'Stack view',
@@ -47,11 +49,11 @@ export const STACK_VIEW_COPY = {
   completeOperation: (label: string, count: number) => `${label} ✓ · ${pluralize(count, 'branch', 'branches')}`,
   restorePointLabel: 'Restore point',
   restorePointNote: 'Restore points are saved before restack operations.',
+  showAllRestorePoints: (count: number) => `Show all (${count})`,
+  showFewerRestorePoints: 'Show fewer',
   buildFromTrunk: 'Build from your trunk',
   trunkOnlyHeading: 'Give related branches a path forward.',
   trunkOnlyDetail: (trunk: string) => `A stack connects branches in order above ${trunk}. Review each branch, restack when a parent moves, and submit pull requests from one place.`,
-  importHint: 'Import from gv, Graphite, or GitHub',
-  nextBranch: 'your next branch',
   healthyTrunk: 'Healthy trunk',
   readyForBranch: 'Ready for the first branch in a stack',
   trunkOnly: 'Trunk only',

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcStackSectionHeader from '@/components/molecules/GcStackSectionHeader.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -35,7 +36,7 @@ const emit = defineEmits<{
 
 <template>
     <GcIsland as="aside" class="sp-rail">
-      <div class="sp-list-head"><GcSectionLabel :label="STACK_VIEW_COPY.stacks" /><span class="font-mono text-gc-11 text-tx3">{{ repositoryReady && state.loadState === 'ready' ? visibleStacks.length : '' }}</span></div>
+      <GcStackSectionHeader class="sp-list-head" :label="STACK_VIEW_COPY.stacks" :count="repositoryReady && state.loadState === 'ready' ? visibleStacks.length : null" />
             <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-10">
               <GcIsland as="button"
                 v-for="candidate in visibleStacks" :key="candidate.id" type="button"
@@ -76,7 +77,7 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-.sp-list-head, .sp-card-top, .sp-card-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); width: 100%; }
+.sp-card-top, .sp-card-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); width: 100%; }
 .sp-list-head { padding: 0 var(--gc-size-5); }
 .sp-card-top { font-size: var(--gc-size-13); color: var(--gc-tx); }
 .sp-card-trunk { margin: var(--gc-size-8) 0; font: var(--gc-size-10_5) var(--gc-font-mono); color: var(--gc-tx2); }

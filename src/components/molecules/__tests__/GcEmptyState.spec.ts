@@ -25,4 +25,12 @@ describe('GcEmptyState', () => {
     expect(wrapper.get('.gc-empty-state-message').element.lastElementChild?.classList.contains('gc-empty-state-copy')).toBe(true)
     expect(wrapper.get('.gc-empty-state-actions').element.parentElement).toBe(wrapper.element)
   })
+
+  it('renders a semantic heading when the empty state leads a panel', () => {
+    const wrapper = mount(GcEmptyState, {
+      props: { icon: 'branch', line: 'Build a stack', detail: 'Start with a branch.', layout: 'stage', heading: true },
+    })
+    expect(wrapper.get('.gc-empty-state-copy h2').text()).toBe('Build a stack')
+    expect(wrapper.get('.gc-empty-state-copy p').text()).toBe('Start with a branch.')
+  })
 })

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
+import GcStackSectionHeader from '@/components/molecules/GcStackSectionHeader.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -42,7 +44,7 @@ import {
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
-import { STACK_OUTCOME_LABELS, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
+import { STACK_OUTCOME_LABELS, STACK_RESTORE_POINT_PREVIEW_LIMIT, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
@@ -588,6 +590,9 @@ describe('GcStackPanel', () => {
     }
     expect(islands.some((island) => island.attributes('data-stack-timeline') !== undefined)).toBe(true)
     expect(islands.some((island) => island.attributes('data-stack-restore-points') !== undefined)).toBe(true)
+    expect(wrapper.get('.sp-rail').findComponent(GcStackSectionHeader).props('label')).toBe(STACK_VIEW_COPY.stacks)
+    expect(wrapper.get('.sp-main').findComponent(GcStackSectionHeader).props('label')).toBe(STACK_VIEW_COPY.stackOverview)
+    expect(wrapper.get('[data-stack-timeline]').findComponent(GcStackSectionHeader).props('label')).toBe(STACK_VIEW_COPY.timeline)
     const modes = wrapper.get('.sp-mode-row').findAll('button')
     const chips = wrapper.get('[data-stack-summary]').findAllComponents(GcStatusPill)
     const buttons = wrapper.findAllComponents(GcButton)
@@ -814,11 +819,16 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(wrapper.findAllComponents(GcIsland).some((island) => island.attributes('data-stack-trunk-empty') !== undefined)).toBe(true)
+    expect(wrapper.get('.sp-shell').classes()).not.toContain('is-trunk-only')
+    expect(wrapper.find('.sp-inspector').exists()).toBe(true)
     expect(wrapper.get('[data-stack-trunk-empty]').text()).toContain(STACK_VIEW_COPY.trunkOnlyHeading)
     expect(wrapper.get('.sp-list-empty').text()).toContain(STACK_VIEW_COPY.noStacks)
     expect(wrapper.get('.sp-list-empty').findComponent(GcIcon).props('name')).toBe('branch')
     expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.buildFromTrunk)
-    expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.importHint)
+    expect(wrapper.get('.sp-empty-hero').findComponent(GcEmptyState).props('heading')).toBe(true)
+    expect(wrapper.get('.sp-empty-hero h2').text()).toBe(STACK_VIEW_COPY.trunkOnlyHeading)
+    expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch))
+    expect(wrapper.find('.sp-trunk-illustration').exists()).toBe(false)
     expect(wrapper.get('.sp-empty-bottom').text()).toContain(STACK_VIEW_COPY.healthyTrunk)
     const actions = wrapper.findAllComponents(GcButton)
       .filter(button => wrapper.get('.sp-empty-hero').element.contains(button.element))
@@ -839,19 +849,15 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-import-unavailable]').exists()).toBe(false)
   })
 
-  it('NGG-1721 draws the trunk and next branch beside grouped empty-state actions', async () => {
+  it('NGG-1766 centres the empty guidance and groups its actions', async () => {
     const stack = linearStackFixture({ nodes: [], edges: [] })
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    const illustration = wrapper.get('.sp-trunk-illustration')
-    expect(illustration.attributes('aria-hidden')).toBe('true')
-    expect(illustration.get('svg').findAll('path')).toHaveLength(2)
-    expect(illustration.get('svg').findAll('circle')).toHaveLength(1)
-    expect(illustration.getComponent(GcRefChip).props('label')).toBe(stack.trunkBranch)
-    expect(illustration.text()).toContain(STACK_VIEW_COPY.nextBranch)
-    const actions = wrapper.get('.sp-empty-actions').findAllComponents(GcButton)
+    expect(wrapper.get('.sp-empty-top').getComponent(GcRefChip).props('label')).toBe(stack.trunkBranch)
+    expect(wrapper.get('.sp-empty-copy').findAll('h2')).toHaveLength(1)
+    const actions = wrapper.get('.sp-empty-hero').findAllComponents(GcButton)
     expect(actions).toHaveLength(2)
     expect(actions[0]?.props('variant')).toBe('primary')
     expect(actions[1]?.props('variant')).toBe('secondary')
@@ -1509,8 +1515,11 @@ describe('GcStackPanel', () => {
     const row = rows[0]!
     expect(row.get('.sp-restore-row').get('[data-stack-restore-action]').text()).toBe(STACK_COPY.undo)
     expect(row.get('time').text()).toBe(relativeShort(Math.floor(writtenAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
-    expect(row.get('details').attributes('open')).toBeUndefined()
-    const branches = row.get('details').findAll('li')
+    const disclosure = row.get('.sp-restore-disclosure')
+    expect(disclosure.attributes('aria-expanded')).toBe('false')
+    await disclosure.trigger('click')
+    expect(disclosure.attributes('aria-expanded')).toBe('true')
+    const branches = row.get('.sp-restore-branches').findAll('li')
     expect(names.length).toBeGreaterThan(0)
     expect(branches.length).toBeGreaterThan(0)
     expect(branches).toHaveLength(names.length)
@@ -1533,13 +1542,31 @@ describe('GcStackPanel', () => {
     expect(row.get('.sp-timeline-entry').text()).toContain(STACK_VIEW_COPY.completeOperation('Restack', 3))
     expect(row.get('.sp-timeline-entry').get('time').text()).toBe(relativeShort(Math.floor(operation.updatedAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
     expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).length).toBeGreaterThan(0)
-    expect(row.get('.sp-timeline-entry').findComponent(GcButton).classes()).toContain('whitespace-nowrap')
+    expect(row.get('[data-stack-timeline-undo]').classes()).toContain('sp-timeline-undo')
+    expect(row.get('[data-stack-timeline-undo]').classes()).toContain('is-latest')
+    expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('size')).toBe('row')
+    expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).find((button) => button.attributes('data-stack-timeline-undo') !== undefined)?.props('variant')).toBe('ghost')
     expect(row.find('.sp-operation-branches').exists()).toBe(false)
     await row.get('.sp-timeline-entry button').trigger('click')
     const branches = row.get('.sp-operation-branches').findAll('li')
     expect(branches.length).toBeGreaterThan(0)
     expect(branches.map((branch) => branch.text())).toEqual(['feature/b', 'feature/c', 'feature/join'])
     expect(wrapper.get('[data-stack-timeline]').text()).toContain(STACK_VIEW_COPY.restorePointNote)
+  })
+
+  it('NGG-1766 keeps only the most recent restack action visible until row interaction', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+    const operations = Array.from({ length: 5 }, (_, index) => stackOperationFixture({ id: `restack-${index}`, updatedAtUnixMs: index + 1 }))
+    const latestSubmission = stackOperationFixture({ id: 'latest-submission', kind: 'submit', updatedAtUnixMs: operations.length + 1 })
+    store.rememberOperations(repoPath, [...operations, latestSubmission])
+    await flushPromises()
+    const actions = wrapper.findAll('[data-stack-timeline-undo]')
+    expect(actions).toHaveLength(operations.length)
+    expect(actions.filter((action) => action.classes().includes('is-latest'))).toHaveLength(1)
+    expect(actions[0]?.classes()).toContain('is-latest')
   })
 
   it('NGG-1721 renders an unavailable time when a restore point timestamp is out of range', async () => {
@@ -1705,6 +1732,10 @@ describe('GcStackPanel', () => {
     expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(3)
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-restore-refused]')).toHaveLength(2)
+    const changed = wrapper.get(`[data-stack-restore-point="${FOREIGN_OPERATION_ID}"] [data-stack-restore-refused]`)
+    expect(wrapper.findAllComponents(GcStatusPill).find((pill) => pill.attributes('data-stack-restore-refused') !== undefined)?.props('tone')).toBe('neutral')
+    expect(changed.text()).toBe(STACK_COPY.restorePointStackChanged)
+    expect(changed.text()).not.toContain(STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged)
     expect(useMessagesStore().items.some(item => item.text === STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied)).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged)).toBe(false)
     expect(wrapper.get('[data-stack-restore-point]').get('time').text()).toBe(relativeShort(Math.floor(operation.updatedAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
@@ -3393,7 +3424,7 @@ describe('stack QA regressions', () => {
       }
     },
   )
-  it('NGG-933 keeps six restore points collapsed beside the graph', async () => {
+  it('NGG-1766 previews three restore points with accessible disclosures', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const points = Array.from({ length: 6 }, (_, index) => ({
@@ -3405,11 +3436,19 @@ describe('stack QA regressions', () => {
     const { wrapper } = panel()
     await flushPromises()
     const rows = wrapper.findAll('[data-stack-restore-point]')
-    expect(rows).toHaveLength(points.length)
-    expect(rows.map((row) => row.attributes('data-stack-restore-point'))).toEqual([...points].reverse().map((point) => point.operationId))
+    expect(rows).toHaveLength(STACK_RESTORE_POINT_PREVIEW_LIMIT)
+    expect(rows.map((row) => row.attributes('data-stack-restore-point'))).toEqual([...points].reverse().slice(0, STACK_RESTORE_POINT_PREVIEW_LIMIT).map((point) => point.operationId))
     for (const row of rows) {
-      expect(row.get('details').attributes('open')).toBeUndefined()
+      expect(row.get('.sp-restore-disclosure').attributes('aria-expanded')).toBe('false')
+      expect(row.find('.sp-restore-branches').exists()).toBe(false)
     }
+    const showAll = wrapper.get('.sp-restore-show-all')
+    expect(showAll.text()).toBe(STACK_VIEW_COPY.showAllRestorePoints(points.length))
+    await showAll.trigger('click')
+    expect(showAll.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(points.length)
+    await showAll.trigger('click')
+    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(STACK_RESTORE_POINT_PREVIEW_LIMIT)
     expect(wrapper.find('.sp-main [data-branch="main"]').exists()).toBe(true)
     expect(wrapper.find('.sp-inspector [data-stack-restore-points]').exists()).toBe(true)
   })

@@ -86,5 +86,5 @@ onMounted(() => { void providers.loadAccounts() })
 .pr-page-header h1 { font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 650; }
 .pr-page-header p { color: var(--gc-tx3); font-size: var(--gc-size-12); }
 .pr-page-actions { display: flex; align-items: center; gap: var(--gc-size-8); }
-.provider-content { display: flex; flex-direction: column; flex: 1; gap: var(--gc-island-gap); min-height: 0; }
+.provider-content { display: flex; flex-direction: column; flex: 1; gap: var(--gc-island-gap); min-height: 0; padding-top: var(--gc-island-gap); }
 </style>

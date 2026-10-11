@@ -6,8 +6,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import GcCanvasHost from '@/components/organisms/GcCanvasHost.vue'
 import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
 import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
-import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcFlowNodeContent from '@/components/molecules/GcFlowNodeContent.vue'
 import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
 import GcCanvasEdgeLabel from '@/components/atoms/GcCanvasEdgeLabel.vue'
 import GcCanvasPort from '@/components/atoms/GcCanvasPort.vue'
@@ -15,7 +14,7 @@ import { useCanvasViewport } from '@/composables/useCanvasViewport'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES, flowEdgeLabel } from '@/constants/flows'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
-import { flowRoutePath, routeFlow } from '@/composables/flowLayout'
+import { flowPortOffset, flowRoutePath, routeFlow } from '@/composables/flowLayout'
 
 const props = defineProps<{
   graph: NodeCanvasGraph
@@ -116,7 +115,7 @@ function position(node: NodeCanvasNode): { x: number; y: number } {
 
 function portY(node: NodeCanvasNode, index: number): number {
   return position(node).y + FLOW_CANVAS.nodeHeight / 2
-    + (index - (node.outputs.length - 1) / 2) * FLOW_CANVAS.portOffset
+    + flowPortOffset(node, index)
 }
 
 function edgePath(id: string): string { return flowRoutePath(routes.value.get(id)?.points) }
@@ -414,10 +413,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         @dblclick.stop="focusNode(node.id)"
         @pointerdown.stop="startNode($event, node.id)"
       >
-        <span class="node-canvas-icon"><GcIcon name="agents" size="row" /></span>
-        <strong>{{ node.label }}</strong>
-        <small>{{ node.subtitle }}<span v-if="node.attemptLabel"> · {{ node.attemptLabel }}</span><span v-if="node.durationLabel"> · {{ node.durationLabel }}</span></small>
-        <GcStatusPill v-if="mode === 'view'" class="node-canvas-status" :tone="node.state === 'done' ? 'passed' : node.state === 'failed' || node.state === 'attention' ? 'failed' : node.state === 'running' || node.state === 'waiting' ? 'running' : 'neutral'" :label="node.state"><GcIcon :name="node.state === 'done' ? 'check' : node.state === 'failed' ? 'failed' : node.state === 'attention' ? 'warning' : 'clock'" size="chip" /></GcStatusPill>
+        <GcFlowNodeContent :node="node" :view="mode === 'view'" />
         <div v-if="mode === 'view' && node.checkpoint" class="node-canvas-checkpoint">
           <GcButton size="sm" :aria-label="FLOW_COPY.approve" @click.stop="emit('approve', node.id)">{{ FLOW_COPY.approve }}</GcButton>
           <GcButton size="sm" :aria-label="FLOW_COPY.reject" @click.stop="emit('reject', node.id)">{{ FLOW_COPY.reject }}</GcButton>
@@ -438,7 +434,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
             :key="output.id"
             type="button"
             class="node-canvas-port output"
-            :style="{ top: `${FLOW_CANVAS.nodeHeight / 2 + (index - (node.outputs.length - 1) / 2) * FLOW_CANVAS.portOffset}px` }"
+            :style="{ top: `${FLOW_CANVAS.nodeHeight / 2 + flowPortOffset(node, index)}px` }"
             :aria-label="`${node.label} ${output.label}`"
             :data-output="output.id"
             @pointerdown.stop="startWire($event, node.id, output.id)"
@@ -508,9 +504,6 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-card.invalid, .node-canvas-card.failed { border-color: var(--gc-red); }
 .node-canvas-card.running, .node-canvas-card.waiting { border-color: var(--gc-amber); }
 .node-canvas-card.done { border-color: var(--gc-green); }
-.node-canvas-icon { grid-row: 1 / 3; display: grid; place-items: center; width: var(--gc-size-28); height: var(--gc-size-28); border-radius: var(--gc-size-6); background: var(--gc-acbg); color: var(--gc-ac2); }
-.node-canvas-card strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-14); }
-.node-canvas-card small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .node-canvas-invalid { position: absolute; right: var(--gc-size-4); top: calc(-1 * var(--gc-size-8)); border-radius: var(--gc-size-4); background: var(--gc-red); color: var(--gc-elev); padding: 0 var(--gc-size-4); font-size: var(--gc-size-11); }
 .node-canvas-port { position: absolute; top: 50%; display: grid; place-items: center; width: var(--flow-port-size); height: var(--flow-port-size); border: var(--gc-size-2) solid var(--gc-ac); border-radius: 50%; background: var(--gc-elev); transform: translateY(-50%); }
 .node-canvas-port.input { left: calc(-1 * var(--flow-port-size) / 2); }
@@ -526,7 +519,6 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-selection { position: absolute; border: var(--gc-size-1) solid var(--gc-ac); background: var(--gc-acbg); pointer-events: none; }
 .node-canvas-edge-delete { position: absolute; display: grid; place-items: center; width: var(--gc-size-24); height: var(--gc-size-24); border-radius: 50%; background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-ac); transform: translate(-50%, -50%); }
 .node-canvas-view .node-canvas-card { cursor: default; }
-.node-canvas-status { position: absolute; right: var(--gc-size-8); top: var(--gc-size-8); color: var(--gc-ac2); }
 .node-canvas-checkpoint { position: absolute; top: calc(100% + var(--gc-size-4)); left: 0; display: flex; gap: var(--gc-size-4); z-index: 1; }
 .node-canvas-checkpoint button { padding: var(--gc-size-4) var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-ac); border-radius: var(--gc-size-4); background: var(--gc-elev); }
 </style>

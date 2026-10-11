@@ -13,13 +13,15 @@ import {
 } from '@/api/flows'
 import { listRecentBusInbox } from '@/api/agentBus'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
-import GcFlowStartExecution from '@/components/organisms/GcFlowStartExecution.vue'
+import GcFlowStartExecution from '@/components/molecules/GcFlowStartExecution.vue'
+import GcFlowOverview from '@/components/organisms/GcFlowOverview.vue'
 import GcFlowYamlEditor from '@/components/molecules/GcFlowYamlEditor.vue'
-import { layoutFlow, routeFlow } from '@/composables/flowLayout'
+import { layoutFlow } from '@/composables/flowLayout'
 import {
   FLOW_BUILTIN_ID, FLOW_CANVAS, FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_ROLE,
   FLOW_DEFAULT_RETRIES, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX,
@@ -140,6 +142,7 @@ const openedExecution = ref<FlowExecution | null>(null)
 const selectedExecutionId = ref<string | null>(null)
 const linkedRunFlow = ref<{ runId: AgentRunId; flowId: string } | null>(null)
 const packageTitle = ref('')
+const runModalOpen = ref(false)
 const packageBrief = ref('')
 const packagePlan = ref('')
 const checkpointPending = ref(false)
@@ -219,7 +222,6 @@ watch(availableExecutions, executions => {
       subject: FLOW_COPY.execution, identityKey: execution.id }, FLOW_COPY.operationFailed)
   }
 })
-const latestExecution = computed(() => availableExecutions.value[0] ?? null)
 const selectedExecution = computed(() => runUnavailable.value ? null
   : availableExecutions.value.find(item => item.id === selectedExecutionId.value)
     ?? (openedExecution.value?.id === selectedExecutionId.value ? openedExecution.value : null))
@@ -433,6 +435,7 @@ async function openFlow(id: string): Promise<void> {
 
 function back(): void {
   selectionGeneration += 1
+  runModalOpen.value = false
   record.value = null
   draft.value = null
   executionList.value = { phase: 'loading' }
@@ -473,7 +476,7 @@ function startExecution(): void {
   const title = packageTitle.value.trim()
   const brief = packageBrief.value.trim()
   if (flow === null || version === undefined || repositoryPath === null || repositoryPath === undefined
-    || targetBranch === null || targetBranch === undefined || !title || !brief || checkpointPending.value) return
+    || targetBranch === null || targetBranch === undefined || !title || checkpointPending.value) return
   const plan = packagePlan.value.split('\n').map(line => line.trim()).filter(Boolean)
   checkpointPending.value = true
   operationError.value = null
@@ -483,6 +486,7 @@ function startExecution(): void {
       repositoryPath, targetBranch, title, brief, plan: plan.length > 0 ? plan : null,
     })).then(execution => {
       selectedExecutionId.value = execution.id
+      runModalOpen.value = false
       tab.value = 'runs'
       return refreshExecutions(flow.summary.id)
     }).catch(error => { operationError.value = errorText(error) }).finally(() => {
@@ -972,28 +976,20 @@ onBeforeUnmount(() => {
           <GcButton size="content" variant="ghost" type="button" @click="back">{{ FLOW_COPY.back }}</GcButton><span>/</span><h2>{{ draft.name }}</h2>
           <small v-if="dirty">{{ FLOW_COPY.changesUnsaved }}</small>
         </div><p>{{ FLOW_COPY.subtitle }}</p></div>
-        <nav class="flows-tabs">
+        <GcButton v-if="record.versions.length" variant="primary" data-ui="flow.run" @click="runModalOpen = true">{{ FLOW_COPY.runFlow }}</GcButton>
+      </header>
+      <nav class="flows-tabs">
           <GcButton size="content" variant="ghost" v-for="item in FLOW_TABS" :key="item" type="button"
             :aria-current="tab === item ? 'page' : undefined" :data-ui="`flow.tab.${item}`" @click="tab = item">
             {{ FLOW_COPY[item] }}
           </GcButton>
-        </nav>
-      </header>
+      </nav>
 
-      <div v-if="tab === 'overview'" class="flows-page flows-overview">
-        <section class="flows-card flows-graph-card">
-          <div class="flows-overview-canvas" :style="{ height: `${Math.min(FLOW_CANVAS.overviewHeightMax, Math.max(FLOW_CANVAS.overviewHeightMin, routeFlow(canvasGraph).height))}px` }"><GcNodeCanvas :graph="canvasGraph" mode="view" :selected-id="null" @select="selectedNodeId = $event" /></div>
-        </section>
-        <div class="flows-overview-grid">
-          <GcFlowStartExecution v-if="record.versions.length > 0" v-model:title="packageTitle" v-model:brief="packageBrief" v-model:plan="packagePlan"
-            :unavailable="!repositoryPath || !targetBranch || checkpointPending" @start="startExecution" />
-          <section class="flows-card flows-latest">
-            <h3>{{ FLOW_COPY.latestExecution }}</h3>
-            <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ visibleFlowState(latestExecution.state) }}</GcButton>
-            <GcEmptyState v-else-if="!runUnavailable && executionList.phase !== 'unavailable'" icon="agents" :line="FLOW_COPY.noExecution" />
-          </section>
-        </div>
-      </div>
+      <GcFlowOverview v-if="tab === 'overview'" :graph="canvasGraph" :record="record" :definition="draft"
+        :executions="availableExecutions" :selected-execution-id="selectedExecutionId" :now="Date.now()"
+        :can-run="record.versions.length > 0"
+        :unavailable-message="runUnavailable ? FLOW_COPY.runUnavailable : executionList.phase === 'unavailable' ? executionList.reason : null"
+        @run="runModalOpen = true" @select-execution="openExecution" />
       <div v-else-if="tab === 'runs'" class="flows-page">
     <aside class="agents-flow-list flows-card" data-ui="flow.run-ledger">
       <h4>{{ AGENT_WORKBENCH_COPY.runLedger }}</h4>
@@ -1191,6 +1187,11 @@ onBeforeUnmount(() => {
           <GcButton variant="primary" data-ui="flow.yaml-apply" @click="applyYaml">{{ FLOW_COPY.applyYaml }}</GcButton>
         </div>
       </div>
+      <GcModal :open="runModalOpen" :title="FLOW_COPY.runFlow" @close="runModalOpen = false">
+        <GcFlowStartExecution v-model:title="packageTitle" v-model:brief="packageBrief" v-model:plan="packagePlan"
+          :open="runModalOpen" :unavailable="!record.versions.length || !repositoryPath || !targetBranch || checkpointPending"
+          @cancel="runModalOpen = false" @start="startExecution" />
+      </GcModal>
     </template>
   </GcIsland>
 </template>
@@ -1211,8 +1212,8 @@ onBeforeUnmount(() => {
 .flows-breadcrumb { display: flex; align-items: center; gap: var(--gc-size-8); }
 .flows-breadcrumb button { color: var(--gc-ac2); }
 .flows-actions { display: flex; align-items: center; gap: var(--gc-size-8); }
-.flows-tabs { display: flex; align-items: center; gap: var(--gc-size-4); }
-.flows-tabs button { padding: var(--gc-size-8); border-bottom: var(--gc-size-2) solid transparent; color: var(--gc-tx2); }
+.flows-tabs { display: flex; align-items: center; gap: var(--gc-size-4); flex: none; overflow-x: auto; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.flows-tabs button { padding: var(--gc-size-8) var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; color: var(--gc-tx2); white-space: nowrap; }
 .flows-tabs button[aria-current="page"] { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
 .flows-search { margin: var(--gc-size-16); padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); }
 .flows-library { overflow: auto; padding: 0 var(--gc-size-16) var(--gc-size-16); }
@@ -1221,7 +1222,6 @@ onBeforeUnmount(() => {
 .flows-library-row small, .flows-version small { display: block; color: var(--gc-tx3); }
 .flows-page { overflow: auto; padding: var(--gc-size-16); }
 .flows-page h3 { margin-block: var(--gc-size-16) var(--gc-size-8); font-weight: 650; }
-.flows-overview-canvas { display: flex; min-height: var(--gc-size-300); width: 100%; overflow: hidden; }
 .flows-editor { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .flows-editor-bar, .flows-simulation-bar, .flows-stepper { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-8) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-simulation-bar p { color: var(--gc-tx2); font-size: var(--gc-size-12); }
@@ -1236,7 +1236,7 @@ onBeforeUnmount(() => {
 .flows-yaml { display: flex; flex: 1; flex-direction: column; gap: var(--gc-size-8); min-height: 0; padding: var(--gc-size-12); }
 
 .flows-yaml button { align-self: flex-end; }
-.flows-error, .flows-validation { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-red); background: var(--gc-panel); }
+.flows-validation { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-red); background: var(--gc-panel); }
 .flows-version { flex-wrap: wrap; }
 .flows-version pre { flex-basis: 100%; overflow: auto; white-space: pre-wrap; }
 .flows-dialog { display: flex; align-items: end; gap: var(--gc-size-8); padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
@@ -1254,11 +1254,7 @@ onBeforeUnmount(() => {
 .flows-title { display: grid; gap: var(--gc-size-4); min-width: 0; }
 .flows-title p { white-space: normal; }
 .flows-head { flex: none; flex-wrap: wrap; align-items: flex-start; }
-.flows-overview { display: grid; align-content: start; gap: var(--gc-size-16); }
 .flows-card { min-width: 0; padding: var(--gc-size-16); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); }
-.flows-graph-card { overflow: auto; }
-.flows-overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(var(--gc-size-260), 1fr); gap: var(--gc-size-16); align-items: start; }
-.flows-latest { display: grid; gap: var(--gc-size-8); }
 .flows-version-actions { display: flex; gap: var(--gc-size-8); margin-left: auto; }
 .flows-segmented { display: flex; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); overflow: hidden; }
 .flows-segmented button { padding: var(--gc-size-6) var(--gc-size-12); }
@@ -1267,5 +1263,4 @@ onBeforeUnmount(() => {
 .flows-icon-button:disabled { color: var(--gc-tx3); }
 .flows-simulation-bar { flex-wrap: wrap; }
 .flows-stepper { flex: none; min-height: var(--gc-size-56); }
-@media (max-width: 900px) { .flows-overview-grid { grid-template-columns: 1fr; } }
 </style>

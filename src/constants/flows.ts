@@ -12,8 +12,8 @@ export function visibleFlowState(value: string | null | undefined): string {
 }
 
 export const FLOW_CANVAS = {
-  nodeWidth: 208,
-  nodeHeight: 72,
+  nodeWidth: 232,
+  nodeHeight: 88,
   grid: 16,
   portSize: 8,
   portOffset: 24,
@@ -23,11 +23,11 @@ export const FLOW_CANVAS = {
   minZoom: 0.85,
   referenceWidth: 1600,
   referenceHeight: 420,
-  mainRowY: 216,
-  upperRowY: 128,
-  lowerRowY: 304,
-  backLaneTop: 20,
+  mainRowY: 240,
+  upperRowY: 104,
+  lowerRowY: 364,
   backLaneGap: 28,
+  backLaneRows: [20, 48, 76, 208, 224, 344],
   routeMargin: 16,
   routeChannel: 20,
   labelGap: 8,
@@ -35,7 +35,7 @@ export const FLOW_CANVAS = {
   percent: 100,
   overviewHeightMin: 360,
   overviewHeightMax: 620,
-  fitPadding: 40,
+  fitPadding: 32,
 } as const
 
 export const FLOW_NODE_TYPES: readonly {
@@ -68,6 +68,10 @@ export const FLOW_MAX_YAML_BYTES = 250_000
 export const FLOW_MAX_POSITION = 6_000
 export const FLOW_ID_PREFIX = 'flow-'
 export const FLOW_EXECUTION_POLL_MS = 1_000
+export const FLOW_RECENT_EXECUTION_LIMIT = 5
+export const FLOW_MINUTE_MS = 60_000
+export const FLOW_HOUR_MS = 60 * FLOW_MINUTE_MS
+export const FLOW_DAY_MS = 24 * FLOW_HOUR_MS
 export const FLOW_YAML_VALIDATION_DELAY_MS = 400
 export const FLOW_MILLIS_PER_SECOND = 1_000
 export const FLOW_BUILTIN_ID = 'implement-review-deliver'
@@ -97,17 +101,49 @@ export const FLOW_COPY = {
   runs: 'Runs',
   simulations: 'Simulations',
   versions: 'Versions',
-  latestExecution: 'Latest execution',
+  recentExecutions: 'Recent executions',
+  flowDetails: 'Flow details',
+  executionStates: {
+    running: 'Running',
+    interrupted: 'Interrupted',
+    waiting_review: 'Waiting for review',
+    waiting_delivery: 'Waiting for delivery',
+    waiting_gate_retry: 'Waiting for gate retry',
+    completed: 'Completed',
+    rejected: 'Rejected',
+    stopped: 'Stopped',
+    needs_attention: 'Needs attention',
+    unavailable: 'Unavailable',
+  },
+  doneNode: 'Done',
+  runFlow: 'Run flow',
+  addPlan: 'Add a plan (optional)',
+  noExecutionsYet: 'No executions yet',
+  noExecutionsDetail: 'Run this flow to see its execution history here.',
+  currentVersion: 'Current version',
+  nodeCount: 'Node count',
+  entryNode: 'Entry node',
+  lastSaved: 'Last saved',
+  unavailableValue: 'Unavailable',
+  timeJustNow: 'Just now',
+  timeMinutes: (count: number) => `${count}m ago`,
+  timeHours: (count: number) => `${count}h ago`,
+  timeDays: (count: number) => `${count}d ago`,
+  durationSeconds: (count: number) => `${count}s`,
+  durationMinutes: (count: number) => `${count}m`,
   noExecution: 'No execution has been recorded for this flow.',
   runsEmpty: 'Select a run from the ledger to inspect its recorded history.',
   executions: 'Executions',
   startExecution: 'Start execution',
   packageTitle: 'Package title',
+  packageTitleHint: 'Give this execution a name.',
   packageTitlePlaceholder: 'Name this package',
   packageBrief: 'Package brief',
   packageBriefPlaceholder: 'Describe what the agents should deliver',
+  packageBriefHint: 'What should the agents deliver?',
   packagePlan: 'Supplied plan, one task per line',
   packagePlanPlaceholder: 'One task per line',
+  packagePlanHint: 'Enter one task per line.',
   stop: 'Stop',
   execution: 'Execution',
   allRuns: 'All runs',

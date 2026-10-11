@@ -111,6 +111,37 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GcFlowsView', () => {
+  it('opens the run modal from the header and empty state', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.empty-run"]').text()).toBe(FLOW_COPY.runFlow)
+    await wrapper.get('[data-ui="flow.empty-run"]').trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    expect((wrapper.get('[data-ui="flow.start-execution"]').element as HTMLButtonElement).disabled).toBe(true)
+    await wrapper.get('[data-ui="flow.plan-disclosure"]').trigger('click')
+    expect(wrapper.find('textarea[aria-label="Supplied plan, one task per line"]').exists()).toBe(true)
+    await wrapper.get('[role="dialog"] [data-modal-close]').trigger('click')
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+  })
+
+  it('opens the Runs tab for a recent execution', async () => {
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-execution="execution-1"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-current')).toBe('page')
+  })
+
   it('keeps the run ledger beside flow definitions and emits run navigation', async () => {
     const first = agentRun({ runId: '00000000000000000000000000000001', createdAtMs: 200 })
     const second = agentRun({ runId: '00000000000000000000000000000002', createdAtMs: 100, kind: 'author' })
@@ -182,18 +213,21 @@ describe('GcFlowsView', () => {
     saved.versions = [{ number: 1, definition: saved.draft }]
     mocks.getFlow.mockResolvedValue(saved)
     mocks.startFlowExecution.mockRejectedValue(new FlowApiError({ code, message }))
-    const wrapper = mount(GcFlowsView, { props: {
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
       repositoryPath: '/tmp/example', targetBranch: 'main',
     } })
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
     await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
     await wrapper.get('textarea[aria-label="Package brief"]').setValue('Change code')
     await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text.includes(expected))).toBe(true)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    expect((wrapper.get('input[aria-label="Package title"]').element as HTMLInputElement).value).toBe('Implement issue')
   })
 
   it('drops the latest execution when its refresh becomes unavailable', async () => {
@@ -202,19 +236,20 @@ describe('GcFlowsView', () => {
     mocks.getFlow.mockResolvedValue(saved)
     mocks.listFlowExecutions.mockResolvedValueOnce([executionFixture()]).mockRejectedValueOnce(new Error('repository unavailable'))
     mocks.startFlowExecution.mockResolvedValue(executionFixture())
-    const wrapper = mount(GcFlowsView, { props: {
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
       repositoryPath: '/tmp/example', targetBranch: 'main',
     } })
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="flow.latest-execution"]').text()).toContain('execution-1')
+    expect(wrapper.get('[data-execution="execution-1"]').text()).toContain('Implement issue')
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
     await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
     await wrapper.get('textarea[aria-label="Package brief"]').setValue('Change code')
     await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
-    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Execution history unavailable.')
   })
 
@@ -248,7 +283,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-ui="flow.checkpoint-stop"]').exists()).toBe(false)
     expect(wrapper.find('[data-execution]').exists()).toBe(false)
     await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
-    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('The selected run history is unavailable.')
   })
 
@@ -296,7 +331,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-current')).toBe('page')
     expect(wrapper.text()).toContain('Execution history unavailable.')
     expect(wrapper.find('[data-execution]').exists()).toBe(false)
-    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
     await wrapper.get('[data-node="worker"]').trigger('click')

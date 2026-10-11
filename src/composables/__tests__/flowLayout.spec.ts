@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FLOW_CANVAS } from '@/constants/flows'
+import { FLOW_CANVAS, FLOW_COPY } from '@/constants/flows'
 import { CANVAS_EDGE_LABEL } from '@/constants/canvas'
 import { REVIEW_CANVAS_FIT_PADDING_PX } from '@/constants/reviewCanvas'
 import { layoutFlow } from '@/composables/flowLayout'
@@ -40,8 +40,12 @@ describe('flow layout', () => {
         expect(Math.abs(a.x - b.x) >= FLOW_CANVAS.nodeWidth || Math.abs(a.y - b.y) >= FLOW_CANVAS.nodeHeight).toBe(true)
       }
     }
-    expect(layout.positions.get('package')!.y).toBeLessThan(layout.positions.get('plan')!.y)
+    expect(layout.positions.get('package')!.y).toBe(layout.positions.get('plan')!.y)
+    expect(layout.positions.get('package')!.x).toBeLessThan(layout.positions.get('plan')!.x)
     expect(layout.positions.get('plan')!.x).toBeLessThan(layout.positions.get('implement')!.x)
+    const direct = layout.routes.find(route => route.id === 'package:received')!
+    expect(direct.points).toHaveLength(2)
+    expect(direct.points[0]!.y).toBe(direct.points[1]!.y)
   })
 
   it('fits the default flow in the reference viewport at readable zoom', () => {
@@ -54,12 +58,23 @@ describe('flow layout', () => {
     expect(zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.minZoom)
     expect(layout.width * zoom).toBeLessThanOrEqual(FLOW_CANVAS.referenceWidth)
     expect(layout.height * zoom).toBeLessThanOrEqual(FLOW_CANVAS.referenceHeight)
-    const lastMain = layout.positions.get('cleanup')!
-    for (const id of ['repair', 'attention', 'package']) {
+    const lastMain = layout.positions.get('integrate')!
+    for (const id of ['repair', 'attention', 'package', 'cleanup']) {
       expect(layout.positions.get(id)!.x).toBeLessThanOrEqual(lastMain.x)
     }
     expect(layout.positions.get('repair')!.y).toBeLessThan(layout.positions.get('review')!.y)
     expect(layout.positions.get('attention')!.y).toBeGreaterThan(layout.positions.get('review')!.y)
+  })
+
+  it('places a defined Done terminal after the main path', () => {
+    const withDone: NodeCanvasGraph = {
+      nodes: graph.nodes.map(item => item.id === 'cleanup' ? { ...item, label: FLOW_COPY.doneNode } : item),
+      edges: graph.edges,
+    }
+    expect(withDone.nodes.length).toBeGreaterThanOrEqual(9)
+    const layout = layoutFlow(withDone)
+    expect(layout.positions.get('cleanup')!.y).toBe(layout.positions.get('integrate')!.y)
+    expect(layout.positions.get('cleanup')!.x).toBeGreaterThan(layout.positions.get('integrate')!.x)
   })
 
   it('keeps routes and labels inside the scene, with retry above the main row', () => {
@@ -101,6 +116,25 @@ describe('flow layout', () => {
         const width = (aLabel.length + bLabel.length) * CANVAS_EDGE_LABEL.characterWidth / 2 + CANVAS_EDGE_LABEL.padding
         expect(Math.abs(a.label.x - b.label.x) >= width
           || Math.abs(a.label.y - b.label.y) >= CANVAS_EDGE_LABEL.height).toBe(true)
+      }
+    }
+  })
+
+  it('routes every default edge outside unrelated node cards', () => {
+    expect(graph.nodes.length).toBeGreaterThanOrEqual(9)
+    expect(graph.edges.length).toBeGreaterThanOrEqual(11)
+    const layout = layoutFlow(graph)
+    for (const route of layout.routes) {
+      const edge = graph.edges.find(item => item.id === route.id)!
+      for (const node of graph.nodes.filter(item => item.id !== edge.from && item.id !== edge.to)) {
+        const position = layout.positions.get(node.id)!
+        for (let index = 1; index < route.points.length; index += 1) {
+          const from = route.points[index - 1]!
+          const to = route.points[index]!
+          const crosses = Math.max(from.x, to.x) > position.x && Math.min(from.x, to.x) < position.x + FLOW_CANVAS.nodeWidth
+            && Math.max(from.y, to.y) > position.y && Math.min(from.y, to.y) < position.y + FLOW_CANVAS.nodeHeight
+          expect(crosses, `${route.id} crosses ${node.id}`).toBe(false)
+        }
       }
     }
   })

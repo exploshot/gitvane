@@ -458,6 +458,18 @@ fn gitlab_globstar_matches_zero_and_nested_directories() {
 }
 
 #[test]
+fn gitlab_escaped_spaces_obey_last_matching_rule() {
+    let rules = Codeowners::parse(
+        "/folder\\ with\\ spaces/ @team\n/folder\\ with\\ spaces/private/\n",
+        CodeownersSyntax::GitLab,
+    )
+    .expect("GitLab escaped-space rules parse");
+    assert!(rules.covers("folder with spaces/public.rs"));
+    assert!(!rules.covers("folder with spaces/private/secret.rs"));
+    assert!(!rules.covers("folder/with/spaces/public.rs"));
+}
+
+#[test]
 fn uncovered_hotspots_group_into_directories_and_cache_tracks_codeowners_edits() {
     let directory = tempfile::tempdir().expect("temporary repository");
     git2::Repository::init(directory.path()).expect("repository initialized");

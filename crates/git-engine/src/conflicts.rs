@@ -514,8 +514,6 @@ fn side_hunk_ranges(
             let end = start + old_lines;
             if end <= range.start_line {
                 shift += new_lines as isize - old_lines as isize;
-            } else if range.start_line == range.end_line && start < range.start_line {
-                return Ok(None);
             } else if start < range.end_line {
                 return Ok(None);
             }
@@ -658,10 +656,12 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
         .map_err(|err| conflict_err(path, "find_blob", err.message()))
 }
 
+type WorkdirConflictHunks = (ConflictEditor, Vec<ConflictHunk>, Vec<u8>);
+
 fn workdir_conflict_hunks(
     repo: &Repository,
     path: &str,
-) -> Result<Option<(ConflictEditor, Vec<ConflictHunk>, Vec<u8>)>, Error> {
+) -> Result<Option<WorkdirConflictHunks>, Error> {
     let Some(file) = conflict_workdir_file(repo, path, None)? else {
         return Ok(None);
     };

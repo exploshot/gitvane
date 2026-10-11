@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
-import GcCanvasNodeCard from '@/components/molecules/GcCanvasNodeCard.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -56,20 +55,20 @@ function isSelected(anchor: ReviewAnchor): boolean {
 </script>
 
 <template>
-  <GcCanvasNodeCard class="review-node-card" :data-review-mark="markStatus" :data-review-node="section.id" :data-review-node-expanded="expanded" :aria-label="label">
+  <article class="review-node-card" :data-review-mark="markStatus" :data-review-node="section.id" :data-review-node-expanded="expanded" :aria-label="label">
     <header class="review-node-banner">
       <span class="review-node-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
-      <GcBareButton
-        type="button"
+      <GcButton
+        size="content" variant="ghost" type="button"
         class="review-node-disclosure"
         :aria-expanded="expanded"
         :aria-label="copy.toggleSection(section.title, expanded)"
         @click="emit('toggle')"
       >
         <GcIcon :name="expanded ? REVIEW_DISCLOSURE_ICONS.expanded : REVIEW_DISCLOSURE_ICONS.collapsed" size="branch" />
-      </GcBareButton>
+      </GcButton>
       <span class="review-node-title" :title="section.title">{{ section.title }}</span>
-      <GcBareButton type="button" :disabled="marks.pending || marks.scope === null" :aria-label="markLabel" :title="markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel" @click="marks.toggle(nodeId)">{{ markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel }}</GcBareButton>
+      <GcButton size="content" variant="ghost" type="button" :disabled="marks.pending || marks.scope === null" :aria-label="markLabel" :title="markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel" @click="marks.toggle(nodeId)">{{ markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel }}</GcButton>
     </header>
     <div class="review-node-meta">
       <GcReviewKindBadge :kind="section.changeKind" />
@@ -80,7 +79,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
       class="review-node-preview"
       :aria-label="copy.sectionAnchors(anchors.length)"
     >
-      <GcBareButton
+      <GcButton size="content" variant="ghost"
         v-for="anchor in previewAnchors"
         :key="`${anchor.side}:${anchor.lineStart}:${anchor.lineEnd}`"
         type="button"
@@ -88,16 +87,16 @@ function isSelected(anchor: ReviewAnchor): boolean {
         :data-review-anchor-selected="isSelected(anchor)"
         :aria-label="copy.selectAnchor(anchor.lineStart, anchor.lineEnd)"
         @click="emit('selectAnchor', anchor)"
-      >{{ anchorLabel(anchor) }}</GcBareButton>
-      <GcBareButton
+      >{{ anchorLabel(anchor) }}</GcButton>
+      <GcButton size="content" variant="ghost"
         v-if="canRevealAnchors"
         type="button"
         class="review-node-more"
         @click="showAllAnchors = true"
-      >{{ copy.moreAnchors(hiddenAnchorCount) }}</GcBareButton>
+      >{{ copy.moreAnchors(hiddenAnchorCount) }}</GcButton>
     </div>
     <p v-if="expanded" class="review-node-explanation">{{ section.explanation }}</p>
-  </GcCanvasNodeCard>
+  </article>
 </template>
 
 <style scoped>

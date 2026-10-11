@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, watch } from 'vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -125,8 +125,8 @@ async function details(identity: DependencyIdentity): Promise<void> {
         v-slot="{ describedBy }"
         :text="COPY.onlineScan"
       >
-        <GcBareButton
-          type="button"
+        <GcButton
+          size="content" variant="ghost" type="button"
           :class="DEPENDENCY_HEADER_CLASSES.button"
           :disabled="insights.status.value === 'loading'"
           :aria-label="COPY.onlineScan"
@@ -139,14 +139,14 @@ async function details(identity: DependencyIdentity): Promise<void> {
             size="branch"
             aria-hidden="true"
           />
-        </GcBareButton>
+        </GcButton>
       </GcTooltip>
       <GcTooltip
         v-slot="{ describedBy }"
         :text="COPY.openDependencySettings"
       >
-        <GcBareButton
-          type="button"
+        <GcButton
+          size="content" variant="ghost" type="button"
           :class="DEPENDENCY_HEADER_CLASSES.button"
           :aria-label="COPY.openDependencySettings"
           :aria-describedby="describedBy"
@@ -158,7 +158,7 @@ async function details(identity: DependencyIdentity): Promise<void> {
             size="branch"
             aria-hidden="true"
           />
-        </GcBareButton>
+        </GcButton>
       </GcTooltip>
     </span>
   </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
@@ -168,12 +168,12 @@ function publishedResolved(line: DiffLine): boolean {
       data-review-scoped-diff-notice
     >
       <span>{{ REVIEW_SCOPED_DIFF_COPY.hiddenHunks(hiddenHunkCount) }}</span>
-      <GcBareButton
-        type="button"
+      <GcButton
+        size="content" variant="ghost" type="button"
         class="review-scoped-diff-toggle"
         :aria-pressed="wholeFileRevealed"
         @click="wholeFileRevealed = !wholeFileRevealed"
-      >{{ scopeToggleLabel }}</GcBareButton>
+      >{{ scopeToggleLabel }}</GcButton>
     </div>
     <GcDependencyDiffInsights
       :context="dependencyContext"
@@ -198,7 +198,7 @@ function publishedResolved(line: DiffLine): boolean {
           v-if="commentingEnabled"
           #line-affordance="{ line, side }"
         >
-          <GcBareButton
+          <GcButton size="content" variant="ghost"
             v-if="(side !== 'old' || line.origin !== 'context') && commentAffordanceLabel(path, line)"
             type="button"
             class="line-comment-affordance"
@@ -210,7 +210,7 @@ function publishedResolved(line: DiffLine): boolean {
               :name="REVIEW_CANVAS_ICONS.comment"
               size="chip"
             />
-          </GcBareButton>
+          </GcButton>
         </template>
         <template
           v-if="commentingEnabled"
@@ -258,20 +258,20 @@ function publishedResolved(line: DiffLine): boolean {
                     class="rv-line-comment-body"
                     v-html="renderSafeMarkdown(comment.body)"
                   />
-                  <GcBareButton
+                  <GcButton size="content" variant="ghost"
                     type="button"
                     :disabled="commentActionsDisabled"
                     @click="startEditComment(comment.id)"
                   >
                     {{ draftCopy.editComment }}
-                  </GcBareButton>
-                  <GcBareButton
+                  </GcButton>
+                  <GcButton size="content" variant="ghost"
                     type="button"
                     :disabled="commentActionsDisabled"
                     @click="void removeLineComment(comment.id)"
                   >
                     {{ draftCopy.removeDraftComment }}
-                  </GcBareButton>
+                  </GcButton>
                 </template>
               </li>
             </ul>

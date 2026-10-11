@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
-import GcCanvasNodeCard from '@/components/molecules/GcCanvasNodeCard.vue'
 
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
@@ -72,7 +71,7 @@ function openFullDetail(event: MouseEvent): void {
 </script>
 
 <template>
-  <GcCanvasNodeCard
+  <article
     class="review-canvas-card"
     :class="{ active, current, expanded }"
     :data-density="density"
@@ -81,7 +80,7 @@ function openFullDetail(event: MouseEvent): void {
     :aria-current="current ? 'step' : undefined"
   >
     <div class="review-canvas-header">
-      <GcBareButton type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
+      <GcButton size="content" variant="ghost" type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
         <span class="review-canvas-heading">
           <span v-if="stepNumber !== undefined" class="review-canvas-step-number" :aria-label="REVIEW_CANVAS_CARD_COPY.step(stepNumber)">{{ stepNumber }}</span>
           <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
@@ -89,10 +88,10 @@ function openFullDetail(event: MouseEvent): void {
         </span>
         <span class="review-canvas-title" :title="section.title">{{ section.title }}</span>
         <span class="review-canvas-path" :title="pathLabel">{{ pathLabel }}</span>
-      </GcBareButton>
+      </GcButton>
       <div class="review-canvas-actions">
-        <GcBareButton
-          type="button"
+        <GcButton
+          size="content" variant="ghost" type="button"
           class="review-canvas-reviewed"
           :disabled="marks.pending || marks.scope === null"
           :aria-label="markLabel"
@@ -101,11 +100,11 @@ function openFullDetail(event: MouseEvent): void {
           @click="marks.toggle(nodeId)"
         >
           <GcIcon name="check" size="tiny" />
-        </GcBareButton>
+        </GcButton>
         <span v-if="markStatus === 'olderHead'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead }}</span>
         <span v-if="markStatus === 'changed'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.changedSinceReview }}</span>
         <span v-if="markStatus === 'new'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.newSinceReview }}</span>
-        <GcBareButton
+        <GcButton size="content" variant="ghost"
           v-if="fullDetailAvailable"
           type="button"
           class="review-canvas-open-detail"
@@ -114,7 +113,7 @@ function openFullDetail(event: MouseEvent): void {
           @click="openFullDetail"
         >
           <GcIcon name="maximize2" size="tiny" aria-hidden="true" />
-        </GcBareButton>
+        </GcButton>
       </div>
     </div>
     <div v-if="density !== '0.1x' && !expanded" class="review-canvas-preview" data-review-canvas-no-pan :aria-busy="!diffError && previewPending">
@@ -127,7 +126,7 @@ function openFullDetail(event: MouseEvent): void {
       </template>
       <p v-else class="review-canvas-preview-empty">{{ REVIEW_CANVAS_NODE_COPY.diffEmpty }}</p>
     </div>
-    <GcBareButton
+    <GcButton size="content" variant="ghost"
       type="button"
       class="review-canvas-step review-canvas-step-prev"
       :aria-label="REVIEW_CONSTELLATION_COPY.previousStep"
@@ -135,8 +134,8 @@ function openFullDetail(event: MouseEvent): void {
       @click="emit('stepPrev')"
     >
       <GcIcon name="chevronLeft" />
-    </GcBareButton>
-    <GcBareButton
+    </GcButton>
+    <GcButton size="content" variant="ghost"
       type="button"
       class="review-canvas-step review-canvas-step-next"
       :aria-label="REVIEW_CONSTELLATION_COPY.nextStep"
@@ -144,8 +143,8 @@ function openFullDetail(event: MouseEvent): void {
       @click="emit('stepNext')"
     >
       <GcIcon name="chevronRight" />
-    </GcBareButton>
-    <GcBareButton
+    </GcButton>
+    <GcButton size="content" variant="ghost"
       type="button"
       class="review-canvas-expand"
       :aria-label="expandLabel"
@@ -153,11 +152,11 @@ function openFullDetail(event: MouseEvent): void {
       @click="emit('update:expanded', !expanded)"
     >
       <GcIcon name="chevron" size="tiny" />
-    </GcBareButton>
+    </GcButton>
     <div v-if="expanded" class="review-canvas-expanded">
       <slot name="expanded" />
     </div>
-  </GcCanvasNodeCard>
+  </article>
 </template>
 
 <style scoped>

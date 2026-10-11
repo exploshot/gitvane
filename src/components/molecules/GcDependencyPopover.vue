@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -134,14 +134,14 @@ onBeforeUnmount(() => {
         >
           {{ copy.pinned }}
         </span>
-        <GcBareButton
-          type="button"
+        <GcButton
+          size="content" variant="ghost" type="button"
           :aria-label="copy.close"
           class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev"
           @click="emit('close')"
         >
           <GcIcon name="x" />
-        </GcBareButton>
+        </GcButton>
       </header>
       <div class="space-y-gc-14 p-gc-14">
         <section class="grid gap-gc-6">
@@ -252,13 +252,13 @@ onBeforeUnmount(() => {
           :heading="sections.advisory.heading"
           :entries="sections.advisory.entries"
         />
-        <GcBareButton
-          type="button"
+        <GcButton
+          size="content" variant="ghost" type="button"
           class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev"
           @click="emit('details', { ...target.identity })"
         >
           {{ copy.details }}
-        </GcBareButton>
+        </GcButton>
       </div>
     </section>
   </Teleport>

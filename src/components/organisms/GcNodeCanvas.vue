@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+import GcIconButton from '@/components/atoms/GcIconButton.vue'
+import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import GcCanvasHost from '@/components/organisms/GcCanvasHost.vue'
 import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
 import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
-import GcCanvasNodeCard from '@/components/molecules/GcCanvasNodeCard.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcCanvasEdgePath from '@/components/atoms/GcCanvasEdgePath.vue'
@@ -90,11 +90,14 @@ const minimapNodes = computed(() => props.graph.nodes.map(node => ({ id: node.id
 const minimapVisible = computed(() => sceneWidth.value > canvasViewport.visibleRect.value.width
   || sceneHeight.value > canvasViewport.visibleRect.value.height)
 onMounted(() => { const element = canvasHost.value?.element; if (element) canvasViewport.attach(element) })
-let fittedInitially = false
-watch(() => canvasViewport.visibleRect.value.width, width => {
-  if (width > 0 && !fittedInitially) { fittedInitially = true; fit() }
+watch(() => [canvasViewport.hostSize.value.width, canvasViewport.hostSize.value.height], ([width, height]) => {
+  if (width > 0 && height > 0) fit()
 })
-watch(() => props.graph.nodes.map(node => `${node.id}:${node.x}:${node.y}`).join('|'), () => void nextTick(fit), { immediate: true })
+watch(() => [props.graph.nodes.map(node => `${node.id}:${node.x}:${node.y}`).join('|'),
+  props.graph.edges.map(edge => `${edge.id}:${edge.from}:${edge.to}:${edge.label}`).join('|')], () => void nextTick(() => {
+  const rect = canvasViewport.visibleRect.value
+  if (rect.width > 0 && rect.height > 0) fit()
+}), { immediate: true })
 
 const deleteEdgePosition = computed(() => {
   const edge = props.graph.edges.find(item => item.id === selectedEdge.value || item.id === hoveredEdge.value)
@@ -400,7 +403,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         />
       </svg>
       <div class="node-canvas-background" @pointerdown="startBackground" />
-      <GcCanvasNodeCard
+      <article
         v-for="node in graph.nodes"
         :key="node.id"
         class="node-canvas-card"
@@ -416,8 +419,8 @@ function centerFromMinimap(point: { x: number; y: number }): void {
         <small>{{ node.subtitle }}<span v-if="node.attemptLabel"> · {{ node.attemptLabel }}</span><span v-if="node.durationLabel"> · {{ node.durationLabel }}</span></small>
         <GcStatusPill v-if="mode === 'view'" class="node-canvas-status" :tone="node.state === 'done' ? 'passed' : node.state === 'failed' || node.state === 'attention' ? 'failed' : node.state === 'running' || node.state === 'waiting' ? 'running' : 'neutral'" :label="node.state"><GcIcon :name="node.state === 'done' ? 'check' : node.state === 'failed' ? 'failed' : node.state === 'attention' ? 'warning' : 'clock'" size="chip" /></GcStatusPill>
         <div v-if="mode === 'view' && node.checkpoint" class="node-canvas-checkpoint">
-          <GcBareButton type="button" :aria-label="FLOW_COPY.approve" @click.stop="emit('approve', node.id)">{{ FLOW_COPY.approve }}</GcBareButton>
-          <GcBareButton type="button" :aria-label="FLOW_COPY.reject" @click.stop="emit('reject', node.id)">{{ FLOW_COPY.reject }}</GcBareButton>
+          <GcButton size="sm" :aria-label="FLOW_COPY.approve" @click.stop="emit('approve', node.id)">{{ FLOW_COPY.approve }}</GcButton>
+          <GcButton size="sm" :aria-label="FLOW_COPY.reject" @click.stop="emit('reject', node.id)">{{ FLOW_COPY.reject }}</GcButton>
         </div>
         <span v-if="node.problems.length" class="node-canvas-invalid" :title="node.problems.join('; ')">{{ FLOW_COPY.invalidNode }}</span>
         <GcCanvasPort
@@ -444,27 +447,25 @@ function centerFromMinimap(point: { x: number; y: number }): void {
             @click.stop="openCreator(node.id, output.id)"
           ><span>{{ output.label }}</span></GcCanvasPort>
         </template>
-      </GcCanvasNodeCard>
+      </article>
       <div
         v-if="box && mode === 'edit'"
         class="node-canvas-selection"
         :style="{ left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` }"
       />
-      <GcBareButton
+      <GcIconButton
         v-if="mode === 'edit' && selectedEdge && deleteEdgePosition"
-        type="button"
+        :label="FLOW_COPY.deleteEdge" icon="x"
         class="node-canvas-edge-delete"
         :style="{ left: `${deleteEdgePosition.x}px`, top: `${deleteEdgePosition.y}px` }"
         :aria-label="FLOW_COPY.deleteEdge"
         @click="emit('deleteEdge', deleteEdgePosition.id)"
-      >×</GcBareButton>
+      />
     </div>
-    <div class="node-canvas-tools">
-      <GcButton v-if="mode === 'edit'" size="row" :aria-label="FLOW_COPY.creator" data-ui="flow.add-node" @click="openCreator()">{{ FLOW_COPY.creator }}</GcButton>
-      <GcCanvasControls :zoom-percent="Math.round(canvasViewport.zoom.value * FLOW_CANVAS.percent)"
-        :auto-layout="mode === 'edit'" :auto-layout-label="FLOW_COPY.autoLayout"
-        @zoom-out="changeZoom(-1)" @zoom-in="changeZoom(1)" @fit="fit" @layout="emit('layout')" />
-    </div>
+    <GcCanvasControls class="node-canvas-tools" :zoom-percent="Math.round(canvasViewport.zoom.value * FLOW_CANVAS.percent)"
+      :add-node="mode === 'edit'" :add-node-label="FLOW_COPY.creator"
+      :auto-layout="mode === 'edit'" :auto-layout-label="FLOW_COPY.autoLayout"
+      @zoom-out="changeZoom(-1)" @zoom-in="changeZoom(1)" @fit="fit" @layout="emit('layout')" @add-node="openCreator()" />
     <GcCanvasMinimap v-if="minimapVisible && mode === 'view'" class="node-canvas-minimap"
       :nodes="minimapNodes" :content-width="sceneWidth" :content-height="sceneHeight"
       :visible-rect="canvasViewport.visibleRect.value" @center="centerFromMinimap" />
@@ -476,7 +477,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
       <template v-for="group in FLOW_GROUPS" :key="group">
         <section v-if="filteredTypes.some(type => type.group === group)">
           <h4>{{ group }}</h4>
-          <GcBareButton
+          <GcMenuItem
             v-for="type in filteredTypes.filter(item => item.group === group)"
             :key="type.type"
             type="button"
@@ -484,7 +485,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
             :data-type="type.type"
             @dragstart="$event.dataTransfer?.setData('text/plain', type.type)"
             @click="insertAtCenter(type.type)"
-          >{{ type.icon }} {{ type.label }}</GcBareButton>
+          >{{ type.icon }} {{ type.label }}</GcMenuItem>
         </section>
       </template>
     </div>
@@ -512,11 +513,11 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-card small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .node-canvas-invalid { position: absolute; right: var(--gc-size-4); top: calc(-1 * var(--gc-size-8)); border-radius: var(--gc-size-4); background: var(--gc-red); color: var(--gc-elev); padding: 0 var(--gc-size-4); font-size: var(--gc-size-11); }
 .node-canvas-port { position: absolute; top: 50%; display: grid; place-items: center; width: var(--flow-port-size); height: var(--flow-port-size); border: var(--gc-size-2) solid var(--gc-ac); border-radius: 50%; background: var(--gc-elev); transform: translateY(-50%); }
-.node-canvas-port.input { left: calc(-1 * var(--gc-size-12)); }
-.node-canvas-port.output { right: calc(-1 * var(--gc-size-12)); }
-.node-canvas-port.output span { position: absolute; left: var(--gc-size-24); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10); white-space: nowrap; }
+.node-canvas-port.input { left: calc(-1 * var(--flow-port-size) / 2); }
+.node-canvas-port.output { right: calc(-1 * var(--flow-port-size) / 2); }
+.node-canvas-port.output span { position: absolute; right: calc(100% + var(--gc-size-8)); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10); white-space: nowrap; }
 .node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); }
-.node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); display: flex; gap: var(--gc-size-4); padding: var(--gc-size-4); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); }
+.node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); }
 .node-canvas-problems { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); max-width: var(--gc-size-260); padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-red); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-red); font-size: var(--gc-size-11); }
 .node-canvas-creator { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-56); width: var(--gc-size-260); max-height: 60%; overflow: auto; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); box-shadow: 0 var(--gc-size-4) var(--gc-size-16) var(--gc-shadow); }
 .node-canvas-creator input { width: 100%; padding: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); }

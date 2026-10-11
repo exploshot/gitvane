@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
@@ -141,4 +141,35 @@ describe('GcNodeCanvas', () => {
     expect(wrapper.emitted('reject')).toEqual([['worker']])
     expect(wrapper.get('[data-node="worker"]').text()).toContain('2/2')
   })
+  it('fits once the host measures both dimensions and refits a changed graph', async () => {
+    const observers: { callback: ResizeObserverCallback; element: Element | null }[] = []
+    class MeasuredObserver {
+      readonly entry: { callback: ResizeObserverCallback; element: Element | null }
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, element: null }
+        observers.push(this.entry)
+      }
+      observe(element: Element): void { this.entry.element = element }
+      disconnect(): void { this.entry.element = null }
+    }
+    vi.stubGlobal('ResizeObserver', MeasuredObserver)
+    const data = graph()
+    const wrapper = mount(GcNodeCanvas, { props: { graph: data, mode: 'view', selectedId: null } })
+    const host = wrapper.get('[data-ui="node-canvas"]').element
+    const observer = observers.find(item => item.element === host)
+    expect(observer).toBeDefined()
+    expect(wrapper.get('.node-canvas-stage').attributes('style')).toContain('scale(1)')
+    observer!.callback([{ target: host, contentRect: { width: 1000, height: 400 } } as ResizeObserverEntry], {} as ResizeObserver)
+    await nextTick()
+    const fitted = wrapper.get('.node-canvas-stage').attributes('style')
+    expect(fitted).not.toContain('scale(1)')
+    await wrapper.get('[aria-label="Zoom in"]').trigger('click')
+    expect(wrapper.get('.node-canvas-stage').attributes('style')).not.toBe(fitted)
+    await wrapper.setProps({ graph: { ...data, nodes: data.nodes.map(node => ({ ...node, x: node.x + 300 })) } })
+    await nextTick()
+    expect(wrapper.get('.node-canvas-stage').attributes('style')).not.toBe(fitted)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
 })

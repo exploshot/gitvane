@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -231,8 +231,8 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
       v-if="layout.collapsed.value"
       class="review-detail-pane-rail"
     >
-      <GcBareButton
-        type="button"
+      <GcButton
+        size="content" variant="ghost" type="button"
         class="review-detail-pane-icon-button"
         :aria-label="REVIEW_DETAIL_PANE_COPY.reopen"
         @click="layout.toggleCollapsed"
@@ -241,7 +241,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
           :name="REVIEW_DETAIL_PANE_ICONS.reopen"
           size="control"
         />
-      </GcBareButton>
+      </GcButton>
       <span class="review-detail-pane-rail-label">
         {{ filePath }}
       </span>
@@ -270,8 +270,8 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
         >
           {{ reviewMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : reviewMarkStatus === 'changed' ? REVIEW_DETAIL_PANE_COPY.changedSinceReview : reviewMarkLabel }}
         </GcButton>
-        <GcBareButton
-          type="button"
+        <GcButton
+          size="content" variant="ghost" type="button"
           class="review-detail-pane-icon-button"
           :aria-label="layout.maximized.value ? REVIEW_DETAIL_PANE_COPY.restore : REVIEW_DETAIL_PANE_COPY.maximize"
           @click="layout.toggleMaximized"
@@ -280,9 +280,9 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             :name="layout.maximized.value ? REVIEW_DETAIL_PANE_ICONS.restore : REVIEW_DETAIL_PANE_ICONS.maximize"
             size="control"
           />
-        </GcBareButton>
-        <GcBareButton
-          type="button"
+        </GcButton>
+        <GcButton
+          size="content" variant="ghost" type="button"
           class="review-detail-pane-icon-button"
           :aria-label="REVIEW_DETAIL_PANE_COPY.collapse"
           @click="layout.toggleCollapsed"
@@ -291,9 +291,9 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             :name="REVIEW_DETAIL_PANE_ICONS.collapse"
             size="control"
           />
-        </GcBareButton>
-        <GcBareButton
-          type="button"
+        </GcButton>
+        <GcButton
+          size="content" variant="ghost" type="button"
           class="review-detail-pane-icon-button"
           :aria-label="REVIEW_DETAIL_PANE_COPY.close"
           @click="onClose"
@@ -302,7 +302,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             :name="REVIEW_DETAIL_PANE_ICONS.close"
             size="control"
           />
-        </GcBareButton>
+        </GcButton>
       </header>
       <GcDependencyDetailPane
         v-if="dependencyContent"

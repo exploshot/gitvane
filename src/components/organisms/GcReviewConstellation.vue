@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcBareButton from '@/components/atoms/GcBareButton.vue'
+
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -1011,7 +1011,7 @@ defineExpose({
             @mouseenter="setHoveredNode(placed.node.id)"
             @mouseleave="setHoveredNode(null)"
           >
-            <GcBareButton
+            <GcButton size="content" variant="ghost"
               v-if="simplified"
               type="button"
               class="review-canvas-tile"
@@ -1022,8 +1022,8 @@ defineExpose({
             >
               <span v-if="placed.card.kind !== 'fold'" class="review-canvas-tile-step" :style="tileLabelStyle">{{ steps.indexOf(placed.node.id) + 1 }}</span>
               <span v-if="tileLabelVisible(placed.node)" :style="tileLabelStyle">{{ compactTitle(placed.card) }}</span>
-            </GcBareButton>
-            <GcBareButton
+            </GcButton>
+            <GcButton size="content" variant="ghost"
               v-else-if="placed.card.kind === 'file'"
               type="button"
               class="review-constellation-file"
@@ -1035,7 +1035,7 @@ defineExpose({
                 {{ placed.card.file.path }}
               </span>
 
-            </GcBareButton>
+            </GcButton>
             <template v-else-if="placed.card.kind === 'section'">
               <GcReviewCanvasCard
                 :section="placed.card.section"
@@ -1109,13 +1109,13 @@ defineExpose({
           <div class="review-canvas-toolbar">
             <span>{{ density === '0.1x' ? designCopy.wholeReview : stacks.find(stack => stack.id === selectedStackId)?.title ?? designCopy.wholeReview }}</span>
             <div class="review-constellation-view" role="group" :aria-label="designCopy.layout">
-              <GcBareButton type="button" :aria-pressed="layoutMode === 'tree'" @click="layoutMode = 'tree'">{{ copy.treeView }}</GcBareButton>
-              <GcBareButton type="button" :aria-pressed="layoutMode === 'source'" @click="layoutMode = 'source'">{{ designCopy.sourceOrder }}</GcBareButton>
+              <GcButton size="content" variant="ghost" type="button" :aria-pressed="layoutMode === 'tree'" @click="layoutMode = 'tree'">{{ copy.treeView }}</GcButton>
+              <GcButton size="content" variant="ghost" type="button" :aria-pressed="layoutMode === 'source'" @click="layoutMode = 'source'">{{ designCopy.sourceOrder }}</GcButton>
             </div>
           </div>
           <div v-if="olderSections.length > 0" class="review-rereview-banner" role="status">
             <span>{{ changedSections.length > 0 ? designCopy.changedHead(changedSections.length) : designCopy.olderHead(olderSections.length) }}</span>
-            <GcBareButton type="button" @click="showOlderSection">{{ changedSections.length > 0 ? designCopy.showChangedSection : designCopy.showOlderSection }}</GcBareButton>
+            <GcButton size="content" variant="ghost" type="button" @click="showOlderSection">{{ changedSections.length > 0 ? designCopy.showChangedSection : designCopy.showOlderSection }}</GcButton>
           </div>
       <GcCanvasMinimap
         v-if="minimapVisible"

@@ -1,6 +1,8 @@
 use crate::common;
-use serde_json::Value;
+use gitvane_cli::commands::repo::SETTINGS_KEY_NAMES;
+use serde_json::{Value, json};
 use shared_types::{AppSettings, RepositoryUnavailableReason};
+use std::collections::HashSet;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -722,19 +724,21 @@ fn every_settings_key_round_trips_through_get() {
         ("signing.gpgProgram", "/usr/bin/gpg", json!("/usr/bin/gpg"), false),
         ("signing.sshProgram", "/usr/bin/ssh", json!("/usr/bin/ssh"), false),
     ];
-    const SETTINGS_KEY_COUNT: usize = 43;
-    assert_eq!(cases.len(), SETTINGS_KEY_COUNT);
-    assert!(cases.len() >= 43);
-
-    for (key, value, expected, repository_scoped) in cases {
-        let set_args = if repository_scoped {
-            vec!["--repo", path, "--json", "repo", "settings", "set", key, value]
+    let mut exercised = HashSet::new();
+    for &key in SETTINGS_KEY_NAMES {
+        assert!(exercised.insert(key), "duplicate production setting key: {key}");
+        let (_, value, expected, repository_scoped) = cases
+            .iter()
+            .find(|(case_key, _, _, _)| *case_key == key)
+            .expect("fixture for production setting key");
+        let set_args = if *repository_scoped {
+            vec!["--repo", path, "--json", "repo", "settings", "set", key, *value]
         } else {
-            vec!["--repo", path, "--json", "settings", "set", key, value]
+            vec!["--repo", path, "--json", "settings", "set", key, *value]
         };
         let set = gv_with_home(data.path(), home.path(), &set_args);
         assert!(set.status.success(), "{key}: {}", String::from_utf8_lossy(&set.stdout));
-        let get_args = if repository_scoped {
+        let get_args = if *repository_scoped {
             vec!["--repo", path, "--json", "repo", "settings", "get", key]
         } else {
             vec!["--repo", path, "--json", "settings", "get", key]
@@ -743,21 +747,41 @@ fn every_settings_key_round_trips_through_get() {
         assert!(get.status.success(), "{key}: {}", String::from_utf8_lossy(&get.stdout));
         let reply: Value = serde_json::from_slice(&get.stdout).expect("get JSON reply");
         assert_eq!(reply["status"], "success", "{key}: {reply}");
-        assert_eq!(reply["result"], expected, "{key}: {reply}");
-        let text_args = if repository_scoped {
+        assert_eq!(&reply["result"], expected, "{key}: {reply}");
+        let text_args = if *repository_scoped {
             vec!["--repo", path, "repo", "settings", "get", key]
         } else {
             vec!["--repo", path, "settings", "get", key]
         };
         let text = gv_with_home(data.path(), home.path(), &text_args);
-        let expected_text = match &expected {
+        let expected_text = match expected {
             Value::String(value) => value.clone(),
             _ => expected.to_string(),
         };
         assert!(text.status.success(), "{key}: {}", String::from_utf8_lossy(&text.stderr));
         assert_eq!(text.stdout, format!("{expected_text}\n").as_bytes(), "{key}");
     }
+    assert_eq!(exercised.len(), SETTINGS_KEY_NAMES.len());
+    assert!(exercised.len() >= 43);
+    assert_eq!(cases.len(), SETTINGS_KEY_NAMES.len());
 
+    let daemon_runtime = home.path().to_str().expect("daemon runtime");
+    let daemon_set = gv_with_home(
+        data.path(),
+        home.path(),
+        &[
+            "--repo",
+            path,
+            "--daemon",
+            daemon_runtime,
+            "--json",
+            "repo",
+            "settings",
+            "set",
+            "repository.structuralMergeEnabled",
+            "false",
+        ],
+    );
     let daemon_get = gv_with_home(
         data.path(),
         home.path(),
@@ -765,7 +789,7 @@ fn every_settings_key_round_trips_through_get() {
             "--repo",
             path,
             "--daemon",
-            home.path().to_str().expect("daemon runtime"),
+            daemon_runtime,
             "--json",
             "repo",
             "settings",
@@ -773,9 +797,17 @@ fn every_settings_key_round_trips_through_get() {
             "repository.structuralMergeEnabled",
         ],
     );
-    assert!(daemon_get.status.success(), "{}", String::from_utf8_lossy(&daemon_get.stdout));
+    assert!(!daemon_set.status.success());
+    assert!(!daemon_get.status.success());
+    assert_eq!(daemon_get.status, daemon_set.status);
+    let set_reply: Value = serde_json::from_slice(&daemon_set.stdout).expect("daemon set JSON");
     let daemon_reply: Value = serde_json::from_slice(&daemon_get.stdout).expect("daemon get JSON");
-    assert_eq!(daemon_reply["result"], false);
+    assert_eq!(set_reply["status"], "failure", "{set_reply}");
+    assert_eq!(set_reply["code"], "validation", "{set_reply}");
+    assert_eq!(set_reply["class"], "invalid_input", "{set_reply}");
+    for field in ["status", "code", "class", "message"] {
+        assert_eq!(daemon_reply[field], set_reply[field], "{field}: {daemon_reply}");
+    }
 }
 
 #[test]

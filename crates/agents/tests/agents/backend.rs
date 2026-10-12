@@ -68,7 +68,7 @@ fn every_vm_launch_path_attaches_installed_layer() {
         SessionArtifactFiles {
             manifest: root.path().join("manifest"),
             manifest_bytes: KERNEL_BYTES.len() as u64,
-            kernel: kernel,
+            kernel,
             kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
             kernel_bytes: KERNEL_BYTES.len() as u64,
             base_disk: base,

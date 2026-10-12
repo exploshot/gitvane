@@ -3686,7 +3686,7 @@ fn verify_file_digest(path: &Path, expected: [u8; SHA256_BYTES], bytes: u64) -> 
 }
 
 fn verify_file_hex(path: &Path, expected: &str, limit: u64, exact: bool) -> Result<()> {
-    let mut file = open_artifact(path)?;
+    let file = open_artifact(path)?;
     let metadata = file
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;

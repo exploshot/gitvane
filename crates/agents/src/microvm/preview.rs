@@ -29,7 +29,9 @@ use super::backend::{
 };
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
 pub use super::preview_forward::PreviewForwarder;
-use super::session::{SessionArtifacts, connect_worker_stream, validate_preview_snapshot_mount};
+use super::session::{
+    DevicePlanRequest, SessionArtifacts, connect_worker_stream, validate_preview_snapshot_mount,
+};
 use super::task_protocol::{
     FRAME_DRAIN, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, supported_preview_command,
     write_request,
@@ -290,7 +292,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                 architecture: config.architecture,
                 scratch_disk: scratch.scratch_path(),
                 share: share.clone(),
-                resources: resources,
+                resources,
                 held_share: Some(&copied),
                 read_only_share: true,
             })?;

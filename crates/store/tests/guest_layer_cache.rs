@@ -328,7 +328,7 @@ fn mutated_verified_staging_does_not_replace_base_view() {
     cache
         .install_base_view(BaseViewInstall {
             data_dir: root.path(),
-            staged: staged,
+            staged,
             manifest_digest: &manifest,
             manifest_bytes: files[0].1.len() as u64,
             kernel_digest: &kernel,
@@ -345,7 +345,7 @@ fn mutated_verified_staging_does_not_replace_base_view() {
         cache
             .install_base_view(BaseViewInstall {
                 data_dir: root.path(),
-                staged: staged,
+                staged,
                 manifest_digest: &manifest,
                 manifest_bytes: files[0].1.len() as u64,
                 kernel_digest: &kernel,
@@ -381,7 +381,7 @@ fn grown_verified_base_files_do_not_replace_view() {
     cache
         .install_base_view(BaseViewInstall {
             data_dir: root.path(),
-            staged: staged,
+            staged,
             manifest_digest: &manifest,
             manifest_bytes: files[0].1.len() as u64,
             kernel_digest: &kernel,
@@ -404,7 +404,7 @@ fn grown_verified_base_files_do_not_replace_view() {
         assert!(matches!(
             cache.install_base_view(BaseViewInstall {
                 data_dir: root.path(),
-                staged: staged,
+                staged,
                 manifest_digest: &manifest,
                 manifest_bytes: files[0].1.len() as u64,
                 kernel_digest: &kernel,

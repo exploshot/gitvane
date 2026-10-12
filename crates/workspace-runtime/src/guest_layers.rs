@@ -308,10 +308,10 @@ async fn fetch_base(
         return Err(invalid());
     }
     cache.install_base_view(BaseViewInstall {
-        data_dir: data_dir,
+        data_dir,
         staged: staging.path(),
         manifest_digest: pin.manifest_sha256(),
-        manifest_bytes: manifest_bytes,
+        manifest_bytes,
         kernel_digest: manifest.kernel_sha256(),
         kernel_bytes: manifest.kernel_bytes(),
         disk_digest: manifest.rootfs_sha256(),

@@ -2,8 +2,10 @@ use agents::ContainedWorkerBackend;
 use agents::microvm::backend::GuestLayerDisk;
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::preview::MicroVmPreviewLauncher;
+#[cfg(target_os = "linux")]
+use agents::microvm::session::DevicePlanRequest;
 use agents::microvm::session::{
-    DevicePlanRequest, GuestTransport, MicroVmRunner, MicroVmWorkerBackend, NativeGuestTransport,
+    GuestTransport, MicroVmRunner, MicroVmWorkerBackend, NativeGuestTransport,
     NativeSessionBackend, ResourceLimits, SessionArtifactFiles, SessionArtifacts, SessionGateway,
     SessionServices, SqlSessionRecords, SystemSessionClock,
 };
@@ -233,7 +235,7 @@ impl MicroVmBundle {
             session_id: session.clone(),
             architecture: self.architecture,
             scratch_disk: scratch,
-            share: share,
+            share,
             resources: GuestResources {
                 vcpus: MIN_VCPUS,
                 memory_bytes: MIN_MEMORY_BYTES,
@@ -506,10 +508,10 @@ impl MicroVmBundle {
             SessionArtifactFiles {
                 manifest: manifest_path,
                 manifest_bytes: bytes.len() as u64,
-                kernel: kernel,
+                kernel,
                 kernel_sha256: kernel_digest,
                 kernel_bytes: manifest.kernel_bytes(),
-                base_disk: base_disk,
+                base_disk,
                 base_disk_sha256: base_digest,
                 base_disk_bytes: manifest.rootfs_shipped_bytes(),
             },

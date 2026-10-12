@@ -316,7 +316,7 @@ fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path)
     cache
         .install_base_view(BaseViewInstall {
             data_dir: app_data,
-            staged: staged,
+            staged,
             manifest_digest: &trusted_fixture_digest(),
             manifest_bytes: manifest.len() as u64,
             kernel_digest: &digest(KERNEL_BYTES),

@@ -10,7 +10,7 @@ use std::{
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
-use objc2::{AnyThread, rc::Retained};
+use objc2::{AnyThread, ClassType, rc::Retained};
 use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
@@ -501,7 +501,7 @@ fn configure(
     }
     unsafe {
         let block_refs: Vec<&VZStorageDeviceConfiguration> =
-            blocks.iter().map(|block| &**block).collect();
+            blocks.iter().map(|block| block.as_super()).collect();
         config.setStorageDevices(&NSArray::<VZStorageDeviceConfiguration>::from_slice(&block_refs));
         config.setDirectorySharingDevices(
             &NSArray::<VZDirectorySharingDeviceConfiguration>::from_slice(&[&shares[0]]),

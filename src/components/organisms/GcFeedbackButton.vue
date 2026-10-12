@@ -11,6 +11,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import {
   FEEDBACK_ANONYMOUS_DEFAULT,
+  FEEDBACK_DEFAULT_KIND,
   FEEDBACK_COPY as copy,
   FEEDBACK_EMAIL_PATTERN,
   FEEDBACK_LIMITS as limits,
@@ -31,12 +32,9 @@ const kindId = ref('')
 const kinds = ref<FeedbackKind[]>([])
 const error = ref('')
 const messages = useMessagesStore()
+let successCount = 0
 watch(error, failure => {
   if (failure) messages.add({ key: `feedback:${failure}`, severity: 'error', source: copy.title, text: failure })
-})
-const receipt = ref('')
-watch(receipt, value => {
-  if (value) messages.add({ key: `feedback-receipt:${value}`, severity: 'info', source: copy.title, text: copy.received(value) })
 })
 
 const emailValid = computed(() => anonymous.value || FEEDBACK_EMAIL_PATTERN.test(email.value))
@@ -55,15 +53,27 @@ async function load(): Promise<void> {
     const result = await commands.getFeedbackKinds()
     if (result.status === 'error') { error.value = result.error.message; return }
     kinds.value = result.data
-    if (!result.data.some(kind => kind.id === kindId.value)) kindId.value = result.data.find(kind => kind.name === 'Question')?.id ?? result.data[0]?.id ?? ''
+    if (!result.data.some(kind => kind.id === kindId.value)) kindId.value = defaultKindId()
   } catch { error.value = copy.failed }
   finally { loading.value = false }
 }
 
+function defaultKindId(): string {
+  return (kinds.value.find(kind => kind.name === FEEDBACK_DEFAULT_KIND) ?? kinds.value[0])?.id ?? ''
+}
+
 function show(): void {
-  receipt.value = ''
   open.value = true
   if (kinds.value.length === 0) void load()
+}
+
+function reset(): void {
+  anonymous.value = FEEDBACK_ANONYMOUS_DEFAULT
+  email.value = ''
+  summary.value = ''
+  description.value = ''
+  kindId.value = defaultKindId()
+  error.value = ''
 }
 
 function close(): void {
@@ -80,8 +90,11 @@ async function submit(): Promise<void> {
       : { kind: 'named', email: email.value }
     const result = await commands.submitFeedback({ reporter, summary: summary.value, description: description.value, kindId: kindId.value })
     if (result.status === 'error') { error.value = result.error.message; return }
-    receipt.value = result.data.issueId
-    email.value = ''; summary.value = ''; description.value = ''
+    successCount += 1
+    messages.add({ key: `${copy.successKey}:${successCount}`, severity: 'info', source: copy.title,
+      text: anonymous.value ? copy.received : copy.receivedWithId(result.data.issueId) })
+    reset()
+    open.value = false
   } catch { error.value = copy.uncertain }
   finally { sending.value = false }
 }
@@ -92,7 +105,7 @@ async function submit(): Promise<void> {
     <GcIcon name="file" size="utility" />
   </GcButton>
   <GcModal :open="open" :title="copy.title" @close="close">
-    <form v-if="!receipt" :id="formId" class="flex min-w-0 flex-col gap-gc-12" @submit.prevent="submit">
+    <form :id="formId" class="flex min-w-0 flex-col gap-gc-12" @submit.prevent="submit">
       <p class="text-gc-12 text-tx2">{{ copy.privacy }}</p>
       <GcFormField class="flex items-center gap-gc-6" :label="copy.anonymous" inline><GcCheckbox v-model="anonymous" :label="copy.anonymous" :disabled="sending" data-ui="feedback.anonymous" /></GcFormField>
       <p v-if="anonymous" class="text-gc-12 text-tx2">{{ copy.anonymousHint }}</p>
@@ -107,7 +120,7 @@ async function submit(): Promise<void> {
     </form>
     <template #actions>
       <GcButton size="sm" type="button" :disabled="sending" @click="close">{{ copy.close }}</GcButton>
-      <GcButton v-if="!receipt" size="sm" variant="primary" type="submit" :form="formId" :disabled="sending || loading || kinds.length === 0 || !emailValid">{{ sending ? copy.sending : copy.send }}</GcButton>
+      <GcButton size="sm" variant="primary" type="submit" :form="formId" :disabled="sending || loading || kinds.length === 0 || !emailValid">{{ sending ? copy.sending : copy.send }}</GcButton>
     </template>
   </GcModal>
 </template>

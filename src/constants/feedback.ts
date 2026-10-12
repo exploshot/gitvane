@@ -15,9 +15,12 @@ export const FEEDBACK_COPY = {
   failed: 'Could not reach the feedback service. Your draft is retained.',
   uncertain: 'Submission could not be confirmed. It may have reached YouTrack. Check your email before submitting again.',
   invalidEmail: 'Enter a valid email address, or send anonymously.',
-  received: (id: string) => `Feedback received: ${id}`,
+  received: 'Thanks, feedback received',
+  receivedWithId: (id: string) => `Thanks, feedback received: ${id}`,
+  successKey: 'feedback:success',
 } as const
 
 export const FEEDBACK_LIMITS = { email: 254, summary: 255, description: 32768 } as const
 export const FEEDBACK_ANONYMOUS_DEFAULT = true
+export const FEEDBACK_DEFAULT_KIND = 'Question'
 export const FEEDBACK_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/

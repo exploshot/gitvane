@@ -130,8 +130,8 @@ describe('useRemoteConnectionsWindow', () => {
     expect(job?.completedUnits).toBe(5)
   })
 
-  it('applies a terminal clone frame from daemon protocol version 16', async () => {
-    expect(REMOTE_PROTOCOL_VERSION).toBe(16)
+  it('applies a terminal clone frame from daemon protocol version 17', async () => {
+    expect(REMOTE_PROTOCOL_VERSION).toBe(17)
     const { clones } = setup()
     await flushPromises()
     seedCloneJob(clones)

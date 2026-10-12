@@ -8,7 +8,7 @@ import type { useReviewDensity } from '@/composables/useReviewDensity'
 import type { ReviewConstellationProps } from '@/composables/reviewConstellationTypes'
 import { reviewGroupLabels, reviewNodeRect, reviewNodeStyle, reviewOverviewPaths, reviewRelationEdgeStyle, visibleReviewEdges, visibleReviewNodes, visibleReviewRelationEdges } from '@/composables/reviewConstellationGeometry'
 import { REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX, REVIEW_CANVAS_FIT_PADDING_PX, REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_WINDOW_THRESHOLD, REVIEW_CANVAS_SIMPLIFY_ZOOM, REVIEW_CANVAS_EDGE_DETAIL_ZOOM, REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX, REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX, REVIEW_CANVAS_TILE_FONT_PX, reviewCanvasCardHeight, reviewCanvasFileHeight } from '@/constants/reviewCanvas'
-import type { ReviewStack } from '@/types/generated/bindings'
+import type { ReviewSection, ReviewStack } from '@/types/generated/bindings'
 
 export interface PlacedCard { node: ReviewCanvasNode; card: ReviewCanvasCard }
 
@@ -36,10 +36,11 @@ const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
   }
   return sizes
 })
-const constellation = computed(() => buildReviewConstellation(
-  props.analysis, view.visibleFiles.value, view.visibleSections.value,
-  view.foldGroups.value, null, nodeSizes.value,
-))
+const constellation = computed(() => props.density === '0.1x'
+  ? buildReviewConstellation(props.analysis, props.analysis?.files ?? [],
+    new Map<string, readonly ReviewSection[]>(), [], null, nodeSizes.value)
+  : buildReviewConstellation(props.analysis, view.visibleFiles.value, view.visibleSections.value,
+    view.foldGroups.value, null, nodeSizes.value))
 const fullConstellation = computed(() => buildReviewConstellation(
   props.analysis, props.analysis?.files ?? [],
   new Map((props.analysis?.files ?? []).map(file => [file.id, file.sectionTree?.sections ?? []])),
@@ -163,7 +164,7 @@ const tileLabelStyle = computed(() => ({ fontSize: `${REVIEW_CANVAS_TILE_FONT_PX
 
 function toggleMinimap(): void {
   minimapOpen.value = !minimapOpen.value
-  viewport.fitToView()
+  if (measured.value) viewport.fitToView()
 }
 
 const panStyle = computed(() => {

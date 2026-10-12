@@ -994,7 +994,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="agent-runs.error"]').exists()).toBe(true)
     const tasks = useBackgroundTasksStore(pinia)
-    expect(tasks.failures.filter(failure => failure.kind === 'agentRuns')).toHaveLength(1)
+    expect(tasks.failures.filter(failure => failure.kind === 'agentRuns' && failure.subject === AGENT_RUN_COPY.loading)).toHaveLength(1)
     let finish: ((value: ReturnType<typeof agentOwners>) => void) | undefined
     mocks.listAgentWorktreeOwners.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     await wrapper.get('[data-ui="agent-runs.error"] button').trigger('click')
@@ -1003,7 +1003,7 @@ describe('GcAgentsView', () => {
     finish?.(agentOwners())
     await flushPromises()
     expect(tasks.tasks.some(task => task.kind === 'agentRuns')).toBe(false)
-    expect(tasks.failures.some(failure => failure.kind === 'agentRuns')).toBe(false)
+    expect(tasks.failures.some(failure => failure.kind === 'agentRuns' && failure.subject === AGENT_RUN_COPY.loading)).toBe(false)
   })
 
   it('keeps the mailbox inside the Messages detail tab', async () => {

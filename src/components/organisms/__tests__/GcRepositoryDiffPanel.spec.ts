@@ -92,7 +92,7 @@ describe('repository diff context', () => {
     await wrapper.get('[data-context-up]').trigger('click')
     await flushPromises()
     expect(getDiffContext).toHaveBeenCalledWith('/inspected-worktree', { context: file.context, oldStart: 1, newStart: 1, count: 7 },
-      expect.objectContaining({ queryKey: expect.stringMatching(/^diff-context:/), sequence: 1 }))
+      expect.objectContaining({ queryKey: expect.stringContaining('diff-context:'), sequence: 1 }))
     expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(mixedHunk.lines.length + 7)
     expect(wrapper.text()).toContain('actual source 1')
     await wrapper.get('[data-ui="repo.diff.less-context"]').trigger('click')

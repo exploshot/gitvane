@@ -180,12 +180,16 @@ async function reply(threadId: string): Promise<void> {
   const submittedBody = replies[threadId] ?? ''
   const body = submittedBody.trim()
   if (body.length === 0) return
-  if (await localPullRequests.replyThread(props.tabId, threadId, body)
-    && replies[threadId] === submittedBody) replies[threadId] = ''
+  const replied = await localPullRequests.replyThread(props.tabId, threadId, body)
+  if (replied && replies[threadId] === submittedBody) replies[threadId] = ''
+  if (props.review.threadsError) messages.add({ key: `local-review:reply:${props.tabId}:${threadId}`,
+    severity: 'error', source: copy.title, text: props.review.threadsError })
 }
 
-function resolve(threadId: string, resolved: boolean): void {
-  void localPullRequests.resolveThread(props.tabId, threadId, resolved)
+async function resolve(threadId: string, resolved: boolean): Promise<void> {
+  await localPullRequests.resolveThread(props.tabId, threadId, resolved)
+  if (props.review.threadsError) messages.add({ key: `local-review:resolve:${props.tabId}:${threadId}`,
+    severity: 'error', source: copy.title, text: props.review.threadsError })
 }
 
 async function revise(threadId: string): Promise<void> {

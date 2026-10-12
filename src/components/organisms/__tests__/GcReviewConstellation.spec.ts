@@ -1016,14 +1016,14 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.get('.review-canvas-zoom').attributes('aria-label'))
       .toBe(REVIEW_CANVAS_ARIA.zoomPercent(Math.round(REVIEW_CANVAS_ZOOM_STEP * PERCENT)))
     const zoomedTranslate = stageTranslate(wrapper)
-    const pan = wheelEvent(-WHEEL_DELTA_PX, false)
+    const pan = wheelEvent(WHEEL_DELTA_PX, false)
     element.dispatchEvent(pan)
     await nextTick()
     expect(pan.defaultPrevented).toBe(true)
     expect(element.scrollTop).toBe(0)
     const pannedTranslate = stageTranslate(wrapper)
-    expect(pannedTranslate.x).toBeCloseTo(zoomedTranslate.x)
-    expect(pannedTranslate.y).toBeCloseTo(0)
+    expect(pannedTranslate.x).toBeCloseTo(0)
+    expect(pannedTranslate.y).toBeLessThan(zoomedTranslate.y)
   })
 
   it('scales card boxes and text together around the pointer without CSS zoom', async () => {

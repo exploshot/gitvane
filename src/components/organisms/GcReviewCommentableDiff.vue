@@ -123,6 +123,8 @@ watch(actionError, failure => {
 })
 
 const commentingEnabled = computed(() => props.reviewTabId !== null && props.baseOid !== null && props.headOid !== null)
+const disabledCommentTitle = computed(() => !commentActionsDisabled.value ? undefined
+  : draftRecord.value?.syncState === 'resolving' ? draftCopy.resolvingTitle : draftCopy.localAnalysisTitle)
 const activeLine = computed(() => commentingPath.value === props.path ? commentingLine.value : null)
 const composerStatusLabel = computed(() => draftsSaving.value
   ? draftCopy.saving
@@ -203,8 +205,8 @@ function publishedResolved(line: DiffLine): boolean {
             type="button"
             class="line-comment-affordance"
             :aria-disabled="commentActionsDisabled ? 'true' : undefined"
-            :title="commentActionsDisabled ? draftCopy.localAnalysisTitle : undefined"
-            :aria-description="commentActionsDisabled ? draftCopy.localAnalysisTitle : undefined"
+            :title="disabledCommentTitle"
+            :aria-description="disabledCommentTitle"
             :aria-label="commentAffordanceLabel(path, line)"
             @click="onAffordanceClick(line, $event)"
           >

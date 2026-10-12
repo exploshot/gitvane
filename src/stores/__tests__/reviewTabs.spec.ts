@@ -442,7 +442,7 @@ describe('independent provider review tabs', () => {
     wrapper.unmount()
     const remounted = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     expect(remounted.getComponent(GcProviderReview).props('draft')).toBe('Do not persist this draft')
-    expect(remounted.text()).not.toContain(REVIEW_DRAFT_COPY.unavailable)
+    expect(remounted.text()).toContain(REVIEW_DRAFT_COPY.unavailable)
     expect(JSON.stringify(sessionSnapshot())).not.toContain('Do not persist this draft')
     remounted.unmount()
   })

@@ -597,7 +597,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
     (IPC_COMMAND_MODULE, "validate_worktree_states_request"),
     (IPC_COMMAND_MODULE, "recover_stack_operations"),
     (IPC_COMMAND_MODULE, "global_signing_settings"),
-    (IPC_COMMAND_MODULE, "set_global_signing_value"),
+    (IPC_COMMAND_MODULE, "global_signing_value"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, CORE_ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),

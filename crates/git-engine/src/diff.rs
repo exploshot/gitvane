@@ -248,15 +248,26 @@ fn selectable_diff(
             let probe = live_diff(repo, staged, false)?;
             single_modified_path(&probe)
         };
-        let snapshot = match selected_path.as_deref() {
-            Some(path) => crate::staging::snapshot_path(repo, path)?,
-            None => crate::staging::snapshot(repo)?,
+        let selected_before = match selected_path.as_deref() {
+            Some(path) => Some(crate::staging::snapshot_path(repo, path)?),
+            None => None,
         };
+        let full_before =
+            if selected_path.is_none() { Some(crate::staging::snapshot(repo)?) } else { None };
         let diff = live_diff(repo, staged, false)?;
         if selected_path.is_some() && single_modified_path(&diff) != selected_path {
             return Err(crate::staging::selection_error());
         }
         let mut files = collect_diff_files(&diff, checkpoint)?;
+        let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
+        checkpoint()?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
+        checkpoint()?;
+        let snapshot = if selected_path.is_some() {
+            crate::staging::snapshot(repo)?
+        } else {
+            full_before.ok_or_else(crate::staging::selection_error)?
+        };
         for (file_index, file) in files.iter_mut().enumerate() {
             checkpoint()?;
             if file.hunks.is_empty() {
@@ -274,15 +285,13 @@ fn selectable_diff(
                 });
             }
         }
-        let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
-        checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
-        checkpoint()?;
-        let current = match selected_path.as_deref() {
-            Some(path) => crate::staging::snapshot_path(repo, path)?,
-            None => crate::staging::snapshot(repo)?,
-        };
-        if snapshot != current {
+        if let Some(path) = selected_path.as_deref() {
+            if selected_before.ok_or_else(crate::staging::selection_error)?
+                != crate::staging::snapshot_path(repo, path)?
+            {
+                return Err(crate::staging::selection_error());
+            }
+        } else if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
         }
         Ok(files)

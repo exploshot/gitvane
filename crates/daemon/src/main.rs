@@ -444,6 +444,7 @@ async fn serve_listener(
             completed = connections.join_next(), if !connections.is_empty() => {
                 match completed {
                     Some(Ok(Ok(()))) | None => {}
+                    Some(Ok(Err(shared_errors::Error::RemotePeerClosed))) => {}
                     Some(Ok(Err(error))) => eprintln!("{}: {error}", owned_runtime::CONNECTION_FAILED),
                     Some(Err(_)) => break Err(owned_runtime::lifecycle(invalid())),
                 }

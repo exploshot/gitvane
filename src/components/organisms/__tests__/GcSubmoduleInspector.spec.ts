@@ -137,7 +137,8 @@ describe('submodule inspector', () => {
   it('names the reason a dirty scan could not conclude', () => {
     const checkout = available({ dirty: { kind: 'unknown', reason: 'contentFiltersUnsupported' } })
     const wrapper = render({ inspection: inspection({ checkout }) })
-    expect(hook(wrapper, 'dirty-unknown').text()).toBe(SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported)
+    expect(hook(wrapper, 'dirty-unknown').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported)).toBe(true)
     expect(hook(wrapper, 'dirty-counts').exists()).toBe(false)
   })
 
@@ -148,7 +149,10 @@ describe('submodule inspector', () => {
     ['unreadable', { kind: 'present' }, { kind: 'unreadable', reason: 'bare' }],
   ] as const)('offers no open action for a %s submodule', (_case, presence, checkout) => {
     const wrapper = render({ entry: entry({ presence }), inspection: inspection({ entry: entry({ presence }), checkout }) })
-    expect(hook(wrapper, 'presence').text()).toContain(SUBMODULE_PRESENCE_LABELS[presence.kind])
+    if (presence.kind === 'refused') {
+      expect(hook(wrapper, 'presence').text()).toBe('')
+      expect(useMessagesStore().items.some(item => item.text === SUBMODULE_REFUSAL_LABELS[presence.reason])).toBe(true)
+    } else expect(hook(wrapper, 'presence').text()).toContain(SUBMODULE_PRESENCE_LABELS[presence.kind])
     expect(hook(wrapper, 'checkout').text()).toContain(SUBMODULE_CHECKOUT_LABELS[checkout.kind])
     expect(hook(wrapper, 'open').exists()).toBe(false)
     expect(wrapper.find('[data-ui="submodule-inspector.open-unavailable"]').exists()).toBe(false)

@@ -85,6 +85,7 @@ import {
 import type { IpcError, ProviderAccountView, Stack, StackBranchSummary, StackImportPreview, StackNavigationView, StackOperation, StackResolutionDetail, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
+  issueJobSequence: vi.fn(),
   getStackOperation: vi.fn(),
   reconcileStack: vi.fn(),
   readStackBranchSummaries: vi.fn(),
@@ -471,8 +472,11 @@ it('shows a mapped error toast when a repository lease holder blocks recovery', 
   expect(wrapper.find('[data-stack-recover-error]').exists()).toBe(false)
 })
 
+let jobSequence = 0
 beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  jobSequence = 0
+  mockCommands.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
   mockCommands.stackRevision.mockResolvedValue(ok(0))
   mockCommands.getStackOperation.mockImplementation(async (_repoPath: string, operationId: string) =>
     ok(stackOperationFixture({ id: operationId })),

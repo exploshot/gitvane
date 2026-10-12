@@ -530,7 +530,7 @@ describe('GcWorkspaceTabs', () => {
     const opened = workspace.repositoryTabFor(PICKED_REPO)
     expect(opened).not.toBeNull()
     expect(workspace.tabCount).toBeGreaterThan(countBefore)
-    expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id)
+    expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id, true)
   })
 
   it('surfaces a rejected picker dialog in the tab strip and keeps every open tab and its context', async () => {
@@ -616,7 +616,7 @@ describe('GcWorkspaceTabs', () => {
     const opened = workspace.repositoryTabFor(PICKED_REPO)
     expect(opened).not.toBeNull()
     expect(workspace.tabCount).toBe(countBefore + OPENED_TAB_COUNT_DELTA)
-    expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id)
+    expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id, true)
   })
 
   it('renders picker failure text as text, never as markup', async () => {

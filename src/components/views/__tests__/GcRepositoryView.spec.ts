@@ -573,7 +573,7 @@ describe('GcRepositoryView', () => {
     expect(toasts.items.some(toast => toast.key === key)).toBe(false)
   })
 
-  it.each(['repository_not_in_session', 'index'] as const)('publishes history load failures by typed code: %s', async code => {
+  it.each(['repository_not_in_session', 'git'] as const)('publishes history load failures by typed code: %s', async code => {
     const path = '/history-failure'
     commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
     const { store, pinia } = mountView()

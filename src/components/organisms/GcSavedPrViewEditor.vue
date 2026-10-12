@@ -26,6 +26,7 @@ import {
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useMessagesStore } from '@/stores/messages'
 import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
 import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
@@ -50,6 +51,11 @@ const operator = ref<'and' | 'or'>('and')
 const rawMode = ref(false)
 const rawQuery = ref('')
 const rejectedClauses = ref<string[]>([])
+const messages = useMessagesStore()
+watch(rejectedClauses, clauses => {
+  for (const clause of clauses) messages.add({ key: JSON.stringify([props.savedId ?? props.namespace, clause]),
+    severity: 'error', source: SAVED_PR_VIEW_COPY.editTitle, text: clause })
+})
 const preview = ref<SavedPrViewMatchPreview | null>(null)
 const previewing = ref(false)
 const previewError = ref<string | null>(null)
@@ -247,8 +253,7 @@ function submit(): void {
        />
       </GcFormField>
 
-      <div v-for="(clause, index) in rejectedClauses" :key="index" :data-ui="`${namespace}.invalid-clause`" class="saved-view-invalid-clause">
-        <span>{{ clause }}</span>
+      <div v-for="(clause, index) in rejectedClauses" :key="`${clause}:${index}`" :data-ui="`${namespace}.invalid-clause`" class="saved-view-invalid-clause">
         <GcButton size="micro" variant="ghost" type="button" :data-ui="`${namespace}.invalid-clause.remove`" @click="removeRejectedClause(index)">{{ SAVED_PR_VIEW_COPY.removeCondition }}</GcButton>
       </div>
 

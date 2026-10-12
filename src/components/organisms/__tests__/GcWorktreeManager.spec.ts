@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
@@ -124,7 +123,7 @@ function menuEntry(entries: DOMWrapper<HTMLButtonElement>[], label: string): DOM
 }
 
 function menuReasons(wrapper: ManagerWrapper): string[] {
-  const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
+  const reasons = wrapper.get('[role="menu"]').findAll('.sr-only').map((reason) => reason.text())
   expect(reasons.length).toBeGreaterThan(0)
   return reasons
 }
@@ -173,7 +172,8 @@ it('shows an unreadable linked worktree with its typed reason', async () => {
   const { wrapper } = await mountManager()
   const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
   expect(row.get('[data-worktree-state="unavailable"]').text()).toBe('')
-  expect(row.text()).toContain(WORKTREE_COPY.permissionDenied)
+  expect(row.text()).not.toContain(WORKTREE_COPY.permissionDenied)
+  expect(useMessagesStore().items.some(item => item.text === WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)).toBe(true)
   expect(row.find('[data-worktree-remove]').exists()).toBe(false)
   expect(row.find('[data-worktree-break-lease]').exists()).toBe(false)
   expect(row.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
@@ -590,7 +590,7 @@ describe('GcWorktreeManager', () => {
       WORKTREE_COPY.open, WORKTREE_COPY.remove, menuLabels.lockWorktree, menuLabels.removeWorktreeAndBranch,
     ])
     for (const entry of entries) expect(entry.attributes('aria-disabled')).toBeUndefined()
-    expect(wrapper.findAllComponents(GcTooltip)).toHaveLength(0)
+    expect(wrapper.get('[role="menu"]').findAll('.sr-only')).toHaveLength(0)
   })
 
   it('locks an unlocked worktree through the engine', async () => {
@@ -801,7 +801,6 @@ describe('GcWorktreeManager', () => {
     const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
     const remove = row.get('[data-worktree-remove]')
     expect(remove.attributes('disabled')).toBeDefined()
-    expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.mutationBlocked)
     const entries = await openRowMenu(wrapper, linked.path)
     const removeEntry = menuEntry(entries, WORKTREE_COPY.remove)
     expect(removeEntry.attributes('aria-disabled')).toBe('true')
@@ -817,8 +816,8 @@ describe('GcWorktreeManager', () => {
     const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
     const remove = row.get('[data-worktree-remove]')
     expect(remove.attributes('disabled')).toBeDefined()
-    expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.leaseStatusUnknown)
     const entries = await openRowMenu(wrapper, linked.path)
+    expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.leaseStatusUnknown)
     expect(menuEntry(entries, WORKTREE_COPY.remove).attributes('aria-disabled')).toBe('true')
     expect(menuEntry(entries, menuLabels.lockWorktree).attributes('aria-disabled')).toBe('true')
     await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
@@ -887,6 +886,7 @@ describe('GcWorktreeManager', () => {
     expect(badge.get('[data-ui="worktree-lease-owner"]').text()).toBe(AGENT_LEASE_COPY.owner(AGENT_LEASE.owner))
     expect(badge.get('[data-ui="worktree-lease-task"]').text()).toBe(AGENT_LEASE_COPY.task(AGENT_LEASE.taskId))
     expect(row.get('[data-worktree-remove]').attributes('disabled')).toBeDefined()
+    await openRowMenu(wrapper, linked.path)
     expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.mutationBlocked)
 
     const breakButton = row.get('[data-worktree-break-lease]')
@@ -924,6 +924,7 @@ describe('GcWorktreeManager', () => {
     expect(row.get('[data-ui="worktree-lease-remaining"]').text()).toBe(AGENT_LEASE_COPY.remaining('0m 00s'))
     expect(row.attributes('data-worktree-leased')).toBe('true')
     expect(row.get('[data-worktree-remove]').attributes('disabled')).toBeDefined()
+    await openRowMenu(wrapper, linked.path)
     expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.mutationBlocked)
   })
 })

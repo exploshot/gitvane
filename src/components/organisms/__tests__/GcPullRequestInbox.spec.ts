@@ -300,16 +300,16 @@ describe('GcPullRequestInbox', () => {
 
     const chips = wrapper.findAll('[data-ui="pr-inbox.filter-chip"]')
     expect(chips).toHaveLength(3)
-    expect(chips.map((chip) => chip.get('span').text())).toEqual([
-      PR_INBOX_COPY.titleFilterChip('widget'),
-      PR_INBOX_COPY.repositoryFilterChip('next-git-gui'),
-      PR_INBOX_COPY.draftsExcludedFilterChip,
+    expect(chips.map((chip) => chip.attributes('aria-label'))).toEqual([
+      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.titleFilterChip('widget')),
+      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.repositoryFilterChip('next-git-gui')),
+      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.draftsExcludedFilterChip),
     ])
     await chips[1]?.trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('[data-ui="pr-inbox.filter-chip"]').map((chip) => chip.get('span').text())).toEqual([
-      PR_INBOX_COPY.titleFilterChip('widget'),
-      PR_INBOX_COPY.draftsExcludedFilterChip,
+    expect(wrapper.findAll('[data-ui="pr-inbox.filter-chip"]').map((chip) => chip.attributes('aria-label'))).toEqual([
+      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.titleFilterChip('widget')),
+      PR_INBOX_COPY.removeFilter(PR_INBOX_COPY.draftsExcludedFilterChip),
     ])
   })
 

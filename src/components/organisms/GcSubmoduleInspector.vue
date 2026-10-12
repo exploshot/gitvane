@@ -17,10 +17,12 @@ import {
   SUBMODULE_CHECKOUT_LABELS,
   SUBMODULE_COPY as copy,
   SUBMODULE_DIRTY_LABELS,
+  SUBMODULE_DIRTY_UNKNOWN_LABELS,
   SUBMODULE_HEAD_LABELS,
   SUBMODULE_HEAD_PIN_LABELS,
   SUBMODULE_INDEX_PIN_LABELS,
   SUBMODULE_PRESENCE_LABELS,
+  SUBMODULE_REFUSAL_LABELS,
   SUBMODULE_UNINITIALIZED_PRESENCE_KINDS,
   SUBMODULE_URL_SCHEME_LABELS,
 } from '@/constants/submodules'
@@ -52,6 +54,21 @@ const checkout = computed(() => props.inspection === null ? null : props.inspect
 const available = computed(() => props.inspection === null ? null : submoduleCheckoutDetail(props.inspection.checkout))
 const dirty = computed(() => available.value?.dirty ?? null)
 const backgroundTasks = useBackgroundTasksStore()
+const dirtyUnknown = computed(() => dirty.value?.kind === 'unknown' ? SUBMODULE_DIRTY_UNKNOWN_LABELS[dirty.value.reason] : null)
+const refusal = computed(() => {
+  const presence = entry.value?.presence
+  if (presence?.kind === 'refused') return SUBMODULE_REFUSAL_LABELS[presence.reason]
+  const state = checkout.value
+  return state?.kind === 'refused' ? SUBMODULE_REFUSAL_LABELS[state.reason] : null
+})
+watch(dirtyUnknown, reason => {
+  if (reason) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath ?? null,
+    subject: copy.inspector, identityKey: `${props.path}:dirty` }, reason)
+}, { immediate: true })
+watch(refusal, reason => {
+  if (reason) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath ?? null,
+    subject: copy.inspector, identityKey: `${props.path}:refusal` }, reason)
+}, { immediate: true })
 const matchLabel = (value: boolean | null): string => value === null ? copy.unknownMatch : value ? copy.matches : copy.differs
 const isUninitialized = computed(() => entry.value !== null && SUBMODULE_UNINITIALIZED_PRESENCE_KINDS.has(entry.value.presence.kind))
 const removeConfirmation = ref<{ path: string; repoPath: string | null | undefined } | null>(null)

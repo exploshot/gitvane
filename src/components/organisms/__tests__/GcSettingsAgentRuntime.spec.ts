@@ -26,7 +26,7 @@ describe('agent runtime settings', () => {
     settings.loaded = true
     const wrapper = mount(GcSettingsAgents, { global: { plugins: [pinia] } })
     await flushPromises()
-    expect(wrapper.findAll('[title="Not installed on host"]')).toHaveLength(3)
+    expect(wrapper.findAll('button[title="Not installed on host"]')).toHaveLength(3)
     expect(wrapper.findAll('button:disabled').length).toBeGreaterThan(0)
     expect(wrapper.text()).toContain('No persistent MCP endpoint')
     await wrapper.get('#agent-concurrency').setValue('3')

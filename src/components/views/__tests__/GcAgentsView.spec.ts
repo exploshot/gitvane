@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { computed } from 'vue'
 
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AgentBusApiError } from '@/api/agentBus'
@@ -46,6 +47,7 @@ const busMocks = vi.hoisted(() => ({
 const flowMocks = vi.hoisted(() => ({ getFlowExecutionForRun: vi.fn() }))
 
 const commands = vi.hoisted(() => ({
+  issueJobSequence: vi.fn(),
   openLocalPullRequest: vi.fn(), createLocalPullRequest: vi.fn(), advanceLocalPullRequest: vi.fn(),
   resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(),
   getWorktreeState: vi.fn(),
@@ -61,9 +63,13 @@ vi.mock('@/api/agentBus', () => ({
   },
 }))
 vi.mock('@/components/organisms/GcFlowsView.vue', () => ({
-  default: { props: ['runs', 'runsPhase', 'runId', 'runDetail', 'runHistoryPhase', 'showRun', 'busPrincipalId'],
-    emits: ['selectRun', 'openWorkbench'],
-    template: '<div data-ui="agent-workspace.flows">Flow library<aside class="agents-flow-list"><button v-for="run in runs" :key="run.runId" @click="$emit(\'selectRun\', run.runId)">{{ run.displayName || run.kind }} {{ run.runId }}</button><p v-if="runs.length === 0">{{ runsPhase }}</p></aside><div class="agents-flow-main"><span v-if="showRun" data-ui="agent-workspace.flows.state">{{ runHistoryPhase }}</span><span v-if="showRun && runDetail" data-ui="agent-workspace.flows.steps">{{ runId }} {{ runDetail.steps[0]?.kind }} {{ runDetail.artifacts[0]?.kind }}</span><button v-if="showRun && runs.some(run => run.runId === runId)" data-ui="agent-workspace.flows.open-workbench" @click="$emit(\'openWorkbench\')">Open in Workbench</button></div></div>' },
+  default: { props: ['runId', 'runDetail', 'runHistoryPhase', 'showRun', 'busPrincipalId'],
+    emits: ['openRun', 'openWorkbench'],
+    setup: () => {
+      const runs = useAgentRunsStore()
+      return { visibleRuns: computed(() => runs.phase === 'ready' ? Object.values(runs.runs) : []), runsPhase: computed(() => runs.phase) }
+    },
+    template: '<div data-ui="agent-workspace.flows">Flow library<aside class="agents-flow-list"><button v-for="run in visibleRuns" :key="run.runId" @click="$emit(\'openRun\', run.runId)">{{ run.displayName || run.kind }} {{ run.runId }}</button><p v-if="visibleRuns.length === 0">{{ runsPhase }}</p></aside><div class="agents-flow-main"><span v-if="showRun" data-ui="agent-workspace.flows.state">{{ runHistoryPhase }}</span><span v-if="showRun && runDetail" data-ui="agent-workspace.flows.steps">{{ runId }} {{ runDetail.steps[0]?.kind }} {{ runDetail.artifacts[0]?.kind }}</span><button v-if="showRun && visibleRuns.some(run => run.runId === runId)" data-ui="agent-workspace.flows.open-workbench" @click="$emit(\'openWorkbench\')">Open in Workbench</button></div></div>' },
 }))
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -72,7 +78,9 @@ vi.mock('@/types/generated/bindings', async () => {
 
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals() })
+let jobSequence = 0
 beforeEach(() => {
+  jobSequence = 0
   flowMocks.getFlowExecutionForRun.mockReset()
   flowMocks.getFlowExecutionForRun.mockResolvedValue(null)
   for (const mock of Object.values(mocks)) mock.mockReset()
@@ -82,6 +90,7 @@ beforeEach(() => {
   busMocks.listAgentBusHeldDeliveries.mockResolvedValue({ rows: [], nextSeq: 0, hasMore: false })
   busMocks.releaseAgentBusHeldDelivery.mockResolvedValue(undefined)
   for (const mock of Object.values(commands)) mock.mockReset()
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
   mocks.getAgentRunStats.mockResolvedValue({ state: 'ready', value: { repositoryId: AGENT_TEST_REPOSITORY, byAgentType: [] } })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())

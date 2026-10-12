@@ -220,6 +220,7 @@ const {
               <GcListRow
                 v-bind="treeItem(row) ?? {}"
                 :title="SUBMODULE_COPY.select(row.entry.path)"
+                :aria-label="row.entry.path"
                 :selected="row.entry.path === selectedSubmodule"
                 :aria-current="row.entry.path === selectedSubmodule ? 'true' : undefined"
                 density="compact"

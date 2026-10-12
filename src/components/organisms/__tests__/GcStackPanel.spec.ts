@@ -87,6 +87,7 @@ import type { IpcError, ProviderAccountView, Stack, StackBranchSummary, StackImp
 const mockCommands = vi.hoisted(() => ({
   issueJobSequence: vi.fn(),
   listBranches: vi.fn(),
+  getWorktreeOverlaps: vi.fn(),
   getStackOperation: vi.fn(),
   reconcileStack: vi.fn(),
   readStackBranchSummaries: vi.fn(),
@@ -478,6 +479,7 @@ beforeEach(() => {
   jobSequence = 0
   mockCommands.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
   mockCommands.listBranches.mockImplementation(async () => ok([...liveTips()].map(([name, targetSha]) => makeBranch(name, targetSha))))
+  mockCommands.getWorktreeOverlaps.mockResolvedValue(ok({ generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [] }))
   mockCommands.stackRevision.mockResolvedValue(ok(0))
   mockCommands.getStackOperation.mockImplementation(async (_repoPath: string, operationId: string) =>
     ok(stackOperationFixture({ id: operationId })),
@@ -974,7 +976,7 @@ describe('GcStackPanel', () => {
     mockCommands.createStack.mockResolvedValue({
       status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
     })
-    const { wrapper, store, toasts } = panel()
+    const { wrapper, store } = panel()
     await flushPromises()
 
     await wrapper.get('[data-stack-create]').trigger('click')
@@ -988,7 +990,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
     expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
-    expect(toasts.items).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.severity === 'error')).toBe(true)
     expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
     expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
     await store.reload(repoPath)
@@ -1208,7 +1210,7 @@ describe('GcStackPanel', () => {
   it('NGG-1721 routes a missing repository from branch summaries to the shared unavailable state', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-    const { wrapper, store, toasts } = panel(liveTips([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
     mockCommands.readStackBranchSummaries.mockResolvedValueOnce({
@@ -1222,7 +1224,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
-    expect(toasts.items).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.severity === 'error')).toBe(true)
 
     await store.reload(repoPath)
     await flushPromises()
@@ -1266,7 +1268,7 @@ describe('GcStackPanel', () => {
   it('NGG-1721 routes a missing repository from provider projection to the shared unavailable state', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-    const { wrapper, store, toasts } = panel(liveTips([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
 
     vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce({
@@ -1279,7 +1281,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
-    expect(toasts.items).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.severity === 'error')).toBe(true)
 
     await store.reload(repoPath)
     await flushPromises()
@@ -1530,7 +1532,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.get('.sp-title-name h2').text()).toBe(second.displayName)
     expect(wrapper.findAll('.sp-stack-card')).toHaveLength(2)
-    expect(toasts.items).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.severity === 'error')).toBe(true)
   })
 
   it('NGG-1721 keeps restore operations on one row with relative time and expandable branch names', async () => {
@@ -1770,7 +1772,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-restore-refused]')).toHaveLength(2)
     const changed = wrapper.get(`[data-stack-restore-point="${FOREIGN_OPERATION_ID}"] [data-stack-restore-refused]`)
-    expect(wrapper.findAllComponents(GcStatusPill).find((pill) => pill.attributes('data-stack-restore-refused') !== undefined)?.props('tone')).toBe('neutral')
+    expect(wrapper.get(`[data-stack-restore-point="${FOREIGN_OPERATION_ID}"]`).getComponent(GcStatusPill).props('tone')).toBe('neutral')
     expect(changed.text()).toBe(STACK_COPY.restorePointStackChanged)
     expect(changed.text()).not.toContain(STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged)
     expect(useMessagesStore().items.some(item => item.text === STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied)).toBe(false)
@@ -3040,7 +3042,7 @@ describe('GcStackPanel', () => {
     expect(preview.membershipChoices.every((choice) => choice.keep === 'imported')).toBe(true)
     mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(preview)))
 
-    const { wrapper } = await importPreviewPanel(preview)
+    const { wrapper, store } = await importPreviewPanel(preview)
     const imported = preview.stacks.map((stack) => ({
       ...stack,
       provenance: { kind: 'imported' as const, record: stackImportOutcomeFixture(preview).record },
@@ -3059,10 +3061,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('[data-stack-import-unverified-hints]').text()).toContain('1 pull request hint')
-    expect(wrapper.get('[data-stack-import-verification-issues]').text()).toContain(
-      'No pull request matched the imported branch and commit.',
-    )
+    expect(store.stateFor(repoPath).unverifiedImportHintCount).toBe(1)
+    expect(useMessagesStore().items.some(item => item.text === 'No pull request matched the imported branch and commit.')).toBe(true)
     const submitted = mockCommands.confirmStackImport.mock.calls[0]
     expect(submitted[0]).toBe(repoPath)
     expect(submitted[1]).toBe(GRAPHITE_TOOL)
@@ -3084,9 +3084,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('[data-stack-import-verification-issues]').text()).toContain(
-      STACK_IMPORT_VERIFICATION_REASON_LABELS.unsupportedRemote,
-    )
+    expect(useMessagesStore().items.some(item => item.text === STACK_IMPORT_VERIFICATION_REASON_LABELS.unsupportedRemote)).toBe(true)
   })
 
   it('renders the typed refusal when the submitted membership selection no longer matches the preview', async () => {
@@ -3323,7 +3321,8 @@ describe('stack QA regressions', () => {
     const title = wrapper.get('[data-stack-restore-title]')
     expect(title.text()).toBe(STACK_COPY.restorePointOperation)
     expect(wrapper.get('[data-stack-restore-point]').text()).toContain(STACK_COPY.nodeCount(1))
-    expect(wrapper.get('[data-stack-restore-point]').get('details').text()).toContain('feature/b')
+    await wrapper.get('[data-stack-restore-point] .sp-restore-disclosure').trigger('click')
+    expect(wrapper.get('[data-stack-restore-point] .sp-restore-branches').text()).toContain('feature/b')
     expect(title.text()).not.toContain(operation.id)
     expect(title.text()).not.toContain(operation.stackId)
     expect(title.attributes('title')).toContain(operation.id)
@@ -3445,7 +3444,7 @@ describe('stack QA regressions', () => {
       const rows = stackRows(wrapper)
       expect(rows.length).toBeGreaterThan(0)
       expect(rows).toHaveLength(diamondStackFixture().nodes.length)
-      expect(useMessagesStore().items.some(item => item.detail === RAW_IPC_MESSAGE)).toBe(true)
+      expect(useMessagesStore().items.some(item => item.text === RAW_IPC_MESSAGE)).toBe(true)
       for (const row of rows) {
         expect(row.props('verdict')).toBeNull()
         expect(row.get('[data-stack-current-state]').text()).toBe(kind === 'paused' && row.props('branchName') === 'feature/c' ? STACK_OUTCOME_LABELS.conflicted : STACK_COPY.nodeNotChecked)

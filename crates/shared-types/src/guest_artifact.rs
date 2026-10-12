@@ -53,7 +53,7 @@ pub trait GuestLayerFetch<S>: Send + Sync {
     ) -> GuestLayerFetchFuture<'a>;
 }
 
-fn valid_digest(digest: &str) -> bool {
+pub fn valid_digest(digest: &str) -> bool {
     digest.len() == SHA256_HEX_BYTES
         && digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }

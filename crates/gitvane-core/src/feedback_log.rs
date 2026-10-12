@@ -25,13 +25,15 @@ fn cap_file(path: &Path) -> Result<u64> {
     }
     let bytes = fs::read(path).map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_IO })?;
     let limit = MAX_LOG_FILE_BYTES as usize;
-    let start = if bytes.get(limit.saturating_sub(1)) == Some(&b'\n') {
-        limit
+    let tail_start = bytes.len() - limit;
+    let starts_on_line_boundary = tail_start == 0 || bytes[tail_start - 1] == b'\n';
+    let start = if starts_on_line_boundary {
+        tail_start
     } else {
-        bytes[limit..]
+        bytes[tail_start..]
             .iter()
             .position(|byte| *byte == b'\n')
-            .map_or(bytes.len(), |offset| limit + offset + 1)
+            .map_or(tail_start, |offset| tail_start + offset + 1)
     };
     fs::write(path, &bytes[start..])
         .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_IO })?;

@@ -60,6 +60,7 @@ const OPTION_LIKE_POSITIONAL: &str =
 const OPTION_PREFIX: char = '-';
 pub(crate) const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
 const FILE_SAVE_TOOL: &str = "git.file.save";
+const LAYER_FETCH_TOOL: &str = "layer.fetch";
 const FILE_READ_TOOL: &str = "git.file.read";
 const PATCH_APPLY_TOOL: &str = "git.patch.apply";
 const PATCH_FROM_COMMIT_TOOL: &str = "git.patch.from-commit";
@@ -692,6 +693,17 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             all_of.push(source_clause);
         } else {
             schema["allOf"] = json!([source_clause]);
+        }
+    }
+    if tool == LAYER_FETCH_TOOL {
+        let selection = json!({"anyOf": [
+            {"required": ["name"]},
+            {"required": ["all"], "properties": {"all": {"const": true}}}
+        ]});
+        if let Some(all_of) = schema["allOf"].as_array_mut() {
+            all_of.push(selection);
+        } else {
+            schema["allOf"] = json!([selection]);
         }
     }
     let mut conflicts = BTreeMap::new();

@@ -226,6 +226,6 @@ fn unreachable_remote_refuses_non_repository_settings_before_connecting() {
         assert_eq!(reply["status"], "failure", "{reply}");
         assert_eq!(reply["code"], "validation", "{reply}");
         assert_eq!(reply["class"], "invalid_input", "{reply}");
-        assert_eq!(reply["message"], message, "{reply}");
+        assert_eq!(reply["message"], format!("validation rejected input: {message}"), "{reply}");
     }
 }

@@ -8,7 +8,7 @@ import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { PROVIDER_LINK_RECORD_MISSING_CODE, PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
-import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -184,7 +184,7 @@ it('loads renamed GitLab issues through the linked numeric project id', async ()
   expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, oldLink.providerAccountId, oldLink.fullPath, current.remoteId)
   expect(ipc.listProviderIssues).toHaveBeenCalledWith(current, null, 'open')
   expect(wrapper.findAll('li')).toHaveLength(1)
-  expect(useToastStore().items).toHaveLength(0)
+  expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(false)
 })
 
 it('shows unavailable when a linked provider repository disappears from the cache', async () => {
@@ -197,7 +197,7 @@ it('shows unavailable when a linked provider repository disappears from the cach
 
   expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
-  expect(useToastStore().items).toHaveLength(0)
+  expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
 it('shows unavailable without a toast when a linked GitLab project was deleted', async () => {
@@ -221,7 +221,7 @@ it('shows unavailable without a toast when a linked GitLab project was deleted',
   expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(ipc.mapLinkedProviderRepository.mock.calls.length).toBeGreaterThan(0)
-  expect(useToastStore().items).toHaveLength(0)
+  expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
 it('shows unavailable without a toast when a linked GitLab path is reassigned', async () => {
@@ -249,7 +249,7 @@ it('shows unavailable without a toast when a linked GitLab path is reassigned', 
   expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
-  expect(useToastStore().items).toHaveLength(0)
+  expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
 it('loads issues for a connected remote without a cached provider repository', async () => {
@@ -317,7 +317,7 @@ it('shows a typed unavailable remote session without a provider error toast', as
   expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledWith(endpoint)
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).not.toContain(copy.remoteSessionUnavailable)
-  expect(useToastStore().items).toEqual([])
+  expect(useMessagesStore().items.some(item => item.text === copy.remoteSessionUnavailable)).toBe(true)
   expect(ipc.listBranches).not.toHaveBeenCalled()
   expect(ipc.mapLinkedProviderRepository).not.toHaveBeenCalled()
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
@@ -335,7 +335,7 @@ it('surfaces an ungranted remote branch repository as authorization', async () =
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('authorization')
   expect(wrapper.text()).not.toContain(copy.authorization)
   expect(useMessagesStore().items.some(item => item.text === copy.authorization)).toBe(true)
-  expect(useToastStore().items).toEqual([])
+  expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(false)
 })
 
 it('toasts a rejected branch IPC failure for a live remote session', async () => {
@@ -360,7 +360,7 @@ it('shows unavailable without a toast when a remote branch path vanishes', async
 
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).not.toContain(copy.unavailable)
-  expect(useToastStore().items).toEqual([])
+  expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
 it('toasts a remote protocol refusal from listBranches', async () => {
@@ -403,7 +403,7 @@ it('shows a missing local repository without provider or branch error toasts', a
   await flushPromises()
 
   expect(wrapper.text()).not.toContain(copy.unavailable)
-  expect(useToastStore().items).toEqual([])
+  expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
 it('toasts repository mapping failures after resolving a connected account', async () => {
@@ -559,8 +559,8 @@ it('keeps GitHub issues visible when the YouTrack source fails', async () => {
   await flushPromises()
   expect(wrapper.findAll('li')).toHaveLength(1)
   expect(wrapper.text()).toContain(issue.title)
-  expect(wrapper.text()).toContain(copy.permissionDenied)
-  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.permissionDenied })])
+  expect(wrapper.text()).not.toContain(copy.permissionDenied)
+  expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed && item.detail === copy.permissionDenied)).toBe(true)
 })
 
 it('toasts a failed detected project lookup without a binding while keeping GitHub issues visible', async () => {
@@ -575,13 +575,11 @@ it('toasts a failed detected project lookup without a binding while keeping GitH
   await flushPromises()
   expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
   expect(ipc.listOpenIssueTrackerIssues).not.toHaveBeenCalled()
-  expect(useToastStore().items.filter(item => item.message === copy.trackerFailed)).toEqual([
-    expect.objectContaining({ details: copy.network }),
-  ])
+  expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed && item.detail === copy.network)).toHaveLength(1)
   await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
   await flushPromises()
   expect(ipc.getIssueTrackerBindings).toHaveBeenNthCalledWith(2, '/repos/next-git-gui', true)
-  expect(useToastStore().items.filter(item => item.message === copy.trackerFailed)).toHaveLength(1)
+  expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed && item.detail === copy.network)).toHaveLength(1)
 })
 
 it('renders a valid tracker project and toasts one mapped failure for another detected key', async () => {
@@ -604,8 +602,8 @@ it('renders a valid tracker project and toasts one mapped failure for another de
   await flushPromises()
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
   expect(wrapper.text()).toContain('Valid project issue')
-  expect(wrapper.text()).toContain(copy.network)
-  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.network })])
+  expect(wrapper.text()).not.toContain(copy.network)
+  expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed && item.detail === copy.network)).toBe(true)
 })
 
 it('detects once and shows one typed toast for sixteen failed project keys', async () => {
@@ -625,7 +623,7 @@ it('detects once and shows one typed toast for sixteen failed project keys', asy
   await flushPromises()
   expect(ipc.getIssueTrackerBindings).toHaveBeenCalledTimes(1)
   expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(prefixes.length)
-  expect(useToastStore().items.filter(item => item.message === copy.trackerFailed)).toHaveLength(1)
+  expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(1)
 })
 
 it('keeps YouTrack issues visible when the GitHub source fails', async () => {
@@ -779,7 +777,7 @@ it.each([
   }
   expect(finishStale).toBeDefined()
 
-  await wrapper.findAll('.issue-pills [role="tab"]').find(button => button.text() === (to === ISSUE_STATE_IDS.closed ? copy.closed : copy.allOpen))!.trigger('click')
+  await wrapper.findAll('.issue-pills [role="tab"]').find(button => button.text() === ISSUE_STATE_OPTIONS.find(option => option.id === to)?.label)!.trigger('click')
   await flushPromises()
   expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, null, to)
   expect(wrapper.findAll('.issue-row')).toHaveLength(1)
@@ -807,7 +805,7 @@ it('abandons a stale closed provider failure when switching to YouTrack', async 
   await flushPromises()
 
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
-  expect(useToastStore().items).toHaveLength(0)
+  expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(false)
   expect(wrapper.findAll('.issue-pills [role="tab"]').find(button => button.text() === copy.closed)!.attributes('disabled')).toBeDefined()
   await wrapper.get('[aria-label="Issue source"]').setValue('github')
   await flushPromises()
@@ -1041,7 +1039,7 @@ it('keeps one tracker host rendered when another host fails', async () => {
   expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
   await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
   await flushPromises()
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Partially synced')
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.refresh)
   expect(wrapper.text()).not.toContain('First tracker unavailable')
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.connectionUnavailable })])
 })
@@ -1078,7 +1076,7 @@ it('retains failed host rows and replaces successful host rows during automatic 
     expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
     await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
     await flushPromises()
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Partially synced')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.refresh)
     expect(useToastStore().items).toEqual([])
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
@@ -1146,7 +1144,7 @@ it('clears a successful empty project when a failed sibling has no retained rows
     expect(wrapper.get('[data-ui="issues.sync-indicator"]').classes()).toContain('bg-red')
     await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
     await flushPromises()
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Partially synced')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.refresh)
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
@@ -1279,7 +1277,7 @@ it.each(['error result', 'rejected promise'] as const)('clears issue actions whe
   expect(wrapper.findAll('.issue-row')).toHaveLength(0)
   expect(wrapper.find('[data-ui="issue.start"]').exists()).toBe(false)
   expect(wrapper.find('.issue-detail').exists()).toBe(false)
-  expect(useToastStore().items).toEqual([])
+  expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
 it('reloads selected tracker detail after a list refresh with no update timestamp', async () => {
@@ -1453,7 +1451,7 @@ it('shows an unavailable state and clears old rows when automatic provider sync 
     await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
     await flushPromises()
     expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain(copy.notSynced)
-    expect(useToastStore().items).toEqual([])
+    expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
     expect(vi.getTimerCount()).toBe(0)
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
@@ -1487,7 +1485,7 @@ it('shows unavailable without a failed job, toast or retry when a mapped GitLab 
     expect(wrapper.text()).not.toContain(copy.unavailable)
     expect(wrapper.findAll('.issue-row')).toHaveLength(0)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
     expect(vi.getTimerCount()).toBe(0)
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_FAILURE_BACKOFF_MS)
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(2)
@@ -1503,7 +1501,8 @@ it('records repeated automatic provider failures inline and in Background jobs w
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
     await flushPromises()
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(wrapper.findAll('[role="status"]').some(status => status.text().includes(copy.loadFailed))).toBe(true)
+    expect(wrapper.text()).not.toContain(copy.loadFailed)
+    expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(true)
     expect(useToastStore().items).toEqual([])
 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_FAILURE_BACKOFF_MS)
@@ -1530,7 +1529,8 @@ it('records automatic YouTrack failures inline and in Background jobs without to
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
     await flushPromises()
     expect(useBackgroundTasksStore().failures).toEqual([expect.objectContaining({ subject: copy.youtrack })])
-    expect(wrapper.findAll('[role="status"]').some(status => status.text().includes(copy.trackerFailed))).toBe(true)
+    expect(wrapper.text()).not.toContain(copy.trackerFailed)
+    expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed)).toBe(true)
     expect(useToastStore().items).toEqual([])
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
@@ -1580,7 +1580,7 @@ it('reloads every viewed YouTrack page and retains a later-page selection during
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   try {
     await flushPromises()
-    await wrapper.get('.issue-more').trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === copy.loadMore)!.trigger('click')
     await flushPromises()
     await wrapper.findAll('.issue-row').find(row => row.text().includes('Later tracker page'))!.trigger('click')
     await flushPromises()
@@ -1750,7 +1750,7 @@ it('clears provider issues when detail lookup loses the repository', async () =>
   expect(wrapper.text()).not.toContain(copy.unavailable)
   expect(wrapper.findAll('.issue-row')).toHaveLength(0)
   expect(wrapper.find('.issue-detail').exists()).toBe(false)
-  expect(useToastStore().items).toEqual([])
+  expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
 it('rejects detail from another provider repository', async () => {

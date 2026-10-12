@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import patch
 
+import ts_source
 from tools.ci import install_cli
 
 
@@ -188,7 +189,7 @@ class CliInstallTests(unittest.TestCase):
 
     def test_builders_export_both_native_binaries(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
-        builders = [source.split(f'  async {name}(', 1)[1].split('\n  }', 1)[0]
+        builders = [ts_source.method_body(source, name)
                     for name in ('cliBuild', 'cliBuildLinux')]
         self.assertEqual(len(builders), 2)
         for builder in builders:

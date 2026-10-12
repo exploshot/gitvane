@@ -22,7 +22,15 @@ class ResourceSizingWiringTests(unittest.TestCase):
         for match in starts:
             end = source.find('\n  }\n', match.end())
             self.assertGreater(end, match.end(), match.group(1))
-            bodies[match.group(1)] = source[match.start():end]
+            body = source[match.start():end]
+            delegated = re.search(rf'return this\.{match.group(1)}Body\(', body)
+            if delegated:
+                body_start = source.find(f'  private async {match.group(1)}Body(')
+                self.assertGreaterEqual(body_start, 0, match.group(1))
+                body_end = source.find('\n  }\n', body_start)
+                self.assertGreater(body_end, body_start, match.group(1))
+                body += source[body_start:body_end]
+            bodies[match.group(1)] = body
         return bodies
 
     RELEASE_PROFILE_LITERALS = ('--release', 'bench', 'release')

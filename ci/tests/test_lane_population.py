@@ -303,6 +303,9 @@ class LaneWiring(unittest.TestCase):
     def setUp(self):
         self.text = CI_SOURCE.read_text()
 
+    def lane(self, name):
+        return ts_source.method_body(self.text, name)
+
     def test_ci_lane_runs_fast_and_scale_e2e_tests(self):
         mounted = re.search(r'const CI_TEST_SOURCE = (\[[^\]]*\])', self.text)
         lane = re.search(r'async ciTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
@@ -353,24 +356,21 @@ class LaneWiring(unittest.TestCase):
 
     def test_git_credential_lane_uses_pinned_git_and_runs_populated_provider_tests(self):
         builder = re.search(r'private gitCredentialBinary\(\): Directory \{(.*?)\n  \}', self.text, re.DOTALL)
-        lane = re.search(r'async gitCredentialAttributes\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(builder)
-        self.assertIsNotNone(lane)
+        lane = self.lane('gitCredentialAttributes')
         self.assertIn('GIT_CREDENTIAL_SHA256', builder.group(1))
         self.assertIn('sha256sum -c -', builder.group(1))
-        self.assertIn('this.rustToolchainContainer(source,', lane.group(1))
-        self.assertIn('this.gitCredentialBinary()', lane.group(1))
-        self.assertIn('git --version', lane.group(1))
-        self.assertIn("LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST", lane.group(1))
+        self.assertIn('this.rustToolchainContainer(source,', lane)
+        self.assertIn('this.gitCredentialBinary()', lane)
+        self.assertIn('git --version', lane)
+        self.assertIn("LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST", lane)
         self.assertIn('gitCredentialAttributes', ts_source.lane_names(ROOT))
         runners = ts_source.lane_runners(ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE))
         self.assertEqual(runners.get('gitCredentialAttributes'),
-                         'this.gitCredentialAttributes(source, runId, sizing.cargoJobs)')
+                         'this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs)')
 
     def test_musl_clippy_lints_and_proves_the_gated_file_compiled(self):
-        lane = re.search(r'async muslClippy\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(lane)
-        body = lane.group(1)
+        body = self.lane('muslClippy')
         self.assertIn("'clippy'", body)
         self.assertIn("'-D', 'warnings'", body)
         self.assertIn('MUSL_LINT_TARGET', body)
@@ -379,14 +379,13 @@ class LaneWiring(unittest.TestCase):
         self.assertIn(f"const MUSL_LINT_TARGET = '{MUSL_LINT_TARGET}'", self.text)
 
     def test_native_lifecycle_runs_daemon_unit_and_omits_musl_only_binary(self):
-        native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(native)
-        self.assertIn("'--test', 'daemon_unit'", native.group(1))
-        self.assertIn("'--test', 'dependency_boundary'", native.group(1))
+        native = self.lane('daemonLifecycleTests')
+        self.assertIn("'--test', 'daemon_unit'", native)
+        self.assertIn("'--test', 'dependency_boundary'", native)
         for name in ts_constant_array(self.text, 'MUSL_DAEMON_TESTS'):
             if name in ('ssh_owned_process',):
-                self.assertNotIn(f"'--test', '{name}'", native.group(1))
-        self.assertIn('muslDaemonTests: () => this.muslDaemonTests(', self.text)
+                self.assertNotIn(f"'--test', '{name}'", native)
+        self.assertIn('muslDaemonTests: () => this.muslDaemonTestsBody(', self.text)
 
     def test_musl_daemon_tests_run_every_test_file_whose_musl_population_differs(self):
         selected = ts_constant_array(self.text, 'MUSL_DAEMON_TESTS')
@@ -418,9 +417,7 @@ class LaneWiring(unittest.TestCase):
         )
 
     def test_daemon_lifecycle_selects_only_test_targets_with_a_population(self):
-        native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(native)
-        body = native.group(1)
+        body = self.lane('daemonLifecycleTests')
         self.assertNotIn("'--bin'", body)
         selected = re.findall(r"'--test', '(\w+)'", body)
         self.assertGreater(len(selected), 0)
@@ -428,11 +425,10 @@ class LaneWiring(unittest.TestCase):
             self.assertTrue((ROOT / 'crates/daemon/tests' / f'{name}.rs').is_file(), name)
 
     def test_musl_daemon_tests_use_the_engine_native_target_and_population_modes(self):
-        musl = re.search(r'async muslDaemonTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        musl = self.lane('muslDaemonTests')
         native = re.search(r'private async nativeMuslTarget\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(musl)
         self.assertIsNotNone(native)
-        body = musl.group(1)
+        body = musl
         self.assertIn('await dag.defaultPlatform()', native.group(1))
         self.assertIn('MUSL_NATIVE_TARGETS[', native.group(1))
         self.assertIn('throw new Error(MUSL_TARGET_UNSUPPORTED)', native.group(1))
@@ -481,10 +477,9 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("'-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST", self.text)
 
     def test_daemon_lifecycle_runs_the_unignored_fencing_fixture(self):
-        native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(native)
-        self.assertIn("'-p', DAEMON_PACKAGE", native.group(1))
-        self.assertIn("'--test', 'process'", native.group(1))
+        native = self.lane('daemonLifecycleTests')
+        self.assertIn("'-p', DAEMON_PACKAGE", native)
+        self.assertIn("'--test', 'process'", native)
         source = (ROOT / 'crates/daemon/tests/process.rs').read_text()
         self.assertNotIn('#[ignore', source)
         self.assertIn(
@@ -498,9 +493,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('let cancelled =', source)
 
     def test_daemon_build_runs_no_cargo_tests_and_packages_the_release_binary(self):
-        build = re.search(r'async daemonBuild\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(build)
-        body = build.group(1)
+        body = self.lane('daemonBuild')
         self.assertNotIn("'test'", body)
         self.assertNotIn('MUSL_GATED_TEST', body)
         built = body.index("'build', '--locked', '--release', '-p', DAEMON_PACKAGE")
@@ -509,17 +502,13 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn('daemonBundle', self.text)
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
-        lane = re.search(r'async storeSqlTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(lane)
-        targets = re.findall(r"'--test', '(\w+)'", lane.group(1))
+        targets = re.findall(r"'--test', '(\w+)'", self.lane('storeSqlTests'))
         self.assertGreater(len(targets), 1)
         self.assertEqual(len(targets), len(set(targets)))
         self.assertIn('sql_schema_conformance', targets)
 
     def test_review_contracts_builds_then_runs_each_contract_harness_once(self):
-        lane = re.search(r'async reviewContracts\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(lane)
-        body = lane.group(1)
+        body = self.lane('reviewContracts')
         self.assertIn("...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'", body)
         self.assertIn('...LANE_POPULATION, LANE_POPULATION_HEADERS', body)
         self.assertIn("'--locked', '-p', 'shared-types'", body)
@@ -545,9 +534,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('review-contracts --source=.', target.group(1))
 
     def test_review_integration_lane_runs_each_failed_binary_with_population_guard(self):
-        lane = re.search(r'async reviewIntegrationTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(lane)
-        body = lane.group(1)
+        body = self.lane('reviewIntegrationTests')
         selected = re.findall(r"'--test', '(\w+)'", body)
         self.assertEqual(len(selected) + body.count("'--lib'"), 16)
         self.assertEqual(body.count('LANE_POPULATION_HEADERS'), 5)
@@ -569,9 +556,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('review-integration-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
 
     def test_repository_lease_lane_executes_one_populated_feature_harness(self):
-        lane = re.search(r'async repositoryLeaseTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(lane)
-        body = lane.group(1)
+        body = self.lane('repositoryLeaseTests')
         self.assertEqual(body.count('.withExec('), 1)
         self.assertIn('LANE_POPULATION, LANE_POPULATION_HEADERS', body)
         self.assertIn("'--locked', '-p', 'workspace-runtime'", body)
@@ -602,6 +587,10 @@ class LaneWiring(unittest.TestCase):
                 continue
             with self.subTest(lane=name):
                 self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs)?\)$')
+                called = re.match(r'^this\.(\w+)\(', expression)
+                self.assertIsNotNone(called)
+                if called.group(1).endswith('Body'):
+                    self.assertIn('await this.fetchCargoRegistry(source)', ts_source.method_body(self.text, called.group(1)[:-4], follow=False))
 
     def test_every_verify_lane_wraps_its_container_with_run_id(self):
         names = ts_source.lane_names(ROOT)
@@ -620,9 +609,7 @@ class LaneWiring(unittest.TestCase):
             with self.subTest(lane=name):
                 method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs)?\)', runners[name])
                 self.assertIsNotNone(method)
-                signature = re.search(rf'  async {re.escape(method.group(1))}\([^\n]*\): Promise<string> \{{', self.text)
-                self.assertIsNotNone(signature)
-                lane_body = ts_source.brace_body(self.text, signature.end())
+                lane_body = self.lane(method.group(1))
                 self.assertRegex(lane_body, r'return this\.withLaneRunId\(\s*(?:this\.\w+\(|dag\.container\()')
                 checked += 1
         self.assertEqual(checked, len(names))

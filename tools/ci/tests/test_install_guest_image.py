@@ -17,6 +17,7 @@ assert SPEC.loader is not None
 installer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(installer)
 PINS_PRODUCER = MODULE_PATH.with_name('guest_image_pins.py')
+COMMITTED_PINS = MODULE_PATH.parents[2] / 'crates' / 'workspace-runtime' / 'src' / 'guest_image_pins.txt'
 IMAGE = b'hsqsimage'
 KERNEL = b'kernel'
 DIGEST = 'a' * installer.SHA256_HEX_LENGTH
@@ -143,11 +144,56 @@ class GuestImageInstallValidationTests(unittest.TestCase):
                                           'aarch64-linux')
 
     def test_pins_require_complete_layer_set(self):
-        valid = ''.join(f'{arch} {artifact} {REFERENCE} {DIGEST} {len(KERNEL)}\n'
+        valid = ''.join(f'{arch}/{artifact}={REFERENCE} {DIGEST} {len(KERNEL)}\n'
                         for arch in installer.ARCHITECTURES for artifact in installer.ARTIFACTS)
         self.assertEqual(len(installer.read_pins(valid, self.architecture)), len(installer.ARTIFACTS))
         with self.assertRaisesRegex(ValueError, 'missing pins artifact'):
             installer.read_pins(''.join(valid.splitlines(keepends=True)[1:]), self.architecture)
+
+    def test_pins_reject_empty_file(self):
+        with self.assertRaisesRegex(ValueError, 'pins file is empty'):
+            installer.read_pins('', self.architecture)
+
+    def test_pins_reject_duplicate_artifact(self):
+        valid = COMMITTED_PINS.read_text()
+        with self.assertRaisesRegex(ValueError, 'duplicate pins artifact'):
+            installer.read_pins(valid + valid.splitlines(keepends=True)[0], self.architecture)
+
+    def test_pins_reject_malformed_reference_digest_and_size(self):
+        valid = COMMITTED_PINS.read_text()
+        record = valid.splitlines(keepends=True)[0]
+        key, value = record.split('=', 1)
+        reference, manifest_digest, manifest_bytes = value.split()
+        invalid_values = (
+            f'{key}={reference.upper()} {manifest_digest} {manifest_bytes}\n',
+            f'{key}={reference} {manifest_digest.upper()} {manifest_bytes}\n',
+            f'{key}={reference} {manifest_digest} {installer.MAX_MANIFEST_BYTES + 1}\n',
+            f'{key}={reference} {manifest_digest} 0\n',
+            f'{key}={reference} {manifest_digest} ١\n',
+        )
+        for invalid in invalid_values:
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'malformed pins digest'):
+                installer.read_pins(valid.replace(record, invalid, 1), self.architecture)
+
+    def test_pins_reject_legacy_format(self):
+        with self.assertRaisesRegex(ValueError, 'malformed pins artifact line'):
+            installer.read_pins(f'{self.architecture} base {REFERENCE} {DIGEST} {len(KERNEL)}\n',
+                                self.architecture)
+
+    def test_reads_all_committed_pins(self):
+        committed = COMMITTED_PINS.read_text()
+        expected = len(installer.ARCHITECTURES) * len(installer.ARTIFACTS)
+        self.assertEqual(len(committed.splitlines()), expected)
+        parsed = {arch: installer.read_pins(committed, arch) for arch in installer.ARCHITECTURES}
+        self.assertEqual(sum(map(len, parsed.values())), expected)
+
+    def test_default_pins_path_is_script_relative(self):
+        with mock.patch.object(installer, 'install') as install:
+            with mock.patch.dict('os.environ', {}, clear=True):
+                installer.main()
+            with mock.patch.dict('os.environ', {'GUEST_IMAGE_PINS_FILE': ''}):
+                installer.main()
+        self.assertEqual(install.call_args_list, [mock.call(COMMITTED_PINS, 'base')] * 2)
 
     def test_published_pin_records_round_trip_through_installer(self):
         expected = len(installer.ARCHITECTURES) * len(installer.ARTIFACTS)
@@ -161,7 +207,12 @@ class GuestImageInstallValidationTests(unittest.TestCase):
                     check=True, capture_output=True, text=True).stdout
                 records.append(output)
         self.assertEqual(len(records), expected)
-        parsed = installer.read_pins(''.join(records), self.architecture)
+        emitted = self.directory / 'emitted-pins.txt'
+        converted = self.directory / 'converted-pins.txt'
+        emitted.write_text(''.join(records))
+        subprocess.run([sys.executable, str(PINS_PRODUCER), str(emitted), str(converted)],
+                       check=True, capture_output=True, text=True)
+        parsed = installer.read_pins(converted.read_text(), self.architecture)
         self.assertEqual(len(parsed), len(installer.ARTIFACTS))
         self.assertEqual(parsed, {artifact: (REFERENCE, DIGEST, len(KERNEL))
                                   for artifact in installer.ARTIFACTS})

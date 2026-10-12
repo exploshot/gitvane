@@ -48,6 +48,17 @@ pub struct InstalledGuestLayer {
     pub bytes: u64,
 }
 
+pub struct BaseViewInstall<'a> {
+    pub data_dir: &'a Path,
+    pub staged: &'a Path,
+    pub manifest_digest: &'a str,
+    pub manifest_bytes: u64,
+    pub kernel_digest: &'a str,
+    pub kernel_bytes: u64,
+    pub disk_digest: &'a str,
+    pub disk_bytes: u64,
+}
+
 #[derive(Serialize, Deserialize)]
 struct InstalledIndex {
     version: u32,
@@ -517,17 +528,17 @@ impl GuestLayerCache {
         Ok(bytes)
     }
 
-    pub fn install_base_view(
-        &self,
-        data_dir: &Path,
-        staged: &Path,
-        manifest_digest: &str,
-        manifest_bytes: u64,
-        kernel_digest: &str,
-        kernel_bytes: u64,
-        disk_digest: &str,
-        disk_bytes: u64,
-    ) -> Result<()> {
+    pub fn install_base_view(&self, install: BaseViewInstall<'_>) -> Result<()> {
+        let BaseViewInstall {
+            data_dir,
+            staged,
+            manifest_digest,
+            manifest_bytes,
+            kernel_digest,
+            kernel_bytes,
+            disk_digest,
+            disk_bytes,
+        } = install;
         if !self.data.matches_path(data_dir)? || !staged.starts_with(&self.root.path) {
             return Err(invalid());
         }
@@ -707,18 +718,10 @@ impl GuestLayerCache {
         let path = self.object_path(digest)?;
         match self.root.verify(&Path::new(OBJECT_DIRECTORY).join(digest), digest, bytes) {
             Ok(()) => Ok(Some(path)),
-            Err(error)
-                if matches!(
-                    error,
-                    Error::MicroVmRefused {
-                        reason: MicroVmRefusal::GuestLayerUnavailable
-                            | MicroVmRefusal::InvalidGuestDigest,
-                        ..
-                    }
-                ) =>
-            {
-                Ok(None)
-            }
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::InvalidGuestDigest,
+                ..
+            }) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -851,8 +854,8 @@ fn open_source_file(path: &Path) -> Result<File> {
         .map(File::from)
     {
         Ok(file) => Ok(file),
-        Err(error) if error == rustix::io::Errno::NOENT => return Err(unavailable()),
-        Err(_) => return Err(invalid()),
+        Err(error) if error == rustix::io::Errno::NOENT => Err(unavailable()),
+        Err(_) => Err(invalid()),
     }
 }
 

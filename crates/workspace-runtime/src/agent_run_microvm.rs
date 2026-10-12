@@ -3,9 +3,9 @@ use agents::microvm::backend::GuestLayerDisk;
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::preview::MicroVmPreviewLauncher;
 use agents::microvm::session::{
-    GuestTransport, MicroVmRunner, MicroVmWorkerBackend, NativeGuestTransport,
-    NativeSessionBackend, ResourceLimits, SessionArtifacts, SessionGateway, SessionServices,
-    SqlSessionRecords, SystemSessionClock,
+    DevicePlanRequest, GuestTransport, MicroVmRunner, MicroVmWorkerBackend, NativeGuestTransport,
+    NativeSessionBackend, ResourceLimits, SessionArtifactFiles, SessionArtifacts, SessionGateway,
+    SessionServices, SqlSessionRecords, SystemSessionClock,
 };
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
@@ -229,19 +229,19 @@ impl MicroVmBundle {
             .ok_or_else(|| probe_refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
         let sidecars = LinuxSidecars::resolve(sidecar_dir, self.architecture)?;
         let session = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
-        let plan = self.artifacts.device_plan(
-            session.clone(),
-            self.architecture,
-            scratch,
-            share,
-            GuestResources {
+        let plan = self.artifacts.device_plan(DevicePlanRequest {
+            session_id: session.clone(),
+            architecture: self.architecture,
+            scratch_disk: scratch,
+            share: share,
+            resources: GuestResources {
                 vcpus: MIN_VCPUS,
                 memory_bytes: MIN_MEMORY_BYTES,
                 scratch_bytes: PROBE_SCRATCH_BYTES,
             },
-            None,
-            false,
-        )?;
+            held_share: None,
+            read_only_share: false,
+        })?;
         let handle = LinuxBackend::start(&plan, &sidecars, self.artifacts.runtime_directory())?;
         let result = (|| -> Result<LinuxProbeReport> {
             let identity = handle.recovery_identity()?.ok_or_else(|| {
@@ -503,14 +503,16 @@ impl MicroVmBundle {
             }
         }
         let artifacts = SessionArtifacts::new(
-            manifest_path,
-            bytes.len() as u64,
-            kernel,
-            kernel_digest,
-            manifest.kernel_bytes(),
-            base_disk,
-            base_digest,
-            manifest.rootfs_shipped_bytes(),
+            SessionArtifactFiles {
+                manifest: manifest_path,
+                manifest_bytes: bytes.len() as u64,
+                kernel: kernel,
+                kernel_sha256: kernel_digest,
+                kernel_bytes: manifest.kernel_bytes(),
+                base_disk: base_disk,
+                base_disk_sha256: base_digest,
+                base_disk_bytes: manifest.rootfs_shipped_bytes(),
+            },
             sidecar,
             runtime_directory,
         )?

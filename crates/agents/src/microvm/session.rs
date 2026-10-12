@@ -538,19 +538,19 @@ fn launch_worker_vm(
     )?;
     let scratch_path = scratch.scratch_path();
     lock(state, id)?.scratch = Some(scratch);
-    let plan = config.artifacts.device_plan(
-        id.clone(),
-        config.architecture,
-        scratch_path,
-        launch.worktree().to_path_buf(),
-        GuestResources {
+    let plan = config.artifacts.device_plan(DevicePlanRequest {
+        session_id: id.clone(),
+        architecture: config.architecture,
+        scratch_disk: scratch_path,
+        share: launch.worktree().to_path_buf(),
+        resources: GuestResources {
             vcpus: config.limits.vcpus,
             memory_bytes: config.limits.memory_bytes,
             scratch_bytes: config.limits.scratch_bytes,
         },
-        Some(launch.directory()),
-        false,
-    )?;
+        held_share: Some(launch.directory()),
+        read_only_share: false,
+    })?;
     lock(state, id)?.attempted_launch = true;
     #[cfg(target_os = "linux")]
     let backend = {
@@ -798,6 +798,27 @@ pub struct SessionArtifacts {
     _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
+pub struct SessionArtifactFiles {
+    pub manifest: PathBuf,
+    pub manifest_bytes: u64,
+    pub kernel: PathBuf,
+    pub kernel_sha256: [u8; SHA256_BYTES],
+    pub kernel_bytes: u64,
+    pub base_disk: PathBuf,
+    pub base_disk_sha256: [u8; SHA256_BYTES],
+    pub base_disk_bytes: u64,
+}
+
+pub struct DevicePlanRequest<'a> {
+    pub session_id: MicroVmSessionId,
+    pub architecture: shared_types::microvm::GuestArchitecture,
+    pub scratch_disk: PathBuf,
+    pub share: PathBuf,
+    pub resources: GuestResources,
+    pub held_share: Option<&'a std::fs::File>,
+    pub read_only_share: bool,
+}
+
 impl SessionArtifacts {
     pub fn with_layers(mut self, layers: Vec<GuestLayerDisk>) -> Self {
         self.layers = layers;
@@ -828,16 +849,16 @@ impl SessionArtifacts {
         }
     }
 
-    pub fn device_plan(
-        &self,
-        session_id: MicroVmSessionId,
-        architecture: shared_types::microvm::GuestArchitecture,
-        scratch_disk: PathBuf,
-        share: PathBuf,
-        resources: GuestResources,
-        held_share: Option<&std::fs::File>,
-        read_only_share: bool,
-    ) -> Result<DevicePlan> {
+    pub fn device_plan(&self, request: DevicePlanRequest<'_>) -> Result<DevicePlan> {
+        let DevicePlanRequest {
+            session_id,
+            architecture,
+            scratch_disk,
+            share,
+            resources,
+            held_share,
+            read_only_share,
+        } = request;
         let mut spec = BackendSpec::new(
             session_id,
             architecture,
@@ -870,17 +891,20 @@ impl SessionArtifacts {
     }
 
     pub fn new(
-        manifest: PathBuf,
-        manifest_bytes: u64,
-        kernel: PathBuf,
-        kernel_sha256: [u8; SHA256_BYTES],
-        kernel_bytes: u64,
-        base_disk: PathBuf,
-        base_disk_sha256: [u8; SHA256_BYTES],
-        base_disk_bytes: u64,
+        files: SessionArtifactFiles,
         sidecar: Option<(PathBuf, String)>,
         runtime_directory: PathBuf,
     ) -> Result<Self> {
+        let SessionArtifactFiles {
+            manifest,
+            manifest_bytes,
+            kernel,
+            kernel_sha256,
+            kernel_bytes,
+            base_disk,
+            base_disk_sha256,
+            base_disk_bytes,
+        } = files;
         let (sidecar_directory, sidecar_digest) = match sidecar {
             Some((path, digest)) => (Some(path), Some(digest)),
             None => (None, None),
@@ -3449,19 +3473,19 @@ impl SessionBackend for NativeSessionBackend {
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
         share.revalidate()?;
-        let plan = spec.artifacts.device_plan(
-            spec.description.session_id.clone(),
-            spec.description.architecture,
-            scratch.scratch_path(),
-            spec.worktree.canonical_path.clone(),
-            GuestResources {
+        let plan = spec.artifacts.device_plan(DevicePlanRequest {
+            session_id: spec.description.session_id.clone(),
+            architecture: spec.description.architecture,
+            scratch_disk: scratch.scratch_path(),
+            share: spec.worktree.canonical_path.clone(),
+            resources: GuestResources {
                 vcpus: spec.limits.vcpus,
                 memory_bytes: spec.limits.memory_bytes,
                 scratch_bytes: spec.limits.scratch_bytes,
             },
-            Some(share.directory()?),
-            false,
-        )?;
+            held_share: Some(share.directory()?),
+            read_only_share: false,
+        })?;
         #[cfg(target_os = "linux")]
         {
             let directory =

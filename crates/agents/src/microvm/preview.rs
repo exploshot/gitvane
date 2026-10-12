@@ -285,15 +285,15 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             ScratchQuota::new(resources.scratch_bytes)?,
         )?;
         let prepared = (|| {
-            let plan = config.artifacts.device_plan(
-                id.clone(),
-                config.architecture,
-                scratch.scratch_path(),
-                share.clone(),
-                resources,
-                Some(&copied),
-                true,
-            )?;
+            let plan = config.artifacts.device_plan(DevicePlanRequest {
+                session_id: id.clone(),
+                architecture: config.architecture,
+                scratch_disk: scratch.scratch_path(),
+                share: share.clone(),
+                resources: resources,
+                held_share: Some(&copied),
+                read_only_share: true,
+            })?;
             #[cfg(target_os = "linux")]
             {
                 let sidecar = config.artifacts.sidecar_directory().ok_or_else(|| {

@@ -18,7 +18,7 @@ use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoo
 use agents::microvm::preview::{
     PreviewForwarder, PreviewVmOwnership, preview_resources, recover_preview_vm,
 };
-use agents::microvm::session::SessionArtifacts;
+use agents::microvm::session::{DevicePlanRequest, SessionArtifactFiles, SessionArtifacts};
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
@@ -65,14 +65,16 @@ fn every_vm_launch_path_attaches_installed_layer() {
         .expect("verified layer")
         .expect("installed layer path");
     let artifacts = SessionArtifacts::new(
-        root.path().join("manifest"),
-        KERNEL_BYTES.len() as u64,
-        kernel,
-        Sha256::digest(KERNEL_BYTES).into(),
-        KERNEL_BYTES.len() as u64,
-        base,
-        Sha256::digest(BASE_BYTES).into(),
-        BASE_BYTES.len() as u64,
+        SessionArtifactFiles {
+            manifest: root.path().join("manifest"),
+            manifest_bytes: KERNEL_BYTES.len() as u64,
+            kernel: kernel,
+            kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
+            base_disk: base,
+            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
+        },
         None,
         root.path().join("runtime"),
     )
@@ -114,19 +116,19 @@ fn every_vm_launch_path_attaches_installed_layer() {
     assert_eq!(launch_paths.len(), production_paths);
     for (path, held, read_only) in launch_paths {
         let plan = artifacts
-            .device_plan(
-                MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
-                arch(),
-                scratch.clone(),
-                share.clone(),
-                GuestResources {
+            .device_plan(DevicePlanRequest {
+                session_id: MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+                architecture: arch(),
+                scratch_disk: scratch.clone(),
+                share: share.clone(),
+                resources: GuestResources {
                     vcpus: MIN_VCPUS,
                     memory_bytes: MIN_MEMORY_BYTES,
                     scratch_bytes: SCRATCH_BYTES.len() as u64,
                 },
-                held,
-                read_only,
-            )
+                held_share: held,
+                read_only_share: read_only,
+            })
             .expect(path);
         assert_eq!(plan.layer_files().len(), 1, "{path}");
         assert_eq!(plan.layer_digests(), &[Sha256::digest(LAYER_BYTES).into()], "{path}");

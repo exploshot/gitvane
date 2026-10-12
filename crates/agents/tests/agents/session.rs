@@ -28,10 +28,11 @@ use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest,
     GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner,
     MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
-    SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
-    SessionRecords, SessionServices, SessionSpec, clear_idle_read_timeout, connect_session_stream,
-    forward_worker_events, read_handshake_frame_bounded, read_output_ready_bounded,
-    validate_preview_snapshot_mount, validate_worker_mount,
+    SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity, SessionClock,
+    SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
+    clear_idle_read_timeout, connect_session_stream, forward_worker_events,
+    read_handshake_frame_bounded, read_output_ready_bounded, validate_preview_snapshot_mount,
+    validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
@@ -2956,14 +2957,16 @@ impl Fixture {
         fs::write(&base, BASE_BYTES).expect("base image");
         fs::set_permissions(&base, fs::Permissions::from_mode(0o444)).expect("read-only base");
         let artifacts = SessionArtifacts::new(
-            path.join("manifest"),
-            WORKER_MANIFEST_BYTES.len() as u64,
-            path.join("kernel"),
-            [1; DIGEST_BYTES],
-            WORKER_KERNEL_BYTES.len() as u64,
-            base.clone(),
-            sha2::Sha256::digest(BASE_BYTES).into(),
-            BASE_BYTES.len() as u64,
+            SessionArtifactFiles {
+                manifest: path.join("manifest"),
+                manifest_bytes: WORKER_MANIFEST_BYTES.len() as u64,
+                kernel: path.join("kernel"),
+                kernel_sha256: [1; DIGEST_BYTES],
+                kernel_bytes: WORKER_KERNEL_BYTES.len() as u64,
+                base_disk: base.clone(),
+                base_disk_sha256: sha2::Sha256::digest(BASE_BYTES).into(),
+                base_disk_bytes: BASE_BYTES.len() as u64,
+            },
             None,
             path.join("runtime"),
         )
@@ -3601,14 +3604,16 @@ async fn failed_worker_launch_reports_scratch_usage_error_without_deadlock() {
     fs::write(&manifest, WORKER_MANIFEST_BYTES).expect("manifest");
     fs::write(&kernel, WORKER_KERNEL_BYTES).expect("kernel");
     let artifacts = SessionArtifacts::new(
-        manifest,
-        WORKER_MANIFEST_BYTES.len() as u64,
-        kernel.clone(),
-        sha2::Sha256::digest(WORKER_KERNEL_BYTES).into(),
-        WORKER_KERNEL_BYTES.len() as u64,
-        fixture.base_path.clone(),
-        sha2::Sha256::digest(BASE_BYTES).into(),
-        BASE_BYTES.len() as u64,
+        SessionArtifactFiles {
+            manifest: manifest,
+            manifest_bytes: WORKER_MANIFEST_BYTES.len() as u64,
+            kernel: kernel.clone(),
+            kernel_sha256: sha2::Sha256::digest(WORKER_KERNEL_BYTES).into(),
+            kernel_bytes: WORKER_KERNEL_BYTES.len() as u64,
+            base_disk: fixture.base_path.clone(),
+            base_disk_sha256: sha2::Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
+        },
         None,
         root.join("worker-runtime"),
     )
@@ -6388,14 +6393,16 @@ async fn live_microvm_subscription_reaches_ready() {
             .expect("runtime directory");
         let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
         let artifacts = SessionArtifacts::new(
-            manifest.clone(),
-            manifest_bytes,
-            kernel.clone(),
-            kernel_digest,
-            kernel_bytes,
-            rootfs.clone(),
-            rootfs_digest,
-            rootfs_bytes,
+            SessionArtifactFiles {
+                manifest: manifest.clone(),
+                manifest_bytes: manifest_bytes,
+                kernel: kernel.clone(),
+                kernel_sha256: kernel_digest,
+                kernel_bytes: kernel_bytes,
+                base_disk: rootfs.clone(),
+                base_disk_sha256: rootfs_digest,
+                base_disk_bytes: rootfs_bytes,
+            },
             sidecar.clone(),
             runtime,
         )?;
@@ -6702,14 +6709,16 @@ async fn start_live_acceptance_session() -> (
     let manifest = PathBuf::from(live_required("NGG_MICROVM_BENCH_MANIFEST"));
     let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
     let artifacts = SessionArtifacts::new(
-        manifest,
-        manifest_bytes,
-        PathBuf::from(live_required("NGG_MICROVM_BENCH_KERNEL")),
-        live_digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
-        kernel_bytes,
-        PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS")),
-        live_digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
-        rootfs_bytes,
+        SessionArtifactFiles {
+            manifest: manifest,
+            manifest_bytes: manifest_bytes,
+            kernel: PathBuf::from(live_required("NGG_MICROVM_BENCH_KERNEL")),
+            kernel_sha256: live_digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
+            kernel_bytes: kernel_bytes,
+            base_disk: PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS")),
+            base_disk_sha256: live_digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+            base_disk_bytes: rootfs_bytes,
+        },
         sidecar,
         runtime,
     )
@@ -7030,14 +7039,16 @@ fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
     let manifest = PathBuf::from(required("NGG_MICROVM_BENCH_MANIFEST"));
     let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
     SessionArtifacts::new(
-        manifest,
-        manifest_bytes,
-        PathBuf::from(required("NGG_MICROVM_BENCH_KERNEL")),
-        digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
-        kernel_bytes,
-        PathBuf::from(required("NGG_MICROVM_BENCH_ROOTFS")),
-        digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
-        rootfs_bytes,
+        SessionArtifactFiles {
+            manifest: manifest,
+            manifest_bytes: manifest_bytes,
+            kernel: PathBuf::from(required("NGG_MICROVM_BENCH_KERNEL")),
+            kernel_sha256: digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
+            kernel_bytes: kernel_bytes,
+            base_disk: PathBuf::from(required("NGG_MICROVM_BENCH_ROOTFS")),
+            base_disk_sha256: digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+            base_disk_bytes: rootfs_bytes,
+        },
         sidecar,
         runtime,
     )

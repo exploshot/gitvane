@@ -8,7 +8,7 @@ use shared_types::guest_manifest::{
 use shared_types::microvm::GuestArchitecture;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
+use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
 
 const PINS: &str = include_str!("guest_image_pins.txt");
 const ARCHITECTURES: [&str; 2] = ["x86_64-linux", "aarch64-linux"];
@@ -307,16 +307,16 @@ async fn fetch_base(
     if manifest.kernel_bytes() > MAX_KERNEL_BYTES {
         return Err(invalid());
     }
-    cache.install_base_view(
-        data_dir,
-        staging.path(),
-        pin.manifest_sha256(),
-        manifest_bytes,
-        manifest.kernel_sha256(),
-        manifest.kernel_bytes(),
-        manifest.rootfs_sha256(),
-        manifest.rootfs_shipped_bytes(),
-    )?;
+    cache.install_base_view(BaseViewInstall {
+        data_dir: data_dir,
+        staged: staging.path(),
+        manifest_digest: pin.manifest_sha256(),
+        manifest_bytes: manifest_bytes,
+        kernel_digest: manifest.kernel_sha256(),
+        kernel_bytes: manifest.kernel_bytes(),
+        disk_digest: manifest.rootfs_sha256(),
+        disk_bytes: manifest.rootfs_shipped_bytes(),
+    })?;
     cache.clear_staging(pin.oci_digest())?;
     Ok(manifest)
 }

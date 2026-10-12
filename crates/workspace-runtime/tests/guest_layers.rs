@@ -2,7 +2,7 @@ use providers::guest_layers::GuestArtifactPin;
 use sha2::{Digest, Sha256};
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
-use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
+use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
 use workspace_runtime::guest_layers::{
     current_base_view, host_architecture, status, status_against_pin,
 };
@@ -60,16 +60,16 @@ fn fixture_view(
         fs::write(staged.join(name), bytes).expect("staged file");
     }
     cache
-        .install_base_view(
-            root,
-            &staged,
-            &digest(&manifest),
-            manifest.len() as u64,
-            &digest(KERNEL_BYTES),
-            KERNEL_BYTES.len() as u64,
-            &digest(DISK_BYTES),
-            DISK_BYTES.len() as u64,
-        )
+        .install_base_view(BaseViewInstall {
+            data_dir: root,
+            staged: &staged,
+            manifest_digest: &digest(&manifest),
+            manifest_bytes: manifest.len() as u64,
+            kernel_digest: &digest(KERNEL_BYTES),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
+            disk_digest: &digest(DISK_BYTES),
+            disk_bytes: DISK_BYTES.len() as u64,
+        })
         .expect("view");
     let layer_source = root.join("layer-source");
     fs::write(&layer_source, LAYER_BYTES).expect("layer source");

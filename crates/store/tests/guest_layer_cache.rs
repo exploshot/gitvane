@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
-use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
+use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
 
 const LAYER_BYTES: &[u8] = b"cached guest layer";
 const STAGED_NAME: &str = "layer.squashfs";
@@ -247,16 +247,16 @@ fn stale_base_view_is_replaced() {
             values.iter().map(|bytes| format!("{:x}", Sha256::digest(bytes))).collect();
         assert_eq!(digests.len(), files.len());
         cache
-            .install_base_view(
-                root.path(),
-                &staged,
-                &digests[0],
-                values[0].len() as u64,
-                &digests[1],
-                values[1].len() as u64,
-                &digests[2],
-                values[2].len() as u64,
-            )
+            .install_base_view(BaseViewInstall {
+                data_dir: root.path(),
+                staged: &staged,
+                manifest_digest: &digests[0],
+                manifest_bytes: values[0].len() as u64,
+                kernel_digest: &digests[1],
+                kernel_bytes: values[1].len() as u64,
+                disk_digest: &digests[2],
+                disk_bytes: values[2].len() as u64,
+            })
             .expect("base view");
     }
     let view = root.path().join("guest-image");
@@ -284,16 +284,16 @@ fn fetched_base_view_disk_has_one_link() {
     let kernel = format!("{:x}", Sha256::digest(files[1].1));
     let disk = format!("{:x}", Sha256::digest(files[2].1));
     cache
-        .install_base_view(
-            root.path(),
-            &staged,
-            &manifest,
-            files[0].1.len() as u64,
-            &kernel,
-            files[1].1.len() as u64,
-            &disk,
-            LAYER_BYTES.len() as u64,
-        )
+        .install_base_view(BaseViewInstall {
+            data_dir: root.path(),
+            staged: &staged,
+            manifest_digest: &manifest,
+            manifest_bytes: files[0].1.len() as u64,
+            kernel_digest: &kernel,
+            kernel_bytes: files[1].1.len() as u64,
+            disk_digest: &disk,
+            disk_bytes: LAYER_BYTES.len() as u64,
+        })
         .expect("fetched base view");
     let view = root.path().join("guest-image/rootfs.squashfs");
     let object = cache.object_path(&disk).expect("object");
@@ -326,16 +326,16 @@ fn mutated_verified_staging_does_not_replace_base_view() {
     let manifest = format!("{:x}", Sha256::digest(files[0].1));
     let kernel = format!("{:x}", Sha256::digest(files[1].1));
     cache
-        .install_base_view(
-            root.path(),
-            staged,
-            &manifest,
-            files[0].1.len() as u64,
-            &kernel,
-            files[1].1.len() as u64,
-            &digest,
-            LAYER_BYTES.len() as u64,
-        )
+        .install_base_view(BaseViewInstall {
+            data_dir: root.path(),
+            staged: staged,
+            manifest_digest: &manifest,
+            manifest_bytes: files[0].1.len() as u64,
+            kernel_digest: &kernel,
+            kernel_bytes: files[1].1.len() as u64,
+            disk_digest: &digest,
+            disk_bytes: LAYER_BYTES.len() as u64,
+        })
         .expect("initial base view");
     assert!(
         staging.completed("manifest.json", &manifest, files[0].1.len() as u64).expect("verified")
@@ -343,16 +343,16 @@ fn mutated_verified_staging_does_not_replace_base_view() {
     fs::write(staged.join("manifest.json"), b"mutated!").expect("mutate verified staging");
     assert!(
         cache
-            .install_base_view(
-                root.path(),
-                staged,
-                &manifest,
-                files[0].1.len() as u64,
-                &kernel,
-                files[1].1.len() as u64,
-                &digest,
-                LAYER_BYTES.len() as u64
-            )
+            .install_base_view(BaseViewInstall {
+                data_dir: root.path(),
+                staged: staged,
+                manifest_digest: &manifest,
+                manifest_bytes: files[0].1.len() as u64,
+                kernel_digest: &kernel,
+                kernel_bytes: files[1].1.len() as u64,
+                disk_digest: &digest,
+                disk_bytes: LAYER_BYTES.len() as u64,
+            })
             .is_err()
     );
     let view = root.path().join("guest-image");
@@ -379,16 +379,16 @@ fn grown_verified_base_files_do_not_replace_view() {
     let manifest = format!("{:x}", Sha256::digest(files[0].1));
     let kernel = format!("{:x}", Sha256::digest(files[1].1));
     cache
-        .install_base_view(
-            root.path(),
-            staged,
-            &manifest,
-            files[0].1.len() as u64,
-            &kernel,
-            files[1].1.len() as u64,
-            &digest,
-            LAYER_BYTES.len() as u64,
-        )
+        .install_base_view(BaseViewInstall {
+            data_dir: root.path(),
+            staged: staged,
+            manifest_digest: &manifest,
+            manifest_bytes: files[0].1.len() as u64,
+            kernel_digest: &kernel,
+            kernel_bytes: files[1].1.len() as u64,
+            disk_digest: &digest,
+            disk_bytes: LAYER_BYTES.len() as u64,
+        })
         .expect("initial view");
     let mut checked = 0;
     for (name, bytes, expected) in
@@ -402,16 +402,16 @@ fn grown_verified_base_files_do_not_replace_view() {
             .write_all(b"extra")
             .expect("grown");
         assert!(matches!(
-            cache.install_base_view(
-                root.path(),
-                staged,
-                &manifest,
-                files[0].1.len() as u64,
-                &kernel,
-                files[1].1.len() as u64,
-                &digest,
-                LAYER_BYTES.len() as u64,
-            ),
+            cache.install_base_view(BaseViewInstall {
+                data_dir: root.path(),
+                staged: staged,
+                manifest_digest: &manifest,
+                manifest_bytes: files[0].1.len() as u64,
+                kernel_digest: &kernel,
+                kernel_bytes: files[1].1.len() as u64,
+                disk_digest: &digest,
+                disk_bytes: LAYER_BYTES.len() as u64,
+            }),
             Err(shared_errors::Error::MicroVmRefused {
                 reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
                 ..
@@ -631,16 +631,16 @@ fn view_rejects_symlinks_at_every_level() {
         symlink(target, path).expect("planted symlink");
         assert!(
             cache
-                .install_base_view(
-                    root.path(),
-                    &staged,
-                    &digest,
-                    LAYER_BYTES.len() as u64,
-                    &digest,
-                    LAYER_BYTES.len() as u64,
-                    &digest,
-                    LAYER_BYTES.len() as u64
-                )
+                .install_base_view(BaseViewInstall {
+                    data_dir: root.path(),
+                    staged: &staged,
+                    manifest_digest: &digest,
+                    manifest_bytes: LAYER_BYTES.len() as u64,
+                    kernel_digest: &digest,
+                    kernel_bytes: LAYER_BYTES.len() as u64,
+                    disk_digest: &digest,
+                    disk_bytes: LAYER_BYTES.len() as u64,
+                })
                 .is_err(),
             "{case}"
         );

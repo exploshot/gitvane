@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use store::guest_layer_cache::{GuestLayerCache, GuestLayerStaging};
+use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, GuestLayerStaging};
 use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
 
 #[cfg(target_os = "linux")]
@@ -314,16 +314,16 @@ fn staged_fixture(resource: &Path, app_data: &Path) -> PathBuf {
 fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path) {
     let manifest = fixture_manifest_bytes();
     cache
-        .install_base_view(
-            app_data,
-            staged,
-            &trusted_fixture_digest(),
-            manifest.len() as u64,
-            &digest(KERNEL_BYTES),
-            KERNEL_BYTES.len() as u64,
-            &digest(DISK_BYTES),
-            DISK_BYTES.len() as u64,
-        )
+        .install_base_view(BaseViewInstall {
+            data_dir: app_data,
+            staged: staged,
+            manifest_digest: &trusted_fixture_digest(),
+            manifest_bytes: manifest.len() as u64,
+            kernel_digest: &digest(KERNEL_BYTES),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
+            disk_digest: &digest(DISK_BYTES),
+            disk_bytes: DISK_BYTES.len() as u64,
+        })
         .expect("base view");
 }
 

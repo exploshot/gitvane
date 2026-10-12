@@ -976,6 +976,7 @@ fn review_resources(root: &Path) -> std::path::PathBuf {
     let manifest = json!({
         "arch":arch,
         "kernelSha256":digest(GUEST_KERNEL),
+        "kernelBytes":GUEST_KERNEL.len(),
         "rootfsSha256":digest(GUEST_DISK),
                 "rootfsUncompressedBytes":GUEST_DISK.len(),
         "rootfsShippedBytes":GUEST_DISK.len(),

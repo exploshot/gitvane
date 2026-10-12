@@ -202,7 +202,7 @@ pub fn initialize_run_services(
         RunServices::new_isolated_no_accounts(
             scope,
             Arc::clone(&store),
-            scheduler,
+            scheduler.clone(),
             leases,
             shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
             launch,
@@ -211,7 +211,7 @@ pub fn initialize_run_services(
         RunServices::new_isolated(
             scope,
             Arc::clone(&store),
-            scheduler,
+            scheduler.clone(),
             leases,
             shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
             launch,
@@ -256,7 +256,7 @@ pub fn initialize_run_services(
                             &settings.sandboxing,
                         )
                     });
-                    bundle.runner(store, gateway).map(|runner| {
+                    bundle.runner(store, gateway, scheduler.clone()).map(|runner| {
                         Arc::new(
                             runner
                                 .with_selected_cli_profile(Arc::clone(&profile_loader))

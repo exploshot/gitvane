@@ -20,6 +20,8 @@ mod git_config_credentials;
 mod gitlab_self_managed;
 #[path = "../gitlab_token_diagnostics.rs"]
 mod gitlab_token_diagnostics;
+#[path = "../guest_layers.rs"]
+mod guest_layers;
 #[path = "../issue_preview_cache.rs"]
 mod issue_preview_cache;
 #[path = "../issue_retry_after.rs"]

@@ -132,11 +132,13 @@ fn verify_sidecar(
     expected: &shared_types::sidecar_manifest::SidecarBinary,
 ) -> Result<File> {
     let mut file = open_sidecar(directory, name)?;
-    let length = file
+    let length = expected.byte_length();
+    if file
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?
-        .len();
-    if length != expected.byte_length() {
+        .len()
+        != length
+    {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));
     }
     let descriptor = unsafe {
@@ -451,9 +453,11 @@ impl LinuxDriver {
         let (kernel, base, scratch) = plan.artifact_files();
         build_vm_args(&mut vm, plan, &self.paths, [kernel, base, scratch], &self.session_id)?;
         vm.stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut inherited = vec![&sidecars.cloud, kernel, base, scratch];
+        inherited.extend(plan.layer_files().iter());
         prepare_child(
             &mut vm,
-            &[&sidecars.cloud, kernel, base, scratch],
+            &inherited,
             false,
             None,
             vm_profile_required.then(|| host.child_profile(APPARMOR_CLOUD)),
@@ -779,6 +783,7 @@ fn build_vm_args(
     let mut kernel = 0;
     let mut base = 0;
     let mut scratch = 0;
+    let mut layers = 0;
     let mut share = 0;
     let mut vsock = 0;
     let mut console = 0;
@@ -800,6 +805,15 @@ fn build_vm_args(
                     files[2].as_raw_fd()
                 ));
             }
+            Device::LayerDisk { read_only: true, .. } => {
+                let file = plan
+                    .layer_files()
+                    .get(layers)
+                    .ok_or_else(|| failed(MicroVmStage::Preflight, session))?;
+                layers += 1;
+                vm.arg("--disk")
+                    .arg(format!("path={PROC_FD_PATH_PREFIX}{},readonly=on", file.as_raw_fd()));
+            }
             Device::Share { guest_tag, .. } => {
                 share += 1;
                 vm.arg("--fs").arg(format!("tag={guest_tag},socket={}", paths.virtiofs.display()));
@@ -813,12 +827,15 @@ fn build_vm_args(
                 vm.arg("--serial").arg("off").arg("--console").arg("tty");
             }
             Device::BaseDisk { read_only: false, .. }
-            | Device::ScratchDisk { read_only: true, .. } => {
+            | Device::ScratchDisk { read_only: true, .. }
+            | Device::LayerDisk { read_only: false, .. } => {
                 return Err(failed(MicroVmStage::Preflight, session));
             }
         }
     }
-    if [kernel, base, scratch, share, vsock, console] != [1; 6] {
+    if [kernel, base, scratch, share, vsock, console] != [1; 6]
+        || layers != plan.layer_files().len()
+    {
         return Err(failed(MicroVmStage::Preflight, session));
     }
     vm.arg("--cmdline")

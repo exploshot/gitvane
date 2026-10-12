@@ -10,7 +10,7 @@ use std::{
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
-use objc2::{AnyThread, rc::Retained};
+use objc2::{AnyThread, ClassType, rc::Retained};
 use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
@@ -315,10 +315,11 @@ pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, StagedScrat
     let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
     let (kernel, base, scratch) = plan.artifact_files();
     let (kernel_digest, base_digest) = plan.artifact_digests();
+    let (kernel_bytes, base_bytes) = plan.artifact_sizes();
     let kernel_path = directory.path().join(KERNEL_NAME);
     let base_path = directory.path().join(BASE_DISK_NAME);
-    stage_file(kernel, &kernel_path, kernel_digest, session_id)?;
-    stage_file(base, &base_path, base_digest, session_id)?;
+    stage_file(kernel, &kernel_path, kernel_digest, kernel_bytes, session_id)?;
+    stage_file(base, &base_path, base_digest, base_bytes, session_id)?;
     let original_scratch_path = plan
         .devices()
         .iter()
@@ -338,6 +339,27 @@ pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, StagedScrat
             _ => {}
         }
     }
+    for (index, file) in plan.layer_files().iter().enumerate() {
+        let target = directory.path().join(format!("layer-{index}.squashfs"));
+        let digest = *plan
+            .layer_digests()
+            .get(index)
+            .ok_or_else(|| failure(MicroVmStage::Artifact, session_id))?;
+        let bytes = *plan
+            .layer_sizes()
+            .get(index)
+            .ok_or_else(|| failure(MicroVmStage::Artifact, session_id))?;
+        stage_file(file, &target, digest, bytes, session_id)?;
+        let layer = devices
+            .iter_mut()
+            .filter_map(|device| match device {
+                Device::LayerDisk { path, .. } => Some(path),
+                _ => None,
+            })
+            .nth(index)
+            .ok_or_else(|| failure(MicroVmStage::Artifact, session_id))?;
+        *layer = target;
+    }
     Ok((directory, scratch_directory, devices))
 }
 
@@ -345,25 +367,27 @@ fn stage_file(
     original: &File,
     target: &Path,
     digest: [u8; SHA256_BYTES],
+    bytes: u64,
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
     let stage = MicroVmStage::Artifact;
     let mut source = original.try_clone().map_err(|_| failure(stage, session_id))?;
     source.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
-    let size = source.metadata().map_err(|_| failure(stage, session_id))?.len();
     let mut output = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create_new(true)
         .open(target)
         .map_err(|_| failure(stage, session_id))?;
-    let copied = std::io::copy(&mut source.take(size.saturating_add(1)), &mut output)
+    let bound =
+        bytes.checked_add(1).ok_or_else(|| refusal(stage, MicroVmRefusal::InvalidGuestDigest))?;
+    let copied = std::io::copy(&mut source.take(bound), &mut output)
         .map_err(|_| failure(stage, session_id))?;
-    if copied != size {
-        return Err(failure(stage, session_id));
+    if copied != bytes {
+        return Err(refusal(stage, MicroVmRefusal::InvalidGuestDigest));
     }
     output.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
-    verify_digest(&mut output, digest)?;
+    verify_digest(&mut output, digest, bytes)?;
     output.flush().map_err(|_| failure(stage, session_id))?;
     Ok(())
 }
@@ -397,7 +421,9 @@ fn configure(
                     config.setBootLoader(Some(&boot));
                 }
             }
-            Device::BaseDisk { path, read_only } | Device::ScratchDisk { path, read_only } => {
+            Device::BaseDisk { path, read_only }
+            | Device::ScratchDisk { path, read_only }
+            | Device::LayerDisk { path, read_only } => {
                 let url = file_url(path, session_id)?;
                 let attachment = unsafe {
                     VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
@@ -466,13 +492,17 @@ fn configure(
             }
         }
     }
-    if blocks.len() != 2 || shares.len() != 1 || sockets.len() != 1 || serial.len() != 1 {
+    if !(2..=5).contains(&blocks.len())
+        || shares.len() != 1
+        || sockets.len() != 1
+        || serial.len() != 1
+    {
         return Err(failure(MicroVmStage::Mount, session_id));
     }
     unsafe {
-        config.setStorageDevices(&NSArray::<VZStorageDeviceConfiguration>::from_slice(&[
-            &blocks[0], &blocks[1],
-        ]));
+        let block_refs: Vec<&VZStorageDeviceConfiguration> =
+            blocks.iter().map(|block| block.as_super()).collect();
+        config.setStorageDevices(&NSArray::<VZStorageDeviceConfiguration>::from_slice(&block_refs));
         config.setDirectorySharingDevices(
             &NSArray::<VZDirectorySharingDeviceConfiguration>::from_slice(&[&shares[0]]),
         );

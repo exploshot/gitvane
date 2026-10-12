@@ -403,6 +403,7 @@ import sys
 manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
 with pathlib.Path(sys.argv[2]).open('rb') as kernel_artifact:
     manifest['kernelSha256'] = hashlib.file_digest(kernel_artifact, 'sha256').hexdigest()
+manifest['kernelBytes'] = pathlib.Path(sys.argv[2]).stat().st_size
 manifest['layers'] = []
 for path in sorted(pathlib.Path(sys.argv[3]).glob('*/manifest.json')):
     layer = json.loads(path.read_text())

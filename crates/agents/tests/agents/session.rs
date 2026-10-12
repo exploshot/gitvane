@@ -16,8 +16,8 @@ use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
 };
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, CONSOLE_TAIL_BYTES, ConsoleTail, GuestExitFuture, ShareBinding,
-    VmStream,
+    BackendDriver, BackendHandle, CONSOLE_TAIL_BYTES, ConsoleTail, GuestExitFuture, GuestLayerDisk,
+    ShareBinding, VmStream,
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
@@ -28,10 +28,11 @@ use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest,
     GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner,
     MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
-    SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
-    SessionRecords, SessionServices, SessionSpec, clear_idle_read_timeout, connect_session_stream,
-    forward_worker_events, read_handshake_frame_bounded, read_output_ready_bounded,
-    validate_preview_snapshot_mount, validate_worker_mount,
+    SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity, SessionClock,
+    SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
+    clear_idle_read_timeout, connect_session_stream, forward_worker_events,
+    read_handshake_frame_bounded, read_output_ready_bounded, validate_preview_snapshot_mount,
+    validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
@@ -66,6 +67,7 @@ use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
     McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
 };
+use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
@@ -289,9 +291,9 @@ const EMPTY_FRAME_FLOOD_COUNT: usize = 128;
 const RUNTIME: Duration = Duration::from_secs(60);
 #[cfg(target_os = "macos")]
 const WORKER_STOP_DEADLINE: Duration = Duration::from_secs(2);
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const WORKER_MANIFEST_BYTES: &[u8] = b"worker manifest";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const WORKER_KERNEL_BYTES: &[u8] = b"worker kernel";
 const REVISION: u64 = 1;
 const DOORBELL_REPLY: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
@@ -2955,11 +2957,16 @@ impl Fixture {
         fs::write(&base, BASE_BYTES).expect("base image");
         fs::set_permissions(&base, fs::Permissions::from_mode(0o444)).expect("read-only base");
         let artifacts = SessionArtifacts::new(
-            path.join("manifest"),
-            path.join("kernel"),
-            [1; DIGEST_BYTES],
-            base.clone(),
-            sha2::Sha256::digest(BASE_BYTES).into(),
+            SessionArtifactFiles {
+                manifest: path.join("manifest"),
+                manifest_bytes: WORKER_MANIFEST_BYTES.len() as u64,
+                kernel: path.join("kernel"),
+                kernel_sha256: [1; DIGEST_BYTES],
+                kernel_bytes: WORKER_KERNEL_BYTES.len() as u64,
+                base_disk: base.clone(),
+                base_disk_sha256: sha2::Sha256::digest(BASE_BYTES).into(),
+                base_disk_bytes: BASE_BYTES.len() as u64,
+            },
             None,
             path.join("runtime"),
         )
@@ -3597,11 +3604,16 @@ async fn failed_worker_launch_reports_scratch_usage_error_without_deadlock() {
     fs::write(&manifest, WORKER_MANIFEST_BYTES).expect("manifest");
     fs::write(&kernel, WORKER_KERNEL_BYTES).expect("kernel");
     let artifacts = SessionArtifacts::new(
-        manifest,
-        kernel.clone(),
-        sha2::Sha256::digest(WORKER_KERNEL_BYTES).into(),
-        fixture.base_path.clone(),
-        sha2::Sha256::digest(BASE_BYTES).into(),
+        SessionArtifactFiles {
+            manifest,
+            manifest_bytes: WORKER_MANIFEST_BYTES.len() as u64,
+            kernel: kernel.clone(),
+            kernel_sha256: sha2::Sha256::digest(WORKER_KERNEL_BYTES).into(),
+            kernel_bytes: WORKER_KERNEL_BYTES.len() as u64,
+            base_disk: fixture.base_path.clone(),
+            base_disk_sha256: sha2::Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
+        },
         None,
         root.join("worker-runtime"),
     )
@@ -3678,6 +3690,67 @@ async fn child_exit_without_guest_report_is_lost() {
         .expect("terminal event");
     assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn live_session_keeps_fetched_layer_lease_until_stop() {
+    const LAYER_BYTES: &[u8] = b"running codex layer";
+    const REPLACEMENT_BYTES: &[u8] = b"replacement codex layer";
+    let fixture = Fixture::new(None);
+    let cache = GuestLayerCache::new(fixture._root.path()).expect("cache");
+    let source = fixture._root.path().join("layer-source");
+    fs::write(&source, LAYER_BYTES).expect("layer source");
+    let digest = format!("{:x}", sha2::Sha256::digest(LAYER_BYTES));
+    let object = cache
+        .install(
+            InstalledGuestLayer {
+                name: "codex".to_owned(),
+                sha256: digest.clone(),
+                bytes: LAYER_BYTES.len() as u64,
+            },
+            &source,
+        )
+        .expect("installed layer");
+    let lease = cache.lease_object(&digest).expect("fetched layer lease");
+    let artifacts = fixture.artifacts.clone().with_layers(vec![
+        GuestLayerDisk::new(
+            "codex".to_owned(),
+            object.clone(),
+            sha2::Sha256::digest(LAYER_BYTES).into(),
+            LAYER_BYTES.len() as u64,
+        )
+        .with_lease(Arc::new(lease)),
+    ]);
+    let spec = SessionSpec::new(
+        fixture.spec.description().clone(),
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        fixture.worktree.clone(),
+        fixture._root.path().join("checkout"),
+        artifacts,
+        SessionCapacity::new(fixture.scratch_root.clone(), fixture.limits),
+        REVISION,
+    )
+    .expect("session spec");
+    let (session, _events) = MicroVmSession::start(spec, fixture.services).await.expect("start");
+    fs::write(&source, REPLACEMENT_BYTES).expect("replacement source");
+    cache
+        .install(
+            InstalledGuestLayer {
+                name: "codex".to_owned(),
+                sha256: format!("{:x}", sha2::Sha256::digest(REPLACEMENT_BYTES)),
+                bytes: REPLACEMENT_BYTES.len() as u64,
+            },
+            &source,
+        )
+        .expect("replacement layer");
+    let candidates =
+        fs::read_dir(object.parent().expect("object directory")).expect("objects").count();
+    assert_eq!(candidates, 2);
+    assert_eq!(cache.prune().expect("prune live session"), 0);
+    assert!(object.exists());
+    session.stop(STOP_GRACE).await.expect("stop");
+    assert_eq!(cache.prune().expect("prune stopped session"), 1);
+    assert!(!object.exists());
 }
 
 #[tokio::test]
@@ -6318,12 +6391,18 @@ async fn live_microvm_subscription_reaches_ready() {
         std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), PRIVATE_RUNTIME_MODE)
             .create(&runtime)
             .expect("runtime directory");
+        let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
         let artifacts = SessionArtifacts::new(
-            manifest.clone(),
-            kernel.clone(),
-            kernel_digest,
-            rootfs.clone(),
-            rootfs_digest,
+            SessionArtifactFiles {
+                manifest: manifest.clone(),
+                manifest_bytes,
+                kernel: kernel.clone(),
+                kernel_sha256: kernel_digest,
+                kernel_bytes,
+                base_disk: rootfs.clone(),
+                base_disk_sha256: rootfs_digest,
+                base_disk_bytes: rootfs_bytes,
+            },
             sidecar.clone(),
             runtime,
         )?;
@@ -6597,6 +6676,18 @@ fn live_digest(name: &str) -> [u8; DIGEST_BYTES] {
     })
 }
 
+fn pinned_guest_sizes(path: &Path) -> (u64, u64, u64) {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .expect("guest manifest")
+        .take(shared_types::guest_manifest::MAX_GUEST_MANIFEST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .expect("guest manifest bytes");
+    let manifest =
+        shared_types::guest_manifest::decode_guest_manifest(&bytes).expect("guest manifest schema");
+    (bytes.len() as u64, manifest.kernel_bytes(), manifest.rootfs_shipped_bytes())
+}
+
 async fn start_live_acceptance_session() -> (
     TempDir,
     MicroVmSession,
@@ -6615,12 +6706,19 @@ async fn start_live_acceptance_session() -> (
     } else {
         None
     };
+    let manifest = PathBuf::from(live_required("NGG_MICROVM_BENCH_MANIFEST"));
+    let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
     let artifacts = SessionArtifacts::new(
-        PathBuf::from(live_required("NGG_MICROVM_BENCH_MANIFEST")),
-        PathBuf::from(live_required("NGG_MICROVM_BENCH_KERNEL")),
-        live_digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
-        PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS")),
-        live_digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+        SessionArtifactFiles {
+            manifest,
+            manifest_bytes,
+            kernel: PathBuf::from(live_required("NGG_MICROVM_BENCH_KERNEL")),
+            kernel_sha256: live_digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
+            kernel_bytes,
+            base_disk: PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS")),
+            base_disk_sha256: live_digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+            base_disk_bytes: rootfs_bytes,
+        },
         sidecar,
         runtime,
     )
@@ -6938,12 +7036,19 @@ fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
     };
     let runtime = root.join("native-egress-runtime");
     fs::create_dir(&runtime).expect("runtime directory");
+    let manifest = PathBuf::from(required("NGG_MICROVM_BENCH_MANIFEST"));
+    let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
     SessionArtifacts::new(
-        PathBuf::from(required("NGG_MICROVM_BENCH_MANIFEST")),
-        PathBuf::from(required("NGG_MICROVM_BENCH_KERNEL")),
-        digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
-        PathBuf::from(required("NGG_MICROVM_BENCH_ROOTFS")),
-        digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+        SessionArtifactFiles {
+            manifest,
+            manifest_bytes,
+            kernel: PathBuf::from(required("NGG_MICROVM_BENCH_KERNEL")),
+            kernel_sha256: digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
+            kernel_bytes,
+            base_disk: PathBuf::from(required("NGG_MICROVM_BENCH_ROOTFS")),
+            base_disk_sha256: digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+            base_disk_bytes: rootfs_bytes,
+        },
         sidecar,
         runtime,
     )

@@ -37,6 +37,7 @@ fn runtime_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
     global
         .daemon
         .clone()
+        .or_else(|| global.remote.clone())
         .or_else(|| {
             std::env::var_os(DAEMON_RUNTIME_ENV)
                 .filter(|value| !value.is_empty())

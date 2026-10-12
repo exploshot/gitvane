@@ -29,6 +29,25 @@ fn local_job_control_refuses_a_registry_without_a_reachable_owner() {
     }
 }
 
+#[test]
+fn layer_commands_route_through_requested_daemon() {
+    let fixture = common::repository();
+    let missing = fixture.temp.path().join("missing-layer-owner");
+    let missing = missing.to_str().unwrap();
+    let commands: [&[&str]; 3] =
+        [&["layer", "status"], &["layer", "fetch", "base"], &["layer", "prune"]];
+    assert_eq!(commands.len(), 3);
+    for command in commands {
+        let output = gv_in(
+            &fixture.path,
+            ["--daemon", missing].into_iter().chain(command.iter().copied()).chain(["--json"]),
+        );
+        assert_eq!(output.status.code(), Some(9));
+        let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_failure(&json, "process_state_unavailable", "unavailable");
+    }
+}
+
 #[tokio::test]
 async fn local_job_progress_and_cancel_use_the_in_process_scheduler() {
     let fixture = common::repository();

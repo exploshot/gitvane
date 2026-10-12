@@ -11,9 +11,9 @@ const HEX_RADIX: u32 = 16;
 const LAYER_CONTRACT: [(&str, &str); 3] =
     [("codex", "/dev/vdc"), ("claude-code", "/dev/vdd"), ("rust-toolchain", "/dev/vde")];
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RawGuestLayer {
+pub struct GuestLayer {
     name: String,
     version: String,
     sha256: String,
@@ -30,10 +30,11 @@ struct RawGuestManifest {
     arch: String,
     format: String,
     kernel_sha256: String,
+    kernel_bytes: u64,
     rootfs_sha256: String,
     rootfs_uncompressed_bytes: u64,
     rootfs_shipped_bytes: u64,
-    layers: Vec<RawGuestLayer>,
+    layers: Vec<GuestLayer>,
 }
 
 pub struct GuestManifest {
@@ -42,12 +43,48 @@ pub struct GuestManifest {
     rootfs_digest: [u8; SHA256_BYTES],
 }
 
+impl GuestLayer {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+    pub fn mount_point(&self) -> &str {
+        &self.mount_point
+    }
+    pub fn format(&self) -> &str {
+        &self.format
+    }
+    pub fn uncompressed_bytes(&self) -> u64 {
+        self.uncompressed_bytes
+    }
+    pub fn sha256_bytes(&self) -> Result<[u8; SHA256_BYTES], MicroVmRefusal> {
+        parse_digest(&self.sha256)
+    }
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+    pub fn shipped_bytes(&self) -> u64 {
+        self.shipped_bytes
+    }
+    pub fn device(&self) -> &str {
+        &self.device
+    }
+}
+
 impl GuestManifest {
+    pub fn layers(&self) -> &[GuestLayer] {
+        &self.raw.layers
+    }
     pub fn arch(&self) -> &str {
         &self.raw.arch
     }
     pub fn kernel_sha256(&self) -> &str {
         &self.raw.kernel_sha256
+    }
+    pub fn kernel_bytes(&self) -> u64 {
+        self.raw.kernel_bytes
     }
     pub fn rootfs_sha256(&self) -> &str {
         &self.raw.rootfs_sha256
@@ -76,6 +113,8 @@ pub fn decode_guest_manifest(bytes: &[u8]) -> Result<GuestManifest, MicroVmRefus
         return Err(MicroVmRefusal::WrongArchitecture);
     }
     if raw.format != "squashfs"
+        || raw.kernel_bytes == 0
+        || raw.kernel_bytes > MAX_UNCOMPRESSED_GUEST_BYTES
         || raw.rootfs_uncompressed_bytes == 0
         || raw.rootfs_uncompressed_bytes > MAX_UNCOMPRESSED_GUEST_BYTES
         || raw.rootfs_shipped_bytes == 0

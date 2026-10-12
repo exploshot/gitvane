@@ -2,6 +2,7 @@ pub mod advisory;
 #[cfg(unix)]
 mod agent_environment_cache;
 mod agent_stats_cache;
+pub mod guest_layer_cache;
 #[cfg(unix)]
 pub use agent_environment_cache::{
     AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES, AgentEnvironmentCache, AgentEnvironmentCacheStatus,

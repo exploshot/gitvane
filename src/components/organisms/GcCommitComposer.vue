@@ -287,6 +287,10 @@ function retargetAmend(): void {
 }
 async function commit(): Promise<void> {
   if (!props.active || !summary.value.trim() || amendBlocked.value) return
+  if (!amend.value && stagedCount.value === 0) {
+    messages.add({ key: `${repository.repoPath}:commit-empty`, severity: 'error', source: copy.commit, text: copy.invalidInput })
+    return
+  }
   const owner = draftOwner.value
   const revision = persistDraft()
   if (identityLoading.value) {

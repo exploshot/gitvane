@@ -1,4 +1,5 @@
 import { shortOid } from '@/constants/oid'
+import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { Pinia } from 'pinia'
@@ -82,11 +83,14 @@ import {
   stackPreviewFixture,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import type { IpcError, ProviderAccountView, Stack, StackBranchSummary, StackImportPreview, StackNavigationView, StackOperation, StackResolutionDetail, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
+import type { IpcError, ProviderAccountView, RepositoryStatus, Stack, StackBranchSummary, StackImportPreview, StackNavigationView, StackOperation, StackResolutionDetail, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   issueJobSequence: vi.fn(),
   listBranches: vi.fn(),
+  getRepositoryStatus: vi.fn(),
+  listWorktrees: vi.fn(),
+  getCommitGraph: vi.fn(),
   getWorktreeOverlaps: vi.fn(),
   getStackOperation: vi.fn(),
   reconcileStack: vi.fn(),
@@ -479,6 +483,9 @@ beforeEach(() => {
   jobSequence = 0
   mockCommands.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
   mockCommands.listBranches.mockImplementation(async () => ok([...liveTips()].map(([name, targetSha]) => makeBranch(name, targetSha))))
+  mockCommands.getRepositoryStatus.mockResolvedValue(ok({ head: 'main', headSha: TRUNK_SHA, detached: false, entries: [] } satisfies RepositoryStatus))
+  mockCommands.listWorktrees.mockResolvedValue(ok([]))
+  mockCommands.getCommitGraph.mockResolvedValue(ok(graphData([])))
   mockCommands.getWorktreeOverlaps.mockResolvedValue(ok({ generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [] }))
   mockCommands.stackRevision.mockResolvedValue(ok(0))
   mockCommands.getStackOperation.mockImplementation(async (_repoPath: string, operationId: string) =>

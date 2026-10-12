@@ -42,7 +42,11 @@ function dismiss(restore: boolean): void {
 }
 function onPointerDown(event: PointerEvent): void {
   if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
-  dismiss(true)
+  dismiss(false)
+}
+function onFocusIn(event: FocusEvent): void {
+  if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
+  dismiss(false)
 }
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -60,16 +64,19 @@ watch(panelElement, element => {
 watch(() => props.open, open => {
   if (open) {
     document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('focusin', onFocusIn)
     document.addEventListener('keydown', onKeydown)
     if (props.placement !== undefined) window.addEventListener('resize', place)
   } else {
     document.removeEventListener('pointerdown', onPointerDown)
+    document.removeEventListener('focusin', onFocusIn)
     document.removeEventListener('keydown', onKeydown)
     window.removeEventListener('resize', place)
   }
 }, { immediate: true })
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onPointerDown)
+  document.removeEventListener('focusin', onFocusIn)
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', place)
   emit('element', null)

@@ -360,6 +360,17 @@ function publishUpstreamMergeReparentFailure(repoPath: string, stackId: string, 
     detail: stackRefusalMessage(error) })
 }
 
+function publishStackError(repoPath: string, subject: string, source: string, error: IpcError): void {
+  useMessagesStore().add({ key: `stack:${repoPath}:${subject}`, severity: 'error', source,
+    text: stackRefusalMessage(error) })
+}
+
+function publishRestoreOutcome(repoPath: string, operationId: string, text: string, failed: boolean): void {
+  useMessagesStore().add({ key: `stack-restore:${repoPath}:${operationId}`,
+    identity: { kind: 'stack-restore', subject: JSON.stringify([repoPath, operationId]) },
+    severity: failed ? 'error' : 'info', source: STACK_COPY.undo, text })
+}
+
 function submissionRecoveryErrorMessage(error: IpcError): string {
   if (error.code === 'worktree_occupied_by_agent') return STACK_VIEW_COPY.recoverSubmissionLeaseHeld
   if (error.refusal?.kind === 'stack') return stackRefusalMessage(error)
@@ -579,12 +590,16 @@ export const useStacksStore = defineStore('stacks', {
         if (result.status === 'error') {
           state.createError = result.error
           recordRepositoryUnavailable(state, result.error)
+          useMessagesStore().add({ key: `stack-create:${repoPath}`, severity: 'error', source: STACK_VIEW_COPY.createStack,
+            text: result.error.refusal?.kind === 'stack' && result.error.refusal.reason === 'branchInTwoStacks'
+              ? STACK_VIEW_COPY.createStackDuplicate : stackRefusalMessage(result.error) })
           return false
         }
         if (!isStack(result.data) || result.data.displayName !== displayName.trim() ||
           result.data.trunkBranch !== trunkBranch || result.data.nodes.length !== STACK_INITIAL_NODE_COUNT ||
           result.data.nodes[0]?.branchName !== initialBranch) {
           state.createError = malformedPayloadError()
+          publishStackError(repoPath, 'create', STACK_VIEW_COPY.createStack, state.createError)
           return false
         }
         try {
@@ -606,6 +621,7 @@ export const useStacksStore = defineStore('stacks', {
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         state.createError = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.createError)
+        publishStackError(repoPath, 'create', STACK_VIEW_COPY.createStack, state.createError)
         return false
       } finally {
         state.createBusy = false
@@ -1169,6 +1185,7 @@ export const useStacksStore = defineStore('stacks', {
         const result = await commands.applyStackRestack(repoPath, stack, preview, job)
         if (result.status === 'error') {
           state.applyError = result.error
+          publishStackError(repoPath, 'apply', STACK_COPY.operationHistory, result.error)
           if (isRestackPreviewStaleRefusal(result.error)) {
             state.preview = null
             state.previewState = 'idle'
@@ -1177,6 +1194,7 @@ export const useStacksStore = defineStore('stacks', {
         }
         if (!isStackOperation(result.data)) {
           state.applyError = malformedPayloadError()
+          publishStackError(repoPath, 'apply', STACK_COPY.operationHistory, state.applyError)
           return false
         }
         this.recordOperation(repoPath, result.data)
@@ -1195,6 +1213,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         state.applyError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackError(repoPath, 'apply', STACK_COPY.operationHistory, state.applyError)
         return false
       } finally {
         state.applyBusy = false
@@ -1219,16 +1238,19 @@ export const useStacksStore = defineStore('stacks', {
         const result = await commands.restoreStackBackup(repoPath, operationId, await newJobId(STACK_JOB_RESTORE_PREFIX))
         if (result.status === 'error') {
           state.restoreError = result.error
+          publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(result.error), true)
           return false
         }
         if (!isStackBackupRestore(result.data)) {
           state.restoreError = malformedPayloadError()
+          publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(state.restoreError), true)
           return false
         }
         const point = state.restorePoints.find((entry) => entry.operationId === operationId)
         const expectedStackId = point?.stackId ?? (state.operation?.id === operationId ? state.operation.stackId : null)
         if (result.data.operationId !== operationId || (expectedStackId !== null && result.data.stackId !== expectedStackId)) {
           state.restoreError = malformedPayloadError()
+          publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(state.restoreError), true)
           return false
         }
         state.restoresByStack[result.data.stackId] = result.data
@@ -1243,9 +1265,12 @@ export const useStacksStore = defineStore('stacks', {
         await this.loadRecoveries(repoPath)
         await this.loadRestorePoints(repoPath)
         await this.afterMutation(repoPath)
+        const moved = result.data.restoredRefs.filter(entry => entry.restoredOid !== entry.revertedOid).length
+        publishRestoreOutcome(repoPath, operationId, moved === 0 ? STACK_COPY.undoRestoredNone : STACK_COPY.undoRestored(moved), state.loadState === 'error')
         return true
       } catch (reason: unknown) {
         state.restoreError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(state.restoreError), true)
         return false
       } finally {
         state.restoreBusy = false
@@ -1262,16 +1287,19 @@ export const useStacksStore = defineStore('stacks', {
         const result = await commands.refreshStackRestoreCheckouts(repoPath, operationId, await newJobId(STACK_JOB_RESTORE_PREFIX))
         if (result.status === 'error') {
           state.checkoutRefreshError = result.error
+          publishStackError(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, result.error)
           return false
         }
         if (!isStackCheckoutRefresh(result.data)) {
           state.checkoutRefreshError = malformedPayloadError()
+          publishStackError(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, state.checkoutRefreshError)
           return false
         }
         const point = state.restorePoints.find((entry) => entry.operationId === operationId)
         const expectedStackId = point?.stackId ?? (state.operation?.id === operationId ? state.operation.stackId : null)
         if (result.data.operationId !== operationId || (expectedStackId !== null && result.data.stackId !== expectedStackId)) {
           state.checkoutRefreshError = malformedPayloadError()
+          publishStackError(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, state.checkoutRefreshError)
           return false
         }
         state.checkoutRefresh = result.data
@@ -1281,9 +1309,12 @@ export const useStacksStore = defineStore('stacks', {
         await this.loadRecoveries(repoPath)
         await this.loadRestorePoints(repoPath)
         await this.afterMutation(repoPath)
+        useMessagesStore().add({ key: `stack:checkout-refresh:${repoPath}:${operationId}`, severity: 'info',
+          source: STACK_COPY.refreshCheckout, text: STACK_COPY.refreshCheckoutDone(result.data.refreshedCheckouts.length) })
         return true
       } catch (reason: unknown) {
         state.checkoutRefreshError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackError(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, state.checkoutRefreshError)
         return false
       } finally {
         state.checkoutRefreshBusy = false
@@ -1298,10 +1329,12 @@ export const useStacksStore = defineStore('stacks', {
         const result = await call()
         if (result.status === 'error') {
           state.operationError = result.error
+          publishStackError(repoPath, 'operation', STACK_COPY.operationHistory, result.error)
           return false
         }
         if (!isStackOperation(result.data)) {
           state.operationError = malformedPayloadError()
+          publishStackError(repoPath, 'operation', STACK_COPY.operationHistory, state.operationError)
           return false
         }
         this.recordOperation(repoPath, result.data)
@@ -1314,6 +1347,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         state.operationError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackError(repoPath, 'operation', STACK_COPY.operationHistory, state.operationError)
         return false
       } finally {
         state.operationBusy = false
@@ -1509,10 +1543,14 @@ export const useStacksStore = defineStore('stacks', {
           if (this.joinGenerations[repoPath] !== generation) return
           if (result.status === 'error') {
             state.joinNavigationError = result.error
+            useMessagesStore().add({ key: `stack-join:${repoPath}:${branchName}`, severity: 'error',
+              source: STACK_VIEW_COPY.stacks, text: STACK_COPY.joinNavigationFailed, detail: result.error.message })
             return
           }
           if (!isStackNavigationView(result.data)) {
             state.joinNavigationError = malformedPayloadError()
+            useMessagesStore().add({ key: `stack-join:${repoPath}:${branchName}`, severity: 'error',
+              source: STACK_VIEW_COPY.stacks, text: STACK_COPY.joinNavigationFailed, detail: state.joinNavigationError.message })
             return
           }
           state.joinNavigation[branchName] = result.data
@@ -1520,6 +1558,8 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (this.joinGenerations[repoPath] !== generation) return
         state.joinNavigationError = toIpcError(reason, STACK_COPY.ipcFailed)
+        useMessagesStore().add({ key: `stack-join:${repoPath}`, severity: 'error',
+          source: STACK_VIEW_COPY.stacks, text: STACK_COPY.joinNavigationFailed, detail: state.joinNavigationError.message })
       }
     },
     dismissUpstreamMergeBanner(repoPath: string): void {
@@ -1672,6 +1712,7 @@ export const useStacksStore = defineStore('stacks', {
         const result = await commands.confirmStackImport(repoPath, tool, preview, [...choices])
         if (result.status === 'error') {
           state.importError = result.error
+          publishStackError(repoPath, 'import', STACK_COPY.importPreviewHeading, result.error)
           await this.load(repoPath)
           return false
         }
@@ -1693,6 +1734,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         state.importError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackError(repoPath, 'import', STACK_COPY.importPreviewHeading, state.importError)
         return false
       } finally {
         state.importBusy = false

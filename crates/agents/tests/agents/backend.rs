@@ -131,7 +131,11 @@ fn every_vm_launch_path_attaches_installed_layer() {
             })
             .expect(path);
         assert_eq!(plan.layer_files().len(), 1, "{path}");
-        assert_eq!(plan.layer_digests(), &[Sha256::digest(LAYER_BYTES).into()], "{path}");
+        assert_eq!(
+            plan.layer_digests(),
+            &[<[u8; 32]>::from(Sha256::digest(LAYER_BYTES))],
+            "{path}"
+        );
         assert_eq!(plan.layer_sizes(), &[layer.bytes], "{path}");
         let layers: Vec<_> = plan
             .devices()

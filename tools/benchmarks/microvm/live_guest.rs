@@ -75,6 +75,7 @@ impl LiveGuest {
         let runtime = tempfile::tempdir().expect("runtime directory");
         let session = MicroVmSessionId::try_from(session.to_owned()).expect("session id");
         let base_path = PathBuf::from(required(BASE_ENVIRONMENT));
+        let kernel_path = PathBuf::from(required(KERNEL_ENVIRONMENT));
         let layer = ScratchLayer::create(
             &session,
             root,
@@ -86,8 +87,10 @@ impl LiveGuest {
             session,
             architecture(),
             GuestArtifacts {
-                kernel: PathBuf::from(required(KERNEL_ENVIRONMENT)),
+                kernel_bytes: fs::metadata(&kernel_path).expect("kernel metadata").len(),
+                kernel: kernel_path,
                 kernel_sha256: digest(KERNEL_DIGEST_ENVIRONMENT),
+                base_disk_bytes: fs::metadata(&base_path).expect("base metadata").len(),
                 base_disk: base_path,
                 base_disk_sha256: digest(BASE_DIGEST_ENVIRONMENT),
                 scratch_disk: layer.scratch_path(),

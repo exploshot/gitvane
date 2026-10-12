@@ -73,6 +73,8 @@ const GUEST_WORKTREE_PREFIX: &str = "/worktree/";
 const TEST_REGISTRY_ID: &str = "index.crates.io-fixture";
 const TEST_CRATE: &str = "serde-1.0.0";
 const UNRELATED_CRATE: &str = "other-1.0.0";
+const CARGO_NET_OFFLINE_ENV: &str = "CARGO_NET_OFFLINE";
+const CARGO_NETWORK_ENABLED: &str = "false";
 
 struct CleanupUnavailableGate {
     path: PathBuf,
@@ -720,6 +722,7 @@ async fn review_refuses_external_cargo_git_and_stages_reviewed_local_npm_package
         .arg("generate-lockfile")
         .current_dir(fixture.path())
         .env("CARGO_HOME", &cargo_home)
+        .env(CARGO_NET_OFFLINE_ENV, CARGO_NETWORK_ENABLED)
         .output()
         .expect("generate fixture lockfile");
     assert!(lock.status.success(), "{}", String::from_utf8_lossy(&lock.stderr));

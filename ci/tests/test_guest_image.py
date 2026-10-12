@@ -399,6 +399,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         source = DAGGER.read_text()
         self.assertNotIn("withExec(['uname', '-m'])", source)
         self.assertIn('selectGuestArchitecture(requestedArch, await dag.defaultPlatform())', source)
+        self.assertIn('dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })', source)
         self.assertIn('nix build --no-link --print-out-paths', source)
         self.assertIn('nix build --rebuild --no-link', source)
         self.assertIn('guest-image-report-python = pkgs.python3;', FLAKE.read_text())

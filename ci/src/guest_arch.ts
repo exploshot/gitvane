@@ -21,8 +21,5 @@ export function selectGuestArchitecture(requested: string, enginePlatform: strin
   if (requested !== '' && !(requested in GUEST_ARCHITECTURES)) {
     throw new GuestArchitectureRefusal(`unsupported guest architecture: ${requested}`)
   }
-  if (requested !== '' && requested !== host) {
-    throw new GuestArchitectureRefusal(`guest ${requested} differs from engine ${host}`)
-  }
-  return host
+  return requested === '' ? host : requested as GuestArchitecture
 }

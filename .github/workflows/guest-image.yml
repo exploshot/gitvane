@@ -44,16 +44,13 @@ jobs:
   guest-image:
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        include:
-          - arch: x86_64-linux
-            runner: ubuntu-24.04
-          - arch: aarch64-linux
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: [aarch64-linux, x86_64-linux]
+    runs-on: [arc-next-git-gui]
     timeout-minutes: 180
     env:
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: docker-image://registry.dagger.io/engine:v0.21.9
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
       DAGGER_VERSION: 0.21.9
       DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
       DAGGER_SHA256_LINUX_ARM64: 3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a
@@ -62,13 +59,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
-      - name: Free runner disk
-        run: |
-          set -euo pipefail
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift
-          sudo docker image prune --all --force
-          df -h /
+      - name: Setup Tailscale
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-guest-${{ github.run_id }}-${{ strategy.job-index }}
+          args: --accept-dns=true
 
       - name: Install Dagger
         run: |
@@ -103,7 +102,7 @@ jobs:
   publish:
     needs: guest-image
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: ubuntu-24.04
+    runs-on: [arc-next-git-gui]
     permissions:
       contents: read
       packages: write

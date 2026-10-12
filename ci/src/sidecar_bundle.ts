@@ -1,5 +1,5 @@
-import { Directory, dag } from '@dagger.io/dagger'
-import { selectGuestArchitecture } from './guest_arch.js'
+import { Directory, type Platform, dag } from '@dagger.io/dagger'
+import { GUEST_ARCHITECTURES, selectGuestArchitecture } from './guest_arch.js'
 
 const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee02ce5eda118f3067547b3054894'
 const SIDECAR_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
@@ -7,7 +7,7 @@ const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\
 
 export async function sidecarBundle(source: Directory, requestedArch: string): Promise<Directory> {
   const arch = selectGuestArchitecture(requestedArch, await dag.defaultPlatform())
-  return dag.container()
+  return dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })
     .from(NIX_IMAGE)
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: SIDECAR_SOURCE }))
     .withWorkdir('/src')

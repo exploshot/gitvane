@@ -13,9 +13,12 @@ test('guest architecture defaults to the engine platform', () => {
   assert.equal(selectGuestArchitecture('', 'linux/arm64'), 'aarch64-linux')
 })
 
-test('guest architecture mismatch is a typed refusal', () => {
-  assert.throws(() => selectGuestArchitecture('aarch64-linux', 'linux/amd64'), GuestArchitectureRefusal)
-  assert.throws(() => selectGuestArchitecture('x86_64-linux', 'linux/arm64'), GuestArchitectureRefusal)
+test('a requested guest architecture builds on any supported engine', () => {
+  assert.equal(selectGuestArchitecture('aarch64-linux', 'linux/amd64'), 'aarch64-linux')
+  assert.equal(selectGuestArchitecture('x86_64-linux', 'linux/arm64'), 'x86_64-linux')
+})
+
+test('unsupported guest or engine architecture is a typed refusal', () => {
   assert.throws(() => selectGuestArchitecture('x86_64-darwin', 'linux/amd64'), GuestArchitectureRefusal)
   assert.throws(() => selectGuestArchitecture('', 'linux/riscv64'), GuestArchitectureRefusal)
 })

@@ -5,6 +5,8 @@ export const DIFF_PRESENTATION_LIMITS = {
   replacementLinesPerSide: 32,
 } as const
 
+export const DIFF_WRAP_INDENT_MAX_CHARS = 24
+
 export const UTF16_SINGLE_CODE_UNIT_MAXIMUM = 0xffff
 
 export type DiffSyntaxKind = 'keyword' | 'string' | 'number' | 'comment'

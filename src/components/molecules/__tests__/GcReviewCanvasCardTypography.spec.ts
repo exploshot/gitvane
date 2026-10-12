@@ -38,7 +38,7 @@ function section(): ReviewSection {
 }
 
 function card() {
-  return mount(GcReviewCanvasCard, { props: { section: section(), fileId: 'file-1', path: LONG_PATH, fullDetailAvailable: true } })
+  return mount(GcReviewCanvasCard, { props: { section: section(), fileId: 'file-1', path: LONG_PATH } })
 }
 
 function sourceOf(path: string): string {
@@ -62,7 +62,7 @@ function titleLineAllowance(): number {
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewCanvasCard typography', () => {
-  it('clamps a long title over several lines and keeps the full text reachable as a tooltip', () => {
+  it('shows the full long title in the card and keeps it reachable as a tooltip', () => {
     const wrapper = card()
     const title = wrapper.get('.review-canvas-title')
 
@@ -75,9 +75,12 @@ describe('GcReviewCanvasCard typography', () => {
 
     const titleRule = ruleBody(sourceOf(CARD_SOURCE), '.review-canvas-title')
     expect(titleRule.length).toBeGreaterThan(0)
-    expect(titleRule).toContain('-webkit-line-clamp: 2')
+    expect(titleRule).not.toContain('-webkit-line-clamp')
     expect(titleRule).toContain('word-break: normal')
     expect(titleRule).not.toContain('white-space: nowrap')
+    const explanationRule = ruleBody(sourceOf(CARD_SOURCE), '.review-canvas-explanation')
+    expect(explanationRule).not.toContain('-webkit-line-clamp')
+    expect(explanationRule).toContain('white-space: pre-wrap')
 
     const nodeTitleRule = ruleBody(sourceOf(NODE_CARD_SOURCE), '.review-node-title')
     expect(nodeTitleRule.length).toBeGreaterThan(0)
@@ -157,11 +160,17 @@ describe('constellation contrast and containment regressions', () => {
     const wrapper = card()
     expect(wrapper.findAll('.review-canvas-step')).toHaveLength(2)
     expect(wrapper.get('.review-canvas-header').findAll('.review-canvas-step')).toHaveLength(0)
+    const prev = declarationsOf(CARD_SOURCE, '.review-canvas-step-prev').get('left')
+    const next = declarationsOf(CARD_SOURCE, '.review-canvas-step-next').get('right')
+    expect(prev).toContain('var(--gc-size-28) * -1')
+    expect(next).toContain('var(--gc-size-28) * -1')
+    expect(prev).toContain('var(--gc-size-8)')
+    expect(next).toContain('var(--gc-size-8)')
   })
 
   it('does not keep the idle canvas in a forced compositor layer', () => {
-    const pan = declarationsOf('src/components/organisms/GcReviewConstellation.vue', '.review-canvas-pan')
-    expect(pan.get('position')).toBe('absolute')
-    expect(pan.has('will-change')).toBe(false)
+    const stage = declarationsOf('src/components/organisms/GcReviewConstellation.vue', '.review-canvas-stage')
+    expect(stage.get('position')).toBe('absolute')
+    expect(stage.has('will-change')).toBe(false)
   })
 })

@@ -54,7 +54,7 @@ export const REVIEW_SHORTCUTS: readonly ReviewShortcut[] = [
   { id: 'modeFiles', group: 'view', keys: ['1'], description: 'Skim density in Constellation; otherwise switch to Files' },
   { id: 'modeComments', group: 'view', keys: ['2'], description: 'Standard density in Constellation; otherwise switch to Comments' },
   { id: 'modeConstellation', group: 'view', keys: ['3'], description: 'Everything density in Constellation; otherwise switch to Constellation' },
-  { id: 'nextNode', group: 'navigation', keys: ['j', 'J', 'ArrowDown'], description: 'Select the next node' },
+  { id: 'nextNode', group: 'navigation', keys: ['j', 'J', 'n', 'N', 'ArrowDown'], description: 'Select the next node' },
   { id: 'previousNode', group: 'navigation', keys: ['k', 'K', 'ArrowUp'], description: 'Select the previous node' },
   { id: 'nextSibling', group: 'navigation', keys: ['l', 'ArrowRight'], description: 'Select the next sibling in the tree' },
   { id: 'previousSibling', group: 'navigation', keys: ['h', 'ArrowLeft'], description: 'Select the previous sibling in the tree' },

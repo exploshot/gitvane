@@ -47,9 +47,9 @@ describe('review constellation geometry', () => {
     const scene: ReviewCanvasLayout = {
       ...layout([near, child, far, farChild]),
       edges: [
-        { id: 'near-child', parentId: 'near', childId: 'child', path: '', straightPath: '', explanation: null, labelX: 80, labelY: 50 },
-        { id: 'near-far', parentId: 'near', childId: 'far', path: '', straightPath: '', explanation: null, labelX: 800, labelY: 50 },
-        { id: 'far-child', parentId: 'far', childId: 'far-child', path: '', straightPath: '', explanation: null, labelX: OFFSCREEN_X, labelY: 50 },
+        { id: 'near-child', parentId: 'near', childId: 'child', path: '', straightPath: '', explanation: null, labelX: 80, labelY: 50, labelWidth: 0 },
+        { id: 'near-far', parentId: 'near', childId: 'far', path: '', straightPath: '', explanation: null, labelX: 800, labelY: 50, labelWidth: 0 },
+        { id: 'far-child', parentId: 'far', childId: 'far-child', path: '', straightPath: '', explanation: null, labelX: OFFSCREEN_X, labelY: 50, labelWidth: 0 },
       ],
       relationEdges: [
         { id: 'relation', fromId: 'near', toId: 'child', kind: 'moduleImport', path: '' },
@@ -62,6 +62,20 @@ describe('review constellation geometry', () => {
     expect(scene.relationEdges.length).toBeGreaterThan(0)
     expect(visibleReviewRelationEdges(scene, VISIBLE_RECT, 'near', new Set(['relation', 'offscreen-relation'])).map((edge) => edge.id)).toEqual(['relation'])
     expect(visibleReviewRelationEdges(scene, VISIBLE_RECT, null, new Set(['relation']))).toEqual([])
+  })
+
+  it('omits connectors whose endpoint cards are clipped by the viewport', () => {
+    const parent = node('parent', 10, 10)
+    const clipped = node('clipped', VISIBLE_RECT.width - 20, 60)
+    const edge = { id: 'parent-clipped', parentId: parent.id, childId: clipped.id,
+      path: 'M 30 30 V 50 H 400 V 60', straightPath: '', explanation: null,
+      labelX: 400, labelY: 50, labelWidth: 0 }
+    const scene: ReviewCanvasLayout = { ...layout([parent, clipped]), edges: [edge],
+      relationEdges: [{ id: 'relation', fromId: parent.id, toId: clipped.id, kind: 'moduleImport', path: edge.path }] }
+    expect(scene.edges.length).toBeGreaterThan(0)
+    expect(scene.relationEdges.length).toBeGreaterThan(0)
+    expect(visibleReviewEdges(scene, VISIBLE_RECT)).toEqual([])
+    expect(visibleReviewRelationEdges(scene, VISIBLE_RECT, parent.id, new Set(['relation']))).toEqual([])
   })
 
   it('derives labels, overview paths, and node geometry from placed nodes', () => {

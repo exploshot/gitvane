@@ -32,7 +32,7 @@ import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import type { ProviderReviewWorkspaceTab, LocalReviewWorkspaceTab, ReviewWorkspaceTab } from '@/stores/workspace'
 import type { LocalReviewState } from '@/stores/localPullRequests'
-import type { DiffFile, ReviewAnchor, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import type { ReviewAnchor, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 
 const props = defineProps<{
   tab: ReviewWorkspaceTab | null
@@ -57,13 +57,8 @@ const props = defineProps<{
   expansionKeysByStackId: ReadonlyMap<string, ReadonlySet<string>>
   detailPaneVisible: boolean
   detailReviewNodeId: ReviewNodeId | null
-  detailDiffOverride: DiffFile | null
-  detailAnchorOverride: ReviewAnchor | null
   dependencyPaneOpen: boolean
   dependencyReturnFocus: HTMLElement | null
-  detailReturnFocus: HTMLElement | null
-  detailAnimationOrigin: { left: number; top: number; width: number; height: number } | null
-  detailMaximizeOnOpen: boolean
   previewOpen: boolean
   previewContext: { tabId: string; repositoryPath: string | null; pullRequestId: string | null; baseRevision: string | null; headRevision: string } | null
   shortcutSheetOpen: boolean
@@ -72,7 +67,7 @@ const emit = defineEmits<{
   loadAnalysis: []; back: []; load: []; analyze: []; linkRepository: []; recover: []; togglePreview: []
   selectStack: [stack: ReviewStack | null]
   openDependencyDetails: [anchor: HTMLElement | null]
-  openDetailFromCanvas: [request: { trigger: HTMLElement; origin: { left: number; top: number; width: number; height: number }; diff: DiffFile; anchor: ReviewAnchor | null }]
+  openFullDiff: [selection: { path: string; anchor: ReviewAnchor | null }]
   selectAnchor: [anchor: ReviewAnchor]; selectFileAnchor: [anchor: ReviewAnchor]; selectReviewNode: [node: ReviewNodeId]
   requestStack: [ordinal: number]; finishDetailPaneClose: []; closeDetailPane: []; retrySelectedAnchor: []
   previewClosed: []; closeShortcuts: []; section: [section: ReviewTabSection]; selectedPath: [path: string | null]
@@ -253,7 +248,7 @@ defineExpose({
                 :pr-author="record.detail.request.author"
                 :local-analysis-mode="localAnalysisMode"
                 @dependency-details="emit('openDependencyDetails', $event)"
-                @open-detail="emit('openDetailFromCanvas', $event)"
+                @open-full-diff="emit('openFullDiff', $event)"
                 @request-file-diffs="analysis.requestVisibleFileDiffs"
                 @select-anchor="emit('selectAnchor', $event)"
                 @select-node="emit('selectReviewNode', $event)"
@@ -270,18 +265,16 @@ defineExpose({
                   <GcReviewDetailPane
                     v-if="detailPaneVisible"
                     ref="detailPane"
-                    :diff="detailDiffOverride ?? analysis.selectedDiff"
+                    :diff="analysis.selectedDiff"
                     :review-node-id="detailReviewNodeId"
                     :analysis="analysis.active.analysis"
                     @select-node="constellation?.selectNode($event)"
-                    :anchor="detailDiffOverride === null ? analysis.selectedAnchor : detailAnchorOverride"
-                    :loading="detailDiffOverride === null && analysis.diffLoading"
-                    :error="detailDiffOverride === null ? analysis.diffError : null"
+                    :anchor="analysis.selectedAnchor"
+                    :loading="analysis.diffLoading"
+                    :error="analysis.diffError"
                     :viewer-key="providerTab.id"
                     :content-title="dependencyPaneOpen ? DEPENDENCY_DETAIL_COPY.title : undefined"
-                    :return-focus-to="dependencyPaneOpen ? dependencyReturnFocus : detailReturnFocus"
-                    :animation-origin="detailAnimationOrigin"
-                    :maximize-on-mount="detailMaximizeOnOpen"
+                    :return-focus-to="dependencyPaneOpen ? dependencyReturnFocus : null"
                     :recovery="analysis.active.recovery"
                     :recovering="recovering"
                     :review-tab-id="providerTab.id"

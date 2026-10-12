@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcReviewWorkspaceContent from '@/components/organisms/GcReviewWorkspaceContent.vue'
 import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
-import { commands, type DiffFile, type ReviewAnchor, type ReviewFile, type ReviewNodeId, type ReviewPriority, type ReviewStack, type WorkspaceReview } from '@/types/generated/bindings'
+import { commands, type ReviewAnchor, type ReviewFile, type ReviewNodeId, type ReviewPriority, type ReviewStack, type WorkspaceReview } from '@/types/generated/bindings'
 import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
@@ -43,11 +43,6 @@ const scopedStackId = ref<string | null>(null)
 const recovering = ref(false)
 const dependencyPaneOpen = ref(false)
 const dependencyReturnFocus = ref<HTMLElement | null>(null)
-const detailReturnFocus = ref<HTMLElement | null>(null)
-const detailAnimationOrigin = ref<{ left: number; top: number; width: number; height: number } | null>(null)
-const detailMaximizeOnOpen = ref(false)
-const detailDiffOverride = ref<DiffFile | null>(null)
-const detailAnchorOverride = ref<ReviewAnchor | null>(null)
 function openDependencyDetails(anchor: HTMLElement | null): void {
   dependencyReturnFocus.value = anchor
   dependencyPaneOpen.value = true
@@ -351,11 +346,7 @@ function fileIdForAnchor(anchor: ReviewAnchor): string | null {
 function selectReviewNode(node: ReviewNodeId): void {
   dependencyPaneOpen.value = false
   dependencyInsights.clearSelection()
-  detailMaximizeOnOpen.value = false
-  detailAnimationOrigin.value = null
   openDetailPane()
-  detailDiffOverride.value = null
-  detailAnchorOverride.value = null
   detailReviewNodeId.value = node
   const diffState = analysis.active.fileDiffs[node.fileId]
   if (diffState !== undefined && diffState.error !== null) void analysis.ensureFileDiff(node.fileId, true)
@@ -374,6 +365,15 @@ function selectFileAnchor(anchor: ReviewAnchor): void {
   if (record.value) record.value.section = 'files'
   selectAnchor(anchor)
 }
+function openFullDiff(selection: { path: string; anchor: ReviewAnchor | null }): void {
+  if (record.value === null) return
+  selectedStackId.value = null
+  scopedStackId.value = null
+  record.value.selectedPath = selection.path
+  record.value.section = 'files'
+  selectedAnchor.value = selection.anchor
+  if (selection.anchor !== null) selectAnchor(selection.anchor)
+}
 function retrySelectedAnchor(): void {
   const anchor = analysis.selectedAnchor
   if (anchor === null) return
@@ -383,14 +383,6 @@ function retrySelectedAnchor(): void {
 function openDetailPane(): void {
   if (mode.value !== 'constellation') return
   detailPaneOpen.value = true
-}
-function openDetailFromCanvas(request: { trigger: HTMLElement; origin: { left: number; top: number; width: number; height: number }; diff: DiffFile; anchor: ReviewAnchor | null }): void {
-  detailReturnFocus.value = request.trigger
-  detailAnimationOrigin.value = request.origin
-  detailDiffOverride.value = request.diff
-  detailAnchorOverride.value = request.anchor
-  detailMaximizeOnOpen.value = true
-  openDetailPane()
 }
 function closeDetailPane(): void {
   if (dependencyPaneOpen.value) dependencyReturnFocus.value?.focus({ preventScroll: true })
@@ -404,11 +396,6 @@ function finishDetailPaneClose(): void {
   dependencyPaneOpen.value = false
   dependencyInsights.clearSelection()
   detailPaneOpen.value = false
-  detailReturnFocus.value = null
-  detailAnimationOrigin.value = null
-  detailMaximizeOnOpen.value = false
-  detailDiffOverride.value = null
-  detailAnchorOverride.value = null
 }
 function toggleDetailPane(): void {
   if (!detailPaneVisible.value) { openDetailPane(); return }
@@ -528,14 +515,13 @@ watch(mode, (next) => {
       :session-comments-pending="sessionCommentsPending" :can-analyze="canAnalyze" :can-recover="canRecover"
       :recovering="recovering" :priority-by-path="priorityByPath" :stack-scope="stackScope"
       :selected-anchor="selectedAnchor" :selected-stack-id="selectedStackId" :expansion-keys-by-stack-id="expansionKeysByStackId"
-      :detail-pane-visible="detailPaneVisible" :detail-review-node-id="detailReviewNodeId" :detail-diff-override="detailDiffOverride"
-      :detail-anchor-override="detailAnchorOverride" :dependency-pane-open="dependencyPaneOpen"
-      :dependency-return-focus="dependencyReturnFocus" :detail-return-focus="detailReturnFocus"
-      :detail-animation-origin="detailAnimationOrigin" :detail-maximize-on-open="detailMaximizeOnOpen"
+      :detail-pane-visible="detailPaneVisible" :detail-review-node-id="detailReviewNodeId" :dependency-pane-open="dependencyPaneOpen"
+      :dependency-return-focus="dependencyReturnFocus"
       :preview-open="previewOpen" :preview-context="previewContext" :shortcut-sheet-open="shortcutSheetOpen"
       @load-analysis="loadAnalysis" @back="back" @load="load" @analyze="analyze" @link-repository="linkRepository"
       @recover="recover" @toggle-preview="togglePreview" @select-stack="selectStack"
-      @open-dependency-details="openDependencyDetails" @open-detail-from-canvas="openDetailFromCanvas"
+      @open-dependency-details="openDependencyDetails"
+      @open-full-diff="openFullDiff"
       @select-anchor="selectAnchor" @select-file-anchor="selectFileAnchor" @select-review-node="selectReviewNode"
       @request-stack="requestStack" @finish-detail-pane-close="finishDetailPaneClose" @close-detail-pane="closeDetailPane"
       @retry-selected-anchor="retrySelectedAnchor" @preview-closed="onPreviewClosed"

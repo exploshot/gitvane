@@ -28,7 +28,7 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
     @click="emit('unfold', group)"
   >
     <template #title><GcCountBadge :count="REVIEW_CANVAS_CARD_COPY.folded(group.sectionCount)" /></template>
-    <template #subtitle><span class="review-fold-summary">{{ summary }}</span><span v-if="previewTitle" class="review-fold-preview">{{ REVIEW_CONSTELLATION_COPY.foldPreview(previewTitle) }}</span></template>
+    <template #subtitle><span class="review-fold-summary">{{ summary }}</span><span v-if="previewTitle" class="review-fold-preview">{{ REVIEW_CONSTELLATION_COPY.foldSeparator }}{{ REVIEW_CONSTELLATION_COPY.foldPreview(previewTitle) }}</span></template>
     <template #meta><span class="review-fold-unfold" aria-hidden="true"><GcIcon name="chevron" size="tiny" /></span></template>
   </GcListRow>
 </template>
@@ -39,11 +39,9 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
   border: var(--gc-size-1) dashed var(--gc-review-node-border);
   border-radius: var(--gc-review-node-radius);
 }
-.review-fold-summary { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--gc-tx2); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
+.review-fold-summary { display: block; color: var(--gc-tx2); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
 .review-fold-preview {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: block;
   color: var(--gc-tx2);
   font-size: var(--gc-size-10_5);
 }

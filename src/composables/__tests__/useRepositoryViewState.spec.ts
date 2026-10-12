@@ -1,4 +1,4 @@
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import { commands } from '@/api/ipcCommands'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { useRepositoryViewBase } from '@/composables/useRepositoryViewBase'
 import { useRepositoryViewState } from '@/composables/useRepositoryViewState'
+import { useMessagesStore } from '@/stores/messages'
 import type { CommitNode } from '@/types/generated/bindings'
 
 const OFFSET_PX = 11
@@ -49,6 +50,22 @@ function mountState() {
 }
 
 describe('useRepositoryViewState', () => {
+  it('clears the saved-view notice from the message centre when the view changes', async () => {
+    const state = mountState()
+    await nextTick()
+    state.persistence.viewStateNotice.value = 'Saved file is missing from this comparison'
+    await nextTick()
+    const messages = useMessagesStore()
+    expect(messages.items.length).toBeGreaterThan(0)
+    expect(messages.items.some(item => item.text === state.persistence.viewStateNotice.value)).toBe(true)
+    expect(state.base.tab.value).toBe('history')
+    state.base.tab.value = 'changes'
+    await nextTick()
+    expect(state.persistence.viewStateNotice.value).toBeNull()
+    expect(messages.items.some(item => item.text === 'Saved file is missing from this comparison')).toBe(false)
+    state.wrapper.unmount()
+  })
+
   it('pins a saved position within the first row to the top', async () => {
     const state = mountState()
     state.base.repository.commitGraph = [commit(1), commit(2)]

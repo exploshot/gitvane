@@ -1,4 +1,5 @@
 import { TOAST_COPY } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { computed, nextTick, onBeforeUnmount, useId, watch } from 'vue'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
@@ -274,8 +275,14 @@ watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.val
 }, { immediate: true, flush: 'post' })
 const persistenceToastKey = `workspace-view:${useId()}`
 const persistenceNoticeKey = `${persistenceToastKey}:notice`
+const messages = useMessagesStore()
 let persistenceToastOwner = 0
 let persistenceDisposed = false
+watch([tab, diffContextKey], ([surface, comparison], previous) => {
+  if (previous !== undefined && (surface !== previous[0] || comparison !== previous[1]) && !restoringView.value) {
+    viewPersistence.clearNotice()
+  }
+})
 watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, () => repository.loadGeneration], ([error, notice]) => {
   const owner = ++persistenceToastOwner
   if (error) {
@@ -292,15 +299,23 @@ watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, 
         if (viewStateError.value === null) toasts.show({ key: persistenceToastKey, kind: 'success', message: TOAST_COPY.recovered })
       },
     } })
-  } else toasts.remove(persistenceToastKey)
+  } else {
+    toasts.remove(persistenceToastKey)
+    messages.dismissKey(persistenceToastKey)
+  }
   if (notice) toasts.show({ key: persistenceNoticeKey, kind: 'warning', message: notice })
-  else toasts.remove(persistenceNoticeKey)
+  else {
+    toasts.remove(persistenceNoticeKey)
+    messages.dismissKey(persistenceNoticeKey)
+  }
 }, { immediate: true })
 onBeforeUnmount(() => {
   persistenceDisposed = true
   persistenceToastOwner += 1
   toasts.remove(persistenceToastKey)
   toasts.remove(persistenceNoticeKey)
+  messages.dismissKey(persistenceToastKey)
+  messages.dismissKey(persistenceNoticeKey)
 })
 watch(() => [repository.activeTabId, filePath.value, diffContextKey.value] as const, ([owner, path, context], [previousOwner, previousPath, previousContext]) => {
   if (owner === previousOwner && (path !== previousPath || context !== previousContext) && !restoringView.value) { diffScrollTop.value = 0; diffScrollLeft.value = 0 }

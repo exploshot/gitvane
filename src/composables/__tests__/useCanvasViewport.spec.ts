@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   REVIEW_CANVAS_CENTER_MOTION_MS,
   REVIEW_CANVAS_FIT_PADDING_PX,
+  REVIEW_CANVAS_FOCUS_INSETS,
   REVIEW_CANVAS_ZOOM_MAX,
   REVIEW_CANVAS_ZOOM_MIN,
   REVIEW_CANVAS_ZOOM_STEP,
@@ -383,6 +384,58 @@ describe('useCanvasViewport', () => {
     resize(element, 1000, 800)
     const before = { ...viewport.offset.value }
     viewport.centerOn({ left: 10, top: 10, width: 20, height: 20 }, false)
+    expect(viewport.offset.value).toEqual(before)
+  })
+
+  it('centers a focused card inside the available stage with header and pager margins', () => {
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 800, 600)
+    const card = { left: 0, top: 0, width: 520, height: 480 }
+    const population = [card]
+    expect(population.length).toBeGreaterThan(0)
+    viewport.centerOn(card, false, true, REVIEW_CANVAS_FOCUS_INSETS)
+    const left = viewport.offset.value.x + card.left * viewport.zoom.value
+    const top = viewport.offset.value.y + card.top * viewport.zoom.value
+    expect(left).toBeGreaterThanOrEqual(REVIEW_CANVAS_FOCUS_INSETS.left)
+    expect(top).toBeGreaterThanOrEqual(REVIEW_CANVAS_FOCUS_INSETS.top)
+    expect(left + card.width * viewport.zoom.value).toBeLessThanOrEqual(800 - REVIEW_CANVAS_FOCUS_INSETS.right)
+    expect(top + card.height * viewport.zoom.value).toBeLessThanOrEqual(600 - REVIEW_CANVAS_FOCUS_INSETS.bottom)
+    expect(left + card.width * viewport.zoom.value / 2).toBeCloseTo(
+      REVIEW_CANVAS_FOCUS_INSETS.left + (800 - REVIEW_CANVAS_FOCUS_INSETS.left - REVIEW_CANVAS_FOCUS_INSETS.right) / 2,
+    )
+  })
+
+  it('reduces zoom to keep an expanded card fully in view', () => {
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 800, 600)
+    const expanded = { left: 2500, top: 1800, width: 1100, height: 900 }
+    const population = [expanded]
+    expect(population.length).toBeGreaterThan(0)
+    viewport.centerOn(expanded, false, true, REVIEW_CANVAS_FOCUS_INSETS)
+    expect(viewport.zoom.value).toBeLessThan(1)
+    const visible = viewport.visibleRect.value
+    expect(expanded.left).toBeGreaterThanOrEqual(visible.left + REVIEW_CANVAS_FOCUS_INSETS.left / viewport.zoom.value)
+    expect(expanded.top).toBeGreaterThanOrEqual(visible.top + REVIEW_CANVAS_FOCUS_INSETS.top / viewport.zoom.value)
+    expect(expanded.left + expanded.width).toBeLessThanOrEqual(visible.left + visible.width - REVIEW_CANVAS_FOCUS_INSETS.right / viewport.zoom.value)
+    expect(expanded.top + expanded.height).toBeLessThanOrEqual(visible.top + visible.height - REVIEW_CANVAS_FOCUS_INSETS.bottom / viewport.zoom.value)
+  })
+
+  it('lets a review keyboard handler own ArrowDown without panning the canvas', () => {
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 800, 600)
+    viewport.panBy(0, -200)
+    const before = { ...viewport.offset.value }
+    viewport.setKeyboardEnabled(false)
+    const events = [new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })]
+    expect(events.length).toBeGreaterThan(0)
+    element.dispatchEvent(events[0]!)
+    expect(events[0]?.defaultPrevented).toBe(false)
     expect(viewport.offset.value).toEqual(before)
   })
 

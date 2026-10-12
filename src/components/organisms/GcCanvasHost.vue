@@ -10,5 +10,5 @@ defineExpose({ element })
 </template>
 
 <style scoped>
-.canvas-host { position: relative; min-width: 0; min-height: 0; overflow: hidden; background-color: var(--gc-panel); background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
+.canvas-host { position: relative; min-width: 0; min-height: 0; overflow: clip; contain: paint; isolation: isolate; background-color: var(--gc-panel); background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
 </style>

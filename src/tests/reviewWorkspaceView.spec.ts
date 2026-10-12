@@ -9,7 +9,7 @@ import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_DIFF_COPY, REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_CONSTELLATION_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useProvidersStore } from '@/stores/providers'
@@ -213,6 +213,38 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('opens a Constellation file in Files changed at its selected hunk', async () => {
+    const plan = analysis()
+    expect(plan.files.length).toBeGreaterThan(0)
+    const detail = reviewWithFiles(plan)
+    detail.request.baseOid = baseOid
+    const runtime = detail.files.items.find(file => file.path === 'src/request.ts')
+    if (runtime === undefined) throw new Error('Runtime file missing from review fixture')
+    runtime.patch = '@@ -1,1 +1,1 @@\n-old\n+first\n@@ -13,1 +14,1 @@\n-old\n+target\n'
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: plan })
+    const id = openReviewWorkspace()
+    const pinia = getActivePinia()
+    if (pinia === undefined) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { attachTo: document.body, global: { plugins: [pinia] } })
+    await flushPromises()
+    await wrapper.get('[data-review-mode="constellation"]').trigger('click')
+    await flushPromises()
+    const anchor = range('src/request.ts', 14, 16)
+    wrapper.getComponent(GcReviewConstellation).vm.$emit('openFullDiff', { path: anchor.filePath, anchor })
+    await flushPromises()
+    const record = useReviewTabsStore().records[id]
+    expect(record?.section).toBe('files')
+    expect(record?.selectedPath).toBe(anchor.filePath)
+    expect(wrapper.getComponent(GcProviderReview).props('selectedAnchor')).toEqual(anchor)
+    expect(wrapper.getComponent(GcProviderReview).props('stackScope')).toBeNull()
+    expect(wrapper.find('[data-review-mode="files"][aria-selected="true"]').exists()).toBe(true)
+    const summaries = wrapper.findAll('.diff-hunk-summary')
+    expect(summaries.length).toBeGreaterThan(0)
+    expect(summaries).toHaveLength(2)
+    expect(document.activeElement).toBe(summaries[1]?.element)
+  })
+
   it('shows keychain unavailability with retry and settles review analysis', async () => {
     fixtureAnalysis.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
@@ -975,6 +1007,32 @@ describe('GcReviewWorkspaceView', () => {
     expect(plan.stacks.length).toBeGreaterThan(0)
     const wrapper = await mountConstellationWorkspace()
     expect(wrapper.getComponent(GcReviewConstellation).props('selectedStackId')).toBe(plan.stacks[0]?.id)
+    wrapper.unmount()
+  })
+
+  it('advances one card per ArrowDown, j, or n while the canvas controls stay fixed', async () => {
+    const plan = analysis()
+    const population = plan.files.flatMap(file => file.sectionTree?.sections ?? [])
+    expect(population.length).toBeGreaterThan(2)
+    const wrapper = await mountConstellationWorkspace()
+    const counter = () => wrapper.get('.review-constellation-step').text()
+    expect(counter()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(1, population.length))
+    press('ArrowDown')
+    await flushPromises()
+    expect(counter()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, population.length))
+    press('j')
+    await flushPromises()
+    expect(counter()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(3, population.length))
+    press('k')
+    await flushPromises()
+    expect(counter()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, population.length))
+    press('n')
+    await flushPromises()
+    expect(counter()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(3, population.length))
+    const controls = wrapper.get('.review-canvas-overlay')
+    expect(controls.find('.review-canvas-toolbar').exists()).toBe(true)
+    expect(controls.find('[data-review-canvas-pill]').exists()).toBe(true)
+    expect(controls.element.closest('.review-canvas-stage')).toBeNull()
     wrapper.unmount()
   })
 

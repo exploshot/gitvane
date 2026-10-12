@@ -11,7 +11,7 @@ const layoutTabs = [{ id: 'tree', label: copy.treeView }, { id: 'source', label:
 
 <template>
   <GcToolbar class="review-canvas-toolbar" :label="designCopy.layout" density="compact" bordered>
-    <template #start><span>{{ props.density === '0.1x' ? designCopy.wholeReview : stacks.find(stack => stack.id === props.selectedStackId)?.title ?? designCopy.wholeReview }}</span></template>
+    <template #start><span>{{ stacks.find(stack => stack.id === props.selectedStackId)?.title ?? designCopy.wholeReview }}</span></template>
     <template #end>
       <GcTabs class="review-constellation-view" :label="designCopy.layout" :model-value="layoutMode"
         :tabs="layoutTabs" size="compact" @update:model-value="setLayoutMode" />

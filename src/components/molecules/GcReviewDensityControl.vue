@@ -11,7 +11,7 @@ const props = defineProps<{ density: ReviewDensity; shown: number; folded: numbe
 const emit = defineEmits<{ 'update:density': [density: ReviewDensity] }>()
 
 const selectedHint = computed(() => REVIEW_DENSITY_OPTIONS.find(option => option.value === props.density)?.hint ?? '')
-const countLabel = computed(() => props.folded === 0 ? copy.foldedNone : copy.shownFolded(props.shown, props.folded))
+const countLabel = computed(() => copy.shownFolded(props.shown, props.folded))
 function choose(density: ReviewDensity): void {
   if (props.busy || density === props.density) return
   emit('update:density', density)
@@ -24,7 +24,7 @@ function choose(density: ReviewDensity): void {
     <GcTabs class="review-density-options" :label="copy.groupLabel" :model-value="density"
       :tabs="REVIEW_DENSITY_OPTIONS" :disabled="busy" layout="equal"
       @update:model-value="choose" />
-    <p class="review-density-hint">{{ selectedHint }}</p>
+    <p v-if="selectedHint" class="review-density-hint">{{ selectedHint }}</p>
     <p class="review-density-count" aria-live="polite">{{ countLabel }}</p>
   </div>
 </template>

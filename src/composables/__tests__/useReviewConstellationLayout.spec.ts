@@ -280,6 +280,25 @@ function relationConstellation(plan: ReviewAnalysis) {
 }
 
 describe('review relation edges', () => {
+  it('anchors a reverse relation at the nearest card borders', () => {
+    const inputs: ReviewCanvasNodeInput[] = [
+      { id: 'parent', parentId: null, order: 0, kind: 'file', width: REVIEW_CANVAS_FILE_WIDTH_PX,
+        height: REVIEW_CANVAS_FILE_HEIGHT_PX, roleRank: REVIEW_ROLE_RANK.isolated },
+      { id: 'child', parentId: 'parent', order: 1, kind: 'file', width: REVIEW_CANVAS_FILE_WIDTH_PX,
+        height: REVIEW_CANVAS_FILE_HEIGHT_PX, roleRank: REVIEW_ROLE_RANK.isolated },
+    ]
+    expect(inputs.length).toBeGreaterThan(0)
+    const layout = computeReviewCanvasLayout(inputs,
+      [{ id: 'reverse', fromId: 'child', toId: 'parent', kind: 'siblingPath' }])
+    const parent = layout.nodes.find((node) => node.id === 'parent')
+    const child = layout.nodes.find((node) => node.id === 'child')
+    const edge = layout.relationEdges[0]
+    expect(layout.relationEdges.length).toBeGreaterThan(0)
+    if (parent === undefined || child === undefined || edge === undefined) throw new Error('Missing reverse edge')
+    expect(edge.path.startsWith(`M ${child.x + child.width / 2} ${child.y}`)).toBe(true)
+    expect(edge.path.endsWith(`V ${parent.y + parent.height}`)).toBe(true)
+  })
+
   it('routes a same-row relation above intervening cards', () => {
     const inputs: ReviewCanvasNodeInput[] = ['first', 'middle', 'last'].map((id, order) => ({
       id, parentId: null, order, kind: 'file', width: REVIEW_CANVAS_FILE_WIDTH_PX,

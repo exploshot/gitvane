@@ -51,8 +51,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 321
-TOOLS_CI_TEST_DIGEST = 'b08b6eca71918e36a4f14e7abd3517af281e60e06e0b6bc347506579a6a3b838'
+TOOLS_CI_TEST_COUNT = 335
+TOOLS_CI_TEST_DIGEST = '95ab936d316d386707e108160fa8c5725c9c9746d1bcb90bad4a1fdffb4f1bf9'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

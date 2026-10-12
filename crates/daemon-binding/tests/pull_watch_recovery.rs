@@ -379,15 +379,11 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
             if event.updated_refs.iter().any(|name| name == &expected_ref) {
                 return Ok::<_, shared_errors::Error>(event);
             }
-            if event.kind == InvalidationKind::ResyncRequired {
-                let response = client.request(grant.clone(), ReadOperation::Branches {}.into()).await?;
-                if matches!(response, RpcResponse::Success(success) if matches!(&success.result, RepositoryResult::Read(ReadResult::Branches(branches)) if branches.iter().any(|branch| branch.full_name.as_str() == expected_ref.as_str()))) {
-                    return Ok::<_, shared_errors::Error>(event);
-                }
-            }
         }
     })
     .await??;
+    assert_eq!(changed.epoch, replacement.epoch);
+    assert!(!changed.updated_refs.is_empty());
     assert_eq!(changed.head_oid.as_deref(), Some(head_text.as_str()));
 
     client.close().await?;

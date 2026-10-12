@@ -6,12 +6,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { PULL_REFUSAL_COPY } from '@/constants/repositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 
-const mocks = vi.hoisted(() => ({ pullBranch: vi.fn() }))
+const mocks = vi.hoisted(() => ({ pullBranch: vi.fn(), issueJobSequence: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { vi.resetAllMocks(); vi.useFakeTimers() })
+beforeEach(() => { vi.resetAllMocks(); vi.useFakeTimers(); mocks.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 }) })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 async function refusedPull() {
@@ -40,7 +41,8 @@ async function refusedPull() {
   await flushPromises()
   expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'fastForwardOnly' }, expect.objectContaining({ sequence: 1 }))
   expect(refresh).toHaveBeenCalledOnce()
-  expect(wrapper.get('.command-panel [role="status"]').text()).toBe(PULL_REFUSAL_COPY.diverged)
+  expect(wrapper.find('.command-panel [role="status"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text === PULL_REFUSAL_COPY.diverged)).toBe(true)
   return { wrapper, repository }
 }
 
@@ -48,14 +50,16 @@ it('retains the divergent refusal when a later repository refresh completes', as
   const { wrapper, repository } = await refusedPull()
   await repository.refreshRepository()
   await nextTick()
-  expect(wrapper.get('.command-panel [role="status"]').text()).toBe(PULL_REFUSAL_COPY.diverged)
+  expect(wrapper.find('.command-panel [role="status"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text === PULL_REFUSAL_COPY.diverged)).toBe(true)
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
 it('retains the divergent refusal after success toasts expire', async () => {
   const { wrapper } = await refusedPull()
   await vi.advanceTimersByTimeAsync(TOAST_SUCCESS_MS)
-  expect(wrapper.get('.command-panel [role="status"]').text()).toBe(PULL_REFUSAL_COPY.diverged)
+  expect(wrapper.find('.command-panel [role="status"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text === PULL_REFUSAL_COPY.diverged)).toBe(true)
 })
 
 it('clears the retained refusal when opening another command', async () => {
@@ -64,6 +68,7 @@ it('clears the retained refusal when opening another command', async () => {
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
   await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text === PULL_REFUSAL_COPY.diverged)).toBe(true)
 })
 
 it('clears the retained refusal when the repository changes', async () => {
@@ -73,4 +78,5 @@ it('clears the retained refusal when the repository changes', async () => {
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
   await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  expect(useMessagesStore().items.some(item => item.text === PULL_REFUSAL_COPY.diverged)).toBe(true)
 })

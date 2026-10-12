@@ -99,7 +99,8 @@ describe('message-only amend', () => {
     await flushPromises()
 
     expect(context.wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
-    expect(context.wrapper.get(field('amendStale')).text()).toBe(copy.amendHeadChanged)
+    expect(context.wrapper.find(field('amendStale')).exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === copy.amendHeadChanged)).toBe(true)
     await context.wrapper.get('form').trigger('submit')
     expect(commands.amendCommit).not.toHaveBeenCalled()
 
@@ -117,7 +118,8 @@ describe('message-only amend', () => {
     await flushPromises()
 
     expect(context.wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
-    expect(context.wrapper.get(field('amendUnknown')).text()).toBe(copy.amendHeadUnknown)
+    expect(context.wrapper.find(field('amendUnknown')).exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === copy.amendHeadUnknown)).toBe(true)
     await context.wrapper.get('form').trigger('submit')
     expect(commands.amendCommit).not.toHaveBeenCalled()
   })

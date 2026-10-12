@@ -7,10 +7,15 @@ import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 
-const { getDiffContext } = vi.hoisted(() => ({ getDiffContext: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext } }))
+const { getDiffContext, issueJobSequence } = vi.hoisted(() => ({ getDiffContext: vi.fn(), issueJobSequence: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext, issueJobSequence } }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { setActivePinia(createPinia()); getDiffContext.mockReset() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  getDiffContext.mockReset()
+  issueJobSequence.mockReset()
+  issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
+})
 
 const file = { ...diffFile, context: { id: 'a'.repeat(40), target: { kind: 'workdirToIndex' as const }, oldPathBytes: [97], newPathBytes: [97], oldLineCount: 30, newLineCount: 30 } }
 const props = { file, path: 'after.ts', repoPath: '/inspected-worktree', comparison: 'Working tree to index', contextKey: 'repo-a', focused: false }

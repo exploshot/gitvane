@@ -55,7 +55,7 @@ function panel(execution: RebaseExecution | null = null) {
   const session = store.sessionFor(path)
   session.plan = structuredClone(plan)
   session.execution = execution
-  const wrapper = mount(GcRebasePanel, { global: { plugins: [pinia] } })
+  const wrapper = mount(GcRebasePanel, { global: { plugins: [pinia], stubs: { teleport: true } } })
   return { wrapper, store, session, repository, tasks }
 }
 
@@ -148,12 +148,15 @@ describe('GcRebasePanel', () => {
     commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries } })
     const { wrapper } = panel()
     await flushPromises()
-    const rows = wrapper.findAll('[data-rebase-recovery-unavailable]')
-    expect(rows).toHaveLength(2)
-    for (const [index, row] of rows.entries()) {
-      expect(row.text()).toContain(entries[index]!.value.registrationPath)
-      expect(row.findAll('button')).toHaveLength(0)
+    expect(entries).toHaveLength(2)
+    expect(wrapper.findAll('[data-rebase-recovery-unavailable]')).toHaveLength(0)
+    const messages = useMessagesStore().items.filter(item => item.text === REBASE_RECOVERY_UNAVAILABLE_REASONS.registrationInvalid)
+    expect(messages).toHaveLength(entries.length)
+    for (const [index, message] of messages.entries()) {
+      expect(message.key).toContain(entries[index]!.value.registrationPath)
+      expect(message.detail).toBe(entries[index]!.value.detail)
     }
+    expect(wrapper.find('[data-rebase-abort]').exists()).toBe(false)
     commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } })
     await wrapper.get('[data-rebase-recoveries-refresh]').trigger('click')
     await flushPromises()

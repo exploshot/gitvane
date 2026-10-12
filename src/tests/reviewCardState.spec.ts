@@ -75,6 +75,9 @@ describe('NGG-939 per-card request state', () => {
       },
     })
     await nextTick()
+    const controller = wrapper.vm as unknown as { selectNode(node: { kind: 'section'; fileId: string; sectionId: string }): void }
+    controller.selectNode({ kind: 'section', fileId: 'first', sectionId: 'first' })
+    await nextTick()
     const cards = wrapper.findAll('[data-review-canvas-diff]')
     expect(cards).toHaveLength(2)
     const first = wrapper.get('[data-review-canvas-node="section:first:first"]')

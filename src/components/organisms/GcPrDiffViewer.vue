@@ -133,6 +133,10 @@ const resolvedIndex = computed(() => {
   return scopedFiles.value.length > 0 ? 0 : -1
 })
 const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.value >= 0 ? scopedFiles.value[resolvedIndex.value] ?? null : null)
+const effectiveDiffLayout = computed(() => {
+  const kind = selectedFile.value?.kind
+  return kind === 'added' || kind === 'deleted' || kind === 'removed' ? 'unified' : settings.diffLayout
+})
 const localDiff = ref<{ path: string; hunks: DiffHunk[] } | null>(null)
 const localDiffFailedPath = ref<string | null>(null)
 const localDiffLoading = ref(false)
@@ -407,7 +411,7 @@ function downloadPatch(): void {
                     v-if="isHunkOpen(index)"
                     :hunk="hunk"
                     :decorations="decorations"
-                    :mode="settings.diffLayout"
+                    :mode="effectiveDiffLayout"
                     :selected-anchor="currentAnchor"
                     :bounded="!hunkContainsActiveLine(hunk)"
                     :active-line="hunkContainsActiveLine(hunk) ? commentingLine : null"

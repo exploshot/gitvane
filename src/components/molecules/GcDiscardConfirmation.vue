@@ -13,6 +13,7 @@ const title = props.confirmation.lines.kind === 'lines' ? LINE_SELECTION_COPY.di
 <template>
   <GcModal open role="alertdialog" :title="title" @close="emit('cancel')">
     <p class="text-gc-13 text-tx">{{ confirmation.path }} — {{ confirmation.header }}</p>
+    <p class="text-gc-11 text-tx2">{{ STAGING_COPY.warning }}</p>
     <p v-if="confirmation.lines.kind === 'lines'" class="text-gc-13 text-tx">{{ LINE_SELECTION_COPY.selected(confirmation.lines.lineIndices.length) }}</p>
     <template #actions>
       <GcButton autofocus data-cancel-discard @click="emit('cancel')">{{ STAGING_COPY.cancel }}</GcButton>

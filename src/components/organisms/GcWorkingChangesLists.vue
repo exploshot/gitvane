@@ -243,8 +243,8 @@ onScopeDispose(() => { generation += 1 })
         :toggle-attrs="{ 'aria-controls': `${groupId}-${group.comparison}`, 'aria-busy': group.loading }"
         class="changes-heading" @toggle="expanded[group.comparison] = !expanded[group.comparison]">
         <template #actions>
-          <GcButton v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" size="row" variant="successOutline" class="whitespace-nowrap" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</GcButton>
-          <GcButton v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" size="row" variant="dangerOutline" class="whitespace-nowrap" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</GcButton>
+          <GcButton v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" size="row" variant="successOutline" class="changes-bulk-action-stage whitespace-nowrap" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</GcButton>
+          <GcButton v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" size="row" variant="dangerOutline" class="changes-bulk-action-unstage whitespace-nowrap" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</GcButton>
         </template>
       </GcSectionHeader>
       <div v-show="expanded[group.comparison] && (group.loading || group.total > 0)" :id="`${groupId}-${group.comparison}`" :ref="element => setViewport(group.comparison, element)" class="changes-files" data-diff-stats-list @scroll="virtualRows[group.comparison].onScroll">

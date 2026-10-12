@@ -19,7 +19,7 @@ import { AGENT_LEASE_COPY, formatLeaseRemaining, isStoppableAgentLease, leaseSta
 import { CONTEXT_MENU_COPY, conditionalItem } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { worktreeDefaults } from '@/utils/worktreeSettings'
 import { useSettingsStore } from '@/stores/settings'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -52,6 +52,25 @@ useBackgroundStatusTask({
   repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
   failure: () => isSchedulerSaturated(worktreeError.value) ? null : worktreeError.value?.message ?? null,
 })
+watch(worktreeError, failure => {
+  if (failure !== null && !isSchedulerSaturated(failure)) messages.add({
+    key: `${repoPath.value}:worktree:${failure.code}:${failure.message}`,
+    severity: 'error', source: WORKTREE_COPY.heading, text: failure.message,
+  })
+})
+watch(worktreeRows, rows => {
+  for (const row of rows) {
+    const reason = row.worktree.unavailableReason === undefined || row.worktree.unavailableReason === null
+      ? row.error?.code === 'worktree_not_a_working_tree' ? WORKTREE_UNAVAILABLE_REASON_COPY.missing : null
+      : WORKTREE_UNAVAILABLE_REASON_COPY[row.worktree.unavailableReason]
+    if (reason === null || reason === undefined) continue
+    const subject = `${repoPath.value}:${row.worktree.path}`
+    if (messages.items.some(item => item.identity.kind === 'worktree-inspection'
+      && item.identity.subject === subject && item.text === reason)) continue
+    messages.add({ key: `worktree-inspection:${subject}`, identity: { kind: 'worktree-inspection', subject },
+      severity: 'warning', source: WORKTREE_COPY.heading, text: reason, detail: row.worktree.path })
+  }
+}, { immediate: true })
 const actions = useWorktreeActions()
 const {
   pending: actionPending, actionError, notice: actionNotice, partialRemoval,

@@ -1,5 +1,5 @@
 import { createPinia } from 'pinia'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcToastHost from '@/components/organisms/GcToastHost.vue'
@@ -112,7 +112,7 @@ it('keeps a backend error banner intact with long technical details and a workin
   await action.trigger('click')
   expect(retry).toHaveBeenCalledTimes(1)
   release()
-  await vi.runAllTimersAsync()
+  await flushPromises()
   await nextTick()
   expect(action.attributes('disabled')).toBeUndefined()
   await action.trigger('click')

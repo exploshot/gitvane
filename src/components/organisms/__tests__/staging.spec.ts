@@ -181,7 +181,7 @@ describe('NGG-80 staging surfaces', () => {
     await store.mutateFiles(['new.ts'], 'stage')
     await flushPromises()
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
-    expect(useMessagesStore().items).toMatchObject([
+    expect(useMessagesStore().items.filter(item => item.text === STAGING_COPY.failureDetail('new.ts', 'Locked'))).toMatchObject([
       { source: STAGING_COPY.staging, text: STAGING_COPY.failureDetail('new.ts', 'Locked'), count: 1 },
     ])
   })
@@ -240,7 +240,7 @@ describe('NGG-80 staging surfaces', () => {
     expect(commands.stageHunk).toHaveBeenCalledTimes(1)
     resolve({ status: 'error', error: { code: 'staging', message: 'Stale hunk' } })
     await flushPromises()
-    expect(useMessagesStore().items.at(-1)?.text).toContain('Stale hunk')
+    expect(useMessagesStore().items.some(item => item.text.includes('Stale hunk'))).toBe(true)
     expect(wrapper.get('article').text()).toContain('removed')
     expect(store.diffFiles.length).toBeGreaterThan(0)
   })

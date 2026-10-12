@@ -107,9 +107,15 @@ watch([filter, filterFields], () => {
   includeDrafts.value = filter.value.includeDrafts
 }, { immediate: true })
 
-watch(() => accounts.value.map((account) => account.connectionId).join(), () => { void store.load() })
+let initialized = false
+watch(() => accounts.value.map((account) => account.connectionId).join(), () => {
+  if (initialized) void store.load()
+})
 
-onMounted(() => { void store.initialize() })
+onMounted(async () => {
+  await store.initialize()
+  initialized = true
+})
 
 const inboxRows = computed(() => rows.value)
 const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(

@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount, type DOMWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -205,8 +205,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
     await flushPromises()
     const headers = wrapper.get(ui('explorer-tree')).findAllComponents(GcSectionHeader)
     expect(headers.length).toBeGreaterThan(0)
-    expect(headers.every(header => header.props('variant') === 'eyebrow')).toBe(true)
-    expect(headers.every(header => header.find('[data-section-count]').exists())).toBe(true)
+    expect(headers.every((header: VueWrapper) => header.props('variant') === 'eyebrow')).toBe(true)
+    expect(headers.every((header: VueWrapper) => header.find('[data-section-count]').exists())).toBe(true)
   })
   it('renders the stash form from the repository view open flag', async () => {
     const { pinia, wrapper } = mountSidebar(true)

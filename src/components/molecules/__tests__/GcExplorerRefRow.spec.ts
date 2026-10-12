@@ -365,8 +365,8 @@ async function reopenMenu(wrapper: VueWrapper) {
   return items
 }
 
-function menuReasons(): string[] {
-  return [...document.querySelectorAll('[data-ui="context-menu"] [id^="gc-menu-reason-"]')]
+function menuReasons(wrapper: VueWrapper): string[] {
+  return [...wrapper.element.querySelectorAll('[data-ui="context-menu"] [id^="gc-menu-reason-"]')]
     .map(element => element.textContent ?? '')
 }
 
@@ -413,7 +413,7 @@ describe('GcExplorerRefRow', () => {
   })
 
   it('compares the explorer ref target against the working directory through the existing viewer', async () => {
-    const { items } = await openMenu(localBranch)
+    const { wrapper, items } = await openMenu(localBranch)
     const store = useRepositoryStore()
     const select = vi.spyOn(store, 'selectUncommitted')
     const target = vi.spyOn(store, 'setDiffTarget')
@@ -452,7 +452,7 @@ describe('GcExplorerRefRow', () => {
     { label: labels.mergeIntoCurrent, source: localBranch, target: headBranch, operation: 'merge' },
     { label: labels.rebaseCurrentOnto, source: headBranch, target: localBranch, operation: 'rebase' },
   ])('opens the integration choice for $label from the keyboard menu', async ({ label, source, target, operation }) => {
-    const { items } = await openMenu(localBranch)
+    const { wrapper, items } = await openMenu(localBranch)
     const action = itemFor(items, label)
     expect(action.attributes('aria-disabled')).toBeUndefined()
     await action.trigger('click')
@@ -500,7 +500,7 @@ describe('GcExplorerRefRow', () => {
   })
 
   it('copies the branch name', async () => {
-    const { items } = await openMenu(localBranch)
+    const { wrapper, items } = await openMenu(localBranch)
     const copy = itemFor(items, labels.copyBranchName)
     await copy.trigger('click')
     expect(writeText).toHaveBeenCalledTimes(1)
@@ -514,7 +514,7 @@ describe('GcExplorerRefRow', () => {
   })
 
   it('enables every backed mutation and leaves the unbacked entries disabled', async () => {
-    const { items } = await openMenu(localBranch)
+    const { wrapper, items } = await openMenu(localBranch)
     const enabled = items.filter((item) => item.attributes('aria-disabled') === undefined).map((item) => item.text())
     const disabled = items.filter((item) => item.attributes('aria-disabled') !== undefined).map((item) => item.text())
     expect(items.length).toBe(enabled.length + disabled.length)
@@ -621,10 +621,10 @@ describe('GcExplorerRefRow', () => {
   })
 
   it('refuses to revert a root commit and says why', async () => {
-    const { items } = await openMenu(rootBranch)
+    const { wrapper, items } = await openMenu(rootBranch)
     const revert = itemFor(items, labels.revertCommit)
     expect(revert.attributes('aria-disabled')).toBe('true')
-    const reasons = menuReasons()
+    const reasons = menuReasons(wrapper)
     expect(reasons.length).toBeGreaterThan(0)
     expect(reasons).toContain(CONTEXT_MENU_COPY.unavailable.revertRootCommit)
     await revert.trigger('click')
@@ -727,7 +727,7 @@ describe('GcExplorerRefRow', () => {
     const items = await reopenMenu(wrapper)
     expect(items.length).toBeGreaterThan(12)
     for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
-    const reasons = menuReasons()
+    const reasons = menuReasons(wrapper)
     expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(MUTATION_ENTRY_LABELS.length)
   })
   it('keeps a confirmed reset result with its originating repository tab', async () => {
@@ -854,7 +854,7 @@ describe('Remote branch actions', () => {
     await flushPromises()
     const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
     expect(action.attributes('aria-disabled')).toBe('true')
-    expect(menuReasons()).toContain(reason)
+    expect(menuReasons(wrapper)).toContain(reason)
     expect(commands.startPullRequestInBrowser).not.toHaveBeenCalled()
   })
 
@@ -868,9 +868,9 @@ describe('Remote branch actions', () => {
       code: 'pull_request_start_refused', message: 'Unsupported provider host',
       refusal: { kind: 'pullRequestStart', reason: 'unsupportedHost' },
     } })
-    await openMenu(remoteBranch, remoteUrl)
+    const { wrapper } = await openMenu(remoteBranch, remoteUrl)
     await flushPromises()
-    expect(menuReasons()).toContain(expected)
+    expect(menuReasons(wrapper)).toContain(expected)
   })
 
   it('asks for a connected account before starting a pull request', async () => {
@@ -878,7 +878,7 @@ describe('Remote branch actions', () => {
     await flushPromises()
     const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
     expect(action.attributes('aria-disabled')).toBe('true')
-    expect(menuReasons())
+    expect(menuReasons(wrapper))
       .toContain(CONTEXT_MENU_COPY.unavailable.connectProviderAccount)
     expect(commands.checkStartPullRequest).not.toHaveBeenCalled()
   })
@@ -989,11 +989,11 @@ describe('Remote branch actions', () => {
       rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
       hasParent: true, hasOlderNeighbor: true, branchMerged: false, branchCheckedOut: false,
     } })
-    const { items } = await openMenu(localBranch)
+    const { wrapper, items } = await openMenu(localBranch)
     for (const label of [labels.editCommitMessage, labels.dropCommit, labels.moveCommitDown]) {
       expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
     }
-    expect(menuReasons())
+    expect(menuReasons(wrapper))
       .toContain(CONTEXT_MENU_COPY.unavailable.rewriteOutsideHead)
     expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
   })
@@ -1005,9 +1005,9 @@ describe('Remote branch actions', () => {
         hasParent: true, hasOlderNeighbor: true,
         branchMerged: true, branchCheckedOut,
       } })
-      const { items } = await openMenu(localBranch)
+      const { wrapper, items } = await openMenu(localBranch)
       expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
-      expect(menuReasons()).toContain(branchCheckedOut
+      expect(menuReasons(wrapper)).toContain(branchCheckedOut
         ? CONTEXT_MENU_COPY.unavailable.branchDeleteCheckedOut
         : CONTEXT_MENU_COPY.unavailable.branchDeleteWorktreeUnavailable)
     }
@@ -1019,7 +1019,7 @@ describe('Remote branch actions', () => {
     await wrapper.setProps({ branch: { ...localBranch, targetSha: 'changed-tip' } })
     const items = wrapper.findAll('[role="menuitem"]')
     expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
-    expect(menuReasons())
+    expect(menuReasons(wrapper))
       .toContain(CONTEXT_MENU_COPY.unavailable.targetChanged)
   })
 
@@ -1101,16 +1101,16 @@ describe('Remote branch actions', () => {
     expect(items.length).toBeGreaterThan(12)
     expect(itemFor(items, labels.viewPullRequestChanges).attributes('aria-disabled')).toBe('true')
     expect(itemFor(items, labels.openPullRequestInBrowser).attributes('aria-disabled')).toBe('true')
-    const reasons = menuReasons()
+    const reasons = menuReasons(wrapper)
     expect(reasons.length).toBeGreaterThan(2)
     expect(reasons.filter(reason => reason === 'No open pull request matches this remote branch.')).toHaveLength(3)
     expect(commands.openChangeRequestInBrowser).not.toHaveBeenCalled()
   })
 
   it('disables remote deletion without a selected remote oid', async () => {
-    const { items } = await openMenu({ ...remoteBranch, targetSha: '' })
+    const { wrapper, items } = await openMenu({ ...remoteBranch, targetSha: '' })
     expect(itemFor(items, labels.deleteRef(remoteBranch.fullName)).attributes('aria-disabled')).toBe('true')
-    const reasons = menuReasons()
+    const reasons = menuReasons(wrapper)
     expect(reasons.length).toBeGreaterThan(0)
     expect(reasons).toContain(CONTEXT_MENU_COPY.unavailable.remoteDelete)
     expect(commands.deleteRemoteBranch).not.toHaveBeenCalled()

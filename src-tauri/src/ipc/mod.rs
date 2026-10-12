@@ -1607,7 +1607,20 @@ pub async fn patch_worktree_view_state(
 pub async fn get_signing_settings(
     repo_path: Option<String>,
 ) -> Result<shared_types::SigningSettings, IpcError> {
-    blocking_ipc(move || git_engine::get_signing_settings(repo_path.as_deref())).await
+    match repo_path {
+        Some(repo_path) => {
+            let admitted_path = repo_path.clone();
+            run_repository_operation(repo_path, GitOperationKind::Read, move || {
+                git_engine::get_signing_settings(Some(&admitted_path))
+            })
+            .await
+        }
+        None => blocking_ipc(global_signing_settings).await,
+    }
+}
+
+fn global_signing_settings() -> shared_errors::Result<shared_types::SigningSettings> {
+    git_engine::get_signing_settings(None)
 }
 
 #[tauri::command]

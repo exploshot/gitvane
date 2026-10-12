@@ -248,20 +248,30 @@ fn sync_lock_file(directory: &Path) -> shared_errors::Result<File> {
         .map_err(|error| sync_lock_error(&path, error))
 }
 
-fn try_sync_lock(directory: &Path) -> shared_errors::Result<Arc<File>> {
+struct AdvisorySyncLock(File);
+
+impl Drop for AdvisorySyncLock {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            eprintln!("{SYNC_LOCK_OPERATION}: {error}");
+        }
+    }
+}
+
+fn try_sync_lock(directory: &Path) -> shared_errors::Result<Arc<AdvisorySyncLock>> {
     let file = sync_lock_file(directory)?;
     file.try_lock().map_err(|error| match error {
         fs::TryLockError::WouldBlock => Error::AdvisoryCorpusSyncBusy,
         fs::TryLockError::Error(error) => sync_lock_error(directory, error),
     })?;
-    Ok(Arc::new(file))
+    Ok(Arc::new(AdvisorySyncLock(file)))
 }
 
-async fn wait_sync_lock(directory: PathBuf) -> shared_errors::Result<Arc<File>> {
+async fn wait_sync_lock(directory: PathBuf) -> shared_errors::Result<Arc<AdvisorySyncLock>> {
     read(move || {
         let file = sync_lock_file(&directory)?;
         file.lock().map_err(|error| sync_lock_error(&directory, error))?;
-        Ok(Arc::new(file))
+        Ok(Arc::new(AdvisorySyncLock(file)))
     })
     .await
 }
@@ -330,7 +340,7 @@ impl AdvisoryCorpusSync {
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
         mut session: OwnedMutexGuard<SyncState>,
-        lock: Arc<File>,
+        lock: Arc<AdvisorySyncLock>,
     ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
         if request.ecosystems.is_empty() || request.ecosystems.len() > DEPENDENCY_ECOSYSTEMS.len() {
             return Err(invalid(EMPTY_SYNC));

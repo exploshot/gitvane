@@ -1735,6 +1735,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "push_rejected" => Ok(IpcErrorCode::PushRejected),
         "remote_branch_delete_refused" => Ok(IpcErrorCode::RemoteBranchDeleteRefused),
         "missing_credential" => Ok(IpcErrorCode::Credential),
+        "credential_store_unavailable" => Ok(IpcErrorCode::CredentialStoreUnavailable),
         "credential_file" => Ok(IpcErrorCode::CredentialFileRefused),
         "repository_uri_invalid" => Ok(IpcErrorCode::RepositoryUriInvalid),
         "repository_endpoint_unsupported" => Ok(IpcErrorCode::RepositoryEndpointUnsupported),

@@ -3147,6 +3147,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "mcp",
         "account.model.connect",
         "account.model.api-key",
+        "account.model.local",
+        "account.model.login",
         "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",

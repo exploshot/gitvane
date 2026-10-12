@@ -766,7 +766,7 @@ async fn session_close_cancels_queued_read_and_keeps_worker_permits_until_comple
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::HeavyRead, Some(common), None, move |_| {
+            .run(GitOperationKind::InitialGraph, Some(common), None, move |_| {
                 entered.send(()).unwrap();
                 wait.recv_timeout(DEADLINE).unwrap();
                 Ok(())

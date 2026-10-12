@@ -181,7 +181,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       size="roundIcon" variant="roundSurface" type="button"
       class="review-canvas-tile-expand"
       :style="tileControlStyle"
-      :aria-label="copy.toggleSection(placed.card.section.title, false)"
+      :aria-label="REVIEW_ANALYSIS_COPY.toggleSection(placed.card.section.title, false)"
       :aria-expanded="false"
       @click.stop="toggleExpanded(placed.node.id)"
     ><GcIcon name="chevron" size="tiny" /></GcButton>

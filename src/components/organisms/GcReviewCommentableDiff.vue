@@ -6,7 +6,7 @@ import type { ComponentPublicInstance } from 'vue'
 
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
-import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
+import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import type { CanvasRect } from '@/composables/useCanvasViewport'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
@@ -144,7 +144,7 @@ function publishedResolved(line: DiffLine): boolean {
   <div
     class="review-commentable-diff-shell"
   >
-    <GcDiffLayoutToggle />
+    <GcDiffLayoutSetting />
     <div
       v-if="hiddenHunkCount > 0"
       class="review-scoped-diff-notice"

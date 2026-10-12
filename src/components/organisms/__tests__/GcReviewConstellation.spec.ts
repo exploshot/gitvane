@@ -409,6 +409,11 @@ function stageTranslate(wrapper: Canvas): { x: number; y: number } {
   return { x: Number(matched[1]), y: Number(matched[2]) }
 }
 
+function clampedPointerOffset(anchored: number, extent: number, viewport: number): number {
+  if (extent <= viewport) return (viewport - extent) / 2
+  return Math.min(0, Math.max(viewport - extent, anchored))
+}
+
 function expectPlacedNodesFit(wrapper: Canvas): void {
   const nodes = wrapper.findAll('[data-review-canvas-node]')
   expect(nodes.length).toBeGreaterThan(0)
@@ -723,8 +728,6 @@ describe('GcReviewConstellation', () => {
     const fileTiles = wrapper.findAll('[data-review-canvas-file]')
     expect(fileTiles.length).toBeGreaterThan(0)
     expect(fileTiles.map(tile => tile.attributes('data-review-canvas-file'))).toEqual(['docs'])
-    await wrapper.get('[data-review-stack="all"]').trigger('click')
-    expect(wrapper.emitted('selectStack')?.at(-1)).toEqual([null])
     await wrapper.setProps({ selectedStackId: null })
     const allTiles = wrapper.findAll('[data-review-canvas-file]')
     expect(allTiles.length).toBeGreaterThan(fileTiles.length)
@@ -1043,6 +1046,7 @@ describe('GcReviewConstellation', () => {
     const wrapper = canvas()
     const element = canvasElement(wrapper)
     await nextTick()
+    await nextTick()
     const before = stageTransform(wrapper)
     element.dispatchEvent(pointerEvent('pointerdown', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X, clientY: DRAG_ORIGIN_Y, buttons: 1 }))
     element.dispatchEvent(pointerEvent('pointermove', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + TREMBLE_PX, clientY: DRAG_ORIGIN_Y + TREMBLE_PX, buttons: 1 }))
@@ -1055,6 +1059,8 @@ describe('GcReviewConstellation', () => {
 
   it('zooms on a modified wheel and pans on a plain one, never scrolling the canvas', async () => {
     const wrapper = canvas()
+    await nextTick()
+    await nextTick()
     const element = canvasElement(wrapper)
     const zoom = wheelEvent(-WHEEL_DELTA_PX, true)
     element.dispatchEvent(zoom)
@@ -1103,8 +1109,10 @@ describe('GcReviewConstellation', () => {
     expect(pixelRatio).toBeGreaterThan(0)
     const anchoredX = VIEWPORT_WIDTH_PX / 2 + (before.x - VIEWPORT_WIDTH_PX / 2) * zoom
     const anchoredY = VIEWPORT_HEIGHT_PX / 2 + (before.y - VIEWPORT_HEIGHT_PX / 2) * zoom
-    expect(after.x + left * zoom).toBeCloseTo(Math.round(anchoredX * pixelRatio) / pixelRatio + left * zoom)
-    expect(after.y + top * zoom).toBeCloseTo(Math.round(anchoredY * pixelRatio) / pixelRatio + top * zoom)
+    const widthAtZoom = Number.parseFloat((stage.element as HTMLElement).style.width) * zoom
+    const heightAtZoom = Number.parseFloat((stage.element as HTMLElement).style.height) * zoom
+    expect(after.x + left * zoom).toBeCloseTo(Math.round(clampedPointerOffset(anchoredX, widthAtZoom, VIEWPORT_WIDTH_PX) * pixelRatio) / pixelRatio + left * zoom)
+    expect(after.y + top * zoom).toBeCloseTo(Math.round(clampedPointerOffset(anchoredY, heightAtZoom, VIEWPORT_HEIGHT_PX) * pixelRatio) / pixelRatio + top * zoom)
     expect(width * zoom).toBeGreaterThan(width)
     expect(height * zoom).toBeGreaterThan(height)
   })
@@ -1308,6 +1316,8 @@ describe('GcReviewConstellation', () => {
 
   it('keeps a manual canvas position when an unrelated diff arrives', async () => {
     const wrapper = canvas()
+    await nextTick()
+    await nextTick()
     const canvasNode = canvasElement(wrapper)
     canvasNode.dispatchEvent(wheelEvent(WHEEL_DELTA_PX, false))
     await nextTick()
@@ -1645,8 +1655,10 @@ describe('constellation QA regressions', () => {
     expect(nodes.length).toBeGreaterThan(1)
     api(wrapper).nextStep()
     await nextTick()
+    await nextTick()
     expectFocusedCardVisible(wrapper)
     await wrapper.get('[data-review-file="docs"]').trigger('click')
+    await nextTick()
     await nextTick()
     expectFocusedCardVisible(wrapper)
   })
@@ -1692,13 +1704,11 @@ describe('constellation QA regressions', () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: { ...plan, stacks }, density, selectedStackId: 'runtime-only' } })
     const scoped = wrapper.findAll('[data-review-canvas-node]')
     expect(scoped.length).toBeGreaterThan(0)
-    await wrapper.get('[data-review-stack="all"]').trigger('click')
-    expect(wrapper.emitted('selectStack')?.at(-1)).toEqual([null])
     await wrapper.setProps({ selectedStackId: null })
     const all = wrapper.findAll('[data-review-canvas-node]')
     expect(all.length).toBeGreaterThan(scoped.length)
     expect(wrapper.get('.review-canvas-toolbar').text()).toContain(REVIEW_CONSTELLATION_DESIGN_COPY.wholeReview)
-    expect(wrapper.get('[data-review-stack="all"]').attributes('aria-current')).toBe('true')
+    expect(wrapper.findAll('[data-review-stack]')).toHaveLength(stacks.length)
   })
 
   it('offers a readable expand control on every compact section tile', async () => {

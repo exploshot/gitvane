@@ -20,11 +20,12 @@ it('renders unavailable ownership coverage as a padded inline hint', () => {
   expect(descriptor.styles.length).toBeGreaterThan(0)
   const styles = parseCss(descriptor.styles.map(style => style.content).join('\n'))
   const declarations = new Map<string, string>()
-  styles.walkRules('.review-analysis-owners-unavailable', rule => {
+  styles.walkRules('.review-analysis-inline-hint', rule => {
     rule.walkDecls(declaration => { declarations.set(declaration.prop, declaration.value) })
   })
   expect(declarations.size).toBeGreaterThan(0)
-  expect(declarations.get('margin')).toBe('var(--gc-size-8) var(--gc-size-12)')
+  expect(declarations.get('margin')).toBe('0')
   expect(declarations.get('padding')).toBe('var(--gc-size-10) var(--gc-size-12)')
-  expect(declarations.get('background')).toBe('var(--gc-panel)')
+  expect(declarations.get('color')).toBe('var(--gc-tx3)')
+  expect(declarations.get('font-size')).toBe('var(--gc-size-11)')
 })

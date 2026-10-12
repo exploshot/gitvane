@@ -39,7 +39,7 @@ use shared_types::{
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
-const EXPECTED_COMMAND_LEAVES: usize = 37;
+const EXPECTED_COMMAND_LEAVES: usize = 38;
 const OVERSIZED_INLINE_ASSET_BYTES: usize = 32 * 1024 + 1;
 #[cfg(unix)]
 const SOCKET_LOCK_PERMISSIONS: u32 = 0o600;
@@ -387,6 +387,7 @@ fn account_issue_feedback_command_tree_has_every_implemented_path() {
         "issue.tracker.open",
         "issue.tracker.browse",
         "feedback.kinds",
+        "feedback.logs",
         "feedback.submit",
     ];
     assert_eq!(expected.len(), EXPECTED_COMMAND_LEAVES);

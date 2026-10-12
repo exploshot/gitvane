@@ -367,17 +367,47 @@ fn branch_integration_targeted_preview_and_run_beyond_preview_target_limit() {
         fixture.repository.reference(&reference, fixture.base, true, "fixture").expect("branch");
     }
     let (preview_exit, preview) =
-        json_in(&fixture.path, ["branch", "integrate", "preview", FEATURE]);
+        json_with_slow_jobs(&fixture.path, ["branch", "integrate", "preview", FEATURE]);
     assert_ne!(preview_exit, 0, "{preview}");
-    let (targeted_exit, targeted) =
-        json_in(&fixture.path, ["branch", "integrate", "preview", FEATURE, "--target-ref", MAIN]);
+    let (targeted_exit, targeted) = json_with_slow_jobs(
+        &fixture.path,
+        ["branch", "integrate", "preview", FEATURE, "--target-ref", MAIN],
+    );
     assert_eq!(targeted_exit, 0, "{targeted}");
     let candidates = targeted["result"]["candidates"].as_array().expect("targeted candidates");
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0]["targetRef"], MAIN);
-    let (run_exit, run) = fixture.run("fast-forward", fixture.base);
+    let (run_exit, run) = json_with_slow_jobs(
+        &fixture.path,
+        [
+            "branch",
+            "integrate",
+            "run",
+            FEATURE,
+            MAIN,
+            "fast-forward",
+            "--expected-source-oid",
+            &fixture.source.to_string(),
+            "--expected-target-oid",
+            &fixture.base.to_string(),
+            "--confirm",
+        ],
+    );
     assert_eq!(run_exit, 0, "{run}");
     assert_eq!(fixture.repository.refname_to_id(MAIN).expect("main tip"), fixture.source);
+}
+
+fn json_with_slow_jobs<const N: usize>(repository: &Path, arguments: [&str; N]) -> (i32, Value) {
+    let output = gv_in(repository, ["--json"].into_iter().chain(arguments));
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        let event: Value = serde_json::from_str(line).expect("slow job event JSON");
+        assert_eq!(event["event"], "slowGitJob", "{event}");
+        assert!(event["totalMs"].as_u64().is_some(), "{event}");
+    }
+    (
+        output.status.code().expect("gv exit code"),
+        serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
+    )
 }
 
 #[test]

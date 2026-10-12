@@ -29,13 +29,13 @@ pub enum FeedbackCommand {
     Submit {
         #[arg(long, value_parser = crate::parse_text, help = "Feedback draft to submit")]
         draft: String,
-        #[arg(long = "attach")]
+        #[arg(long = "attach", help = "Attach an image file")]
         attach: Vec<PathBuf>,
-        #[arg(long)]
+        #[arg(long, help = "Include a view screenshot")]
         screenshot: bool,
-        #[arg(long)]
+        #[arg(long, help = "Include the redacted app log preview")]
         logs: bool,
-        #[arg(long)]
+        #[arg(long, help = "Confirm log inclusion without a prompt")]
         yes: bool,
     },
 }

@@ -17,11 +17,7 @@ let
   previewScratchMode = "0700";
   temporaryMode = "1777";
   claudeCode = pkgsUnstable.claude-code;
-  codex = pkgsUnstable.codex.overrideAttrs (_: {
-    cargoBuildFlags = [ "--package" "codex-cli" ];
-    cargoCheckFlags = [ "--package" "codex-cli" ];
-    postInstall = "";
-  });
+  codex = pkgsUnstable.codex;
   commandPackages = {
     busybox = busybox;
     cc = cc;

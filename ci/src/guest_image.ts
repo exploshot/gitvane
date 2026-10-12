@@ -15,9 +15,9 @@ export async function guestImage(source: Directory, requestedArch: string): Prom
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
-    .withExec(['sh', '-ec', `image=$(nix build --no-link --print-out-paths .#packages.${arch}.agent-guest-image)
-      nix build --rebuild --no-link .#packages.${arch}.agent-guest-image
-      python=$(nix build --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
+    .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.agent-guest-image)
+      nix build -L --rebuild --no-link .#packages.${arch}.agent-guest-image
+      python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
       mkdir -p /guest-image
       cp -R "$image"/. /guest-image/
       "$python/bin/python3" - /guest-image '${CLOSURE_TOP_COUNT}' '${EXPECTED_BASE_PACKAGES}' '${EXPECTED_LAYERS}' <<'PY'

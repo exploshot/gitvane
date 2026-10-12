@@ -20,7 +20,10 @@ concurrency:
 
 env:
   DAGGER_VERSION: 0.21.9
-  DAGGER_INSTALL_SHA256: 0e02969050598a7749167ff1ba1f8bdb1d823e3bdab1dc6b1e609e502450230c
+  DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+  DAGGER_SHA256_LINUX_ARM64: 3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a
+  DAGGER_SHA256_DARWIN_AMD64: 2ed6e998d820bfb4800ed5644e1b9586f03078b14243c7fdf3bdd9e0eb0d5bfe
+  DAGGER_SHA256_DARWIN_ARM64: 551a4d5432860547bf4f088181cbd0902668289171959de97568ea0f0ecb35ee
 
 jobs:
   linux:
@@ -43,10 +46,18 @@ jobs:
       - name: Install Dagger
         run: |
           set -euo pipefail
-          installer="$RUNNER_TEMP/dagger-install.sh"
-          curl -fsSL https://dl.dagger.io/dagger/install.sh -o "$installer"
-          test "$(shasum -a 256 "$installer" | cut -d ' ' -f1)" = "$DAGGER_INSTALL_SHA256"
-          sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh "$installer"
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) platform=linux_amd64; digest="$DAGGER_SHA256_LINUX_AMD64" ;;
+            Linux-ARM64) platform=linux_arm64; digest="$DAGGER_SHA256_LINUX_ARM64" ;;
+            macOS-X64) platform=darwin_amd64; digest="$DAGGER_SHA256_DARWIN_AMD64" ;;
+            macOS-ARM64) platform=darwin_arm64; digest="$DAGGER_SHA256_DARWIN_ARM64" ;;
+            *) echo "no pinned Dagger build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_${platform}.tar.gz" -o "$archive"
+          test "$(shasum -a 256 "$archive" | cut -d ' ' -f1)" = "$digest"
+          sudo tar -xzf "$archive" -C /usr/local/bin dagger
+          dagger version
 
       - name: Build and smoke-test AppImage and deb
         run: |
@@ -93,10 +104,18 @@ jobs:
       - name: Install Dagger
         run: |
           set -euo pipefail
-          installer="$RUNNER_TEMP/dagger-install.sh"
-          curl -fsSL https://dl.dagger.io/dagger/install.sh -o "$installer"
-          test "$(shasum -a 256 "$installer" | cut -d ' ' -f1)" = "$DAGGER_INSTALL_SHA256"
-          sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh "$installer"
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) platform=linux_amd64; digest="$DAGGER_SHA256_LINUX_AMD64" ;;
+            Linux-ARM64) platform=linux_arm64; digest="$DAGGER_SHA256_LINUX_ARM64" ;;
+            macOS-X64) platform=darwin_amd64; digest="$DAGGER_SHA256_DARWIN_AMD64" ;;
+            macOS-ARM64) platform=darwin_arm64; digest="$DAGGER_SHA256_DARWIN_ARM64" ;;
+            *) echo "no pinned Dagger build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_${platform}.tar.gz" -o "$archive"
+          test "$(shasum -a 256 "$archive" | cut -d ' ' -f1)" = "$digest"
+          sudo tar -xzf "$archive" -C /usr/local/bin dagger
+          dagger version
 
       - name: Cross-build the app bundle
         env:

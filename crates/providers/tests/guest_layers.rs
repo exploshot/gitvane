@@ -2,6 +2,7 @@ use providers::guest_layers::{GuestLayerFetcher, MAX_BLOB_ATTEMPTS};
 use reqwest::Client;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal};
+use std::io::Write;
 use std::time::Duration;
 
 const TEST_BYTES: &[u8] = b"valid guest layer";

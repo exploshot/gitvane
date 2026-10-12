@@ -407,7 +407,10 @@ function focusMeasuredCanvas(stackFocus: boolean): void {
   const id = stackFocus && stack !== null ? firstStepForStack(stack) : selectedId.value ?? firstStepForStack(stack)
   if (id !== null) selectedId.value = id
   viewport.fitToView()
-  if (stackFocus && id !== null) focusNode(id, true, false)
+  if (stackFocus && id !== null) {
+    viewport.setZoom(1)
+    focusNode(id, true, false)
+  }
 }
 
 watch(() => props.analysis?.scope, () => {

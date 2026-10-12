@@ -534,6 +534,7 @@ describe('GcReviewConstellation', () => {
   it('keeps global review numbering when switching to Source-order', async () => {
     const wrapper = canvas()
     await wrapper.get(`[aria-label="${REVIEW_CONSTELLATION_DESIGN_COPY.layout}"]`).findAll('button')[1]?.trigger('click')
+    await wrapper.get('.review-canvas-tile').trigger('click')
     expect(wrapper.findAll('.review-canvas-step-number').map(node => node.text())).toEqual(['1', '2', '3', '4'])
     await card(wrapper, 'guide').get('.review-canvas-surface').trigger('click')
     expect(lastAnchor(wrapper)).toEqual(sectionOf('guide')?.changedLineRanges[0])
@@ -594,6 +595,7 @@ describe('GcReviewConstellation', () => {
     await nextTick()
     const selectedBefore = wrapper.get('[data-review-canvas-node][aria-selected="true"]').attributes('data-review-canvas-node')
     await wrapper.setProps({ analysis: { ...plan, summary: 'Updated review plan' } })
+    await nextTick()
     await nextTick()
     expect(wrapper.get('[data-review-canvas-node][aria-selected="true"]').attributes('data-review-canvas-node')).toBe(selectedBefore)
     expectPlacedNodesFit(wrapper)
@@ -751,6 +753,7 @@ describe('GcReviewConstellation', () => {
       },
     })
     await wrapper.get('[data-review-stack="planned-order"]').trigger('click')
+    await wrapper.setProps({ selectedStackId: stack.id })
     await nextTick()
     expect(wrapper.emitted('selectStack')?.[0]).toEqual([stack])
     expect(lastAnchor(wrapper)).toEqual(sectionOf('handler')?.changedLineRanges[0])
@@ -909,6 +912,8 @@ describe('GcReviewConstellation', () => {
     const total = expected.sections.length
     expect(total).toBeGreaterThan(REVIEW_CANVAS_WINDOW_THRESHOLD)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    await wrapper.get('[data-review-canvas-node="section:file-0:section-0"] .review-canvas-tile').trigger('click')
     await nextTick()
     const rendered = wrapper.findAll('[data-review-canvas-node]')
     expect(rendered.length).toBeGreaterThan(0)
@@ -1281,6 +1286,8 @@ describe('GcReviewConstellation', () => {
 
   it('never pans the canvas from a wheel over a node without scrollable content', async () => {
     const wrapper = canvas()
+    await nextTick()
+    await nextTick()
     for (let step = 0; step < 3; step += 1) api(wrapper).zoomOut()
     await nextTick()
     const tile = wrapper.get('.review-canvas-tile').element
@@ -1296,6 +1303,9 @@ describe('GcReviewConstellation', () => {
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } },
     })
+    await nextTick()
+    api(wrapper).nextFile()
+    await nextTick()
     await nextTick()
     const preview = card(wrapper, 'guide').get('.review-canvas-preview').element as HTMLElement
     Object.defineProperty(preview, 'scrollHeight', { value: DIFF_SCROLL_HEIGHT_PX, configurable: true })
@@ -1516,7 +1526,8 @@ describe('constellation QA regressions', () => {
     const node = selected.element as HTMLElement
     const pan = stageTranslate(wrapper)
     expect(parseFloat(node.style.left) + parseFloat(node.style.width) / 2 + pan.x).toBeCloseTo(VIEWPORT_WIDTH_PX / 2, 0)
-    expect(parseFloat(node.style.top) + parseFloat(node.style.height) / 2 + pan.y).toBeCloseTo(VIEWPORT_HEIGHT_PX / 2, 0)
+    expect(parseFloat(node.style.top) + parseFloat(node.style.height) / 2 + pan.y)
+      .toBeCloseTo((VIEWPORT_HEIGHT_PX + REVIEW_CANVAS_FOCUS_INSETS.top - REVIEW_CANVAS_FOCUS_INSETS.bottom) / 2, 0)
     expect(lastAnchor(wrapper)?.filePath).toBe(population.sections[1]?.changedLineRanges[0]?.filePath)
   })
 
@@ -1657,6 +1668,7 @@ describe('constellation QA regressions', () => {
     await nextTick()
     await nextTick()
     expectFocusedCardVisible(wrapper)
+    await wrapper.setProps({ selectedStackId: 'request-path' })
     await wrapper.get('[data-review-file="docs"]').trigger('click')
     await nextTick()
     await nextTick()

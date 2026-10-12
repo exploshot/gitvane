@@ -10,6 +10,7 @@ import { buildReviewConstellation, computeReviewCanvasLayout } from '@/composabl
 import { computeReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_CANVAS_CENTER_MOTION_MS,
+  REVIEW_CANVAS_FOCUS_INSETS,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
 } from '@/constants/reviewCanvas'
 import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
@@ -115,6 +116,13 @@ describe('NGG-943 constellation at PR scale', () => {
     expect(measure).toBeDefined()
     measure!([{ target: canvas, contentRect: { width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT } } as ResizeObserverEntry], {} as ResizeObserver)
     await nextTick()
+    const firstStep = constellation.steps[0]
+    if (firstStep === undefined) throw new Error('Missing first review step')
+    const firstCard = constellation.cards.get(firstStep)
+    if (firstCard === undefined || firstCard.kind !== 'section') throw new Error('Missing first section')
+    const controller = wrapper.vm as unknown as { selectNode(node: { kind: 'section'; fileId: string; sectionId: string }): void }
+    controller.selectNode({ kind: 'section', fileId: firstCard.fileId, sectionId: firstCard.section.id })
+    await nextTick()
     time += REVIEW_CANVAS_CENTER_MOTION_MS
     const pending = [...frames.values()]
     frames.clear()
@@ -127,14 +135,13 @@ describe('NGG-943 constellation at PR scale', () => {
     const rendered = wrapper.findAll('[data-review-canvas-node]')
     expect(rendered.length).toBeGreaterThan(0)
     expect(rendered.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
-    const active = wrapper.get(`[data-review-canvas-node="${constellation.steps[0]}"]`).element as HTMLElement
+    const active = wrapper.get(`[data-review-canvas-node="${firstStep}"]`).element as HTMLElement
     const left = Number.parseFloat(active.style.left)
     const top = Number.parseFloat(active.style.top)
     const width = Number.parseFloat(active.style.width)
     const height = Number.parseFloat(active.style.height)
-    const stage = wrapper.get('.review-canvas-stage').element as HTMLElement
-    const expectedLeft = Math.max(0, Math.min(Number.parseFloat(stage.style.width) - VIEWPORT_WIDTH, left + width / 2 - VIEWPORT_WIDTH / 2))
-    const expectedTop = Math.max(0, Math.min(Number.parseFloat(stage.style.height) - VIEWPORT_HEIGHT, top + height / 2 - VIEWPORT_HEIGHT / 2))
+    const expectedLeft = left + width / 2 - (VIEWPORT_WIDTH + REVIEW_CANVAS_FOCUS_INSETS.left - REVIEW_CANVAS_FOCUS_INSETS.right) / 2
+    const expectedTop = top + height / 2 - (VIEWPORT_HEIGHT + REVIEW_CANVAS_FOCUS_INSETS.top - REVIEW_CANVAS_FOCUS_INSETS.bottom) / 2
     expect(visible.left).toBeCloseTo(expectedLeft, PIXEL_PRECISION)
     expect(visible.top).toBeCloseTo(expectedTop, PIXEL_PRECISION)
     expect(left).toBeGreaterThanOrEqual(visible.left)

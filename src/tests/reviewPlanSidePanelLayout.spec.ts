@@ -49,16 +49,16 @@ describe('review plan side panel layout', () => {
     const wrapper = panel()
     expect(wrapper.get('.review-analysis-panel').get('.review-analysis-route').exists()).toBe(true)
     expect(wrapper.get('.review-analysis-panel').get('.review-analysis-files').exists()).toBe(true)
-    const panel = 'src/components/organisms/GcReviewAnalysisPanel.vue'
+    const panelPath = 'src/components/organisms/GcReviewAnalysisPanel.vue'
     const workspace = 'src/components/organisms/GcReviewWorkspaceContent.vue'
     expect(declarations(workspace, '.review-workspace-main')['min-height']).toBe('0')
-    expect(declarations(panel, '.review-analysis-panel').height).toBe('100%')
-    expect(declarations(panel, '.review-analysis-panel')['max-height']).toBe('100dvh')
-    expect(declarations(panel, '.review-analysis-panel')['min-height']).toBe('0')
-    expect(declarations(panel, '.review-analysis-panel')['overflow-y']).toBe('auto')
-    expect(declarations(panel, '.review-analysis-panel > *').flex).toBe('none')
-    expect(declarations(panel, '.review-analysis-files')['overflow-y']).toBeUndefined()
-    expect(declarations(panel, '.review-analysis-files--virtual')['overflow-y']).toBe('auto')
+    expect(declarations(panelPath, '.review-analysis-panel').height).toBe('100%')
+    expect(declarations(panelPath, '.review-analysis-panel')['max-height']).toBe('100dvh')
+    expect(declarations(panelPath, '.review-analysis-panel')['min-height']).toBe('0')
+    expect(declarations(panelPath, '.review-analysis-panel')['overflow-y']).toBe('auto')
+    expect(declarations(panelPath, '.review-analysis-panel > *').flex).toBe('none')
+    expect(declarations(panelPath, '.review-analysis-files')['overflow-y']).toBeUndefined()
+    expect(declarations(panelPath, '.review-analysis-files--virtual')['overflow-y']).toBe('auto')
   })
 
   it('leaves normal rail content in the panel body and bounds virtual lists', () => {

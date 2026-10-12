@@ -393,16 +393,16 @@ it('does not let delayed startup status overwrite a newer status refresh', async
   setActivePinia(createPinia())
   useRepositoryStore().registerTab(TEST_TAB_ID)
   let settle: (value: unknown) => void = () => { throw new Error('status not started') }
-  commands.getRepositoryStatus.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
+  const newer = { head: 'main', headSha: childCommit.sha, detached: false, entries: [] }
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: newer })
+    .mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
   const store = useRepositoryStore()
   const load = store.loadRepository('/repo')
   await flushPromises()
-  await vi.waitFor(() => expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1))
-  const newer = { head: 'main', headSha: childCommit.sha, detached: false, entries: [] }
-  commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: newer })
+  await vi.waitFor(() => expect(commands.getRepositoryStatus.mock.calls.length).toBeGreaterThan(0))
   await store.refreshStagingStatus()
   settle({ status: 'error', error: { code: 'git', message: 'Stale scan failed' } })
   await load

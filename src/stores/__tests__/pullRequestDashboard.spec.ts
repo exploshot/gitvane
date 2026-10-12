@@ -6,6 +6,7 @@ import * as providerMappingCache from '@/composables/providerRepositoryMappingCa
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useToastStore } from '@/stores/toasts'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { PR_DASHBOARD_COPY, PR_PAGE_SIZE } from '@/constants/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -653,7 +654,7 @@ describe('pull request dashboard store', () => {
       await Promise.resolve()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
       expect(useBackgroundTasksStore().failures.map(task => task.kind)).toEqual(['pr-sync'])
-      expect(useToastStore().items).toMatchObject([{ kind: 'error', message: 'offline' }])
+      expect(useToastStore().items).toMatchObject([{ kind: 'error', message: `offline (${MESSAGE_COPY.repeated(2)})` }])
       vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
       await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(2)

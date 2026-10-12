@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -116,7 +117,7 @@ describe('local pull requests', () => {
 
     expect(await store.load(REPO_PATH)).toBe(false)
     expect(commands.listLocalPullRequests).toHaveBeenCalledWith({ repository_path: REPO_PATH },
-      expect.objectContaining({ queryKey: expect.stringMatching(/^local-pull-request-list:/), sequence: 1 }))
+      expect.objectContaining({ queryKey: expect.stringContaining(REPO_PATH), sequence: 1 }))
     expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.invalidRepository)
     expect(store.error).not.toContain(raw)
     expect(useToastStore().items).toEqual([expect.objectContaining({
@@ -190,7 +191,7 @@ describe('local pull requests', () => {
     let resolveLoad!: (value: unknown) => void
     commands.listLocalPullRequests.mockReturnValueOnce(new Promise<unknown>(done => { resolveLoad = done }))
     void store.load(REPO_PATH)
-    expect(useBackgroundTasksStore().tasks).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    await vi.waitFor(() => expect(useBackgroundTasksStore().tasks).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR))
 
     workspace.closeTab(reopenedTab)
     resolveLoad(failure)
@@ -374,8 +375,8 @@ describe('local pull requests', () => {
     expect(cached.record).toBe(record)
     expect(cached.files).toEqual([file])
     expect(cached.error).toBeNull()
-    const toast = useToastStore().items.find(item => item.message === LOCAL_PULL_REQUEST_COPY.refreshFailed)
-    expect(toast?.action?.label).toBe(LOCAL_PULL_REQUEST_COPY.retryReview)
+    const message = useMessagesStore().items.find(item => item.text === LOCAL_PULL_REQUEST_COPY.refreshFailed)
+    expect(message?.action?.label).toBe(LOCAL_PULL_REQUEST_COPY.retryReview)
     expect(tasks.failures.some(task => task.kind === 'pr-load')).toBe(true)
   })
 

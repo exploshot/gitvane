@@ -193,12 +193,14 @@ describe('useShellStore', () => {
     const path = '/ready-repo'
     const openedAt = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(openedAt)
-    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
+    let resolveGraph!: (value: unknown) => void
+    fetchCommitGraph.mockReturnValueOnce(new Promise(resolve => { resolveGraph = resolve }))
     fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] } })
     const loading = repository.loadRepository(path)
     await vi.waitFor(() => expect(repository.loadState).toBe('loading'))
     expect(localStorage.setItem).not.toHaveBeenCalled()
+    resolveGraph({ status: 'ok', data: graphData([]) })
     await loading
     expect(repository.loadState).toBe('ready')
     const recent = (await import('@/composables/useRecentRepositories')).useRecentRepositories()

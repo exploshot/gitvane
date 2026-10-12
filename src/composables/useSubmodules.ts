@@ -39,7 +39,6 @@ export function useSubmodules() {
       severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message })
   })
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
-  const readOwner = {}
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
   const subtreeQueryKey = `${SUBTREE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   let listGeneration = 0
@@ -174,7 +173,7 @@ export function useSubmodules() {
       listState.value = 'loading'
     }
     try {
-      const result = await fetchSubmodules(path, job, readOwner)
+      const result = await fetchSubmodules(path, job)
       if (!current()) return
       if (isSuperseded(result)) { if (listState.value === 'loading') listState.value = 'idle'; return }
       if (result.status === 'error') {
@@ -252,7 +251,7 @@ export function useSubmodules() {
     inspectJob = job
     inspectState.value = 'loading'
     try {
-      const result = await fetchSubmoduleInspection(repoPath, path, job, readOwner)
+      const result = await fetchSubmoduleInspection(repoPath, path, job)
       if (!current()) return
       if (isSuperseded(result)) { inspectState.value = 'idle'; return }
       if (result.status === 'error') {
@@ -318,7 +317,7 @@ export function useSubmodules() {
       subtreeError.value = null
     }
     try {
-      const result = await fetchSubtrees(path, job, readOwner)
+      const result = await fetchSubtrees(path, job)
       if (!current()) return
       if (isSuperseded(result)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
       if (result.status === 'error') {

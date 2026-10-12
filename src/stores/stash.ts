@@ -6,7 +6,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
-import { commands, commandsForOwner } from '@/api/ipcCommands'
+import { commands } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { IpcError, JobId, StashEntry, StashListing } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
@@ -76,7 +76,7 @@ export const useStashStore = defineStore('stash', {
       state.loadError = null
       try {
         const job = await nextStashJob()
-        const result = await commandsForOwner(toRaw(this)).listStashes(repoPath, job)
+        const result = await commands.listStashes(repoPath, job)
         if (this.generations[repoPath] !== generation || toRaw(this.repos[repoPath]) !== toRaw(state)) return
         if (isSuperseded(result)) { state.loadState = 'idle'; return }
         if (result.status === 'error') {

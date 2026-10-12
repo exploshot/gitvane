@@ -24,6 +24,16 @@ fn json(data: &Path, args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).expect("JSON reply")
 }
 
+fn gv_with_home(data: &Path, home: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_gv"))
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
+        .env("HOME", home)
+        .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
+        .args(args)
+        .output()
+        .expect("gv")
+}
+
 #[test]
 fn repository_paths_are_inspected_without_opening_or_recording_a_repository() {
     let root = tempfile::tempdir().expect("root");
@@ -646,6 +656,126 @@ fn settings_set_rejects_unknown_keys_and_invalid_values() {
     }
     let after = json(data.path(), &args);
     assert_eq!(after["result"], before["result"]);
+}
+
+#[test]
+fn every_settings_key_round_trips_through_get() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let home = tempfile::tempdir().expect("home");
+    let path = fixture.path.to_str().expect("repository path");
+    let review_order =
+        serde_json::to_string(&AppSettings::default().review_order).expect("review order JSON");
+    let ecosystems = "[\"npm\"]";
+    let cases = [
+        ("repository.structuralMergeEnabled", "false", json!(false), true),
+        ("repository.osSandboxAgentsEnabled", "true", json!(true), true),
+        ("app.general.restoreSessionOnLaunch", "false", json!(false), false),
+        ("app.appearance.density", "compact", json!("compact"), false),
+        ("app.appearance.theme", "dark", json!("dark"), false),
+        ("app.appearance.accent", "blue", json!("blue"), false),
+        ("app.appearance.fontSizePx", "14", json!(14), false),
+        ("app.appearance.scalePercent", "110", json!(110), false),
+        ("app.appearance.contentWidth", "readable", json!("readable"), false),
+        ("app.diffLayout", "split", json!("split"), false),
+        (
+            "app.reviewOrder",
+            review_order.as_str(),
+            serde_json::from_str(&review_order).expect("review order value"),
+            false,
+        ),
+        ("app.dependencyInsights.offlineOnly", "false", json!(false), false),
+        ("app.dependencyInsights.enabledEcosystems", ecosystems, json!(["npm"]), false),
+        ("app.dependencyInsights.onlineScanEnabled", "false", json!(false), false),
+        ("app.dependencyInsights.syncCadenceHours", "12", json!(12), false),
+        ("app.dependencyInsights.corpusBudgetBytes", "1073741824", json!(1073741824u64), false),
+        ("app.branchIntegration.defaultOperation", "rebase", json!("rebase"), false),
+        ("app.branchIntegration.showChoiceMenu", "false", json!(false), false),
+        ("app.performance.graphPageSize", "1000", json!(1000), false),
+        ("app.performance.graphNodeLimit", "20000", json!(20000), false),
+        ("app.performance.refreshIntervalMs", "20000", json!(20000), false),
+        ("app.performance.reconciliationIntervalMs", "90000", json!(90000), false),
+        ("keyboard.repo-fetch", "Mod+Alt+KeyK", json!("Mod+Alt+KeyK"), false),
+        ("keyboard.resetAll", "true", json!({}), false),
+        ("app.agents.reviewerCli", "claudeCode", json!("claudeCode"), false),
+        ("app.agents.featureCli", "claudeCode", json!("claudeCode"), false),
+        ("app.agents.conflictCli", "claudeCode", json!("claudeCode"), false),
+        ("app.agents.maxConcurrentAgents", "2", json!(2), false),
+        ("app.sandboxing.isolationBackend", "microVm", json!("microVm"), false),
+        ("app.sandboxing.networkPolicy", "off", json!("off"), false),
+        ("app.sandboxing.cpuCount", "2", json!(2), false),
+        ("app.sandboxing.memoryBytes", "1073741824", json!(1073741824u64), false),
+        ("app.sandboxing.runtimeSeconds", "3600", json!(3600), false),
+        ("app.sandboxing.outputBytes", "1048576", json!(1048576), false),
+        (
+            "app.worktrees.defaultParentTemplate",
+            "/tmp/{repo}/{branch}",
+            json!("/tmp/{repo}/{branch}"),
+            false,
+        ),
+        ("app.worktrees.branchPrefix", "task/", json!("task/"), false),
+        ("app.worktrees.pruneStaleOnOpen", "true", json!(true), false),
+        ("signing.format", "ssh", json!("ssh"), false),
+        ("signing.key", "test-signing-key", json!("test-signing-key"), false),
+        ("signing.commitSign", "true", json!(true), false),
+        ("signing.tagSign", "false", json!(false), false),
+        ("signing.gpgProgram", "/usr/bin/gpg", json!("/usr/bin/gpg"), false),
+        ("signing.sshProgram", "/usr/bin/ssh", json!("/usr/bin/ssh"), false),
+    ];
+    const SETTINGS_KEY_COUNT: usize = 43;
+    assert_eq!(cases.len(), SETTINGS_KEY_COUNT);
+    assert!(cases.len() >= 43);
+
+    for (key, value, expected, repository_scoped) in cases {
+        let set_args = if repository_scoped {
+            vec!["--repo", path, "--json", "repo", "settings", "set", key, value]
+        } else {
+            vec!["--repo", path, "--json", "settings", "set", key, value]
+        };
+        let set = gv_with_home(data.path(), home.path(), &set_args);
+        assert!(set.status.success(), "{key}: {}", String::from_utf8_lossy(&set.stdout));
+        let get_args = if repository_scoped {
+            vec!["--repo", path, "--json", "repo", "settings", "get", key]
+        } else {
+            vec!["--repo", path, "--json", "settings", "get", key]
+        };
+        let get = gv_with_home(data.path(), home.path(), &get_args);
+        assert!(get.status.success(), "{key}: {}", String::from_utf8_lossy(&get.stdout));
+        let reply: Value = serde_json::from_slice(&get.stdout).expect("get JSON reply");
+        assert_eq!(reply["status"], "success", "{key}: {reply}");
+        assert_eq!(reply["result"], expected, "{key}: {reply}");
+        let text_args = if repository_scoped {
+            vec!["--repo", path, "repo", "settings", "get", key]
+        } else {
+            vec!["--repo", path, "settings", "get", key]
+        };
+        let text = gv_with_home(data.path(), home.path(), &text_args);
+        let expected_text = match &expected {
+            Value::String(value) => value.clone(),
+            _ => expected.to_string(),
+        };
+        assert!(text.status.success(), "{key}: {}", String::from_utf8_lossy(&text.stderr));
+        assert_eq!(text.stdout, format!("{expected_text}\n").as_bytes(), "{key}");
+    }
+
+    let daemon_get = gv_with_home(
+        data.path(),
+        home.path(),
+        &[
+            "--repo",
+            path,
+            "--daemon",
+            home.path().to_str().expect("daemon runtime"),
+            "--json",
+            "repo",
+            "settings",
+            "get",
+            "repository.structuralMergeEnabled",
+        ],
+    );
+    assert!(daemon_get.status.success(), "{}", String::from_utf8_lossy(&daemon_get.stdout));
+    let daemon_reply: Value = serde_json::from_slice(&daemon_get.stdout).expect("daemon get JSON");
+    assert_eq!(daemon_reply["result"], false);
 }
 
 #[test]

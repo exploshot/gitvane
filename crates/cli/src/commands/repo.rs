@@ -8,7 +8,7 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT;
 use shared_types::{
-    AppSettings, CommitIdentity, DiffLayout, RepositoryEndpoint, RepositorySettings,
+    AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
     RepositoryUnavailableReason,
 };
 use std::path::PathBuf;
@@ -34,13 +34,12 @@ const SETTINGS_GET_COMMAND: &str = "repo.settings.get";
 const SETTINGS_REMOTE_UNSUPPORTED: &str = "repository settings are unavailable for remote targets";
 const SETTINGS_UNKNOWN_KEY: &str = "unknown settings key";
 const SETTINGS_BAD_VALUE: &str = "invalid settings value";
+const SETTINGS_VALUE_SERIALIZATION: &str = "could not serialize setting value";
 const SETTINGS_DEFAULT_VALUE: &str = "default";
 const SETTINGS_RESET_ALL_VALUE: &str = "true";
 const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
 const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
 const SETTINGS_GET_ABOUT: &str = "Get one application setting";
-const SETTINGS_DIFF_LAYOUT_UNIFIED: &str = "unified\n";
-const SETTINGS_DIFF_LAYOUT_SPLIT: &str = "split\n";
 const SETTINGS_KEY_HELP: &str = "Typed setting key with app. or repository. scope";
 const SETTINGS_VALUE_HELP: &str = "Value for the selected key";
 const SETTINGS_APP_LABEL: &str = "application";
@@ -184,21 +183,13 @@ struct SettingsScopes {
     repository: RepositorySettings,
 }
 
-fn app_setting_output(key: &str, settings: &AppSettings) -> Result<Output, Failure> {
-    match SettingsKey::parse(key)? {
-        SettingsKey::DiffLayout => {
-            let text = match settings.diff_layout {
-                DiffLayout::Unified => SETTINGS_DIFF_LAYOUT_UNIFIED,
-                DiffLayout::Split => SETTINGS_DIFF_LAYOUT_SPLIT,
-            };
-            Output::new(SETTINGS_GET_COMMAND, &settings.diff_layout, text.to_owned())
-        }
-        SettingsKey::AppearanceScalePercent => {
-            let scale = settings.appearance.scale_percent;
-            Output::new(SETTINGS_GET_COMMAND, &scale, format!("{scale}\n"))
-        }
-        _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }.into()),
-    }
+fn setting_output(key: &str, settings: &SettingsScopes) -> Result<Output, Failure> {
+    let value = SettingsKey::parse(key)?.value(settings)?;
+    let text = match &value {
+        serde_json::Value::String(value) => value.clone(),
+        _ => value.to_string(),
+    };
+    Output::new(SETTINGS_GET_COMMAND, &value, format!("{text}\n"))
 }
 
 pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -214,7 +205,7 @@ pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result
     };
     let command_name = match command {
         SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
-        SettingsCommand::Get { key } => return app_setting_output(&key, &settings.app),
+        SettingsCommand::Get { key } => return setting_output(&key, &settings),
         SettingsCommand::Set { key, value } => {
             let key = SettingsKey::parse(&key)?;
             if matches!(
@@ -287,6 +278,95 @@ enum SettingsKey {
 }
 
 impl SettingsKey {
+    fn value(&self, settings: &SettingsScopes) -> Result<serde_json::Value, Error> {
+        match self {
+            Self::StructuralMergeEnabled => {
+                setting_value(&settings.repository.structural_merge_enabled)
+            }
+            Self::OsSandboxAgentsEnabled => {
+                setting_value(&settings.repository.os_sandbox_agents_enabled)
+            }
+            Self::RestoreSessionOnLaunch => {
+                setting_value(&settings.app.general.restore_session_on_launch)
+            }
+            Self::AppearanceDensity => setting_value(&settings.app.appearance.density),
+            Self::AppearanceTheme => setting_value(&settings.app.appearance.theme),
+            Self::AppearanceAccent => setting_value(&settings.app.appearance.accent),
+            Self::AppearanceFontSizePx => setting_value(&settings.app.appearance.font_size_px),
+            Self::AppearanceScalePercent => setting_value(&settings.app.appearance.scale_percent),
+            Self::AppearanceContentWidth => setting_value(&settings.app.appearance.content_width),
+            Self::DiffLayout => setting_value(&settings.app.diff_layout),
+            Self::ReviewOrder => setting_value(&settings.app.review_order),
+            Self::DependencyOfflineOnly => {
+                setting_value(&settings.app.dependency_insights.offline_only)
+            }
+            Self::DependencyEnabledEcosystems => {
+                setting_value(&settings.app.dependency_insights.enabled_ecosystems)
+            }
+            Self::DependencyOnlineScanEnabled => {
+                setting_value(&settings.app.dependency_insights.online_scan_enabled)
+            }
+            Self::DependencySyncCadenceHours => {
+                setting_value(&settings.app.dependency_insights.sync_cadence_hours)
+            }
+            Self::DependencyCorpusBudgetBytes => {
+                setting_value(&settings.app.dependency_insights.corpus_budget_bytes)
+            }
+            Self::BranchIntegrationDefaultOperation => {
+                setting_value(&settings.app.branch_integration.default_operation)
+            }
+            Self::BranchIntegrationShowChoiceMenu => {
+                setting_value(&settings.app.branch_integration.show_choice_menu)
+            }
+            Self::PerformanceGraphPageSize => {
+                setting_value(&settings.app.performance.graph_page_size)
+            }
+            Self::PerformanceGraphNodeLimit => {
+                setting_value(&settings.app.performance.graph_node_limit)
+            }
+            Self::PerformanceRefreshIntervalMs => {
+                setting_value(&settings.app.performance.refresh_interval_ms)
+            }
+            Self::PerformanceReconciliationIntervalMs => {
+                setting_value(&settings.app.performance.reconciliation_interval_ms)
+            }
+            Self::KeyboardBinding(id) => match settings.app.keyboard.bindings.get(id) {
+                Some(value) => setting_value(value),
+                None => Ok(serde_json::Value::Null),
+            },
+            Self::KeyboardResetAll => setting_value(&settings.app.keyboard.bindings),
+            Self::AgentsReviewerCli => setting_value(&settings.app.agents.reviewer_cli),
+            Self::AgentsFeatureCli => setting_value(&settings.app.agents.feature_cli),
+            Self::AgentsConflictCli => setting_value(&settings.app.agents.conflict_cli),
+            Self::AgentsMaxConcurrentAgents => {
+                setting_value(&settings.app.agents.max_concurrent_agents)
+            }
+            Self::SandboxingIsolationBackend => {
+                setting_value(&settings.app.sandboxing.isolation_backend)
+            }
+            Self::SandboxingNetworkPolicy => setting_value(&settings.app.sandboxing.network_policy),
+            Self::SandboxingCpuCount => setting_value(&settings.app.sandboxing.cpu_count),
+            Self::SandboxingMemoryBytes => setting_value(&settings.app.sandboxing.memory_bytes),
+            Self::SandboxingRuntimeSeconds => {
+                setting_value(&settings.app.sandboxing.runtime_seconds)
+            }
+            Self::SandboxingOutputBytes => setting_value(&settings.app.sandboxing.output_bytes),
+            Self::WorktreeDefaultParentTemplate => {
+                setting_value(&settings.app.worktrees.default_parent_template)
+            }
+            Self::WorktreeBranchPrefix => setting_value(&settings.app.worktrees.branch_prefix),
+            Self::WorktreePruneStaleOnOpen => {
+                setting_value(&settings.app.worktrees.prune_stale_on_open)
+            }
+            Self::SigningFormat => setting_value(&settings.signing.global.format),
+            Self::SigningKey => setting_value(&settings.signing.global.key),
+            Self::SigningCommits => setting_value(&settings.signing.global.commit_sign),
+            Self::SigningTags => setting_value(&settings.signing.global.tag_sign),
+            Self::SigningGpgProgram => setting_value(&settings.signing.global.gpg_program),
+            Self::SigningSshProgram => setting_value(&settings.signing.global.ssh_program),
+        }
+    }
+
     fn parse(key: &str) -> Result<Self, Error> {
         match key {
             "repository.structuralMergeEnabled" => Ok(Self::StructuralMergeEnabled),
@@ -549,6 +629,11 @@ impl SettingsKey {
     }
 }
 
+fn setting_value<T: Serialize>(value: &T) -> Result<serde_json::Value, Error> {
+    serde_json::to_value(value)
+        .map_err(|_| Error::Validation { reason: SETTINGS_VALUE_SERIALIZATION.to_owned() })
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct IdentityResult {
@@ -733,7 +818,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
-                SettingsCommand::Get { key } => return app_setting_output(&key, &settings.app),
+                SettingsCommand::Get { key } => return setting_output(&key, &settings),
                 SettingsCommand::Set { key, value } => {
                     let key = SettingsKey::parse(&key)?;
                     key.apply(&mut settings, &value)?;

@@ -388,19 +388,26 @@ describe('branch integration copy', () => {
 
   it('NGG-1656 puts every operation radio in one named group', async () => {
     const integration = useBranchIntegrationStore()
-    const dialog = mountDialog()
+    mount(GcBranchIntegrationDialog, { attachTo: document.body, global: { plugins: [pinia] } })
     await integration.start(source)
     await integration.drop(main.fullName)
     await flushPromises()
-    const radios = dialog.findAll('[role="radiogroup"] input[type="radio"]')
-    expect(radios.length).toBe(dialog.findAll('[data-integration-option]').length)
+    const radios = [...document.body.querySelectorAll<HTMLInputElement>('[role="radiogroup"] input[type="radio"]')]
+    expect(radios.length).toBe(document.body.querySelectorAll('[data-integration-option]').length)
     expect(radios.length).toBeGreaterThan(1)
-    const names = new Set(radios.map(radio => radio.attributes('name')))
+    const names = new Set(radios.map(radio => radio.name))
     expect(names.size).toBe(1)
     expect([...names][0]).toBeTruthy()
-    await radios[0]!.trigger('keydown', { key: 'ArrowRight' })
-    expect(dialog.get('[data-integration-option="rebase"] input').element).toHaveProperty('checked', true)
-    expect(document.activeElement).toBe(dialog.get('[data-integration-option="rebase"] input').element)
+    const merge = document.body.querySelector<HTMLInputElement>('[data-integration-option="merge"] input')
+    const rebase = document.body.querySelector<HTMLInputElement>('[data-integration-option="rebase"] input')
+    if (merge === null || rebase === null) throw new Error('Operation radios are missing')
+    merge.click()
+    merge.focus()
+    expect(document.activeElement).toBe(merge)
+    merge.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(rebase.checked).toBe(true)
+    expect(document.activeElement).toBe(rebase)
   })
 
   it('closes the conflict result while the post-operation refresh is still running', async () => {

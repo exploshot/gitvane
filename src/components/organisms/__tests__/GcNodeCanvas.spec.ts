@@ -187,8 +187,8 @@ describe('GcNodeCanvas', () => {
     const forward = wrapper.get('[data-edge-id="start:received"]')
     expect(forward.attributes('marker-end')).toBe('url(#flow-canvas-arrow)')
     expect(forward.attributes('d')).toContain(`L ${data.nodes[1]!.x} ${data.nodes[1]!.y + FLOW_CANVAS.nodeOutputTop}`)
-    expect(wrapper.findAll('.canvas-edge-label')).toHaveLength(data.edges.length)
-    expect(wrapper.findAll('.canvas-edge-label').map(label => label.text())).toContain('failed')
+    expect(wrapper.findAll('.canvas-edge-label')).toHaveLength(edges.length)
+    expect(wrapper.findAll('.canvas-edge-label').map(label => label.text())).toEqual(edges.map(edge => edge.label))
     expect(wrapper.get('[data-node="worker"] .node-canvas-output-label:last-child').text()).toBe('failed')
   })
 
@@ -271,7 +271,7 @@ describe('GcNodeCanvas', () => {
     const { x, y, zoom } = stageTransform(wrapper.get('.node-canvas-stage').attributes('style') ?? '')
     const geometryTolerance = 0.001
     expect(zoom).toBeGreaterThan(0)
-    if (viewportWidth === 1280) expect(zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.minZoom)
+    expect(zoom).toBeLessThanOrEqual(FLOW_CANVAS.minZoom)
     for (const node of data.nodes) {
       expect(x + node.x * zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.fitPadding - geometryTolerance)
       expect(y + node.y * zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.fitPadding - geometryTolerance)

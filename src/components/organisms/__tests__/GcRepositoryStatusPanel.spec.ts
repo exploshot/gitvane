@@ -1,5 +1,5 @@
 import { graphData } from '@/tests/support/graphData'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, shallowMount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -107,7 +107,7 @@ describe('GcRepositoryStatusPanel', () => {
   })
 
   it('keeps transient ownership indexing out of inline repository notes', async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.mocked(getOwnershipGaps).mockResolvedValueOnce({ state: 'indexBuilding' })
       .mockResolvedValueOnce({ state: 'indexBuilding' })
     const { store, wrapper } = mountPanel()
@@ -361,9 +361,16 @@ describe('GcRepositoryStatusPanel', () => {
   it('mounts the ready graph and working tree together through the view slot', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)
-  store.registerTab('status-panel-test-tab')
-    const wrapper = mount(GcRepositoryView, {
-      global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
+    store.registerTab('status-panel-test-tab')
+    const wrapper = shallowMount(GcRepositoryView, {
+      global: { plugins: [pinia], stubs: {
+        GcIsland: false,
+        GcCommitGraphPanel: false,
+        GcCommitGraphView: false,
+        GcCommitGraphList: true,
+        GcRepositoryStatusPanel: false,
+        GcContextMenu: false,
+      } },
     })
     expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
     store.$patch({

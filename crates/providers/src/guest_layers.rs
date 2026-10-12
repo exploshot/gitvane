@@ -1,0 +1,321 @@
+use reqwest::{Client, StatusCode, header};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use std::collections::HashSet;
+use std::io::Write;
+use std::time::Duration;
+use store::guest_layer_cache::GuestLayerStaging;
+
+const REGISTRY: &str = "https://ghcr.io";
+const REPOSITORY: &str = "exploshot/gitvane-agent-guest";
+const REFERENCE_PREFIX: &str = "ghcr.io/exploshot/gitvane-agent-guest@sha256:";
+const TOKEN_ENDPOINT: &str =
+    "https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io";
+const ARTIFACT_TYPE: &str = "application/vnd.gitvane.agent-guest.v2";
+const OCI_MANIFEST_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
+const TITLE_ANNOTATION: &str = "org.opencontainers.image.title";
+const KERNEL_TYPE: &str = "application/vnd.gitvane.agent-guest.kernel.v1";
+const ROOTFS_TYPE: &str = "application/vnd.gitvane.agent-guest.squashfs.v1";
+const LAYER_TYPE: &str = "application/vnd.gitvane.agent-guest.layer-squashfs.v1";
+const MANIFEST_TYPE: &str = "application/vnd.gitvane.agent-guest.manifest.v1+json";
+const REPORT_TYPE: &str = "application/vnd.gitvane.agent-guest.size-report.v1+json";
+const BASE_FILES: [&str; 4] = ["kernel", "rootfs.squashfs", "manifest.json", "size-report.json"];
+const LAYER_FILES: [&str; 3] = ["layer.squashfs", "manifest.json", "size-report.json"];
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MAX_BASE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_LAYER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_TOKEN_BYTES: u64 = 16 * 1024;
+const SHA256_HEX_BYTES: usize = 64;
+const MAX_BLOB_ATTEMPTS: usize = 2;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const USER_AGENT: &str = "GitVane/0.1";
+
+#[derive(Clone)]
+pub struct GuestArtifactPin {
+    reference: String,
+    manifest_sha256: String,
+    manifest_bytes: u64,
+}
+
+impl GuestArtifactPin {
+    pub fn new(reference: &str, manifest_sha256: &str, manifest_bytes: u64) -> Result<Self> {
+        let digest = reference.strip_prefix(REFERENCE_PREFIX).ok_or_else(invalid)?;
+        if !valid_digest(digest)
+            || !valid_digest(manifest_sha256)
+            || !(1..=MAX_MANIFEST_BYTES).contains(&manifest_bytes)
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            reference: reference.to_owned(),
+            manifest_sha256: manifest_sha256.to_owned(),
+            manifest_bytes,
+        })
+    }
+
+    pub fn manifest_sha256(&self) -> &str {
+        &self.manifest_sha256
+    }
+    pub fn manifest_bytes(&self) -> u64 {
+        self.manifest_bytes
+    }
+    pub fn oci_digest(&self) -> &str {
+        &self.reference[REFERENCE_PREFIX.len()..]
+    }
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OciManifest {
+    artifact_type: String,
+    layers: Vec<OciDescriptor>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OciDescriptor {
+    media_type: String,
+    digest: String,
+    size: u64,
+    annotations: std::collections::HashMap<String, String>,
+}
+
+pub struct GuestLayerFetcher {
+    client: Client,
+}
+
+impl GuestLayerFetcher {
+    pub fn new() -> Result<Self> {
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::limited(3))
+            .retry(reqwest::retry::never())
+            .https_only(true)
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            .no_zstd()
+            .no_proxy()
+            .timeout(REQUEST_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .user_agent(USER_AGENT)
+            .build()
+            .map_err(|_| unavailable())?;
+        Ok(Self { client })
+    }
+
+    pub async fn fetch(
+        &self,
+        pin: &GuestArtifactPin,
+        name: &str,
+        staging: &GuestLayerStaging,
+    ) -> Result<u64> {
+        let expected_files: &[&str] = if name == "base" {
+            &BASE_FILES
+        } else if matches!(name, "codex" | "claude-code" | "rust-toolchain") {
+            &LAYER_FILES
+        } else {
+            return Err(invalid());
+        };
+        let token_response =
+            self.client.get(TOKEN_ENDPOINT).send().await.map_err(|_| unavailable())?;
+        if token_response.status() != StatusCode::OK
+            || token_response.content_length().is_some_and(|size| size > MAX_TOKEN_BYTES)
+        {
+            return Err(unavailable());
+        }
+        let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
+        if token_bytes.len() as u64 > MAX_TOKEN_BYTES {
+            return Err(unavailable());
+        }
+        let token: TokenResponse =
+            serde_json::from_slice(&token_bytes).map_err(|_| unavailable())?;
+        if token.token.is_empty() || token.token.len() as u64 > MAX_TOKEN_BYTES {
+            return Err(unavailable());
+        }
+        let manifest_url =
+            format!("{REGISTRY}/v2/{REPOSITORY}/manifests/sha256:{}", pin.oci_digest());
+        let response = self
+            .client
+            .get(manifest_url)
+            .bearer_auth(&token.token)
+            .header(header::ACCEPT, OCI_MANIFEST_TYPE)
+            .send()
+            .await
+            .map_err(|_| unavailable())?;
+        if response.status() != StatusCode::OK
+            || response.content_length().is_some_and(|size| size > MAX_MANIFEST_BYTES)
+        {
+            return Err(unavailable());
+        }
+        let bytes = read_response_bounded(response, MAX_MANIFEST_BYTES).await?;
+        if bytes.len() as u64 > MAX_MANIFEST_BYTES
+            || format!("{:x}", Sha256::digest(&bytes)) != pin.oci_digest()
+        {
+            return Err(invalid());
+        }
+        let manifest: OciManifest = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        if manifest.artifact_type != ARTIFACT_TYPE || manifest.layers.len() != expected_files.len()
+        {
+            return Err(invalid());
+        }
+        let mut seen = HashSet::new();
+        let mut pinned_manifest_bytes = None;
+        for layer in manifest.layers {
+            let title = layer.annotations.get(TITLE_ANNOTATION).ok_or_else(invalid)?;
+            let digest = layer.digest.strip_prefix("sha256:").ok_or_else(invalid)?;
+            let (limit, media_type) = match title.as_str() {
+                "rootfs.squashfs" => (MAX_BASE_BYTES, ROOTFS_TYPE),
+                "layer.squashfs" => (MAX_LAYER_BYTES, LAYER_TYPE),
+                "kernel" => (MAX_BASE_BYTES, KERNEL_TYPE),
+                "manifest.json" => (MAX_MANIFEST_BYTES, MANIFEST_TYPE),
+                "size-report.json" => (MAX_MANIFEST_BYTES, REPORT_TYPE),
+                _ => return Err(invalid()),
+            };
+            if !expected_files.contains(&title.as_str())
+                || !seen.insert(title.clone())
+                || layer.media_type != media_type
+                || !valid_digest(digest)
+                || layer.size == 0
+                || layer.size > limit
+            {
+                return Err(invalid());
+            }
+            if title == "manifest.json" && digest != pin.manifest_sha256() {
+                return Err(invalid());
+            }
+            if title == "manifest.json" {
+                if layer.size != pin.manifest_bytes() {
+                    return Err(invalid());
+                }
+                pinned_manifest_bytes = Some(layer.size);
+            }
+            let blob_url = format!("{REGISTRY}/v2/{REPOSITORY}/blobs/sha256:{digest}");
+            self.download_blob(&blob_url, &token.token, digest, layer.size, title, staging).await?;
+        }
+        if seen.len() != expected_files.len() {
+            return Err(invalid());
+        }
+        pinned_manifest_bytes.ok_or_else(invalid)
+    }
+
+    async fn download_blob(
+        &self,
+        blob_url: &str,
+        token: &str,
+        digest: &str,
+        size: u64,
+        name: &str,
+        staging: &GuestLayerStaging,
+    ) -> Result<()> {
+        if staging.completed(name, digest, size)? {
+            return Ok(());
+        }
+        for _ in 0..MAX_BLOB_ATTEMPTS {
+            if self.download_blob_attempt(blob_url, token, digest, size, name, staging).await? {
+                return Ok(());
+            }
+        }
+        Err(invalid())
+    }
+
+    async fn download_blob_attempt(
+        &self,
+        blob_url: &str,
+        token: &str,
+        digest: &str,
+        size: u64,
+        name: &str,
+        staging: &GuestLayerStaging,
+    ) -> Result<bool> {
+        let (file, offset) = staging.open_partial(name, size)?;
+        if offset == size {
+            drop(file);
+            return staging.complete_partial(name, digest, size);
+        }
+        let mut file = file;
+        let mut request = self
+            .client
+            .get(blob_url)
+            .bearer_auth(token)
+            .header(header::ACCEPT_ENCODING, "identity");
+        if offset > 0 && offset < size {
+            request = request.header(header::RANGE, format!("bytes={offset}-"));
+        }
+        let mut response = request.send().await.map_err(|_| unavailable())?;
+        let mut received = offset;
+        if offset == 0 {
+            if response.status() != StatusCode::OK {
+                return Err(unavailable());
+            }
+        } else {
+            if response.status() != StatusCode::PARTIAL_CONTENT {
+                if response.status() != StatusCode::OK {
+                    staging.discard_partial(name, &file)?;
+                    return Err(unavailable());
+                }
+                staging.restart_partial(name, &mut file)?;
+                received = 0;
+            }
+            let expected_range = format!("bytes {offset}-{}/{}", size - 1, size);
+            if response.status() == StatusCode::PARTIAL_CONTENT
+                && response
+                    .headers()
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|value| value.to_str().ok())
+                    != Some(expected_range.as_str())
+            {
+                return Err(unavailable());
+            }
+        }
+        if response.content_length().is_some_and(|length| length != size - received) {
+            return Err(unavailable());
+        }
+        while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+            received = received.checked_add(chunk.len() as u64).ok_or_else(invalid)?;
+            if received > size {
+                return Err(invalid());
+            }
+            file.write_all(&chunk).map_err(|_| unavailable())?;
+        }
+        file.sync_all().map_err(|_| unavailable())?;
+        if received != size {
+            return Err(unavailable());
+        }
+        staging.complete_partial(name, digest, size)
+    }
+}
+
+async fn read_response_bounded(mut response: reqwest::Response, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        if (bytes.len() as u64).checked_add(chunk.len() as u64).ok_or_else(invalid)? > limit {
+            return Err(invalid());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn valid_digest(digest: &str) -> bool {
+    digest.len() == SHA256_HEX_BYTES
+        && digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+fn invalid() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::InvalidGuestDigest,
+    }
+}
+fn unavailable() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
+    }
+}

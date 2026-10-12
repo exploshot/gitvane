@@ -11,14 +11,15 @@ pins = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pins)
 DIGEST = 'a' * pins.SHA256_HEX_LENGTH
 REFERENCE = f'{pins.OCI_REPOSITORY}@sha256:{DIGEST}'
-VALID = ''.join(f'{arch} {artifact} {REFERENCE} {DIGEST}\n'
+MANIFEST_BYTES = '128'
+VALID = ''.join(f'{arch} {artifact} {REFERENCE} {DIGEST} {MANIFEST_BYTES}\n'
                 for arch in pins.ARCHITECTURES for artifact in pins.ARTIFACTS)
 
 
 class GuestImagePinsTests(unittest.TestCase):
     def test_converts_every_architecture_and_artifact(self):
         self.assertGreater(len(pins.ARTIFACTS), 0)
-        expected = ''.join(f'{arch}/{artifact}={DIGEST}\n'
+        expected = ''.join(f'{arch}/{artifact}={REFERENCE} {DIGEST} {MANIFEST_BYTES}\n'
                            for arch in pins.ARCHITECTURES for artifact in pins.ARTIFACTS)
         self.assertEqual(pins.convert(VALID), expected)
 
@@ -36,7 +37,7 @@ class GuestImagePinsTests(unittest.TestCase):
 
     def test_refuses_unknown_layer(self):
         with self.assertRaisesRegex(ValueError, 'unsupported artifact'):
-            pins.convert(VALID + f'x86_64-linux unknown {REFERENCE} {DIGEST}\n')
+            pins.convert(VALID + f'x86_64-linux unknown {REFERENCE} {DIGEST} {MANIFEST_BYTES}\n')
 
     def test_refuses_empty_artifact(self):
         with self.assertRaisesRegex(ValueError, 'empty'):

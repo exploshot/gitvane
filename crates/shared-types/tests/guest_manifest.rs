@@ -13,6 +13,7 @@ fn fixture() -> Value {
         "arch": "x86_64-linux",
         "format": "squashfs",
         "kernelSha256": KERNEL_HEX_PATTERN.repeat(SHA256_HEX_BYTES / KERNEL_HEX_PATTERN.len()),
+        "kernelBytes": ROOTFS_BYTES,
         "rootfsSha256": "a".repeat(SHA256_HEX_BYTES),
         "rootfsUncompressedBytes": ROOTFS_BYTES,
         "rootfsShippedBytes": ROOTFS_BYTES,
@@ -46,6 +47,7 @@ fn guest_manifest_exposes_parsed_base_digests() {
         KERNEL_HEX_PATTERN.repeat(SHA256_HEX_BYTES / KERNEL_HEX_PATTERN.len())
     );
     assert_eq!(manifest.rootfs_sha256(), "a".repeat(SHA256_HEX_BYTES));
+    assert_eq!(manifest.kernel_bytes(), ROOTFS_BYTES);
     assert_eq!(manifest.rootfs_shipped_bytes(), ROOTFS_BYTES);
     assert_eq!(
         manifest.kernel_digest().to_vec(),

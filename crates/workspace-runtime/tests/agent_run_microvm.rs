@@ -3,11 +3,11 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use std::fs;
 #[cfg(target_os = "linux")]
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use store::guest_layer_cache::{GuestLayerCache, GuestLayerStaging};
 use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
 
 #[cfg(target_os = "linux")]
@@ -235,6 +235,7 @@ fn fixture_manifest_bytes() -> Vec<u8> {
     let manifest = serde_json::json!({
         "arch": arch,
         "kernelSha256": digest(KERNEL_BYTES),
+        "kernelBytes": KERNEL_BYTES.len(),
         "rootfsSha256": digest(DISK_BYTES),
                 "rootfsUncompressedBytes": DISK_BYTES.len(),
         "rootfsShippedBytes": DISK_BYTES.len(),
@@ -261,13 +262,25 @@ fn locate_fixture(resource: &Path, app_data: &Path) -> shared_errors::Result<Mic
     )
 }
 
-fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
-    fs::create_dir_all(app_data).expect("app data");
-    let guest = app_data.join("guest-image");
-    fs::create_dir_all(&guest).expect("guest directory");
-    fs::write(guest.join("kernel"), KERNEL_BYTES).expect("kernel");
-    fs::write(guest.join("rootfs.squashfs"), DISK_BYTES).expect("disk");
-    fs::write(guest.join("manifest.json"), fixture_manifest_bytes()).expect("manifest");
+fn stage_file(staging: &GuestLayerStaging, name: &str, bytes: &[u8]) {
+    use std::io::Write;
+
+    let file_digest = digest(bytes);
+    let (mut file, offset) = staging.open_partial(name, bytes.len() as u64).expect("partial");
+    assert_eq!(offset, 0);
+    file.write_all(bytes).expect("staged file");
+    file.sync_all().expect("sync staged file");
+    drop(file);
+    assert!(staging.complete_partial(name, &file_digest, bytes.len() as u64).expect("complete"));
+}
+
+fn staged_fixture(resource: &Path, app_data: &Path) -> PathBuf {
+    let cache = GuestLayerCache::new(app_data).expect("cache");
+    let manifest = fixture_manifest_bytes();
+    let staging = cache.staging(&trusted_fixture_digest()).expect("staging");
+    stage_file(&staging, "kernel", KERNEL_BYTES);
+    stage_file(&staging, "rootfs.squashfs", DISK_BYTES);
+    stage_file(&staging, "manifest.json", &manifest);
     #[cfg(not(target_os = "linux"))]
     let _ = resource;
     #[cfg(target_os = "linux")]
@@ -295,7 +308,30 @@ fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
         )
         .expect("sidecar manifest");
     }
-    guest
+    staging.path().to_path_buf()
+}
+
+fn install_fixture_base(cache: &GuestLayerCache, app_data: &Path, staged: &Path) {
+    let manifest = fixture_manifest_bytes();
+    cache
+        .install_base_view(
+            app_data,
+            staged,
+            &trusted_fixture_digest(),
+            manifest.len() as u64,
+            &digest(KERNEL_BYTES),
+            KERNEL_BYTES.len() as u64,
+            &digest(DISK_BYTES),
+            DISK_BYTES.len() as u64,
+        )
+        .expect("base view");
+}
+
+fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
+    let staged = staged_fixture(resource, app_data);
+    let cache = GuestLayerCache::new(app_data).expect("cache");
+    install_fixture_base(&cache, app_data, &staged);
+    app_data.join("guest-image")
 }
 
 #[cfg(target_os = "linux")]
@@ -313,6 +349,18 @@ fn bundle_locates_verified_fixture() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn fetched_base_passes_bundle_validation() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let staged = staged_fixture(&resource, &app_data);
+    let cache = GuestLayerCache::new(&app_data).expect("cache");
+    install_fixture_base(&cache, &app_data, &staged);
+    assert!(locate_fixture(&resource, &app_data).is_ok());
+}
+
 #[test]
 fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     let root = tempfile::tempdir().expect("root");
@@ -325,6 +373,7 @@ fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fixture_manifest_bytes()).expect("fixture manifest");
     manifest["kernelSha256"] = serde_json::json!(digest(SUBSTITUTED_KERNEL_BYTES));
+    manifest["kernelBytes"] = serde_json::json!(SUBSTITUTED_KERNEL_BYTES.len());
     manifest["rootfsSha256"] = serde_json::json!(digest(SUBSTITUTED_DISK_BYTES));
     manifest["rootfsUncompressedBytes"] = serde_json::json!(SUBSTITUTED_DISK_BYTES.len());
     manifest["rootfsShippedBytes"] = serde_json::json!(SUBSTITUTED_DISK_BYTES.len());

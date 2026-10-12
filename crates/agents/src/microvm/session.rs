@@ -40,9 +40,9 @@ use crate::{
 use shared_errors::{WorkerError, WorkerResult};
 
 use super::backend::{
-    BackendHandle, BackendSpec, DevicePlan, EGRESS_PORT, GuestArtifacts, GuestResources,
-    MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT,
-    SHA256_BYTES, ShareBinding, VmStream,
+    BackendHandle, BackendSpec, DevicePlan, EGRESS_PORT, GuestArtifacts, GuestLayerDisk,
+    GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS,
+    RELAY_PORT, SHA256_BYTES, ShareBinding, VmStream,
 };
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use super::protocol::{
@@ -538,24 +538,19 @@ fn launch_worker_vm(
     )?;
     let scratch_path = scratch.scratch_path();
     lock(state, id)?.scratch = Some(scratch);
-    let spec = BackendSpec::new(
+    let plan = config.artifacts.device_plan(
         id.clone(),
         config.architecture,
-        GuestArtifacts {
-            kernel: config.artifacts.kernel.clone(),
-            kernel_sha256: config.artifacts.kernel_sha256,
-            base_disk: config.artifacts.base_disk.clone(),
-            base_disk_sha256: config.artifacts.base_disk_sha256,
-            scratch_disk: scratch_path,
-        },
+        scratch_path,
         launch.worktree().to_path_buf(),
         GuestResources {
             vcpus: config.limits.vcpus,
             memory_bytes: config.limits.memory_bytes,
             scratch_bytes: config.limits.scratch_bytes,
         },
+        Some(launch.directory()),
+        false,
     )?;
-    let plan = DevicePlan::from_spec_with_share(&spec, launch.directory())?;
     lock(state, id)?.attempted_launch = true;
     #[cfg(target_os = "linux")]
     let backend = {
@@ -789,27 +784,74 @@ impl ResourceLimits {
 #[derive(Clone)]
 pub struct SessionArtifacts {
     manifest: PathBuf,
+    manifest_bytes: u64,
     kernel: PathBuf,
     kernel_sha256: [u8; SHA256_BYTES],
+    kernel_bytes: u64,
     base_disk: PathBuf,
     base_disk_sha256: [u8; SHA256_BYTES],
+    base_disk_bytes: u64,
     sidecar_directory: Option<PathBuf>,
     sidecar_digest: Option<String>,
     runtime_directory: PathBuf,
+    layers: Vec<GuestLayerDisk>,
+    _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl SessionArtifacts {
+    pub fn with_layers(mut self, layers: Vec<GuestLayerDisk>) -> Self {
+        self.layers = layers;
+        self
+    }
+
+    pub fn with_artifact_leases(
+        mut self,
+        leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
+    ) -> Self {
+        self._artifact_leases = leases;
+        self
+    }
+
     pub(crate) fn preview_base_image(&self) -> BaseImage {
         BaseImage::new(self.base_disk.clone(), self.base_disk_sha256)
     }
 
-    pub fn preview_artifacts(&self, scratch_disk: PathBuf) -> GuestArtifacts {
+    fn guest_artifacts(&self, scratch_disk: PathBuf) -> GuestArtifacts {
         GuestArtifacts {
             kernel: self.kernel.clone(),
             kernel_sha256: self.kernel_sha256,
+            kernel_bytes: self.kernel_bytes,
             base_disk: self.base_disk.clone(),
             base_disk_sha256: self.base_disk_sha256,
+            base_disk_bytes: self.base_disk_bytes,
             scratch_disk,
+        }
+    }
+
+    pub fn device_plan(
+        &self,
+        session_id: MicroVmSessionId,
+        architecture: shared_types::microvm::GuestArchitecture,
+        scratch_disk: PathBuf,
+        share: PathBuf,
+        resources: GuestResources,
+        held_share: Option<&std::fs::File>,
+        read_only_share: bool,
+    ) -> Result<DevicePlan> {
+        let mut spec = BackendSpec::new(
+            session_id,
+            architecture,
+            self.guest_artifacts(scratch_disk),
+            share,
+            resources,
+        )?
+        .with_layers(self.layers.clone())?;
+        if read_only_share {
+            spec = spec.read_only_share();
+        }
+        match held_share {
+            Some(share) => DevicePlan::from_spec_with_share(&spec, share),
+            None => DevicePlan::from_spec(&spec),
         }
     }
 
@@ -829,10 +871,13 @@ impl SessionArtifacts {
 
     pub fn new(
         manifest: PathBuf,
+        manifest_bytes: u64,
         kernel: PathBuf,
         kernel_sha256: [u8; SHA256_BYTES],
+        kernel_bytes: u64,
         base_disk: PathBuf,
         base_disk_sha256: [u8; SHA256_BYTES],
+        base_disk_bytes: u64,
         sidecar: Option<(PathBuf, String)>,
         runtime_directory: PathBuf,
     ) -> Result<Self> {
@@ -841,6 +886,9 @@ impl SessionArtifacts {
             None => (None, None),
         };
         if !manifest.is_absolute()
+            || !(1..=MAX_MANIFEST_BYTES).contains(&manifest_bytes)
+            || !(1..=MAX_KERNEL_BYTES).contains(&kernel_bytes)
+            || !(1..=MAX_BASE_BYTES).contains(&base_disk_bytes)
             || !kernel.is_absolute()
             || !base_disk.is_absolute()
             || !runtime_directory.is_absolute()
@@ -856,13 +904,18 @@ impl SessionArtifacts {
         }
         Ok(Self {
             manifest,
+            manifest_bytes,
             kernel,
             kernel_sha256,
+            kernel_bytes,
             base_disk,
             base_disk_sha256,
+            base_disk_bytes,
             sidecar_directory,
             sidecar_digest,
             runtime_directory,
+            layers: Vec::new(),
+            _artifact_leases: Vec::new(),
         })
     }
 
@@ -1277,6 +1330,7 @@ struct SessionInner {
     worktree_path: PathBuf,
     limits: ResourceLimits,
     backend: Arc<BackendHandle>,
+    artifacts: Mutex<Option<SessionArtifacts>>,
     share: Mutex<Option<WorktreeShare>>,
     scratch: Mutex<Option<ScratchLayer>>,
     services: SessionServices,
@@ -1799,6 +1853,7 @@ impl MicroVmSession {
             worktree_path: spec.worktree.canonical_path,
             limits: spec.limits,
             backend,
+            artifacts: Mutex::new(Some(spec.artifacts)),
             share: Mutex::new(Some(share)),
             scratch: Mutex::new(Some(scratch)),
             services,
@@ -3020,6 +3075,9 @@ async fn stop_inner_with_failure(
         .map_err(|_| failed(MicroVmStage::Stop, id))
         .and_then(|result| result);
     let guest_stopped = backend_exit.is_ok();
+    if guest_stopped {
+        lock(&inner.artifacts, id)?.take();
+    }
     match &backend_exit {
         Ok(_) => {}
         Err(Error::MicroVmTeardown { residue: items, .. }) => {
@@ -3331,9 +3389,13 @@ fn verify_session_artifacts(
     if artifacts.sidecar_directory.is_some() || artifacts.runtime_directory.as_os_str().is_empty() {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
     }
-    verify_file_hex(&artifacts.manifest, manifest_digest)?;
-    verify_file_digest(&artifacts.kernel, artifacts.kernel_sha256, MAX_KERNEL_BYTES)?;
-    verify_file_digest(&artifacts.base_disk, artifacts.base_disk_sha256, MAX_BASE_BYTES)?;
+    verify_file_hex(&artifacts.manifest, manifest_digest, artifacts.manifest_bytes, true)?;
+    verify_file_digest(&artifacts.kernel, artifacts.kernel_sha256, artifacts.kernel_bytes)?;
+    verify_file_digest(
+        &artifacts.base_disk,
+        artifacts.base_disk_sha256,
+        artifacts.base_disk_bytes,
+    )?;
     #[cfg(target_os = "linux")]
     {
         let directory = artifacts
@@ -3344,7 +3406,7 @@ fn verify_session_artifacts(
             .sidecar_digest
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
-        verify_file_hex(&directory.join(SIDECAR_MANIFEST), digest)
+        verify_file_hex(&directory.join(SIDECAR_MANIFEST), digest, MAX_MANIFEST_BYTES, false)
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
         super::linux::LinuxSidecars::resolve(directory, architecture)?;
     }
@@ -3387,24 +3449,19 @@ impl SessionBackend for NativeSessionBackend {
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
         share.revalidate()?;
-        let backend = BackendSpec::new(
+        let plan = spec.artifacts.device_plan(
             spec.description.session_id.clone(),
             spec.description.architecture,
-            GuestArtifacts {
-                kernel: spec.artifacts.kernel.clone(),
-                kernel_sha256: spec.artifacts.kernel_sha256,
-                base_disk: spec.artifacts.base_disk.clone(),
-                base_disk_sha256: spec.artifacts.base_disk_sha256,
-                scratch_disk: scratch.scratch_path(),
-            },
+            scratch.scratch_path(),
             spec.worktree.canonical_path.clone(),
             GuestResources {
                 vcpus: spec.limits.vcpus,
                 memory_bytes: spec.limits.memory_bytes,
                 scratch_bytes: spec.limits.scratch_bytes,
             },
+            Some(share.directory()?),
+            false,
         )?;
-        let plan = DevicePlan::from_spec_with_share(&backend, share.directory()?)?;
         #[cfg(target_os = "linux")]
         {
             let directory =
@@ -3593,38 +3650,46 @@ pub fn check_virtualization_entitlement_output(success: bool, bytes: &[u8]) -> R
     Ok(())
 }
 
-fn verify_file_digest(path: &Path, expected: [u8; SHA256_BYTES], max_bytes: u64) -> Result<()> {
+fn verify_file_digest(path: &Path, expected: [u8; SHA256_BYTES], bytes: u64) -> Result<()> {
     let mut file = open_artifact(path)?;
     let metadata = file
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
-    if !valid_artifact_metadata(&metadata, max_bytes) {
+    if !valid_artifact_metadata(&metadata, bytes) || metadata.len() != bytes {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
     }
-    super::backend::verify_digest(&mut file, expected)
+    super::backend::verify_digest(&mut file, expected, bytes)
 }
 
-fn verify_file_hex(path: &Path, expected: &str) -> Result<()> {
+fn verify_file_hex(path: &Path, expected: &str, limit: u64, exact: bool) -> Result<()> {
     let mut file = open_artifact(path)?;
     let metadata = file
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
-    if !valid_artifact_metadata(&metadata, MAX_MANIFEST_BYTES) {
+    if !valid_artifact_metadata(&metadata, limit) || (exact && metadata.len() != limit) {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
     }
+    let invalid = || refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
     let mut digest = Sha256::new();
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    let mut bounded = file.take(limit.checked_add(1).ok_or_else(invalid)?);
+    let mut read = 0_u64;
     loop {
-        let count = file
-            .read(&mut buffer)
-            .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
+        let count = bounded.read(&mut buffer).map_err(|_| invalid())?;
         if count == 0 {
             break;
         }
+        read = read.checked_add(count as u64).ok_or_else(invalid)?;
+        if read > limit {
+            return Err(invalid());
+        }
         digest.update(&buffer[..count]);
     }
-    if format!("{:x}", digest.finalize()) != expected {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+    if read != metadata.len()
+        || (exact && read != limit)
+        || format!("{:x}", digest.finalize()) != expected
+    {
+        return Err(invalid());
     }
     Ok(())
 }
@@ -3715,10 +3780,13 @@ pub struct MicroVmRunner {
     egress_revision: u64,
     services: SessionServices,
     selected_cli_profile: Option<Arc<SelectedCliProfileLoader>>,
+    layer_loader: Option<Arc<GuestLayerLoader>>,
     limits_loader: Option<Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>>,
 }
 
 pub type SelectedCliProfileLoader = dyn Fn(&AccountId) -> Result<SelectedCliProfile> + Send + Sync;
+pub type GuestLayerLoader =
+    dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>> + Send + Sync;
 
 impl MicroVmRunner {
     pub fn new(
@@ -3748,8 +3816,14 @@ impl MicroVmRunner {
             egress_revision,
             services,
             selected_cli_profile: None,
+            layer_loader: None,
             limits_loader: None,
         })
+    }
+
+    pub fn with_layer_loader(mut self, loader: Arc<GuestLayerLoader>) -> Self {
+        self.layer_loader = Some(loader);
+        self
     }
 
     pub fn with_selected_cli_profile(mut self, loader: Arc<SelectedCliProfileLoader>) -> Self {
@@ -3865,6 +3939,7 @@ impl AgentRunner for MicroVmRunner {
         let revision = self.egress_revision;
         let services = self.services.clone().for_session();
         let selected_cli_profile = self.selected_cli_profile.clone();
+        let layer_loader = self.layer_loader.clone();
         Box::pin(async move {
             let limits = match limits_loader {
                 Some(loader) => loader()?,
@@ -3934,6 +4009,31 @@ impl AgentRunner for MicroVmRunner {
                         MicroVmStage::Preflight,
                         MicroVmRefusal::InvalidGuestProtocol,
                     ));
+                }
+                let needed_layer = match profile.cli.as_str() {
+                    CODEX_CLI => CODEX_CLI,
+                    CLAUDE_CLI => "claude-code",
+                    _ => {
+                        return Err(refused(
+                            MicroVmStage::Artifact,
+                            MicroVmRefusal::GuestLayerUnavailable,
+                        ));
+                    }
+                };
+                if !spec.artifacts.layers.iter().any(|layer| layer.name == needed_layer) {
+                    let fetch = layer_loader.as_ref().ok_or_else(|| {
+                        refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
+                    })?;
+                    let layer = fetch(needed_layer).await.map_err(|_| {
+                        refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
+                    })?;
+                    if layer.name != needed_layer {
+                        return Err(refused(
+                            MicroVmStage::Artifact,
+                            MicroVmRefusal::GuestLayerUnavailable,
+                        ));
+                    }
+                    spec.artifacts.layers.push(layer);
                 }
                 guest_command = Some(guest_subscription_command(command, &profile.cli)?);
                 spec = spec.with_selected_cli_profile(profile);

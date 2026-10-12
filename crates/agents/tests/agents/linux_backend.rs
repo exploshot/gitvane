@@ -259,8 +259,10 @@ fn fixture() -> Fixture {
         GuestArtifacts {
             kernel: root.path().join("kernel"),
             kernel_sha256: Sha256::digest(KERNEL).into(),
+            kernel_bytes: KERNEL.len() as u64,
             base_disk: root.path().join("base"),
             base_disk_sha256: Sha256::digest(BASE).into(),
+            base_disk_bytes: BASE.len() as u64,
             scratch_disk: root.path().join("scratch"),
         },
         share,

@@ -58,6 +58,7 @@ fn resource_fixture(root: &Path) -> PathBuf {
     let manifest = serde_json::json!({
         "arch": arch.clone(),
         "kernelSha256": digest(KERNEL_BYTES),
+        "kernelBytes": KERNEL_BYTES.len(),
         "rootfsSha256": digest(ROOTFS_BYTES),
                 "rootfsUncompressedBytes": ROOTFS_BYTES.len(),
         "rootfsShippedBytes": ROOTFS_BYTES.len(),

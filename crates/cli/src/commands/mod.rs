@@ -20,6 +20,7 @@ pub mod insights;
 pub mod integrate;
 pub mod issue;
 pub mod job;
+pub mod layer;
 pub mod lease;
 pub mod log;
 pub mod merge;
@@ -143,12 +144,18 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
     "Allow model pool history retention changes for this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
+const LAYER_ABOUT: &str = "Inspect, fetch and prune guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = LAYER_ABOUT)]
+    Layer {
+        #[command(subcommand)]
+        command: layer::LayerCommand,
+    },
     #[command(about = SETTINGS_ABOUT)]
     Settings {
         #[command(subcommand)]
@@ -645,6 +652,7 @@ where
         return schema::run();
     }
     let command = match command {
+        Command::Layer { command } => return layer::run(command, global).await,
         Command::Flow { command } => return flow::run(command).await,
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
@@ -799,6 +807,7 @@ async fn dispatch(
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Layer { command } => layer::run(command, global).await,
         Command::Flow { command } => flow::run(command).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             insights::run_ci(number, global).await

@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use agents::microvm::backend::GuestLayerDisk;
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, EGRESS_PORT, GuestArtifacts,
     GuestExitFuture, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
@@ -17,6 +18,7 @@ use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoo
 use agents::microvm::preview::{
     PreviewForwarder, PreviewVmOwnership, preview_resources, recover_preview_vm,
 };
+use agents::microvm::session::SessionArtifacts;
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
@@ -25,12 +27,151 @@ use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use tempfile::TempDir;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
+const LAYER_BYTES: &[u8] = b"cached layer";
 const SCRATCH_BYTES: &[u8] = b"scratch";
+
+#[test]
+fn every_vm_launch_path_attaches_installed_layer() {
+    const EXPECTED_LAUNCH_PATHS: usize = 4;
+    const SESSION_LAUNCH_PATHS: usize = 2;
+    const PREVIEW_LAUNCH_PATHS: usize = 1;
+    const PROBE_LAUNCH_PATHS: usize = 1;
+    let root = tempfile::tempdir().expect("root");
+    let kernel = root.path().join("kernel");
+    let base = root.path().join("base");
+    let scratch = root.path().join("scratch");
+    let share = root.path().join("share");
+    let source = root.path().join("layer");
+    fs::write(&kernel, KERNEL_BYTES).expect("kernel");
+    fs::write(&base, BASE_BYTES).expect("base");
+    fs::write(&scratch, SCRATCH_BYTES).expect("scratch");
+    fs::write(&source, LAYER_BYTES).expect("layer");
+    fs::create_dir(&share).expect("share");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let layer = InstalledGuestLayer {
+        name: "codex".to_owned(),
+        sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
+        bytes: LAYER_BYTES.len() as u64,
+    };
+    cache.install(layer.clone(), &source).expect("installed layer");
+    let installed = cache
+        .verified_layer(&layer.name, &layer.sha256, layer.bytes)
+        .expect("verified layer")
+        .expect("installed layer path");
+    let artifacts = SessionArtifacts::new(
+        root.path().join("manifest"),
+        KERNEL_BYTES.len() as u64,
+        kernel,
+        Sha256::digest(KERNEL_BYTES).into(),
+        KERNEL_BYTES.len() as u64,
+        base,
+        Sha256::digest(BASE_BYTES).into(),
+        BASE_BYTES.len() as u64,
+        None,
+        root.path().join("runtime"),
+    )
+    .expect("artifacts")
+    .with_layers(vec![
+        GuestLayerDisk::new(
+            layer.name.clone(),
+            installed.clone(),
+            Sha256::digest(LAYER_BYTES).into(),
+            layer.bytes,
+        )
+        .with_lease(Arc::new(cache.lease_object(&layer.sha256).expect("layer lease"))),
+    ]);
+    let held_share = fs::File::open(&share).expect("held share");
+    let launch_paths = [
+        ("interactive", Some(&held_share), false),
+        ("daemon_worker", Some(&held_share), false),
+        ("preview", Some(&held_share), true),
+        ("linux_probe", None, false),
+    ];
+    let session_source = include_str!("../../src/microvm/session.rs");
+    let preview_source = include_str!("../../src/microvm/preview.rs");
+    let runtime_source = include_str!("../../../workspace-runtime/src/agent_run_microvm.rs");
+    let source_paths = [
+        (session_source, SESSION_LAUNCH_PATHS),
+        (preview_source, PREVIEW_LAUNCH_PATHS),
+        (runtime_source, PROBE_LAUNCH_PATHS),
+    ];
+    let production_paths = source_paths
+        .iter()
+        .map(|(source, expected)| {
+            let actual = source.matches(".device_plan(").count();
+            assert_eq!(actual, *expected);
+            actual
+        })
+        .sum::<usize>();
+    assert!(production_paths > 0);
+    assert_eq!(production_paths, EXPECTED_LAUNCH_PATHS);
+    assert_eq!(launch_paths.len(), production_paths);
+    for (path, held, read_only) in launch_paths {
+        let plan = artifacts
+            .device_plan(
+                MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+                arch(),
+                scratch.clone(),
+                share.clone(),
+                GuestResources {
+                    vcpus: MIN_VCPUS,
+                    memory_bytes: MIN_MEMORY_BYTES,
+                    scratch_bytes: SCRATCH_BYTES.len() as u64,
+                },
+                held,
+                read_only,
+            )
+            .expect(path);
+        assert_eq!(plan.layer_files().len(), 1, "{path}");
+        assert_eq!(plan.layer_digests(), &[Sha256::digest(LAYER_BYTES).into()], "{path}");
+        assert_eq!(plan.layer_sizes(), &[layer.bytes], "{path}");
+        let layers: Vec<_> = plan
+            .devices()
+            .iter()
+            .filter_map(|device| match device {
+                Device::LayerDisk { path, read_only } => Some((path, read_only)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(layers, vec![(&installed, &true)], "{path}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_staging_rejects_layer_growth_after_verification() {
+    let (root, spec) = fixture();
+    let path = root.path().join("layer");
+    fs::write(&path, LAYER_BYTES).expect("layer");
+    let spec = spec
+        .with_layers(vec![GuestLayerDisk::new(
+            "codex".to_owned(),
+            path.clone(),
+            Sha256::digest(LAYER_BYTES).into(),
+            LAYER_BYTES.len() as u64,
+        )])
+        .expect("layer spec");
+    let plan = DevicePlan::from_spec(&spec).expect("verified plan");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("opened layer")
+        .write_all(b"extra")
+        .expect("grown layer");
+    refusal(
+        agents::microvm::backend::stage_macos_artifacts_for_test(&plan)
+            .err()
+            .expect("grown layer refused"),
+        MicroVmStage::Artifact,
+        MicroVmRefusal::InvalidGuestDigest,
+    );
+}
 #[cfg(target_os = "macos")]
 const SINGLE_SCRATCH_LINK: u64 = 1;
 const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
@@ -101,8 +242,10 @@ fn fixture() -> (TempDir, BackendSpec) {
         GuestArtifacts {
             kernel,
             kernel_sha256: digest,
+            kernel_bytes: KERNEL_BYTES.len() as u64,
             base_disk: base,
             base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
             scratch_disk: scratch,
         },
         share,
@@ -472,8 +615,10 @@ fn wrong_architecture_is_refused() {
         GuestArtifacts {
             kernel,
             kernel_sha256: digest,
+            kernel_bytes: KERNEL_BYTES.len() as u64,
             base_disk: root.path().join("base"),
             base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
             scratch_disk: root.path().join("scratch"),
         },
         root.path().join("share"),
@@ -500,8 +645,10 @@ fn digest_mismatch_and_symlinked_artifacts_are_refused() {
         GuestArtifacts {
             kernel: root.path().join("kernel"),
             kernel_sha256: [0; 32],
+            kernel_bytes: KERNEL_BYTES.len() as u64,
             base_disk: root.path().join("base"),
             base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
             scratch_disk: root.path().join("scratch"),
         },
         root.path().join("share"),
@@ -529,8 +676,10 @@ fn digest_mismatch_and_symlinked_artifacts_are_refused() {
             GuestArtifacts {
                 kernel: if target == "kernel" { link.clone() } else { root.path().join("kernel") },
                 kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+                kernel_bytes: KERNEL_BYTES.len() as u64,
                 base_disk: if target == "base" { link.clone() } else { root.path().join("base") },
                 base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+                base_disk_bytes: BASE_BYTES.len() as u64,
                 scratch_disk: if target == "scratch" { link } else { root.path().join("scratch") },
             },
             root.path().join("share"),
@@ -552,8 +701,10 @@ fn digest_mismatch_and_symlinked_artifacts_are_refused() {
         GuestArtifacts {
             kernel: root.path().join("kernel"),
             kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
             base_disk: root.path().join("base"),
             base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
             scratch_disk: root.path().join("scratch"),
         },
         share_link,
@@ -577,8 +728,10 @@ fn digest_mismatch_and_symlinked_artifacts_are_refused() {
         GuestArtifacts {
             kernel: root.path().join("kernel"),
             kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
             base_disk: root.path().join("base"),
             base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
             scratch_disk: root.path().join("scratch"),
         },
         parent_link.join("share"),
@@ -613,8 +766,10 @@ fn missing_artifacts_and_share_are_typed_refusals() {
             GuestArtifacts {
                 kernel: root.path().join(if missing == "kernel" { "missing" } else { "kernel" }),
                 kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+                kernel_bytes: KERNEL_BYTES.len() as u64,
                 base_disk: root.path().join(if missing == "base" { "missing" } else { "base" }),
                 base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+                base_disk_bytes: BASE_BYTES.len() as u64,
                 scratch_disk: root.path().join(if missing == "scratch" {
                     "missing"
                 } else {
@@ -657,8 +812,10 @@ fn base_digest_and_scratch_size_are_checked() {
         GuestArtifacts {
             kernel: root.path().join("kernel"),
             kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
             base_disk: root.path().join("base"),
             base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
             scratch_disk: root.path().join("scratch"),
         },
         root.path().join("share"),
@@ -693,8 +850,10 @@ fn cpu_and_memory_bounds_are_refused() {
             GuestArtifacts {
                 kernel: root.path().join("kernel"),
                 kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+                kernel_bytes: KERNEL_BYTES.len() as u64,
                 base_disk: root.path().join("base"),
                 base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+                base_disk_bytes: BASE_BYTES.len() as u64,
                 scratch_disk: root.path().join("scratch"),
             },
             root.path().join("share"),

@@ -671,6 +671,33 @@ impl GitScheduler {
         } else {
             GitOperationKind::Read
         };
+        self.run_read_async_kind(job, kind, operation).await
+    }
+
+    pub async fn run_background_async<T, F, Fut>(
+        &self,
+        job: JobId,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize,
+        F: FnOnce(JobContext) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Error>>,
+    {
+        self.run_read_async_kind(job, GitOperationKind::BackgroundRead, operation).await
+    }
+
+    async fn run_read_async_kind<T, F, Fut>(
+        &self,
+        job: JobId,
+        kind: GitOperationKind,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize,
+        F: FnOnce(JobContext) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Error>>,
+    {
         let RegisteredJob { record, .. } = self
             .register_waiting(JobSubmission {
                 kind,

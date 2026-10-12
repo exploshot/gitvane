@@ -7,15 +7,16 @@ ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
 ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain')
 OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
+MAX_MANIFEST_BYTES = 1024 * 1024
 SHA256_HEX = rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}'
 REFERENCE_PATTERN = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:{SHA256_HEX}')
 DIGEST_PATTERN = re.compile(SHA256_HEX)
-FIELDS_PER_LINE = 4
+FIELDS_PER_LINE = 5
 CLI_ARGUMENT_COUNT = 3
-EMIT_ARGUMENT_COUNT = 6
+EMIT_ARGUMENT_COUNT = 7
 
 
-def format_record(architecture, artifact, reference, manifest_digest):
+def format_record(architecture, artifact, reference, manifest_digest, manifest_bytes):
     if architecture not in ARCHITECTURES:
         raise ValueError(f'unsupported architecture: {architecture}')
     if artifact not in ARTIFACTS:
@@ -24,7 +25,9 @@ def format_record(architecture, artifact, reference, manifest_digest):
         raise ValueError(f'malformed OCI reference: {reference}')
     if DIGEST_PATTERN.fullmatch(manifest_digest) is None:
         raise ValueError(f'malformed manifest digest: {manifest_digest}')
-    return f'{architecture} {artifact} {reference} {manifest_digest}\n'
+    if (not manifest_bytes.isdecimal() or not 0 < int(manifest_bytes) <= MAX_MANIFEST_BYTES):
+        raise ValueError(f'malformed manifest size: {manifest_bytes}')
+    return f'{architecture} {artifact} {reference} {manifest_digest} {manifest_bytes}\n'
 
 
 def convert(source):
@@ -36,16 +39,16 @@ def convert(source):
         fields = line.split()
         if len(fields) != FIELDS_PER_LINE or ' '.join(fields) != line:
             raise ValueError('malformed pins artifact line')
-        architecture, artifact, reference, manifest_digest = fields
-        format_record(architecture, artifact, reference, manifest_digest)
+        architecture, artifact, reference, manifest_digest, manifest_bytes = fields
+        format_record(architecture, artifact, reference, manifest_digest, manifest_bytes)
         key = (architecture, artifact)
         if key in pins:
             raise ValueError(f'duplicate artifact: {architecture}/{artifact}')
-        pins[key] = manifest_digest
+        pins[key] = (reference, manifest_digest, manifest_bytes)
     expected = {(architecture, artifact) for architecture in ARCHITECTURES for artifact in ARTIFACTS}
     if not expected or set(pins) != expected:
         raise ValueError('missing architecture or artifact')
-    return ''.join(f'{architecture}/{artifact}={pins[architecture, artifact]}\n'
+    return ''.join(f'{architecture}/{artifact}={pins[architecture, artifact][0]} {pins[architecture, artifact][1]} {pins[architecture, artifact][2]}\n'
                    for architecture in ARCHITECTURES for artifact in ARTIFACTS)
 
 

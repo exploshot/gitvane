@@ -24,8 +24,8 @@ use crate::{
 };
 
 use super::backend::{
-    BackendHandle, BackendSpec, DevicePlan, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES,
-    MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS,
+    BackendHandle, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
+    MIN_MEMORY_BYTES, MIN_VCPUS,
 };
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
 pub use super::preview_forward::PreviewForwarder;
@@ -285,15 +285,15 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             ScratchQuota::new(resources.scratch_bytes)?,
         )?;
         let prepared = (|| {
-            let spec = BackendSpec::new(
+            let plan = config.artifacts.device_plan(
                 id.clone(),
                 config.architecture,
-                config.artifacts.preview_artifacts(scratch.scratch_path()),
+                scratch.scratch_path(),
                 share.clone(),
                 resources,
-            )?
-            .read_only_share();
-            let plan = DevicePlan::from_spec_with_share(&spec, &copied)?;
+                Some(&copied),
+                true,
+            )?;
             #[cfg(target_os = "linux")]
             {
                 let sidecar = config.artifacts.sidecar_directory().ok_or_else(|| {

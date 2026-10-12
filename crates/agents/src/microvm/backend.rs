@@ -6,7 +6,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -26,6 +26,7 @@ pub const PREVIEW_PORT: u32 = 1027;
 pub use super::protocol::SHARE_TAG;
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
+const HASH_BUFFER_BYTES: usize = 64 * 1024;
 pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;
 
 pub struct ConsoleTail {
@@ -61,9 +62,31 @@ impl ConsoleTail {
 pub struct GuestArtifacts {
     pub kernel: PathBuf,
     pub kernel_sha256: [u8; SHA256_BYTES],
+    pub kernel_bytes: u64,
     pub base_disk: PathBuf,
     pub base_disk_sha256: [u8; SHA256_BYTES],
+    pub base_disk_bytes: u64,
     pub scratch_disk: PathBuf,
+}
+
+#[derive(Clone)]
+pub struct GuestLayerDisk {
+    pub name: String,
+    pub path: PathBuf,
+    pub sha256: [u8; SHA256_BYTES],
+    pub bytes: u64,
+    _lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+impl GuestLayerDisk {
+    pub fn new(name: String, path: PathBuf, sha256: [u8; SHA256_BYTES], bytes: u64) -> Self {
+        Self { name, path, sha256, bytes, _lease: None }
+    }
+
+    pub fn with_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        self._lease = Some(lease);
+        self
+    }
 }
 
 pub struct GuestResources {
@@ -77,14 +100,17 @@ pub struct BackendSpec {
     architecture: GuestArchitecture,
     kernel: PathBuf,
     kernel_sha256: [u8; SHA256_BYTES],
+    kernel_bytes: u64,
     base_disk: PathBuf,
     base_disk_sha256: [u8; SHA256_BYTES],
+    base_disk_bytes: u64,
     scratch_disk: PathBuf,
     share: PathBuf,
     share_read_only: bool,
     vcpus: u8,
     memory_bytes: u64,
     scratch_bytes: u64,
+    layers: Vec<GuestLayerDisk>,
 }
 
 impl BackendSpec {
@@ -98,8 +124,15 @@ impl BackendSpec {
         share: PathBuf,
         resources: GuestResources,
     ) -> Result<Self> {
-        let GuestArtifacts { kernel, kernel_sha256, base_disk, base_disk_sha256, scratch_disk } =
-            artifacts;
+        let GuestArtifacts {
+            kernel,
+            kernel_sha256,
+            kernel_bytes,
+            base_disk,
+            base_disk_sha256,
+            base_disk_bytes,
+            scratch_disk,
+        } = artifacts;
         let GuestResources { vcpus, memory_bytes, scratch_bytes } = resources;
         if !(MIN_VCPUS..=MAX_VCPUS).contains(&vcpus)
             || !(MIN_MEMORY_BYTES..=MAX_MEMORY_BYTES).contains(&memory_bytes)
@@ -107,7 +140,12 @@ impl BackendSpec {
         {
             return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit));
         }
-        if kernel == base_disk || kernel == scratch_disk || base_disk == scratch_disk {
+        if kernel_bytes == 0
+            || base_disk_bytes == 0
+            || kernel == base_disk
+            || kernel == scratch_disk
+            || base_disk == scratch_disk
+        {
             return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
         }
         if !share.is_absolute()
@@ -122,15 +160,63 @@ impl BackendSpec {
             architecture,
             kernel,
             kernel_sha256,
+            kernel_bytes,
             base_disk,
             base_disk_sha256,
+            base_disk_bytes,
             scratch_disk,
             share,
             share_read_only: false,
             vcpus,
             memory_bytes,
             scratch_bytes,
+            layers: Vec::new(),
         })
+    }
+
+    pub fn with_layers(mut self, layers: Vec<GuestLayerDisk>) -> Result<Self> {
+        if layers.len() > 3
+            || layers.iter().any(|layer| {
+                !layer.path.is_absolute()
+                    || !matches!(layer.name.as_str(), "codex" | "claude-code" | "rust-toolchain")
+            })
+        {
+            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+        }
+        let mut layers = layers;
+        layers.sort_by_key(|layer| match layer.name.as_str() {
+            "codex" => 0,
+            "claude-code" => 1,
+            "rust-toolchain" => 2,
+            _ => 3,
+        });
+        if layers.windows(2).any(|pair| pair[0].name == pair[1].name) {
+            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+        }
+        let slot = |name: &str| match name {
+            "codex" => 0,
+            "claude-code" => 1,
+            "rust-toolchain" => 2,
+            _ => 3,
+        };
+        let highest = match layers.last() {
+            Some(layer) => slot(&layer.name) + 1,
+            None => 0,
+        };
+        let mut ordered = Vec::new();
+        for name in ["codex", "claude-code", "rust-toolchain"].into_iter().take(highest) {
+            match layers.iter().find(|layer| layer.name == name) {
+                Some(layer) => ordered.push(layer.clone()),
+                None => ordered.push(GuestLayerDisk::new(
+                    name.to_owned(),
+                    self.base_disk.clone(),
+                    self.base_disk_sha256,
+                    self.base_disk_bytes,
+                )),
+            }
+        }
+        self.layers = ordered;
+        Ok(self)
     }
 
     pub fn read_only_share(mut self) -> Self {
@@ -144,6 +230,7 @@ pub enum Device {
     Kernel { path: PathBuf },
     BaseDisk { path: PathBuf, read_only: bool },
     ScratchDisk { path: PathBuf, read_only: bool },
+    LayerDisk { path: PathBuf, read_only: bool },
     Share { host_path: PathBuf, guest_tag: &'static str, read_only: bool },
     Vsock { guest_cid: u32, relay_port: u32 },
     Console,
@@ -158,6 +245,11 @@ pub struct DevicePlan {
     base_file: File,
     scratch_file: File,
     share_file: File,
+    layer_files: Vec<File>,
+    layer_digests: Vec<[u8; SHA256_BYTES]>,
+    layer_sizes: Vec<u64>,
+    kernel_bytes: u64,
+    base_disk_bytes: u64,
     #[cfg(target_os = "macos")]
     kernel_sha256: [u8; SHA256_BYTES],
     #[cfg(target_os = "macos")]
@@ -184,14 +276,25 @@ impl DevicePlan {
             MicroVmStage::Artifact,
             MicroVmRefusal::InvalidGuestDigest,
         )?;
-        verify_digest(&mut kernel_file, spec.kernel_sha256)?;
+        verify_digest(&mut kernel_file, spec.kernel_sha256, spec.kernel_bytes)?;
         let mut base_file = open_regular(
             &spec.base_disk,
             false,
             MicroVmStage::Artifact,
             MicroVmRefusal::InvalidGuestDigest,
         )?;
-        verify_digest(&mut base_file, spec.base_disk_sha256)?;
+        verify_digest(&mut base_file, spec.base_disk_sha256, spec.base_disk_bytes)?;
+        let mut layer_files = Vec::new();
+        for layer in &spec.layers {
+            let mut file = open_regular(
+                &layer.path,
+                false,
+                MicroVmStage::Artifact,
+                MicroVmRefusal::GuestLayerUnavailable,
+            )?;
+            verify_digest(&mut file, layer.sha256, layer.bytes)?;
+            layer_files.push(file);
+        }
         let scratch_file =
             open_regular(&spec.scratch_disk, true, MicroVmStage::Mount, MicroVmRefusal::DiskLimit)?;
         if scratch_file
@@ -218,26 +321,37 @@ impl DevicePlan {
         if metadata.dev() != path_metadata.dev() || metadata.ino() != path_metadata.ino() {
             return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch));
         }
+        let mut devices = vec![
+            Device::Kernel { path: spec.kernel.clone() },
+            Device::BaseDisk { path: spec.base_disk.clone(), read_only: true },
+            Device::ScratchDisk { path: spec.scratch_disk.clone(), read_only: false },
+        ];
+        for layer in &spec.layers {
+            devices.push(Device::LayerDisk { path: layer.path.clone(), read_only: true });
+        }
+        devices.extend([
+            Device::Share {
+                host_path: share_path,
+                guest_tag: SHARE_TAG,
+                read_only: spec.share_read_only,
+            },
+            Device::Vsock { guest_cid: GUEST_CID, relay_port: RELAY_PORT },
+            Device::Console,
+        ]);
         Ok(Self {
             session_id: spec.session_id.clone(),
-            devices: vec![
-                Device::Kernel { path: spec.kernel.clone() },
-                Device::BaseDisk { path: spec.base_disk.clone(), read_only: true },
-                Device::ScratchDisk { path: spec.scratch_disk.clone(), read_only: false },
-                Device::Share {
-                    host_path: share_path,
-                    guest_tag: SHARE_TAG,
-                    read_only: spec.share_read_only,
-                },
-                Device::Vsock { guest_cid: GUEST_CID, relay_port: RELAY_PORT },
-                Device::Console,
-            ],
+            devices,
             vcpus: spec.vcpus,
             memory_bytes: spec.memory_bytes,
             kernel_file,
             base_file,
             scratch_file,
             share_file,
+            layer_files,
+            layer_digests: spec.layers.iter().map(|layer| layer.sha256).collect(),
+            layer_sizes: spec.layers.iter().map(|layer| layer.bytes).collect(),
+            kernel_bytes: spec.kernel_bytes,
+            base_disk_bytes: spec.base_disk_bytes,
             #[cfg(target_os = "macos")]
             kernel_sha256: spec.kernel_sha256,
             #[cfg(target_os = "macos")]
@@ -259,6 +373,18 @@ impl DevicePlan {
     }
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
+    }
+    pub fn layer_digests(&self) -> &[[u8; SHA256_BYTES]] {
+        &self.layer_digests
+    }
+    pub fn layer_sizes(&self) -> &[u64] {
+        &self.layer_sizes
+    }
+    pub fn artifact_sizes(&self) -> (u64, u64) {
+        (self.kernel_bytes, self.base_disk_bytes)
+    }
+    pub fn layer_files(&self) -> &[File] {
+        &self.layer_files
     }
     pub fn share_file(&self) -> &File {
         &self.share_file
@@ -293,21 +419,33 @@ fn open_share(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-pub(crate) fn verify_digest(file: &mut File, expected: [u8; SHA256_BYTES]) -> Result<()> {
+pub(crate) fn verify_digest(
+    file: &mut File,
+    expected: [u8; SHA256_BYTES],
+    bytes: u64,
+) -> Result<()> {
+    let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+    if bytes == 0 {
+        return Err(invalid());
+    }
     let mut digest = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    let mut bounded = file.take(bytes.checked_add(1).ok_or_else(invalid)?);
+    let mut read = 0_u64;
     loop {
-        let count = file
-            .read(&mut buffer)
-            .map_err(|_| refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
+        let count = bounded.read(&mut buffer).map_err(|_| invalid())?;
         if count == 0 {
             break;
+        }
+        read = read.checked_add(count as u64).ok_or_else(invalid)?;
+        if read > bytes {
+            return Err(invalid());
         }
         digest.update(&buffer[..count]);
     }
     let actual: [u8; SHA256_BYTES] = digest.finalize().into();
-    if actual != expected {
-        return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+    if read != bytes || actual != expected {
+        return Err(invalid());
     }
     Ok(())
 }

@@ -56,6 +56,8 @@ mod graph_insights_contract;
 mod guarded_mutation_execution;
 #[path = "../guarded_transport.rs"]
 mod guarded_transport;
+#[path = "../guest_layers.rs"]
+mod guest_layers;
 #[path = "../history_registry.rs"]
 mod history_registry;
 #[path = "../history_search.rs"]

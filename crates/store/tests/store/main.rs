@@ -33,6 +33,10 @@ mod durable_workspace;
 mod file_inspection_cache;
 #[path = "../graph_insights.rs"]
 mod graph_insights;
+#[path = "../guest_layer_cache.rs"]
+mod guest_layer_cache;
+#[path = "../guest_layer_copy.rs"]
+mod guest_layer_copy;
 #[path = "../history_size_cache.rs"]
 mod history_size_cache;
 #[path = "../issue_tracker.rs"]

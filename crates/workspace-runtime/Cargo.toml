@@ -34,6 +34,7 @@ dependency-insights = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+providers = { workspace = true }
 getrandom = { workspace = true }
 
 [dev-dependencies]

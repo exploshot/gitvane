@@ -1,0 +1,190 @@
+include!("../src/guest_layers.rs");
+
+const TEST_BYTES: &[u8] = b"valid guest layer";
+const WRONG_PREFIX: &[u8] = b"wrong";
+const TEST_HOST: &str = "127.0.0.1:0";
+const SERVER_WAIT: Duration = Duration::from_secs(3);
+const SERVER_POLL: Duration = Duration::from_millis(10);
+
+fn serve_blob(valid_retry: bool) -> (String, std::thread::JoinHandle<Vec<Option<String>>>) {
+    let listener = std::net::TcpListener::bind(TEST_HOST).expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let address = listener.local_addr().expect("address");
+    let server = std::thread::spawn(move || {
+        let mut ranges = Vec::new();
+        let deadline = std::time::Instant::now() + SERVER_WAIT;
+        for attempt in 0..MAX_BLOB_ATTEMPTS {
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(connection) => break connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline, "request timed out");
+                        std::thread::sleep(SERVER_POLL);
+                    }
+                    Err(error) => panic!("accept: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).expect("blocking stream");
+            stream.set_read_timeout(Some(SERVER_WAIT)).expect("read timeout");
+            let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+            let mut range = None;
+            loop {
+                let mut line = String::new();
+                let count = std::io::BufRead::read_line(&mut reader, &mut line).expect("header");
+                assert!(count > 0, "closed request");
+                if line == "\r\n" {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("range: ") {
+                    range = Some(line["range: ".len()..].trim().to_owned());
+                }
+            }
+            ranges.push(range);
+            let (status, body, content_range) = if attempt == 0 {
+                let body = &TEST_BYTES[WRONG_PREFIX.len()..];
+                let range = format!(
+                    "Content-Range: bytes {}-{}/{}\r\n",
+                    WRONG_PREFIX.len(),
+                    TEST_BYTES.len() - 1,
+                    TEST_BYTES.len()
+                );
+                ("206 Partial Content", body, range)
+            } else if valid_retry {
+                ("200 OK", TEST_BYTES, String::new())
+            } else {
+                ("200 OK", b"wrong guest layer".as_slice(), String::new())
+            };
+            let headers = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{content_range}Connection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(headers.as_bytes()).expect("response headers");
+            stream.write_all(body).expect("response body");
+        }
+        ranges
+    });
+    (format!("http://{address}/blob"), server)
+}
+
+fn serve_single_blob(
+    status: &'static str,
+    body: &'static [u8],
+) -> (String, std::thread::JoinHandle<Option<String>>) {
+    let listener = std::net::TcpListener::bind(TEST_HOST).expect("bind");
+    let address = listener.local_addr().expect("address");
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("request");
+        stream.set_read_timeout(Some(SERVER_WAIT)).expect("read timeout");
+        let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+        let mut range = None;
+        loop {
+            let mut line = String::new();
+            let count = std::io::BufRead::read_line(&mut reader, &mut line).expect("header");
+            assert!(count > 0, "closed request");
+            if line == "\r\n" {
+                break;
+            }
+            if line.to_ascii_lowercase().starts_with("range: ") {
+                range = Some(line["range: ".len()..].trim().to_owned());
+            }
+        }
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(headers.as_bytes()).expect("response headers");
+        stream.write_all(body).expect("response body");
+        range
+    });
+    (format!("http://{address}/blob"), server)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resumed_wrong_prefix_retries_once_from_zero() {
+    let outcomes = [true, false];
+    let mut cases = 0;
+    for valid_retry in outcomes {
+        let root = tempfile::tempdir().expect("root");
+        let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
+        let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
+        let staging = cache.staging(&digest).expect("staging");
+        std::fs::write(staging.path().join("layer.part"), WRONG_PREFIX).expect("wrong prefix");
+        let (url, server) = serve_blob(valid_retry);
+        let fetcher =
+            GuestLayerFetcher { client: Client::builder().no_proxy().build().expect("client") };
+        let result = fetcher
+            .download_blob(
+                &url,
+                "test-token",
+                &digest,
+                TEST_BYTES.len() as u64,
+                "layer.squashfs",
+                &staging,
+            )
+            .await;
+        let ranges = server.join().expect("server");
+        assert!(!ranges.is_empty());
+        assert_eq!(ranges.len(), MAX_BLOB_ATTEMPTS);
+        let expected_range = format!("bytes={}-", WRONG_PREFIX.len());
+        assert_eq!(ranges[0].as_deref(), Some(expected_range.as_str()));
+        assert_eq!(ranges[1], None);
+        assert_eq!(result.is_ok(), valid_retry);
+        if valid_retry {
+            assert_eq!(
+                std::fs::read(staging.path().join("layer.squashfs")).expect("blob"),
+                TEST_BYTES
+            );
+        } else {
+            assert!(!staging.path().join("layer.squashfs").exists());
+            assert!(!staging.path().join("layer.part").exists());
+        }
+        cases += 1;
+    }
+    assert!(cases > 0);
+    assert_eq!(cases, outcomes.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ignored_or_rejected_range_resets_partial() {
+    let outcomes =
+        [("200 OK", TEST_BYTES, true), ("416 Range Not Satisfiable", b"".as_slice(), false)];
+    let mut cases = 0;
+    for (status, body, accepted) in outcomes {
+        let root = tempfile::tempdir().expect("root");
+        let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
+        let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
+        let staging = cache.staging(&digest).expect("staging");
+        std::fs::write(staging.path().join("layer.part"), WRONG_PREFIX).expect("prefix");
+        let (url, server) = serve_single_blob(status, body);
+        let fetcher =
+            GuestLayerFetcher { client: Client::builder().no_proxy().build().expect("client") };
+        let result = fetcher
+            .download_blob(
+                &url,
+                "test-token",
+                &digest,
+                TEST_BYTES.len() as u64,
+                "layer.squashfs",
+                &staging,
+            )
+            .await;
+        let range = server.join().expect("server");
+        assert_eq!(range, Some(format!("bytes={}-", WRONG_PREFIX.len())));
+        assert_eq!(result.is_ok(), accepted);
+        if accepted {
+            assert_eq!(
+                std::fs::read(staging.path().join("layer.squashfs")).expect("blob"),
+                TEST_BYTES
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+            ));
+            assert!(!staging.path().join("layer.part").exists());
+        }
+        cases += 1;
+    }
+    assert!(cases > 0);
+    assert_eq!(cases, outcomes.len());
+}

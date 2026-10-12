@@ -136,6 +136,25 @@ impl LiveJobController {
                 self.acknowledge_worker_output(subscription, delivered)?;
                 Ok(LiveResult::WorkerOutputAcknowledged { subscription, delivered })
             }
+            LiveOperation::LayerStatus => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::guest_layers::status(data).map(LiveResult::LayerStatus)
+            }
+            LiveOperation::LayerFetch { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                match name {
+                    Some(name) => workspace_runtime::guest_layers::fetch(data, &name)
+                        .await
+                        .map(|status| LiveResult::LayerFetched(vec![status])),
+                    None => workspace_runtime::guest_layers::fetch_all(data)
+                        .await
+                        .map(LiveResult::LayerFetched),
+                }
+            }
+            LiveOperation::LayerPrune => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::guest_layers::prune(data).map(LiveResult::LayerPruned)
+            }
         }
     }
 

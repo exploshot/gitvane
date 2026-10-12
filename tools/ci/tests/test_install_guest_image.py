@@ -52,7 +52,8 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         (self.base / 'kernel').write_bytes(KERNEL)
         (self.base / 'rootfs.squashfs').write_bytes(IMAGE)
         self.base_manifest = {'arch': self.architecture, 'format': 'squashfs',
-                              'kernelSha256': digest(KERNEL), 'rootfsSha256': digest(IMAGE),
+                              'kernelSha256': digest(KERNEL), 'kernelBytes': len(KERNEL),
+                              'rootfsSha256': digest(IMAGE),
                               'rootfsShippedBytes': len(IMAGE), 'layers': layers}
         (self.base / 'manifest.json').write_text(json.dumps(self.base_manifest))
         (self.base / 'size-report.json').write_text('{}')
@@ -74,11 +75,13 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         with mock.patch.object(installer.platform, 'machine', return_value='x86_64'):
             manifest = installer.validate_single(
                 'base', self.base, self.oci_manifests['base'],
-                self.manifest_digests['base'], self.architecture)
+                self.manifest_digests['base'], (self.base / 'manifest.json').stat().st_size,
+                self.architecture)
             for artifact in installer.ARTIFACTS[1:]:
                 installer.validate_single(
                     artifact, self.directory / 'layers' / artifact,
                     self.oci_manifests[artifact], self.manifest_digests[artifact],
+                    (self.directory / 'layers' / artifact / 'manifest.json').stat().st_size,
                     self.architecture, manifest)
 
     def test_accepts_exact_signed_artifact_shape(self):
@@ -96,14 +99,16 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         with mock.patch.object(installer.platform, 'machine', return_value='x86_64'):
             manifest = installer.validate_single(
                 'base', base, self.oci(base, installer.BASE_TYPES),
-                installer.sha256(base / 'manifest.json'), self.architecture)
+                installer.sha256(base / 'manifest.json'),
+                (base / 'manifest.json').stat().st_size, self.architecture)
             installer.validate_single(
                 artifact, layer, self.oci_manifests[artifact],
-                self.manifest_digests[artifact], self.architecture, manifest)
+                self.manifest_digests[artifact], (layer / 'manifest.json').stat().st_size,
+                self.architecture, manifest)
 
     def test_refuses_layer_digest_mismatch(self):
         (self.directory / 'layers' / 'codex' / 'size-report.json').write_bytes(b'altered')
-        with self.assertRaisesRegex(ValueError, 'OCI digest mismatch'):
+        with self.assertRaisesRegex(ValueError, 'OCI size mismatch'):
             self.validate()
 
     def test_refuses_guest_manifest_digest_mismatch(self):
@@ -133,10 +138,12 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         with mock.patch.object(installer.platform, 'machine', return_value='aarch64'):
             with self.assertRaisesRegex(ValueError, 'architecture'):
                 installer.validate_single('base', self.base, self.oci_manifests['base'],
-                                          self.manifest_digests['base'], 'aarch64-linux')
+                                          self.manifest_digests['base'],
+                                          (self.base / 'manifest.json').stat().st_size,
+                                          'aarch64-linux')
 
     def test_pins_require_complete_layer_set(self):
-        valid = ''.join(f'{arch} {artifact} {REFERENCE} {DIGEST}\n'
+        valid = ''.join(f'{arch} {artifact} {REFERENCE} {DIGEST} {len(KERNEL)}\n'
                         for arch in installer.ARCHITECTURES for artifact in installer.ARTIFACTS)
         self.assertEqual(len(installer.read_pins(valid, self.architecture)), len(installer.ARTIFACTS))
         with self.assertRaisesRegex(ValueError, 'missing pins artifact'):
@@ -149,13 +156,15 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         for arch in installer.ARCHITECTURES:
             for artifact in installer.ARTIFACTS:
                 output = subprocess.run(
-                    [sys.executable, str(PINS_PRODUCER), 'emit', arch, artifact, REFERENCE, DIGEST],
+                    [sys.executable, str(PINS_PRODUCER), 'emit', arch, artifact, REFERENCE, DIGEST,
+                     str(len(KERNEL))],
                     check=True, capture_output=True, text=True).stdout
                 records.append(output)
         self.assertEqual(len(records), expected)
         parsed = installer.read_pins(''.join(records), self.architecture)
         self.assertEqual(len(parsed), len(installer.ARTIFACTS))
-        self.assertEqual(parsed, {artifact: (REFERENCE, DIGEST) for artifact in installer.ARTIFACTS})
+        self.assertEqual(parsed, {artifact: (REFERENCE, DIGEST, len(KERNEL))
+                                  for artifact in installer.ARTIFACTS})
 
 
 if __name__ == '__main__':

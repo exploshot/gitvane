@@ -1,3 +1,4 @@
+pub mod guest_layers;
 pub mod agent_author;
 pub mod agent_bus;
 pub mod agent_environment;

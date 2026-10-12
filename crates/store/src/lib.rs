@@ -1,3 +1,4 @@
+pub mod guest_layer_cache;
 pub mod advisory;
 #[cfg(unix)]
 mod agent_environment_cache;

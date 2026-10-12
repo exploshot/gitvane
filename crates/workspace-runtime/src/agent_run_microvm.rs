@@ -1,4 +1,5 @@
 use agents::ContainedWorkerBackend;
+use agents::microvm::backend::GuestLayerDisk;
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::preview::MicroVmPreviewLauncher;
 use agents::microvm::session::{
@@ -27,9 +28,7 @@ use store::SqlStore;
 
 #[cfg(target_os = "linux")]
 use agents::microvm::{
-    backend::{
-        BackendHandle, BackendSpec, DevicePlan, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS,
-    },
+    backend::{BackendHandle, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS},
     linux::{LinuxBackend, LinuxSidecars},
     session::connect_worker_stream,
     task_protocol::{GuestTaskProtocol, write_request},
@@ -86,7 +85,6 @@ const PLUTIL_JSON_FORMAT: &str = "json";
 const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-const MAX_BASE_DISK_BYTES: u64 = 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const SECURE_DIRECTORY_MODE: u32 = 0o700;
@@ -94,10 +92,6 @@ const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SINGLE_LINK: u64 = 1;
 const SHA256_BYTES: usize = 32;
 const SHA256_HEX_BYTES: usize = SHA256_BYTES * 2;
-const GUEST_IMAGE_PINS: &str = include_str!("guest_image_pins.txt");
-const EXPECTED_GUEST_PIN_COUNT: usize = 2 * 4;
-const AARCH64_GUEST_ARCHITECTURE: &str = "aarch64-linux";
-const X86_64_GUEST_ARCHITECTURE: &str = "x86_64-linux";
 const EGRESS_REVISION: u64 = 1;
 const DEFAULT_VCPUS: u8 = 2;
 const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
@@ -207,6 +201,7 @@ pub struct MicroVmBundle {
     artifacts: SessionArtifacts,
     scratch_root: ScratchRoot,
     limits: ResourceLimits,
+    app_data_dir: PathBuf,
 }
 
 impl MicroVmBundle {
@@ -234,18 +229,19 @@ impl MicroVmBundle {
             .ok_or_else(|| probe_refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
         let sidecars = LinuxSidecars::resolve(sidecar_dir, self.architecture)?;
         let session = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
-        let spec = BackendSpec::new(
+        let plan = self.artifacts.device_plan(
             session.clone(),
             self.architecture,
-            self.artifacts.preview_artifacts(scratch),
+            scratch,
             share,
             GuestResources {
                 vcpus: MIN_VCPUS,
                 memory_bytes: MIN_MEMORY_BYTES,
                 scratch_bytes: PROBE_SCRATCH_BYTES,
             },
+            None,
+            false,
         )?;
-        let plan = DevicePlan::from_spec(&spec)?;
         let handle = LinuxBackend::start(&plan, &sidecars, self.artifacts.runtime_directory())?;
         let result = (|| -> Result<LinuxProbeReport> {
             let identity = handle.recovery_identity()?.ok_or_else(|| {
@@ -333,9 +329,7 @@ impl MicroVmBundle {
         app_data_dir: &Path,
         limits: ResourceLimits,
     ) -> Result<Self> {
-        if GUEST_IMAGE_PINS.is_empty() {
-            return Err(artifact_error(MicroVmRefusal::GuestImageNotPublished));
-        }
+        crate::guest_layers::pinned_artifact(crate::guest_layers::host_architecture()?, "base")?;
         #[cfg(target_os = "macos")]
         {
             Self::locate_with_verifier(
@@ -414,7 +408,21 @@ impl MicroVmBundle {
         }
         let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
-        let bytes = read_artifact(&manifest_path, MAX_MANIFEST_BYTES)?;
+        let pinned = match crate::guest_layers::pinned_artifact(host_architecture()?, "base") {
+            Ok(pin) => Some(pin),
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestImageNotPublished, ..
+            }) if trusted_manifest_digest.is_some() => None,
+            Err(error) => return Err(error),
+        };
+        let manifest_limit = match &pinned {
+            Some(pin) => pin.manifest_bytes(),
+            None => MAX_MANIFEST_BYTES,
+        };
+        let bytes = read_artifact(&manifest_path, manifest_limit)?;
+        if pinned.as_ref().is_some_and(|pin| bytes.len() as u64 != pin.manifest_bytes()) {
+            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+        }
         let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
         let architecture = match manifest.arch() {
             "aarch64-linux" => GuestArchitecture::Aarch64,
@@ -428,8 +436,12 @@ impl MicroVmBundle {
         let base_digest = manifest.rootfs_digest();
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
         let trusted_manifest_digest = match trusted_manifest_digest {
-            Some(digest) => digest,
-            None => pinned_guest_manifest(architecture)?,
+            Some(digest) => digest.to_owned(),
+            None => pinned
+                .as_ref()
+                .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?
+                .manifest_sha256()
+                .to_owned(),
         };
         if trusted_manifest_digest.len() != SHA256_HEX_BYTES
             || !trusted_manifest_digest
@@ -455,31 +467,74 @@ impl MicroVmBundle {
                 .map_err(artifact_open_error)?,
         );
         let base_disk = guest_dir.join(BASE_DISK_FILE);
-        if verify_disk(&base_disk, base_digest, MAX_BASE_DISK_BYTES, false)?
+        if verify_disk(&base_disk, base_digest, manifest.rootfs_shipped_bytes(), false)?
             != manifest.rootfs_shipped_bytes()
         {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
+        let cache = store::guest_layer_cache::GuestLayerCache::new(app_data_dir)?;
+        let base_lease = match cache.verified_layer(
+            "base",
+            manifest.rootfs_sha256(),
+            manifest.rootfs_shipped_bytes(),
+        )? {
+            Some(_) => Some(Arc::new(cache.lease_object(manifest.rootfs_sha256())?)
+                as Arc<dyn std::any::Any + Send + Sync>),
+            None => None,
+        };
+        let mut layers = Vec::new();
+        for name in ["codex", "claude-code", "rust-toolchain"] {
+            let layer = manifest
+                .layers()
+                .iter()
+                .find(|entry| entry.name() == name)
+                .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+            if let Some(path) = cache.verified_layer(name, layer.sha256(), layer.shipped_bytes())? {
+                let lease = cache.lease_object(layer.sha256())?;
+                layers.push(
+                    GuestLayerDisk::new(
+                        name.to_owned(),
+                        path,
+                        layer.sha256_bytes().map_err(artifact_error)?,
+                        layer.shipped_bytes(),
+                    )
+                    .with_lease(Arc::new(lease)),
+                );
+            }
+        }
         let artifacts = SessionArtifacts::new(
             manifest_path,
+            bytes.len() as u64,
             kernel,
             kernel_digest,
+            manifest.kernel_bytes(),
             base_disk,
             base_digest,
+            manifest.rootfs_shipped_bytes(),
             sidecar,
             runtime_directory,
-        )?;
+        )?
+        .with_layers(layers)
+        .with_artifact_leases(base_lease.into_iter().collect());
         artifacts.verify(architecture, &manifest_digest)?;
         let scratch_directory = scratch_directory(app_data_dir)?;
         let scratch_root = ScratchRoot::new(scratch_directory)?;
         verify_scratch(app_data_dir, &scratch_root)?;
-        Ok(Self { architecture, manifest_digest, artifacts, scratch_root, limits })
+        Ok(Self {
+            architecture,
+            manifest_digest,
+            artifacts,
+            scratch_root,
+            limits,
+            app_data_dir: app_data_dir.to_path_buf(),
+        })
     }
 
     pub fn runner(
         self,
         store: Arc<SqlStore>,
         gateway: Arc<dyn SessionGateway>,
+        scheduler: crate::jobs::GitScheduler,
     ) -> Result<MicroVmRunner> {
         let services = SessionServices::new(
             Arc::new(NativeSessionBackend),
@@ -491,7 +546,8 @@ impl MicroVmBundle {
         .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
             Arc::new(NativeGuestTransport::new())
         }));
-        MicroVmRunner::new(
+        let app_data_dir = self.app_data_dir.clone();
+        let runner = MicroVmRunner::new(
             self.architecture,
             self.manifest_digest,
             self.artifacts,
@@ -499,7 +555,29 @@ impl MicroVmBundle {
             self.limits,
             EGRESS_REVISION,
             services,
-        )
+        )?;
+        Ok(runner.with_layer_loader(Arc::new(move |name| {
+            let root = app_data_dir.clone();
+            let name = name.to_owned();
+            let scheduler = scheduler.clone();
+            Box::pin(async move {
+                let job = shared_types::JobId {
+                    query_key: format!("guest-layer/{name}"),
+                    sequence: crate::jobs::issue_job_sequence()?,
+                };
+                let fetch_root = root.clone();
+                let fetch_name = name.clone();
+                scheduler
+                    .run_background_async(job, move |context| async move {
+                        context.report(0, Some(1))?;
+                        let status = crate::guest_layers::fetch(&fetch_root, &fetch_name).await?;
+                        context.report(1, Some(1))?;
+                        Ok(status)
+                    })
+                    .await?;
+                crate::guest_layers::verified_layer_disk(&root, &name)
+            })
+        })))
     }
 }
 
@@ -557,7 +635,7 @@ fn probe_child_profile(identity: &serde_json::Value, name: &str) -> Result<Strin
 fn verify_disk(
     path: &Path,
     expected: [u8; SHA256_BYTES],
-    max_bytes: u64,
+    bytes: u64,
     read_only: bool,
 ) -> Result<u64> {
     let mut file = File::from(
@@ -568,7 +646,7 @@ fn verify_disk(
         file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
     if !metadata.is_file()
         || metadata.len() == 0
-        || metadata.len() > max_bytes
+        || metadata.len() != bytes
         || metadata.nlink() != SINGLE_LINK
         || (read_only && metadata.mode() & WRITABLE_MODE_BITS != 0)
         || (metadata.uid() != 0 && metadata.uid() != rustix::process::geteuid().as_raw())
@@ -577,20 +655,30 @@ fn verify_disk(
     }
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    let mut bounded = file.take(
+        bytes.checked_add(1).ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?,
+    );
+    let mut read = 0_u64;
     loop {
-        let count = file
+        let count = bounded
             .read(&mut buffer)
             .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
         if count == 0 {
             break;
         }
+        read = read
+            .checked_add(count as u64)
+            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+        if read > bytes {
+            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+        }
         hasher.update(&buffer[..count]);
     }
     let actual: [u8; SHA256_BYTES] = hasher.finalize().into();
-    if actual != expected {
+    if read != bytes || actual != expected {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
-    Ok(metadata.len())
+    Ok(bytes)
 }
 
 fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
@@ -829,38 +917,6 @@ fn artifact_open_error(error: rustix::io::Errno) -> Error {
     } else {
         artifact_error(MicroVmRefusal::InvalidGuestDigest)
     }
-}
-
-fn pinned_guest_manifest(architecture: GuestArchitecture) -> Result<&'static str> {
-    let wanted = match architecture {
-        GuestArchitecture::Aarch64 => AARCH64_GUEST_ARCHITECTURE,
-        GuestArchitecture::X86_64 => X86_64_GUEST_ARCHITECTURE,
-    };
-    let mut selected = None;
-    let mut seen = std::collections::HashSet::new();
-    for line in GUEST_IMAGE_PINS.lines() {
-        let (name, digest) = line
-            .split_once('=')
-            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-        let (arch, artifact) = name
-            .split_once('/')
-            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-        if !matches!(arch, AARCH64_GUEST_ARCHITECTURE | X86_64_GUEST_ARCHITECTURE)
-            || !matches!(artifact, "base" | "codex" | "claude-code" | "rust-toolchain")
-            || !seen.insert(name)
-            || digest.len() != SHA256_HEX_BYTES
-            || !digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        {
-            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-        }
-        if arch == wanted && artifact == "base" {
-            selected = Some(digest);
-        }
-    }
-    if !seen.is_empty() && seen.len() != EXPECTED_GUEST_PIN_COUNT {
-        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-    }
-    selected.ok_or_else(|| artifact_error(MicroVmRefusal::GuestImageNotPublished))
 }
 
 fn artifact_error(reason: MicroVmRefusal) -> Error {

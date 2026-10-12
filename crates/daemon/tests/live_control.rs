@@ -131,6 +131,32 @@ async fn request(client: &Client, operation: LiveOperation) -> LiveResult {
     }
 }
 
+#[tokio::test]
+async fn guest_layer_controls_use_daemon_data_directory() {
+    let fixture = Fixture::new();
+    let _daemon = fixture.spawn().await;
+    let client = fixture.client().await;
+    let statuses = request(&client, LiveOperation::LayerStatus).await;
+    let LiveResult::LayerStatus(statuses) = statuses else {
+        panic!("layer status was not returned");
+    };
+    assert_eq!(statuses.len(), 4);
+    assert!(statuses.iter().all(|status| !status.installed));
+    let pruned = request(&client, LiveOperation::LayerPrune).await;
+    assert!(matches!(pruned, LiveResult::LayerPruned(0)));
+    let fetched = client
+        .request(
+            client.host_grant().clone(),
+            RepositoryOperation::LiveControl(LiveOperation::LayerFetch {
+                name: Some("base".to_owned()),
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(fetched, RpcResponse::Failure(_)));
+    client.shutdown().await.unwrap();
+}
+
 fn clone_request(source: &Path, destination: &Path) -> RemoteCloneRequest {
     RemoteCloneRequest::new(
         CloneUrl::try_from(format!("file://{}", source.display())).unwrap(),

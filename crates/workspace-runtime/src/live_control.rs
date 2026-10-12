@@ -1,3 +1,4 @@
+use crate::guest_layers::GuestLayerStatus;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::remote_clone::{
@@ -81,6 +82,9 @@ pub enum LiveOperation {
     LaunchWorker { connection: LiveConnection, profile_id: String, task_id: String, input: String },
     WorkerOutput { subscription: u64 },
     AcknowledgeWorkerOutput { subscription: u64, delivered: u64 },
+    LayerStatus,
+    LayerFetch { name: Option<String> },
+    LayerPrune,
 }
 
 impl RpcOperation for LiveOperation {
@@ -125,6 +129,9 @@ pub enum LiveResult {
     WorkerStarted(WorkerStarted),
     WorkerOutput(WorkerOutputPage),
     WorkerOutputAcknowledged { subscription: u64, delivered: u64 },
+    LayerStatus(Vec<GuestLayerStatus>),
+    LayerFetched(Vec<GuestLayerStatus>),
+    LayerPruned(usize),
 }
 
 impl LiveResult {
@@ -142,6 +149,9 @@ impl LiveResult {
                     Self::WorkerOutputAcknowledged { .. },
                     LiveOperation::AcknowledgeWorkerOutput { .. }
                 )
+                | (Self::LayerStatus(_), LiveOperation::LayerStatus)
+                | (Self::LayerFetched(_), LiveOperation::LayerFetch { .. })
+                | (Self::LayerPruned(_), LiveOperation::LayerPrune)
         )
     }
 }

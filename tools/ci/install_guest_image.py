@@ -34,12 +34,13 @@ OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
 APP_IDENTIFIER = 'dev.gitvane.app'
 GUEST_DIRECTORY = 'guest-image'
 MAX_MANIFEST_BYTES = 1024 * 1024
+HASH_CHUNK_BYTES = 64 * 1024
 PRIVATE_DIRECTORY_MODE = 0o700
 SINGLE_LINK = 1
 HOST_ARCHITECTURES = {'x86_64': 'x86_64-linux', 'AMD64': 'x86_64-linux',
                       'aarch64': 'aarch64-linux', 'arm64': 'aarch64-linux'}
 SQUASHFS_MAGIC = b'hsqs'
-PIN_FIELDS = 4
+PIN_FIELDS = 5
 
 
 def run(*command):
@@ -70,20 +71,48 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def read_pinned(path, expected_bytes):
+    with path.open('rb') as stream:
+        content = stream.read(expected_bytes + 1)
+    if len(content) != expected_bytes:
+        raise ValueError(f'{path.name} size mismatch')
+    return content
+
+
+def sha256_pinned(path, expected_bytes):
+    if type(expected_bytes) is not int or expected_bytes <= 0:
+        raise ValueError(f'{path.name} size mismatch')
+    digest = hashlib.sha256()
+    read = 0
+    with path.open('rb') as stream:
+        while read < expected_bytes:
+            chunk = stream.read(min(HASH_CHUNK_BYTES, expected_bytes - read))
+            if not chunk:
+                raise ValueError(f'{path.name} size mismatch')
+            read += len(chunk)
+            digest.update(chunk)
+        if stream.read(1):
+            raise ValueError(f'{path.name} size mismatch')
+    return digest.hexdigest()
+
+
 def read_pins(source, architecture):
     pins = {}
     for line in source.splitlines():
         fields = line.split()
         if len(fields) != PIN_FIELDS or ' '.join(fields) != line:
             raise ValueError('malformed pins artifact line')
-        arch, artifact, reference, manifest_digest = fields
+        arch, artifact, reference, manifest_digest, manifest_bytes = fields
         if arch not in ARCHITECTURES or artifact not in ARTIFACTS:
             raise ValueError('unsupported pins artifact')
-        if OCI_REFERENCE.fullmatch(reference) is None or SHA256_DIGEST.fullmatch(manifest_digest) is None:
+        if (OCI_REFERENCE.fullmatch(reference) is None
+                or SHA256_DIGEST.fullmatch(manifest_digest) is None
+                or not manifest_bytes.isdecimal()
+                or not 0 < int(manifest_bytes) <= MAX_MANIFEST_BYTES):
             raise ValueError('malformed pins digest')
         if (arch, artifact) in pins:
             raise ValueError('duplicate pins artifact')
-        pins[arch, artifact] = (reference, manifest_digest)
+        pins[arch, artifact] = (reference, manifest_digest, int(manifest_bytes))
     expected = {(arch, artifact) for arch in ARCHITECTURES for artifact in ARTIFACTS}
     if not expected or set(pins) != expected:
         raise ValueError('missing pins artifact')
@@ -110,15 +139,17 @@ def validate_oci(document, directory, expected_types):
         if not isinstance(digest, str) or not digest.startswith('sha256:') or SHA256_DIGEST.fullmatch(digest[7:]) is None:
             raise ValueError(f'{name} OCI digest is malformed')
         path = directory / name
-        if sha256(path) != digest[7:]:
-            raise ValueError(f'{name} OCI digest mismatch')
-        if path.stat().st_size != layer.get('size'):
+        size = layer.get('size')
+        if type(size) is not int or size <= 0 or path.stat().st_size != size:
             raise ValueError(f'{name} OCI size mismatch')
+        if sha256_pinned(path, size) != digest[7:]:
+            raise ValueError(f'{name} OCI digest mismatch')
     if seen != set(expected_types):
         raise ValueError('missing OCI layer')
 
 
-def validate_single(artifact, directory, oci_manifest, manifest_digest, architecture, base_manifest=None):
+def validate_single(artifact, directory, oci_manifest, manifest_digest, manifest_bytes,
+                    architecture, base_manifest=None):
     expected_types = BASE_TYPES if artifact == 'base' else LAYER_TYPES
     if {entry.name for entry in directory.iterdir()} != set(expected_types):
         raise ValueError(f'{artifact} files mismatch')
@@ -128,9 +159,9 @@ def validate_single(artifact, directory, oci_manifest, manifest_digest, architec
             raise ValueError(f'{artifact}/{name} must be a regular file')
     validate_oci(oci_manifest, directory, expected_types)
     manifest_path = directory / 'manifest.json'
-    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES or sha256(manifest_path) != manifest_digest:
+    if manifest_path.stat().st_size != manifest_bytes or sha256_pinned(manifest_path, manifest_bytes) != manifest_digest:
         raise ValueError(f'{artifact} manifest digest mismatch')
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(read_pinned(manifest_path, manifest_bytes))
     if artifact == 'base':
         if manifest.get('arch') != architecture or manifest.get('format') != 'squashfs':
             raise ValueError('guest architecture or format mismatch')
@@ -139,7 +170,7 @@ def validate_single(artifact, directory, oci_manifest, manifest_digest, architec
             raise ValueError('unexpected guest layer set')
         if {entry['name'] for entry in layers} != set(ARTIFACTS) - {'base'}:
             raise ValueError('unexpected guest layer names')
-        if sha256(directory / 'kernel') != manifest['kernelSha256']:
+        if sha256_pinned(directory / 'kernel', manifest['kernelBytes']) != manifest['kernelSha256']:
             raise ValueError('kernel manifest digest mismatch')
         image = directory / 'rootfs.squashfs'
         expected_sha = manifest['rootfsSha256']
@@ -157,7 +188,7 @@ def validate_single(artifact, directory, oci_manifest, manifest_digest, architec
     with image.open('rb') as stream:
         if stream.read(len(SQUASHFS_MAGIC)) != SQUASHFS_MAGIC:
             raise ValueError(f'{artifact} is not squashfs')
-    if sha256(image) != expected_sha or image.stat().st_size != expected_bytes:
+    if sha256_pinned(image, expected_bytes) != expected_sha or image.stat().st_size != expected_bytes:
         raise ValueError(f'{artifact} image digest or size mismatch')
     return manifest
 
@@ -169,7 +200,7 @@ def install(pins_path, artifact):
     if artifact not in ARTIFACTS:
         raise ValueError('unsupported guest artifact')
     pins = read_pins(Path(pins_path).read_text(), architecture)
-    reference, manifest_digest = pins[artifact]
+    reference, manifest_digest, manifest_bytes = pins[artifact]
     destination_root = data_directory()
     destination_root.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIRECTORY_MODE)
     guest = destination_root / GUEST_DIRECTORY
@@ -182,11 +213,11 @@ def install(pins_path, artifact):
         base_path = guest / 'manifest.json'
         info = base_path.lstat()
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != SINGLE_LINK
-                or info.st_size > MAX_MANIFEST_BYTES):
+                or info.st_size != pins['base'][2]):
             raise ValueError('base manifest must be a regular file')
-        if sha256(base_path) != pins['base'][1]:
+        if sha256_pinned(base_path, pins['base'][2]) != pins['base'][1]:
             raise ValueError('base manifest digest mismatch')
-        base_manifest = json.loads(base_path.read_text())
+        base_manifest = json.loads(read_pinned(base_path, pins['base'][2]))
         if base_manifest.get('arch') != architecture:
             raise ValueError('base architecture mismatch')
     run('cosign', 'verify', '--certificate-identity-regexp', CERTIFICATE_IDENTITY,
@@ -200,7 +231,8 @@ def install(pins_path, artifact):
         staged = Path(temporary) / artifact
         staged.mkdir(mode=PRIVATE_DIRECTORY_MODE)
         run('oras', 'pull', '--output', str(staged), reference)
-        validate_single(artifact, staged, oci_manifest, manifest_digest, architecture, base_manifest)
+        validate_single(artifact, staged, oci_manifest, manifest_digest, manifest_bytes,
+                        architecture, base_manifest)
         if destination.exists() or destination.is_symlink():
             raise ValueError(f'{destination} already exists; remove it before installing')
         if artifact != 'base' and destination.parent.exists():

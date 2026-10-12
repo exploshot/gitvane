@@ -8,6 +8,7 @@ import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
+import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmation'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
@@ -682,9 +683,9 @@ describe('GcWorktreeManager', () => {
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
     await flushPromises()
-    const blockers = wrapper.findAll('[data-ui="destructive-confirmation.blocker"]')
+    const blockers = useMessagesStore().items.filter(item => item.text.includes('locked'))
     expect(blockers).toHaveLength(1)
-    expect(wrapper.find('[data-ui="destructive-confirmation.truncated"]').exists()).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.truncated)).toBe(true)
     const confirm = wrapper.get('[data-ui="destructive-confirmation.confirm"]')
     expect(confirm.attributes('disabled')).toBeDefined()
     await confirm.trigger('click')
@@ -701,7 +702,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    const partial = useMessagesStore().items.find(item => item.severity === 'warning')
+    const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(linked.path, linked.branchName))
     expect(partial?.text).toContain(linked.path)
     expect(partial?.detail).toContain(branchSurvivesFailure.message)
     expect(wrapper.find('[data-ui="worktree-action.error"]').exists()).toBe(false)

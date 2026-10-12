@@ -412,8 +412,8 @@ describe('GcGlobalSearch', () => {
     await open(wrapper)
 
     const result = wrapper.find('[data-ui="global-search.result"]')
-    expect(result.find('span').text()).toBe(`${escaped}evil`)
-    expect(result.find('small').text()).toBe(`/qa/${escaped}evil`)
+    expect(result.find('.overflow-hidden').text()).toBe(`${escaped}evil`)
+    expect(result.find('.truncate').text()).toBe(`/qa/${escaped}evil`)
     for (const control of controls) expect(result.text()).not.toContain(control)
 
     await result.trigger('click')

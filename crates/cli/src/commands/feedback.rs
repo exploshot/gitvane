@@ -31,7 +31,7 @@ pub enum FeedbackCommand {
         draft: String,
         #[arg(long = "attach", help = "Attach an image file")]
         attach: Vec<PathBuf>,
-        #[arg(long, help = "Include a view screenshot")]
+        #[arg(long, help = "Request a view screenshot (GUI only; the CLI refuses it)")]
         screenshot: bool,
         #[arg(long, help = "Include the redacted app log preview")]
         logs: bool,

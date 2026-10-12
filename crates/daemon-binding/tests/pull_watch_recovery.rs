@@ -367,18 +367,41 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
         },
     )?;
     let expected_ref = format!("refs/heads/{second_branch}");
+    let mut previous_epoch = replacement.epoch;
+    let mut previous_sequence = replacement.sequence;
+    let mut previous_resync = replacement.kind == InvalidationKind::ResyncRequired;
+    let mut saw_resync = previous_resync;
     let changed = tokio::time::timeout(WAIT, async {
         loop {
             let event = events.next().await?;
-            if event.updated_refs.iter().any(|name| name == &expected_ref) {
+            assert_eq!(event.grant_id, grant);
+            if event.epoch == previous_epoch {
+                assert!(event.sequence > previous_sequence);
+            } else {
+                assert!(event.epoch > previous_epoch);
+                assert!(previous_resync || event.kind == InvalidationKind::ResyncRequired);
+            }
+            previous_epoch = event.epoch;
+            previous_sequence = event.sequence;
+            previous_resync = event.kind == InvalidationKind::ResyncRequired;
+            saw_resync |= previous_resync;
+            if event.updated_refs.iter().any(|name| name == &expected_ref)
+                || (event.kind == InvalidationKind::Changed
+                    && event.epoch > replacement.epoch
+                    && saw_resync)
+            {
                 return Ok::<_, shared_errors::Error>(event);
             }
         }
     })
     .await??;
-    assert_eq!(changed.epoch, replacement.epoch);
-    assert!(!changed.updated_refs.is_empty());
     assert_eq!(changed.head_oid.as_deref(), Some(head_text.as_str()));
+    if !changed.updated_refs.iter().any(|name| name == &expected_ref) {
+        let response = client.request(grant.clone(), ReadOperation::Branches {}.into()).await?;
+        assert!(
+            matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Read(ReadResult::Branches(branches)) if branches.iter().any(|branch| branch.full_name == expected_ref)))
+        );
+    }
 
     client.close().await?;
     tokio::time::timeout(WAIT, serving).await???;

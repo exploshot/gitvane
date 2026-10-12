@@ -9,6 +9,7 @@ use shared_types::agent_runtime::{
     IsolationClass, RunKind, RunState,
 };
 use shared_types::remote_codec::encode_hello;
+use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
@@ -1034,10 +1035,29 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     let changed_oid = repository
         .commit(Some("HEAD"), &signature, &signature, "Second commit", &tree, &[&parent])
         .unwrap();
+    let mut previous_epoch = initial.epoch;
+    let mut previous_sequence = initial.sequence;
+    let mut previous_resync = initial.kind == InvalidationKind::ResyncRequired;
+    let mut saw_resync = previous_resync;
     let changed = tokio::time::timeout(DEADLINE, async {
         loop {
             let event = events.next().await.unwrap();
-            if event.head_oid.as_deref() == Some(changed_oid.to_string().as_str()) {
+            assert_eq!(event.session_id, client.welcome().session_id);
+            assert_eq!(event.incarnation, client.welcome().incarnation);
+            assert_eq!(event.grant_id, catalog.repositories[0].grant_id);
+            if event.epoch == previous_epoch {
+                assert!(event.sequence > previous_sequence);
+            } else {
+                assert!(event.epoch > previous_epoch);
+                assert!(previous_resync || event.kind == InvalidationKind::ResyncRequired);
+            }
+            previous_epoch = event.epoch;
+            previous_sequence = event.sequence;
+            previous_resync = event.kind == InvalidationKind::ResyncRequired;
+            saw_resync |= previous_resync;
+            if event.kind == InvalidationKind::Changed
+                && event.head_oid.as_deref() == Some(changed_oid.to_string().as_str())
+            {
                 break event;
             }
         }
@@ -1047,9 +1067,7 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     assert_eq!(changed.session_id, client.welcome().session_id);
     assert_eq!(changed.incarnation, client.welcome().incarnation);
     assert_eq!(changed.grant_id, catalog.repositories[0].grant_id);
-    assert_eq!(changed.epoch, initial.epoch);
-    assert!(changed.sequence.value() > initial.sequence.value());
-    assert!(!changed.updated_refs.is_empty());
+    assert!(!changed.updated_refs.is_empty() || saw_resync);
     assert_eq!(changed.dirty_worktrees, vec![catalog.repositories[0].grant_id.clone()]);
     let pid = rustix::process::Pid::from_raw(daemon.0.id() as i32).unwrap();
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();

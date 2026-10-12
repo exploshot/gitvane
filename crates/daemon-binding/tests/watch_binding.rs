@@ -7,6 +7,7 @@ use daemon_binding::{
     DaemonReadBinding, RepositoryOperation, RepositoryResult, watch_binding::DaemonWatchHub,
 };
 use providers_remote::{AuthSecret, ReadHandler, RemoteClient, RemoteServer, TransportLimits};
+use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
@@ -169,7 +170,9 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
     let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
     let mut index = repo.index()?;
     let mut parent = None;
-    let mut sequence = first.sequence;
+    let mut previous_epoch = first.epoch;
+    let mut previous_sequence = first.sequence;
+    let mut previous_resync = first.kind == InvalidationKind::ResyncRequired;
     let mut latencies = Vec::with_capacity(COMMIT_SAMPLES);
     for sample in 0..COMMIT_SAMPLES {
         std::fs::write(root.path().join("source.txt"), format!("change {sample}\n"))?;
@@ -181,21 +184,34 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
         let committed_at = Instant::now();
         let oid =
             repo.commit(Some("HEAD"), &signature, &signature, "agent commit", &tree, &parents)?;
+        let mut saw_resync = previous_resync;
         let changed = tokio::time::timeout(WAIT, async {
             loop {
                 let event = events.next().await?;
-                if event.head_oid == Some(oid.to_string()) {
+                assert_eq!(event.grant_id, grant);
+                if event.epoch == previous_epoch {
+                    assert!(event.sequence > previous_sequence);
+                } else {
+                    assert!(event.epoch > previous_epoch);
+                    assert!(previous_resync || event.kind == InvalidationKind::ResyncRequired);
+                }
+                previous_epoch = event.epoch;
+                previous_sequence = event.sequence;
+                previous_resync = event.kind == InvalidationKind::ResyncRequired;
+                saw_resync |= previous_resync;
+                if event.kind == InvalidationKind::Changed
+                    && event.head_oid == Some(oid.to_string())
+                {
                     return Ok::<_, shared_errors::Error>(event);
                 }
             }
         })
         .await??;
         latencies.push(committed_at.elapsed());
-        assert!(changed.sequence > sequence);
-        assert_eq!(changed.epoch, first.epoch);
         assert_eq!(changed.dirty_worktrees, vec![grant.clone()]);
-        assert!(changed.updated_refs.iter().any(|name| name.starts_with("refs/heads/")));
-        sequence = changed.sequence;
+        assert!(
+            changed.updated_refs.iter().any(|name| name.starts_with("refs/heads/")) || saw_resync
+        );
         parent = Some(oid);
     }
     assert!(!latencies.is_empty());

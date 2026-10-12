@@ -1,6 +1,6 @@
 use crate::GlobalArgs;
 use crate::reply::{Failure, result_mismatch, settle_live};
-use crate::target::open_host_client;
+use crate::target::{Client, open_host_client};
 use shared_errors::Error;
 use shared_types::remote_protocol::RpcResponse;
 use std::path::PathBuf;
@@ -17,10 +17,26 @@ pub(crate) async fn request(
     operation: LiveOperation,
 ) -> Result<(LiveResult, Option<String>), Failure> {
     let runtime = runtime_directory(global)?;
+    let client = open_host_client(&runtime).await?;
+    exchange(client, operation).await
+}
+
+pub(crate) async fn request_host_controller(
+    global: &GlobalArgs,
+    operation: LiveOperation,
+) -> Result<(LiveResult, Option<String>), Failure> {
+    let runtime = runtime_directory(global)?;
     let client = open_host_client(&runtime).await.map_err(|failure| match failure {
         Failure::Local(Error::RemoteSessionUnavailable) => controller_unavailable(),
         other => other,
     })?;
+    exchange(client, operation).await
+}
+
+async fn exchange(
+    client: Client,
+    operation: LiveOperation,
+) -> Result<(LiveResult, Option<String>), Failure> {
     let response = client
         .request(client.host_grant().clone(), RepositoryOperation::LiveControl(operation.clone()))
         .await;

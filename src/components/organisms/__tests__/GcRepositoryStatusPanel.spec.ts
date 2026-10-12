@@ -346,6 +346,19 @@ describe('GcRepositoryStatusPanel', () => {
     expect(messages.items.at(-1)?.text).toContain('Status scan failed')
   })
 
+  it('reports malformed entries already present when the panel mounts', () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('status-panel-test-tab')
+    store.$patch({
+      loadState: 'ready',
+      status: { ...emptyStatus, entries: [{ path: '<script>bad</script>', indexStatus: 'unknown' }] } as never,
+    })
+    const wrapper = mount(GcRepositoryStatusPanel, { global: { plugins: [pinia] } })
+    expect(useMessagesStore(pinia).items.at(-1)?.text).toContain(SHELL_COPY.invalidDto)
+    expect(wrapper.findAll('li')).toHaveLength(0)
+  })
+
   it('rejects malformed entries without silently displaying a clean repository', async () => {
     const { store, messages, wrapper } = mountPanel()
     store.$patch({ loadState: 'ready', status: changedStatus })

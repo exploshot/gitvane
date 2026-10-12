@@ -11,7 +11,7 @@ import type { RepositoryTabState } from '@/stores/repository'
 import type { BranchRef } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({
-  listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(),
+  listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), issueJobSequence: vi.fn(),
   listRemoteDeploymentConsent: vi.fn(), revokeRemoteDeploymentConsent: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
@@ -49,6 +49,7 @@ function mountEngine(overrides: Partial<RepositoryTabState> = {}) {
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [origin] })
+  mocks.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
   mocks.listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [], unreadableCount: 0 } })
 })
 afterEach(() => vi.restoreAllMocks())

@@ -1,4 +1,4 @@
-import { Container, Directory, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
+import { CacheSharingMode, Container, Directory, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { guestImage } from './guest_image.js'
 import { sidecarBundle } from './sidecar_bundle.js'
@@ -313,6 +313,15 @@ export class Ci {
 
   private async probedReleaseCargoJobs(source: Directory): Promise<number> {
     return sizeReleaseBuild(await this.engineCapacity(source))
+  }
+
+  private async fetchCargoRegistry(source: Directory): Promise<void> {
+    await dag.container().from(RUST_IMAGE)
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME), { sharing: CacheSharingMode.Locked })
+      .withDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .withWorkdir('/src')
+      .withExec(['cargo', 'fetch', '--locked'])
+      .sync()
   }
 
   private muslPlatform(target: string): Platform {
@@ -1068,6 +1077,7 @@ export class Ci {
   @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
+    await this.fetchCargoRegistry(source)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
       : VERIFY_LANE_NAMES.slice(0, 1)

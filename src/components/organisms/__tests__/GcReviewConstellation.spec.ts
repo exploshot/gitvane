@@ -1672,6 +1672,7 @@ describe('constellation QA regressions', () => {
     await wrapper.get('[data-review-file="docs"]').trigger('click')
     await nextTick()
     await nextTick()
+    expect(wrapper.get('[data-review-canvas-node="section:docs:guide"]').attributes('aria-selected')).toBe('true')
     expectFocusedCardVisible(wrapper)
   })
 

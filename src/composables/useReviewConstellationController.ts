@@ -439,7 +439,10 @@ watch(() => props.selectedStackId, () => {
   const stack = stacks.value.find(entry => entry.id === props.selectedStackId) ?? null
   const id = firstStepForStack(stack)
   if (id !== null) goToStep(steps.value.indexOf(id), false)
-  void nextTick(() => focusMeasuredCanvas(true))
+  const selectedAtSwitch = selectedId.value
+  void nextTick(() => {
+    if (selectedId.value === selectedAtSwitch) focusMeasuredCanvas(true)
+  })
 }, { flush: 'post' })
 watch([layoutMode, () => props.density], () => {
   void nextTick(() => focusMeasuredCanvas(false))

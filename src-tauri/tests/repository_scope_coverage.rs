@@ -590,12 +590,14 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
     (IPC_COMMAND_MODULE, "validate_worktree_states_request"),
     (IPC_COMMAND_MODULE, "recover_stack_operations"),
+    (IPC_COMMAND_MODULE, "global_signing_settings"),
+    (IPC_COMMAND_MODULE, "set_global_signing_value"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, CORE_ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
@@ -628,7 +630,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "use"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify_with_cache"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "cleanup_decision"),
-    ("../crates/workspace-runtime/src/branch_hygiene.rs", "execute_cleanup"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "execute_cleanup_guarded"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "fresh_worktree_skip_reason"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "remove"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "undo"),
     (
@@ -715,6 +718,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     ("../crates/workspace-runtime/src/clone_operation.rs", "CloneJobRegistry::start_with_run"),
     // see NGG-367
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load_with"),
+    ("../crates/workspace-runtime/src/jobs.rs", "GitScheduler::submit"),
     // see NGG-243
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "list_repository_leases"),

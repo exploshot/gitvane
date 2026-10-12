@@ -94,27 +94,54 @@ pub enum ModelAccountCommand {
     },
     #[command(about = "Add a local endpoint account")]
     Local {
-        #[arg(value_enum)]
+        #[arg(value_enum, help = "Model tool for the local endpoint")]
         tool: ModelToolArg,
+        #[arg(help = "Display name for the local endpoint account")]
         label: String,
+        #[arg(help = "URL of the local model endpoint")]
         url: String,
     },
     #[command(about = "Sign in to a saved subscription")]
-    Login { account_id: String },
+    Login {
+        #[arg(help = "Saved subscription account ID")]
+        account_id: String,
+    },
     #[command(about = "List model provider accounts")]
     List,
     #[command(about = "Remove a model provider account")]
-    Remove { account_id: String },
+    Remove {
+        #[arg(help = "Model account ID to remove")]
+        account_id: String,
+    },
     #[command(about = "Rename a model provider account")]
-    Rename { account_id: String, label: String },
+    Rename {
+        #[arg(help = "Model account ID to rename")]
+        account_id: String,
+        #[arg(help = "New display name")]
+        label: String,
+    },
     #[command(about = "Enable a model provider account")]
-    Enable { account_id: String },
+    Enable {
+        #[arg(help = "Model account ID to enable")]
+        account_id: String,
+    },
     #[command(about = "Disable a model provider account")]
-    Disable { account_id: String },
+    Disable {
+        #[arg(help = "Model account ID to disable")]
+        account_id: String,
+    },
     #[command(about = "Set an account concurrency cap")]
-    Concurrency { account_id: String, cap: usize },
+    Concurrency {
+        #[arg(help = "Model account ID to limit")]
+        account_id: String,
+        #[arg(help = "Maximum concurrent sessions")]
+        cap: usize,
+    },
     #[command(about = "Reorder model provider accounts")]
-    Reorder { account_ids: Vec<String> },
+    Reorder {
+        #[arg(help = "Model account IDs in priority order")]
+        account_ids: Vec<String>,
+    },
 }
 
 fn model_store() -> Result<Arc<store::SqlStore>, Failure> {

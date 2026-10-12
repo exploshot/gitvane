@@ -242,8 +242,20 @@ fn selectable_diff(
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
-        let snapshot = crate::staging::snapshot(repo)?;
+        let selected_path = if staged {
+            None
+        } else {
+            let probe = live_diff(repo, staged, false)?;
+            single_modified_path(&probe)
+        };
+        let snapshot = match selected_path.as_deref() {
+            Some(path) => crate::staging::snapshot_path(repo, path)?,
+            None => crate::staging::snapshot(repo)?,
+        };
         let diff = live_diff(repo, staged, false)?;
+        if selected_path.is_some() && single_modified_path(&diff) != selected_path {
+            return Err(crate::staging::selection_error());
+        }
         let mut files = collect_diff_files(&diff, checkpoint)?;
         for (file_index, file) in files.iter_mut().enumerate() {
             checkpoint()?;
@@ -266,11 +278,29 @@ fn selectable_diff(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
         checkpoint()?;
-        if snapshot != crate::staging::snapshot(repo)? {
+        let current = match selected_path.as_deref() {
+            Some(path) => crate::staging::snapshot_path(repo, path)?,
+            None => crate::staging::snapshot(repo)?,
+        };
+        if snapshot != current {
             return Err(crate::staging::selection_error());
         }
         Ok(files)
     })
+}
+
+fn single_modified_path(diff: &Diff<'_>) -> Option<String> {
+    if diff.deltas().len() != 1 {
+        return None;
+    }
+    let delta = diff.get_delta(0)?;
+    if delta.status() != Delta::Modified
+        || !matches!(delta.old_file().mode(), FileMode::Blob | FileMode::BlobExecutable)
+        || delta.old_file().path_bytes() != delta.new_file().path_bytes()
+    {
+        return None;
+    }
+    delta.new_file().path_bytes().map(crate::path_identity::encode)
 }
 
 pub(crate) fn live_diff<'repo>(

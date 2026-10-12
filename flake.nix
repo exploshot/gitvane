@@ -144,6 +144,8 @@
               pkgs.openssl
               pkgs.direnv
               pkgs.python3
+              pkgs.oras
+              pkgs.cosign
             ] ++ linuxTauriDeps ++ darwinTauriDeps
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 

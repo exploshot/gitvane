@@ -309,6 +309,12 @@ guest-image: gate-lock-acquire
 	mkdir -p dist/guest-images; \
 	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"
 
+GUEST_IMAGE_REF ?=
+export GUEST_IMAGE_REF
+.PHONY: guest-image-install
+guest-image-install:
+	python3 tools/ci/install_guest_image.py
+
 SIDECAR_ARCH ?=
 .PHONY: sidecars
 sidecars: gate-lock-acquire

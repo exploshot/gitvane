@@ -77,6 +77,8 @@ const PNPM_STORE_SETTING = 'pnpm_config_store_dir'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
 const CARGO_FETCH_SESSION_VARIABLE = 'NGG_CARGO_FETCH_SESSION'
+const CARGO_AUTO_CLEAN_VARIABLE = 'CARGO_CACHE_AUTO_CLEAN_FREQUENCY'
+const CARGO_AUTO_CLEAN_NEVER = 'never'
 const CARGO_FETCH_SESSION = `${process.pid}-${Date.now()}`
 const CARGO_NET_OFFLINE = 'CARGO_NET_OFFLINE'
 const CARGO_NET_OFFLINE_VALUE = 'true'
@@ -325,6 +327,7 @@ export class Ci {
   private async fetchCargoRegistry(source: Directory): Promise<void> {
     let fetch = dag.container().from(RUST_IMAGE)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME), { sharing: CacheSharingMode.Locked })
+      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withWorkdir('/src')
       .withEnvVariable(CARGO_FETCH_SESSION_VARIABLE, CARGO_FETCH_SESSION)
@@ -362,6 +365,7 @@ export class Ci {
       .withEnvVariable('CC', 'gcc')
       .withEnvVariable('AR', 'ar')
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withDirectory('/src', source, { include: RUST_SOURCE })
@@ -493,6 +497,7 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -642,6 +647,7 @@ export class Ci {
       ])
     const container = this.withInstalledToolchain(packaged, source)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -791,6 +797,7 @@ export class Ci {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withoutEnvVariable(CARGO_NET_OFFLINE)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME), { sharing: CacheSharingMode.Locked })
+      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withExec(['cargo', 'generate-lockfile'])
       .withExec([
         'sh',
@@ -1242,6 +1249,7 @@ export class Ci {
         .withMountedDirectory('/opt/macos-sdk', macosSdk)
         .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
         .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+        .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
         .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
         .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
         .withWorkdir('/src')
@@ -1518,6 +1526,7 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -1557,6 +1566,7 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -1810,6 +1820,7 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')

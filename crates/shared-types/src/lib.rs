@@ -333,7 +333,7 @@ pub use branch_integration::{
 pub use durable::{
     AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings, AppSettings,
     AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
-    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, GeneralSettings,
+    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, GeneralSettings,
     IsolationBackendPreference, KeyboardSettings, PerformanceSettings, SandboxingSettings,
     StoreIdentity, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
     WorktreeSettings,

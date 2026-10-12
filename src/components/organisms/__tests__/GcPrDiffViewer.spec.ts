@@ -7,10 +7,11 @@ import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
-import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX, REVIEW_FILE_PATH_TRUNCATE_LENGTH, REVIEW_OPEN_HUNK_LIMIT } from '@/constants/reviewDiff'
+import { REVIEW_DIFF_COPY, REVIEW_DIFF_STICKY_PX, REVIEW_FILE_PATH_TRUNCATE_LENGTH, REVIEW_OPEN_HUNK_LIMIT } from '@/constants/reviewDiff'
+import { DIFF_LAYOUT_COPY, DIFF_LAYOUT_OPTIONS } from '@/constants/diffLayout'
 import { REVIEW_FILE_TREE_COPY } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
-import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
+import { useSettingsStore } from '@/stores/settings'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -19,6 +20,7 @@ import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { DiffFile, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewDraftDto } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
+  saveAppSettings: vi.fn(),
   saveReviewDraft: vi.fn(),
   resolveReviewTabRepository: vi.fn().mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } }),
   deleteDraftComment: vi.fn(),
@@ -75,6 +77,7 @@ function activeRowIdentifier(wrapper: VueWrapper): string {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
   setActivePinia(createPinia())
   storage = new Map<string, string>()
   vi.stubGlobal('localStorage', {
@@ -128,7 +131,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
     const toolbar = wrapper.get('[role="toolbar"]')
     expect(toolbar.attributes('role')).toBe('toolbar')
-    expect(toolbar.attributes('aria-label')).toBe(REVIEW_DIFF_COPY.viewMode)
+    expect(toolbar.attributes('aria-label')).toBe(DIFF_LAYOUT_COPY.label)
     const fileGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.files}"]`)
     const hunkGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.hunks}"]`)
     for (const [group, label] of [
@@ -203,17 +206,18 @@ describe('GcPrDiffViewer', () => {
     expect(wrapper.findAll('.review-anchor-line')).toHaveLength(2)
   })
 
-  it('persists the view-mode toggle across a remount via the shared preferences store', async () => {
+  it('shares the diff layout across a remount', async () => {
+    expect(files.length).toBeGreaterThan(0)
     const first = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
-    const splitOption = REVIEW_DIFF_MODE_OPTIONS.find(option => option.value === 'split')!
+    const splitOption = DIFF_LAYOUT_OPTIONS.find(option => option.value === 'split')!
     const splitButton = first.findAll('button').find(button => button.text() === splitOption.label)!
     await splitButton.trigger('click')
-    expect(useReviewDiffPreferencesStore().mode).toBe('split')
+    await flushPromises()
+    expect(useSettingsStore().diffLayout).toBe('split')
     first.unmount()
 
-    setActivePinia(createPinia())
     const second = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
-    expect(useReviewDiffPreferencesStore().mode).toBe('split')
+    expect(useSettingsStore().diffLayout).toBe('split')
     expect(second.get(`[aria-selected="true"]`).text()).toBe(splitOption.label)
     second.unmount()
   })

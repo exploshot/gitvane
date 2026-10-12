@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
+import { DIFF_LAYOUT_COPY } from '@/constants/diffLayout'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -33,7 +34,7 @@ const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGrap
 const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
 const appearance = { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' }
-const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} },
+const defaults = { general: { restoreSessionOnLaunch: false }, appearance, diffLayout: 'unified', dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} },
   agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
   sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU,
     memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
@@ -74,6 +75,16 @@ async function panel(openRepository = false) {
 }
 
 describe('GcSettingsView', () => {
+  it('exposes the durable diff layout in General settings', async () => {
+    const { wrapper, settings } = await panel()
+    await wrapper.get('[data-settings-section="general"]').trigger('click')
+    const tabs = wrapper.get(`[role="tablist"][aria-label="${DIFF_LAYOUT_COPY.label}"]`)
+    expect(tabs.findAll('[role="tab"]')).toHaveLength(2)
+    await tabs.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+    expect(settings.diffLayout).toBe('split')
+    expect(commands.saveAppSettings).toHaveBeenCalledWith(expect.objectContaining({ diffLayout: 'split' }))
+  })
   it('exposes the automatic repository PR sync policy in General settings', async () => {
     const { wrapper } = await panel()
     await wrapper.get('[data-settings-section="general"]').trigger('click')

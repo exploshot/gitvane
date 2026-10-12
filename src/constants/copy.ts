@@ -57,7 +57,6 @@ export const REPOSITORY_COPY = {
   noBody: 'No commit message body.',
   noFiles: 'No files changed in this commit.',
   noFileSelection: 'Select a file to see its diff.',
-  unified: 'Unified',
   elapsed: (amount: number, suffix: string) => `${amount}${suffix} ago`,
   committed: (when: string) => `committed ${when}`,
   files: (count: number) => `${pluralize(count, 'file')} changed`,

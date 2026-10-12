@@ -1,19 +1,11 @@
-import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { ReviewPriority } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
-export const REVIEW_DIFF_PREFERENCES_KEY = 'gitvane.reviewDiffPreferences.v1'
 export const REVIEW_DIFF_FALLBACK_PATCH_NAME = 'file.patch'
-export const REVIEW_DIFF_DEFAULT_MODE: DiffMode = 'unified'
-export const REVIEW_DIFF_SPLIT_MIN_WIDTH_PX = 720
 export const REVIEW_OPEN_HUNK_LIMIT = 8
 export const REVIEW_FILE_ROW_HEIGHT_PX = 28
 export const REVIEW_FILE_LIST_OVERSCAN_ROWS = 8
 export const REVIEW_FILE_PATH_TRUNCATE_LENGTH = 46
-export const REVIEW_DIFF_MODE_OPTIONS: readonly { value: DiffMode; label: string }[] = [
-  { value: 'unified', label: 'Unified' },
-  { value: 'split', label: 'Split' },
-]
 
 export function truncateMiddlePath(path: string, maxLength: number): string {
   if (path.length <= maxLength || maxLength <= 1) return path
@@ -39,7 +31,6 @@ export function reviewDiffKindLabel(kind: string): string {
 export const REVIEW_DIFF_COPY = {
   actions: 'More pull request actions',
   stackActions: 'Local stack actions',
-  viewMode: 'View mode',
   downloadPatch: 'Download patch',
   previousFile: 'Previous file',
   nextFile: 'Next file',

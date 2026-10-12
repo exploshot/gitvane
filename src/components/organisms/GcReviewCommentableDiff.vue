@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
-import GcTabs from '@/components/molecules/GcTabs.vue'
+import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
 import type { CanvasRect } from '@/composables/useCanvasViewport'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
@@ -17,9 +17,9 @@ import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_ICONS } from '@/constants/reviewAnalysis'
-import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_SPLIT_MIN_WIDTH_PX, REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
+import { REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
-import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
+import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
 import type { DiffHunk, DiffLine, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
 
@@ -54,22 +54,9 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{ dependencyDetails: [anchor: HTMLElement | null] }>()
-const preferences = useReviewDiffPreferencesStore()
+const settings = useSettingsStore()
 const messages = useMessagesStore()
 const wholeFileRevealed = ref(false)
-const shellRef = ref<HTMLElement | null>(null)
-const shellWidth = ref(Number.POSITIVE_INFINITY)
-const splitFits = computed(() => shellWidth.value >= REVIEW_DIFF_SPLIT_MIN_WIDTH_PX)
-const mode = computed(() => splitFits.value ? preferences.mode : 'unified')
-let shellObserver: ResizeObserver | null = null
-onMounted(() => {
-  const shell = shellRef.value
-  if (shell === null || typeof ResizeObserver !== 'function') return
-  shellWidth.value = shell.clientWidth
-  shellObserver = new ResizeObserver(() => { shellWidth.value = shell.clientWidth })
-  shellObserver.observe(shell)
-})
-onBeforeUnmount(() => shellObserver?.disconnect())
 watch(() => [props.contextKey, props.path], () => { wholeFileRevealed.value = false })
 const scoped = computed(() => scopeHunksToChangedRanges(props.hunks, props.changedRanges))
 const renderedHunks = computed(() => wholeFileRevealed.value ? props.hunks : scoped.value.visible)
@@ -155,16 +142,9 @@ function publishedResolved(line: DiffLine): boolean {
 
 <template>
   <div
-    ref="shellRef"
     class="review-commentable-diff-shell"
   >
-    <GcTabs
-      v-if="splitFits"
-      :label="REVIEW_DIFF_COPY.viewMode"
-      :model-value="preferences.mode"
-      :tabs="REVIEW_DIFF_MODE_OPTIONS"
-      @update:model-value="preferences.setMode($event)"
-    />
+    <GcDiffLayoutToggle />
     <div
       v-if="hiddenHunkCount > 0"
       class="review-scoped-diff-notice"
@@ -189,7 +169,7 @@ function publishedResolved(line: DiffLine): boolean {
         class="review-commentable-diff"
         :hunks="renderedHunks"
         :decorations="decorations"
-        :mode="mode"
+        :mode="settings.diffLayout"
         :bounded="bounded"
         :context-key="contextKey"
         :selected-anchor="selectedAnchor"

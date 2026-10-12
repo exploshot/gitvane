@@ -6,7 +6,7 @@ import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, ReviewAnchor } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ hunk: DiffHunk; decorations?: DependencyDecorations; mode?: DiffMode; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; bounded?: boolean }>(), { mode: 'unified', selectedAnchor: null, activeLine: null, bounded: true })
+const props = withDefaults(defineProps<{ hunk: DiffHunk; decorations?: DependencyDecorations; mode?: DiffMode; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; bounded?: boolean }>(), { selectedAnchor: null, activeLine: null, bounded: true })
 const emit = defineEmits<{ dependencyInteraction: [interaction: DependencyTokenInteraction] }>()
 const hunks = computed(() => [props.hunk])
 </script>

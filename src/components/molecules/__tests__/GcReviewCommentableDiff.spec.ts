@@ -5,6 +5,7 @@ import { defineComponent, h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
+import { useSettingsStore } from '@/stores/settings'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
@@ -100,6 +101,13 @@ describe('GcReviewCommentableDiff session comments', () => {
     setActivePinia(pinia)
     vi.clearAllMocks()
     seedUnavailableRecord()
+  })
+
+  it('reads the shared split layout', () => {
+    expect(hunks.length).toBeGreaterThan(0)
+    useSettingsStore().settings.diffLayout = 'split'
+    const wrapper = mountDiff()
+    expect(wrapper.get('[aria-selected="true"]').text()).toBe('Split')
   })
 
   it('opens below the selected line and keeps the saved comment across a remount', async () => {

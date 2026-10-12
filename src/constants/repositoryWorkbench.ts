@@ -20,7 +20,7 @@ export const WORKBENCH_COPY = {
   resizeExplorer: 'Resize Explorer', resizeInspector: 'Resize inspector', resizeDiff: 'Resize diff',
   historyActions: 'History actions',
   closeDiff: 'Close diff', focusDiff: 'Expand diff', restoreDiff: 'Restore graph',
-  unified: 'Unified', split: 'Split', viewMode: 'Diff view', staged: 'Staged', unstaged: 'Unstaged',
+  staged: 'Staged', unstaged: 'Unstaged',
   loading: 'Loading changes…', retry: 'Retry', unstagedEmpty: 'No unstaged changes.', stagedEmpty: 'No staged changes.',
   chooseFile: 'Select a file to inspect its diff.', worktree: 'Worktree changes',
   openWorktree: 'Open worktree', inspecting: 'Inspection only · active workspace unchanged',

@@ -23,10 +23,11 @@ import type { DiffContextGap } from '@/constants/diffContext'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
+import { useSettingsStore } from '@/stores/settings'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, DiffSide, HunkSelection, ReviewAnchor } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; decorations?: DependencyDecorations; filePath?: string; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; scrollContainer?: HTMLElement | null; stickyHeader?: HTMLElement | null }>(), { filePath: '', mode: 'unified', bounded: false, scrollContainer: null, stickyHeader: null, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null, activeLine: null })
+const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; decorations?: DependencyDecorations; filePath?: string; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; scrollContainer?: HTMLElement | null; stickyHeader?: HTMLElement | null }>(), { filePath: '', bounded: false, scrollContainer: null, stickyHeader: null, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null, activeLine: null })
 const emit = defineEmits<{ dependencyInteraction: [interaction: DependencyTokenInteraction]; expandContext: [id: number, direction: 'up' | 'down']; lessContext: [id: number] }>()
 defineSlots<{
   actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown
@@ -35,7 +36,9 @@ defineSlots<{
 }>()
 const lineSelection = useDiffLineSelection(toRef(props, 'hunks'), toRef(props, 'contextKey'))
 watch(() => props.selectionDisabled, disabled => { if (disabled) lineSelection.clearAll() }, { flush: 'sync' })
-const { spans, preparing, rowCount } = useDiffViewport(toRef(props, 'hunks'), toRef(props, 'mode'), toRef(props, 'contextKey'), toRef(props, 'gaps'))
+const settings = useSettingsStore()
+const mode = computed(() => props.mode ?? settings.diffLayout)
+const { spans, preparing, rowCount } = useDiffViewport(toRef(props, 'hunks'), mode, toRef(props, 'contextKey'), toRef(props, 'gaps'))
 useBackgroundStatusTask({ kind: 'component-progress', active: () => preparing.value,
   subject: () => DIFF_VIEWPORT_COPY.preparing, identityKey: () => props.contextKey })
 const backgroundTasks = useBackgroundTasksStore()

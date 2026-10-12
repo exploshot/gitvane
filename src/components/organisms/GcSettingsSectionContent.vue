@@ -14,10 +14,12 @@ import GcSettingsAgents from '@/components/organisms/GcSettingsAgents.vue'
 import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
+import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcToggle from '@/components/atoms/GcToggle.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
+import { DIFF_LAYOUT_COPY } from '@/constants/diffLayout'
 import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DEFAULT_UI_FONT_SIZE_PX, DENSITY_OPTIONS, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS, THEME_OPTIONS, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { SettingsSection } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
@@ -55,6 +57,9 @@ function saveFontSize(): void {
 
 <template>
   <GcSettingsGroup v-if="section.id === 'general'" :title="SETTINGS_DETAIL_COPY.preferences">
+    <GcSettingsRow :label="DIFF_LAYOUT_COPY.label" :description="DIFF_LAYOUT_COPY.hint">
+      <GcDiffLayoutToggle :disabled="busy || !loaded" />
+    </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.restoreSessionLabel" :description="SETTINGS_COPY.restoreSessionHint" control-id="restore-session">
       <GcToggle id="restore-session" :checked="restoreSessionOnLaunch" :disabled="busy || !loaded" @change="settings.setRestoreSessionOnLaunch($event)" />
     </GcSettingsRow>

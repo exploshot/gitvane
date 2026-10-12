@@ -25,6 +25,7 @@ import GcReleaseView from '@/components/organisms/GcReleaseView.vue'
 import GcSubtreeDialogs from '@/components/organisms/GcSubtreeDialogs.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
+import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcWorkspaceSidebarHeader from '@/components/organisms/GcWorkspaceSidebarHeader.vue'
 import { useWorkspaceSidebar } from '@/composables/useWorkspaceSidebar'
@@ -313,6 +314,7 @@ const {
               </GcSelect>
             </GcFormField>
             <article v-if="comparisonSelectedFile" class="min-h-0 flex-1 overflow-y-auto">
+              <GcDiffLayoutToggle />
               <GcDiffFileHeader :file="comparisonSelectedFile" />
               <p v-if="comparisonSelectedFile.binary" class="p-gc-12 text-gc-12">{{ DIFF_COPY.binary }}</p>
               <GcEmptyState v-else-if="comparisonSelectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />

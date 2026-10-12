@@ -53,7 +53,7 @@ const { canvasRef, announcement, steps, stepCounter, stepTotal, foldedCount, cur
   positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail, primaryAction, layout,
   busy, progressDetail, progressPercent,
   minimapVisible, minimapOpen, viewport, selectedFileId, foldedSectionIds,
-  chooseDensity, selectFile, chooseStack, stackForStep,
+  chooseDensity, selectFile, chooseStack,
   centerFromMinimap, zoomPercent, zoomOut, zoomIn, toggleMinimap, minimapNodes,
   markCurrentRead, selectNode, nextStep, previousStep, nextFile, previousFile,
   moveStack, toggleExpandCurrent, stageStyle, simplified, placedCards,

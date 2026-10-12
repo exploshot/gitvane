@@ -1647,7 +1647,7 @@ describe('constellation QA regressions', () => {
     const hostStyles = parse(/<style scoped>([\s\S]*?)<\/style>/.exec(hostSource)?.[1] ?? '')
     const hostRules: string[] = []
     hostStyles.walkRules('.canvas-host', rule => {
-      rule.walkDecls('overflow', declaration => hostRules.push(declaration.value))
+      rule.walkDecls('overflow', declaration => { hostRules.push(declaration.value) })
     })
     expect(hostRules.length).toBeGreaterThan(0)
     expect(hostRules).toContain('clip')

@@ -47,8 +47,8 @@ function declarations(path: string, selector: string): Record<string, string> {
 describe('review plan side panel layout', () => {
   it('bounds the panel to its workspace and scrolls the full route', () => {
     const wrapper = panel()
-    expect(wrapper.get('.review-analysis-panel').get('.review-analysis-route').exists()).toBe(true)
-    expect(wrapper.get('.review-analysis-panel').get('.review-analysis-files').exists()).toBe(true)
+    expect(wrapper.get('.review-analysis-panel').find('.review-analysis-route').exists()).toBe(true)
+    expect(wrapper.get('.review-analysis-panel').find('.review-analysis-files').exists()).toBe(true)
     const panelPath = 'src/components/organisms/GcReviewAnalysisPanel.vue'
     const workspace = 'src/components/organisms/GcReviewWorkspaceContent.vue'
     expect(declarations(workspace, '.review-workspace-main')['min-height']).toBe('0')
@@ -63,7 +63,7 @@ describe('review plan side panel layout', () => {
 
   it('leaves normal rail content in the panel body and bounds virtual lists', () => {
     const wrapper = panel()
-    expect(wrapper.get('.review-analysis-panel').get('.review-stack-list').exists()).toBe(true)
+    expect(wrapper.get('.review-analysis-panel').find('.review-stack-list').exists()).toBe(true)
     expect(wrapper.get('.review-stack-files').get('.review-stack-file-directory').text()).toBe('src')
     const rail = 'src/components/organisms/GcReviewStackRail.vue'
     expect(declarations(rail, '.review-stack-list')['overflow-y']).toBeUndefined()

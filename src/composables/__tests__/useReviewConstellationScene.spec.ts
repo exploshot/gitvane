@@ -64,9 +64,10 @@ describe('useReviewConstellationScene', () => {
   it('filters the selected stack in Skim and restores every stack on request', () => {
     const first = oneFileAnalysis()
     const file = first.files[0]
-    if (file === undefined) throw new Error('Missing first stack file')
+    const stack = first.stacks[0]
+    if (file === undefined || stack === undefined) throw new Error('Missing first stack file')
     const analysis = { ...first,
-      stacks: [...first.stacks, { id: 'second', title: 'Second', explanation: 'Review second', fileIds: ['second-file'] }],
+      stacks: [...first.stacks, { ...stack, id: 'second', title: 'Second', explanation: 'Review second', fileIds: ['second-file'] }],
       fileTree: [...first.fileTree, { stackId: 'second', tree: { branches: [] } }],
       files: [...first.files, { ...file, id: 'second-file', path: 'src/second.ts' }],
     }

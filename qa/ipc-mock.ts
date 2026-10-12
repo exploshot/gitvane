@@ -1334,6 +1334,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
+    diffLayout: 'unified',
   }),
   save_app_settings: (): null => null,
   analyze_dependencies: (args): DependencyInsightReport => dependencyInsightReport(args),

@@ -50,6 +50,8 @@ mod daemon_token;
 mod diff;
 #[path = "../diff_git_parity.rs"]
 mod diff_git_parity;
+#[path = "../diff_layout_settings.rs"]
+mod diff_layout_settings;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
 #[path = "../file_inspection.rs"]

@@ -634,21 +634,41 @@ async fn queued_headless_job_cancellation_keeps_the_closure_unexecuted() {
     assert_queued_cancellation(GitOperationKind::IndexedRead).await;
 }
 
+fn repository_concurrency(scheduler: &GitScheduler, kind: GitOperationKind) -> usize {
+    match kind {
+        GitOperationKind::IndexedRead => scheduler.interactive_read_capacity(),
+        GitOperationKind::BackgroundRead => scheduler.background_read_capacity(),
+        _ => 1,
+    }
+}
+
 async fn assert_queued_cancellation(kind: GitOperationKind) {
     let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let (entered, started) = tokio::sync::oneshot::channel();
-    let (release, wait) = mpsc::channel();
-    let held_scheduler = scheduler.clone();
-    let held = tokio::spawn(async move {
-        held_scheduler
-            .run(kind, Some(PathBuf::from("repo")), Some(job("held")), move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE).unwrap();
-                Ok(())
-            })
-            .await
-    });
-    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let concurrency = repository_concurrency(&scheduler, kind);
+    assert!(concurrency >= 1);
+    let mut releases = Vec::with_capacity(concurrency);
+    let mut holders = Vec::with_capacity(concurrency);
+    for index in 0..concurrency {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, wait) = mpsc::channel::<()>();
+        let held_scheduler = scheduler.clone();
+        let held_id = job(&format!("held-{index}"));
+        let held_job = held_id.clone();
+        holders.push((
+            held_id,
+            tokio::spawn(async move {
+                held_scheduler
+                    .run(kind, Some(PathBuf::from("repo")), Some(held_job), move |_| {
+                        entered.send(()).unwrap();
+                        wait.recv_timeout(DEADLINE).unwrap();
+                        Ok(())
+                    })
+                    .await
+            }),
+        ));
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        releases.push(release);
+    }
     let called = Arc::new(AtomicBool::new(false));
     let operation_called = Arc::clone(&called);
     let queued_id = job("queued");
@@ -682,9 +702,14 @@ async fn assert_queued_cancellation(kind: GitOperationKind) {
     let refusal = tokio::time::timeout(DEADLINE, queued).await.unwrap().unwrap().unwrap_err();
     assert!(matches!(refusal, Error::JobCancelled { .. }));
     assert!(!called.load(Ordering::SeqCst));
-    release.send(()).unwrap();
-    held.await.unwrap().unwrap();
-    assert!(matches!(scheduler.poll(&job("held")).unwrap().phase, JobPhase::Succeeded));
+    for release in &releases {
+        release.send(()).unwrap();
+    }
+    assert_eq!(holders.len(), concurrency);
+    for (held_id, held) in holders {
+        held.await.unwrap().unwrap();
+        assert!(matches!(scheduler.poll(&held_id).unwrap().phase, JobPhase::Succeeded));
+    }
 }
 
 #[tokio::test]

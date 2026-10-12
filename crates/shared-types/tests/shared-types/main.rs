@@ -24,6 +24,8 @@ mod daemon_bootstrap;
 mod daemon_probe;
 #[path = "../dependency_insights.rs"]
 mod dependency_insights;
+#[path = "../diff_layout_settings.rs"]
+mod diff_layout_settings;
 #[path = "../diff_target_wire.rs"]
 mod diff_target_wire;
 #[path = "../enum_field_wire.rs"]

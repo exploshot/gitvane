@@ -332,6 +332,13 @@ function publishSubmissionFailure(repoPath: string, stackId: string, message: st
     source: STACK_COPY.submissionConfirm, text: message, detail })
 }
 
+function publishSubmissionPreviewFailure(repoPath: string, stackId: string, error: IpcError): void {
+  const subject = JSON.stringify([repoPath, stackId, 'preview'])
+  useMessagesStore().add({ key: `stack-submission:${subject}`,
+    identity: { kind: 'stack-submission', subject }, severity: 'error',
+    source: STACK_COPY.submissionPreviewHeading, text: stackRefusalMessage(error) })
+}
+
 export function stackRefusalMessage(error: IpcError): string {
   if (error.refusal?.kind === 'stackCheckoutRefreshFailed') {
     const { completedPaths, failedPath, untouchedPaths } = error.refusal
@@ -1033,21 +1040,25 @@ export const useStacksStore = defineStore('stacks', {
         if (result.status === 'error') {
           state.submissionPreviewError = result.error
           state.submissionPreviewState = 'error'
+          publishSubmissionPreviewFailure(repoPath, stack.id, result.error)
           return false
         }
         if (!isSubmissionPreview(result.data, stack) || result.data.stackId !== stack.id || result.data.rootBranch !== rootBranch) {
-          state.submissionPreviewError = malformedPayloadError()
+          const error = malformedPayloadError()
+          state.submissionPreviewError = error
           state.submissionPreviewState = 'error'
+          publishSubmissionPreviewFailure(repoPath, stack.id, error)
           return false
         }
         state.submissionPreview = result.data
-        for (const edge of result.data.providerProjection.unprojectedEdges) useMessagesStore().add({
+        const selectedBranches = new Set(result.data.layersBottomToTop.map(layer => layer.branchName))
+        for (const edge of result.data.providerProjection.unprojectedEdges.filter(edge => rootBranch === null || selectedBranches.has(edge.childBranch))) useMessagesStore().add({
           key: `stack-submission-preview:${repoPath}:${stack.id}:${edge.childBranch}:${edge.parentBranch}`,
           identity: { kind: 'stack-submission-preview', subject: `${repoPath}:${stack.id}:edge:${edge.childBranch}:${edge.parentBranch}` },
           severity: 'warning', source: STACK_COPY.submissionPreviewHeading,
           text: STACK_UNPROJECTED_LABELS[edge.reason], detail: `${edge.childBranch} → ${edge.parentBranch}`,
         })
-        for (const override of result.data.providerProjection.rejectedOverrides) useMessagesStore().add({
+        for (const override of result.data.providerProjection.rejectedOverrides.filter(override => rootBranch === null || selectedBranches.has(override.forkBranch))) useMessagesStore().add({
           key: `stack-submission-preview:${repoPath}:${stack.id}:${override.forkBranch}:${override.nativeChildBranch}`,
           identity: { kind: 'stack-submission-preview', subject: `${repoPath}:${stack.id}:override:${override.forkBranch}:${override.nativeChildBranch}` },
           severity: 'warning', source: STACK_COPY.submissionPreviewHeading,
@@ -1057,8 +1068,10 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         if (this.submissionGenerations[repoPath] !== generation) return false
-        state.submissionPreviewError = toIpcError(reason, STACK_COPY.ipcFailed)
+        const error = toIpcError(reason, STACK_COPY.ipcFailed)
+        state.submissionPreviewError = error
         state.submissionPreviewState = 'error'
+        publishSubmissionPreviewFailure(repoPath, stack.id, error)
         return false
       }
     },
@@ -1360,6 +1373,11 @@ export const useStacksStore = defineStore('stacks', {
           }
         }
         if (this.restorePointGenerations[repoPath] !== generation) return
+        for (const [operationId, error] of Object.entries(state.restorePointOperationErrors)) useMessagesStore().add({
+          key: `stack-restore-point:${repoPath}:${operationId}`,
+          identity: { kind: 'stack-restore', subject: JSON.stringify([repoPath, operationId]) },
+          severity: 'error', source: STACK_COPY.restorePointsLoading, text: stackRefusalMessage(error),
+        })
         state.restorePointLoadState = 'ready'
       } catch (reason: unknown) {
         if (this.restorePointGenerations[repoPath] !== generation) return

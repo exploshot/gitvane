@@ -38,8 +38,8 @@ it('bounds outstanding work and rejects stale results while retaining occupied r
   const queued = load(reference, 'new-avatar')
   expect(ipc.getIssueTrackerAsset).toHaveBeenCalledTimes(ISSUE_ASSETS.concurrent)
   const valid = { status: 'ok', data: [...ISSUE_ASSET_PNG_SIGNATURE] }
-  complete[0](valid); await Promise.resolve(); await Promise.resolve()
-  expect(ipc.getIssueTrackerAsset).toHaveBeenLastCalledWith('/two', 'tracker', 'NGG-1', 'new-avatar')
+  complete[0](valid)
+  await vi.waitFor(() => expect(ipc.getIssueTrackerAsset).toHaveBeenLastCalledWith('/two', 'tracker', 'NGG-1', 'new-avatar'))
   for (const finish of complete.slice(1)) finish(valid)
   const stale = await Promise.all(requests)
   expect(stale).toHaveLength(ISSUE_ASSETS.pending)

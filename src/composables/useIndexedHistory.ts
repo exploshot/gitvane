@@ -100,7 +100,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   }
   function failProgress(message: string, code?: string): void {
     if (progressTask === null) return
-    progressFailure = tasks.fail(progressTask, message, retryAlways(retry), false, code)
+    progressFailure = tasks.fail(progressTask, message, retryAlways(retry), true, code)
     progressTask = null
   }
   function retire(): void {

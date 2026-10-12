@@ -5,6 +5,7 @@ import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { useStacksStore } from '@/stores/stacks'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { STACK_NODE_VERDICT_LABELS, STACK_RESTORE_POINT_REFUSAL_COPY, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS, STACK_VIEW_COPY } from '@/constants/stackView'
@@ -124,8 +125,8 @@ describe('stack panel review regressions', () => {
     expect(entries).toHaveLength(2)
     expect(entries.map((entry) => entry.attributes('data-stack-timeline-operation'))).toEqual(['after', 'before'])
     for (const entry of entries) expect(entry.text()).toContain('Undo')
-    expect(wrapper.get('[data-stack-restore-point="saved"] [data-stack-restore-operation-error]').text())
-      .toContain(state.restorePointOperationErrors.saved!.message)
+    expect(useMessagesStore().items.some(item => item.text === state.restorePointOperationErrors.saved?.message)).toBe(true)
+    expect(wrapper.find('[data-stack-restore-point="saved"] [data-stack-restore-operation-error]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-restore-point="saved"]').find('[data-stack-restore-action]').exists()).toBe(false)
     mocks.getStackOperation.mockResolvedValueOnce({ status: 'ok', data: before })
       .mockResolvedValueOnce({ status: 'ok', data: stackOperationFixture({ id: 'saved' }) })
@@ -249,15 +250,12 @@ describe('stack panel review regressions', () => {
       expect(tree.text()).not.toContain('trunk-only')
     }
     expect(review.get('[data-stack-import-tree="incoming-two"]').text()).toContain('owned')
-    const unowned = review.get('[data-stack-import-unowned]')
-    expect(unowned.text()).toContain(STACK_IMPORT_VIEW_COPY.unowned)
-    expect(unowned.findAll('[data-stack-import-unimportable]')).toHaveLength(2)
-    expect(unowned.text()).toContain('missing-parent')
+    expect(review.find('[data-stack-import-unowned]').exists()).toBe(false)
     if (state.importDetection.kind !== 'importable') throw new Error('Missing import preview')
-    const unownedText = unowned.text()
+    expect(state.importDetection.preview.unimportable.filter(item => item.branchName === 'unowned' || item.branchName === 'trunk-only')).toHaveLength(2)
     state.importDetection.preview.stacks.reverse()
     await flushPromises()
-    expect(review.get('[data-stack-import-unowned]').text()).toBe(unownedText)
+    expect(review.find('[data-stack-import-unowned]').exists()).toBe(false)
     expect(review.get('[data-stack-import-tree="incoming-two"]').text()).toContain('owned')
   })
 
@@ -282,7 +280,7 @@ describe('stack panel review regressions', () => {
     await flushPromises()
     const ids = () => wrapper.findAll('[data-stack-timeline-operation]').map((row) => row.attributes('data-stack-timeline-operation'))
     expect(ids()).toEqual(['newer', 'older'])
-    await wrapper.get('[data-stack-timeline-operation="older"] .sp-timeline-entry button:last-child').trigger('click')
+    await wrapper.get('[data-stack-timeline-operation="older"] .sp-timeline-entry button[aria-expanded]').trigger('click')
     expect(state.operation?.id).toBe('older')
     expect(ids()).toEqual(['newer', 'older'])
     stacks.selectStack(repoPath, null)
@@ -306,7 +304,7 @@ describe('stack panel review regressions', () => {
     const ids = () => wrapper.findAll('[data-stack-timeline-operation]').map((row) => row.attributes('data-stack-timeline-operation'))
     expect(ids()).toEqual(['newer', 'older'])
     const history = JSON.stringify(state.operationsByStack)
-    await wrapper.get('[data-stack-timeline-operation="older"] .sp-timeline-entry button:last-child').trigger('click')
+    await wrapper.get('[data-stack-timeline-operation="older"] .sp-timeline-entry button[aria-expanded]').trigger('click')
     expect(state.operation?.id).toBe('older')
     expect(ids()).toEqual(['newer', 'older'])
     expect(JSON.stringify(state.operationsByStack)).toBe(history)
@@ -329,14 +327,13 @@ describe('stack panel review regressions', () => {
     const row = review.get('[data-branch="feature/a"]')
     expect(row.get('.stack-lane-graph__state').text()).toContain(STACK_IMPORT_VIEW_COPY.newBranch)
     expect(row.get('.stack-lane-graph__state').classes()).not.toContain('text-red')
-    expect(review.findAll('[data-stack-import-unimportable]')).toHaveLength(2)
-    expect(review.get('[data-stack-import-unimportable-parent="feature/c"]').text()).toContain('feature/c')
-    expect(review.get('[data-stack-import-unimportable-parent="feature/b"]').text()).toContain('feature/b')
-    const original = review.get('[data-stack-import-unimportable-parent="feature/c"]').element
+    expect(review.find('[data-stack-import-unimportable]').exists()).toBe(false)
     if (state.importDetection.kind !== 'importable') throw new Error('Missing import preview')
+    expect(state.importDetection.preview.unimportable.map(item => item.parentBranch)).toEqual(['feature/c', 'feature/b'])
     state.importDetection.preview.unimportable.reverse()
     await flushPromises()
-    expect(review.get('[data-stack-import-unimportable-parent="feature/c"]').element).toBe(original)
+    expect(state.importDetection.preview.unimportable.map(item => item.parentBranch)).toEqual(['feature/b', 'feature/c'])
+    expect(row.get('.stack-lane-graph__state').text()).toContain(STACK_IMPORT_VIEW_COPY.newBranch)
   })
 
   it('preserves distinct binding hints for one branch when their order changes', async () => {
@@ -404,7 +401,7 @@ describe('stack panel review regressions', () => {
     await flushPromises()
     const review = wrapper.get('#stack-import-review [data-ui="stacks.import-preview"]')
     expect(review.findAll('[data-branch="feature/bad-fork"]')).toHaveLength(1)
-    expect(review.get('[data-branch="feature/bad-fork"]').text()).toContain(STACK_UNIMPORTABLE_REASON_LABELS.forkNotAncestor)
+    expect(review.get('[data-branch="feature/bad-fork"]').text()).not.toContain(STACK_UNIMPORTABLE_REASON_LABELS.forkNotAncestor)
     const edge = review.get('path[data-stack-edge-child="feature/bad-fork"]')
     expect(edge.attributes('data-stack-edge-parent')).toBe('feature/a')
     expect(edge.classes()).toContain('is-unimportable')
@@ -436,9 +433,8 @@ describe('stack panel review regressions', () => {
     await reconcile(repoPath, stack)
     await flushPromises()
     expect(mocks.reconcileStack).toHaveBeenCalledWith(repoPath, stack)
-    expect(wrapper.findAll('[data-branch] [data-stack-row-error]')).toHaveLength(stack.nodes.length)
-    expect(wrapper.get('p[data-stack-row-error]').text()).toContain('refresh unavailable')
-    expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toContain('refresh unavailable')
+    expect(wrapper.find('[data-stack-row-error]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === 'refresh unavailable')).toBe(true)
     expect(stack.nodes).toHaveLength(5)
     expect(wrapper.findAll('[data-branch]')).toHaveLength(stack.nodes.length + 1)
     expect(wrapper.findAll('[data-branch] [data-stack-outcome]')).toHaveLength(0)
@@ -450,7 +446,7 @@ describe('stack panel review regressions', () => {
     mocks.reconcileStack.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     const retry = reconcile(repoPath, stack)
     await flushPromises()
-    expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toContain('refresh unavailable')
+    expect(useMessagesStore().items.some(item => item.text === 'refresh unavailable')).toBe(true)
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
     finish(recovered)
     await retry

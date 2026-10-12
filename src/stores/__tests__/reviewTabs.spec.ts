@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia, getActivePinia } from 'pinia'
-import { mount, shallowMount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { toRaw } from 'vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
@@ -63,7 +63,7 @@ describe('independent provider review tabs', () => {
     await useReviewTabsStore().load(id)
     const pinia = getActivePinia()
     if (!pinia) throw new Error('Pinia fixture missing')
-    const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await flushPromises()
     const state = wrapper.get('[data-ui="review-unavailable-rate-limit"]')
     expect(state.text()).toContain(REVIEW_TAB_COPY.rateLimited)
@@ -133,7 +133,7 @@ describe('independent provider review tabs', () => {
     vi.spyOn(local, 'loadReview').mockResolvedValue(true)
     const pinia = getActivePinia()
     if (!pinia) throw new Error('Pinia fixture missing')
-    const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await flushPromises()
     const paths = wrapper.getComponent(GcCouplingWarnings).props('paths') as string[]
     expect(review.files.length).toBeGreaterThan(0)
@@ -163,9 +163,9 @@ describe('independent provider review tabs', () => {
     expect(paths.length).toBe(detail.files.items.length)
     expect(paths).toEqual(['first.ts', newPath])
     expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
-    expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('partial')
-    expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.reviewWarning('first.ts', 'companion.ts'))
-    expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.unobservedPaths(1))
+    expect(useMessagesStore().items.map(item => item.text)).toContain(COUPLING_COPY.reviewWarning('first.ts', 'companion.ts'))
+    expect(useMessagesStore().items.map(item => item.text)).toContain(COUPLING_COPY.unobservedPaths(1))
+    expect(wrapper.find('[data-ui="coupling"]').exists()).toBe(false)
     wrapper.unmount()
   })
   it('routes review workspace operations through store actions', async () => {
@@ -180,7 +180,7 @@ describe('independent provider review tabs', () => {
 
     expect(commands.openRepository).toHaveBeenCalledOnce()
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/repo', account.connectionId, repository.remoteId)
-    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: 'base', newSha: 'head' }, 'file.ts')
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: 'base', newSha: 'head' }, 'file.ts', null)
   })
 
   it('retries the durable PR ID when provider review detail finishes loading', async () => {
@@ -440,7 +440,7 @@ describe('independent provider review tabs', () => {
     wrapper.unmount()
     const remounted = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     expect(remounted.getComponent(GcProviderReview).props('draft')).toBe('Do not persist this draft')
-    expect(remounted.text()).toContain(REVIEW_DRAFT_COPY.unavailable)
+    expect(remounted.text()).not.toContain(REVIEW_DRAFT_COPY.unavailable)
     expect(JSON.stringify(sessionSnapshot())).not.toContain('Do not persist this draft')
     remounted.unmount()
   })
@@ -464,7 +464,7 @@ describe('independent provider review tabs', () => {
     await Promise.resolve()
 
     expect(wrapper.findComponent(GcProviderReview).exists()).toBe(true)
-    expect(wrapper.text()).toContain(`Files changed (${reviewFilesCountLabel(3145, 1, false)})`)
+    expect(wrapper.text()).toContain(`Files changed${reviewFilesCountLabel(3145, 1, false)}`)
     expect(wrapper.text()).not.toContain('Loading…')
     expect(wrapper.text()).not.toContain('Loading...')
     pending.resolve({ status: 'ok', data: detail })
@@ -557,7 +557,7 @@ describe('independent provider review tabs', () => {
     workspace.activateTab(first)
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await flushPromises()
-    expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.persisted)
+    expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.saved)
     expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.unavailable)
     wrapper.unmount()
   })
@@ -743,7 +743,7 @@ describe('auto-paging the files section', () => {
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await Promise.resolve()
 
-    expect(wrapper.text()).toContain(`Files changed (${reviewFilesCountLabel(37, 1, true)})`)
+    expect(wrapper.text()).toContain(`Files changed${reviewFilesCountLabel(37, 1, true)}`)
     expect(tasks.tasks.find(task => task.kind === 'pr-files')?.progress).toEqual({ completed: 1, total: 37 })
     pending.resolve({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('second.ts')], nextCursor: null } } })
     await paging
@@ -851,7 +851,7 @@ describe('auto-paging the files section', () => {
 
     expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', {
       kind: 'treeToTree', oldSha: detail.request.baseOid, newSha: detail.request.headOid,
-    })
+    }, null)
     expect(commands.resolveMergeBase).toHaveBeenCalledWith('/repo', detail.request.baseOid, detail.request.headOid)
     expect(reviews.records[id]?.detail?.files.items).toHaveLength(3145)
     expect(reviews.records[id]?.detail?.files.items.slice(0, 3000).every(file => file.patch?.startsWith('provider-patch-'))).toBe(true)
@@ -953,7 +953,7 @@ describe('auto-paging the files section', () => {
     expect(reviews.records[id]?.detail?.files.items.map(file => file.path)).toEqual(['provider-a.ts'])
     expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', {
       kind: 'treeToTree', oldSha: 'a'.repeat(40), newSha: detail.request.headOid,
-    })
+    }, null)
     expect(reviews.records[id]?.filesTruncated).toBe(1)
     expect(tasks.failures.some(failure => failure.kind === 'pr-files')).toBe(true)
   })

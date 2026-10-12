@@ -26,7 +26,7 @@ describe('repository pane read actions', () => {
     const result = await useRepositoryStore().listDiffFiles('/repo', { kind: 'indexToHead' })
 
     expect(result).toBe(response)
-    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'indexToHead' })
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'indexToHead' }, null)
   })
 
   it('forwards worktree WIP reads through the repository store', async () => {

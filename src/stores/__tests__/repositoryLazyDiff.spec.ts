@@ -12,6 +12,7 @@ import type { DiffFile, DiffFileSummary, IpcError, RepositoryStatus, Result } fr
 const commands = vi.hoisted(() => ({
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), cancelJob: vi.fn(), stageHunk: vi.fn(),
   getRepositoryStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryChangeToken: vi.fn(),
+  issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -31,9 +32,13 @@ function openStore() {
   return store
 }
 
+let jobSequence = 0
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  jobSequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
   commands.getDiffFile.mockImplementation(async (_repo, _target, path: string) => ({ status: 'ok', data: body(path) }))
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })

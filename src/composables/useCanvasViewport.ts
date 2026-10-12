@@ -37,7 +37,7 @@ export function calculateCanvasFit(
   }
   const width = Math.max(0, host.width - insets.left - insets.right)
   const height = Math.max(0, host.height - insets.top - insets.bottom)
-  const naturalZoom = Math.min(width / content.width, height / content.height)
+  const naturalZoom = Math.min(width / content.width, height / content.height) * (1 - Number.EPSILON)
   const zoom = Math.min(maximumZoom, Math.max(minimumZoom, naturalZoom))
   const left = 'left' in content ? content.left : 0
   const top = 'top' in content ? content.top : 0

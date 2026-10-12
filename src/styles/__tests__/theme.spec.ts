@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { parse as parseCss, type Root } from 'postcss'
 import { describe, expect, it } from 'vitest'
 import { ACCENT_OPTIONS } from '@/constants/settings'
+import { BUTTON_VARIANTS } from '@/constants/shell'
 
 const TOKENS_PATH = 'src/styles/tokens.css'
 const ROOT_SELECTOR = ':root'
@@ -111,10 +112,10 @@ describe('appearance theme tokens', () => {
       'src/components/organisms/GcFeedbackButton.vue',
       'src/components/molecules/GcStackSubmissionPreview.vue',
     ].map(path => readFileSync(resolve(path), 'utf8'))
-    const solidAccentControls = controls.flatMap(source => source.match(/class="[^"]*"/g) ?? [])
-      .filter(control => control.slice(7, -1).split(/\s+/).includes('bg-ac'))
+    const solidAccentControls = controls.flatMap(source => source.match(/<GcButton\b[^>]*\bvariant="primary"/g) ?? [])
     expect(solidAccentControls.length).toBeGreaterThanOrEqual(4)
-    expect(solidAccentControls.every(control => control.includes('text-on-accent'))).toBe(true)
+    expect(BUTTON_VARIANTS.primary).toContain('bg-ac')
+    expect(BUTTON_VARIANTS.primary).toContain('text-on-accent')
   })
 
   it('changes only padding tokens for compact and spacious density', () => {

@@ -4,14 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
 import { openRepositorySurface, registerRepositoryCommandAvailability, registerRepositorySurface, RepositorySurfaceFailure, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
-const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
+const { loadRecentRepositories, replaceRecentRepositories, issueJobSequence } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
+  issueJobSequence: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
-  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories } }
+  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories, issueJobSequence } }
 })
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
@@ -33,6 +34,7 @@ const { useShellStore } = await import('@/stores/shell')
 
 const TEST_TAB_ID = 'repository-test-tab'
 const TEST_REPOSITORY_PATH = '/repo'
+let jobSequence = 0
 
 function prepareStashFromRepository() {
   const repository = useRepositoryStore()
@@ -53,6 +55,8 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn() })
   loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  jobSequence = 0
+  issueJobSequence.mockReset().mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
 })
 
 afterEach(() => {
@@ -193,7 +197,7 @@ describe('useShellStore', () => {
     fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] } })
     const loading = repository.loadRepository(path)
-    expect(repository.loadState).toBe('loading')
+    await vi.waitFor(() => expect(repository.loadState).toBe('loading'))
     expect(localStorage.setItem).not.toHaveBeenCalled()
     await loading
     expect(repository.loadState).toBe('ready')

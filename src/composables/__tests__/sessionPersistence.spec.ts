@@ -12,6 +12,7 @@ import {
   useSessionPersistence,
 } from '@/composables/useSessionPersistence'
 import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { localPullRequestSessionSurface } from '@/constants/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -233,7 +234,7 @@ describe('session restore', () => {
 
     const sessionToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.session)
     expect(sessionToasts).toHaveLength(1)
-    expect(sessionToasts[0]?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(sessionToasts[0]?.message).toBe(`${SETTINGS_COPY.sessionPersistenceFailed} (${MESSAGE_COPY.repeated(2)})`)
     expect(sessionToasts[0]?.action?.label).toBe(SETTINGS_COPY.retrySession)
     const readToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)
     expect(readToasts).toHaveLength(1)

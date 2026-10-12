@@ -127,7 +127,13 @@ export function useStackPanelPresentation(context: StackPanelPresentationContext
   function toggleOperation(entryId: string): void {
     const next = new Set(expandedOperations.value)
     if (next.has(entryId)) next.delete(entryId)
-    else next.add(entryId)
+    else {
+      next.add(entryId)
+      if (props.repoPath !== null && stack.value !== null) {
+        const entry = state.value.operationsByStack[stack.value.id]?.find(candidate => candidate.id === entryId)
+        if (entry !== undefined && state.value.operation?.id !== entry.id) stacks.selectRecovery(props.repoPath, entry)
+      }
+    }
     expandedOperations.value = next
   }
 

@@ -10,6 +10,7 @@ import type { BranchRef, CommitNode, DiffFile, RepositoryStatus, Worktree } from
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
+  issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -122,9 +123,13 @@ const REFRESHED_SECOND: RefreshPlan = {
   worktrees: [worktreeAt(SECOND_REPO, 'trunk')],
 }
 
+let jobSequence = 0
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  jobSequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
 })
@@ -248,6 +253,7 @@ describe('repository tab isolation', () => {
     const deduped = store.refreshRepository(first)
     const secondRefresh = store.refreshRepository(second)
 
+    await vi.waitFor(() => expect(commands.listBranches).toHaveBeenCalledTimes(2))
     const dispatchedBeforeSettling = commands.listBranches.mock.calls.map((call) => call[0])
     expect(dispatchedBeforeSettling.length).toBeGreaterThan(0)
     expect(dispatchedBeforeSettling).toEqual([FIRST_REPO, SECOND_REPO])
@@ -279,6 +285,7 @@ describe('repository tab isolation', () => {
     const pending = store.refreshRepository()
     const deduped = store.refreshRepository()
 
+    await vi.waitFor(() => expect(commands.listBranches).toHaveBeenCalledTimes(1))
     const dispatchedBeforeSettling = commands.listBranches.mock.calls.length
     expect(dispatchedBeforeSettling).toBeGreaterThan(0)
     expect(dispatchedBeforeSettling).toBe(1)

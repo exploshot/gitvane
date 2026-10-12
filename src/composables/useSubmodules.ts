@@ -141,7 +141,12 @@ export function useSubmodules() {
     const superseded = listJob
     listJob = null
     listError.value = null
-    void releaseJob(superseded, () => undefined)
+    const current = () => !disposed && request === listGeneration && context === scope()
+    await releaseJob(superseded, error => {
+      if (!current()) return
+      listError.value = error
+      listState.value = 'error'
+    })
     if (path === null) {
       entries.value = []
       issues.value = []
@@ -151,7 +156,6 @@ export function useSubmodules() {
       listRefreshing.value = false
       return
     }
-    const current = () => !disposed && request === listGeneration && context === scope()
     let job: JobId
     try {
       job = await issueJobId(listQueryKey)

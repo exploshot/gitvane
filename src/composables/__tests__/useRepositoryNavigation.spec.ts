@@ -192,7 +192,7 @@ describe('useRepositoryNavigation', () => {
 
     expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
 
-    expect(load).toHaveBeenCalledWith(SLOW_REPO, tabId)
+    expect(load).toHaveBeenCalledWith(SLOW_REPO, tabId, true)
     expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId)
     expect(selectPath).toHaveBeenCalledWith(diffFile.newPath, tabId)
     expect(repository.selectedSha).toBe(childCommit.sha)
@@ -236,7 +236,7 @@ describe('useRepositoryNavigation', () => {
     expect(repository.commitDiffFiles).toEqual([alternateFile])
     expect(getDiffFile).toHaveBeenCalledTimes(1)
     expect(getDiffFile).toHaveBeenCalledWith(SLOW_REPO,
-      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, ALTERNATE_FILE_PATH)
+      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, ALTERNATE_FILE_PATH, null)
   })
 
   it.each([
@@ -259,7 +259,7 @@ describe('useRepositoryNavigation', () => {
 
     expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
 
-    expect(listDiffFiles).toHaveBeenCalledWith(SLOW_REPO, repository.resolveTab(tabId)?.state.diffTarget)
+    expect(listDiffFiles).toHaveBeenCalledWith(SLOW_REPO, repository.resolveTab(tabId)?.state.diffTarget, null)
     await vi.waitFor(() => expect(repository.diffLoadState).toBe('ready'))
     expect(repository.diffFileSummaries.map(file => file.newPath)).toEqual(renewedFiles)
     expect(repository.workingDiffPath).toBe(expectedPath)
@@ -506,7 +506,7 @@ describe('useRepositoryNavigation', () => {
     expect(await opening).toEqual({ status: 'opened' })
     await vi.waitFor(() => expect(repository.historySelection?.sha).toBe(rootCommit.sha))
 
-    expect(load).toHaveBeenCalledWith(SLOW_REPO, tabId)
+    expect(load).toHaveBeenCalledWith(SLOW_REPO, tabId, true)
     expect(repository.selectedSha).toBe(childCommit.sha)
     expect(repository.selectedPath).toBe(diffFile.newPath)
     expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })

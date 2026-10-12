@@ -15,7 +15,7 @@ import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { commands as observedCommands } from '@/api/ipcCommands'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn(), issueJobSequence: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 afterEach(() => clearGraphPins())
@@ -23,7 +23,11 @@ afterEach(() => clearGraphPins())
 const TEST_TAB_ID = 'repository-test-tab'
 const CHANGE_TOKEN = childCommit.sha
 
+let jobSequence = 0
+
 beforeEach(() => {
+  jobSequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
 })
@@ -396,6 +400,7 @@ it('does not let delayed startup status overwrite a newer status refresh', async
   const store = useRepositoryStore()
   const load = store.loadRepository('/repo')
   await flushPromises()
+  await vi.waitFor(() => expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1))
   const newer = { head: 'main', headSha: childCommit.sha, detached: false, entries: [] }
   commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: newer })
   await store.refreshStagingStatus()

@@ -6,6 +6,7 @@ import { effectScope, nextTick, ref } from 'vue'
 
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { INDEX_CACHE_LIMIT, INDEX_LAYOUT_POLL_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory } from '@/composables/useIndexedHistory'
+import { INDEX_COPY } from '@/constants/indexedHistory'
 import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn() }))
@@ -383,11 +384,11 @@ it('rejects a completed population mismatch and resets the prior total on contex
   await vi.advanceTimersByTimeAsync(INDEX_LAYOUT_POLL_MS)
   expect(history.totalCount.value).toBe(10000)
   context.value = 'second'
-  await nextTick(); await nextTick()
+  await vi.waitFor(() => expect(history.error.value).toBe(INDEX_COPY.invalidStatus))
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
   expect(history.totalCount.value).toBeNull()
   expect(history.snapshot.value).toBeNull()
-  expect(history.error.value).toBe('Invalid history index status')
+  expect(history.error.value).toBe(INDEX_COPY.invalidStatus)
   scope.stop()
 })
 

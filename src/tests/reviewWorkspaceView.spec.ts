@@ -16,6 +16,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
@@ -274,7 +275,8 @@ describe('GcReviewWorkspaceView', () => {
 
     expect(stop).toHaveBeenCalledWith(headId)
     expect(wrapper.get('[data-ui="preview.comparison"]').element).toBe(comparison.element)
-    expect(wrapper.get('[data-ui="preview.stop-required"]').text()).toBe(PREVIEW_COPY.stopRequired)
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.stopRequired)).toBe(true)
+    expect(wrapper.find('[data-ui="preview.stop-required"]').exists()).toBe(false)
 
     await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
     await flushPromises()
@@ -301,7 +303,8 @@ describe('GcReviewWorkspaceView', () => {
       baseOid: nextBase, headOid: nextHead } }
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="preview.stale-pair"]').text()).toBe(PREVIEW_COPY.stalePair)
+    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.stalePair)).toBe(true)
+    expect(wrapper.find('[data-ui="preview.stale-pair"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="preview.refresh-pair"]').exists()).toBe(true)
     await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
     await flushPromises()
@@ -335,7 +338,8 @@ describe('GcReviewWorkspaceView', () => {
         anchorState: 'stale', updatedAt: 0 }],
     }
     await flushPromises()
-    expect(wrapper.get('[data-ui="review-draft.orphaned"]').text()).toContain('src/review.ts')
+    expect(drafts.orphanedAnchors[id]).toContain('comment-1')
+    expect(wrapper.find('[data-ui="review-draft.orphaned"]').exists()).toBe(false)
     wrapper.unmount()
   })
   it('toasts a lost review progress channel once without inline error text', async () => {
@@ -360,7 +364,7 @@ describe('GcReviewWorkspaceView', () => {
         kind: 'error',
         message: REVIEW_ANALYSIS_COPY.connectionFailed,
       })
-      expect(toast).not.toHaveProperty('details')
+      expect(toast?.details).toBe(REVIEW_ANALYSIS_COPY.progressLost)
       expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
       expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
       expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.progressLost)
@@ -385,7 +389,7 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Review 7')
-    expect(wrapper.text()).toContain('Files changed (3145)')
+    expect(wrapper.text()).toContain('Files changed3145')
     expect(wrapper.text()).toContain(`${cached.request.changedFiles! - cached.files.items.length} files not shown`)
     expect(wrapper.find('[data-file-index="1"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.text()).not.toContain('Loading...')
@@ -792,7 +796,7 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.analysis).toBeNull()
-    expect(useToastStore().items.some(item => item.message === REVIEW_REPOSITORY_UNAVAILABLE)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toBe(true)
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length
     const loads = fixtureAnalysis.mock.calls.length
@@ -1009,6 +1013,8 @@ describe('GcReviewWorkspaceView', () => {
     commands.getReviewFileDiff.mockRejectedValue(new Error('Diff request failed'))
     const wrapper = await mountConstellationWorkspace()
     const store = useReviewAnalysisStore()
+    store.active.density = '10x'
+    await flushPromises()
     await store.requestVisibleFileDiffs(['runtime'])
     await store.requestVisibleFileDiffs(['runtime'])
     expect(store.active.fileDiffs.runtime?.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
@@ -1104,15 +1110,15 @@ describe('GcReviewWorkspaceView', () => {
 
   it('opens the shortcut sheet on its key and closes it on Escape', async () => {
     const wrapper = await mountConstellationWorkspace()
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
 
     press(shortcutKey('openShortcutSheet'))
-    await vi.waitFor(() => expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1))
-    expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1)
+    await vi.waitFor(() => expect(document.body.querySelectorAll('[role="dialog"]')).toHaveLength(1))
+    expect(document.body.querySelectorAll('[role="dialog"]')).toHaveLength(1)
 
     press(shortcutKey('closePaneOrComposer'))
     await flushPromises()
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
     wrapper.unmount()
   })
   it('scopes the files view to the review route entry chosen in the plan rail', async () => {

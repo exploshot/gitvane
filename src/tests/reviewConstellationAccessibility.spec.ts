@@ -37,7 +37,7 @@ function canvas() {
   })
   return shallowMount(GcReviewConstellation, {
     props: { analysis, density: '10x' },
-    global: { plugins: [createPinia()] },
+    global: { plugins: [createPinia()], stubs: { GcCanvasHost: false, GcCanvasControls: false, GcButton: false } },
   })
 }
 

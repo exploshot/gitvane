@@ -145,11 +145,11 @@ it('updates one message and one toast for a repeated source identity', () => {
   messages.add({ key: 'third', identity: { kind: 'component-progress', subject: '/linked' },
     severity: 'error', source: 'Worktree', text: 'Third failure' })
   expect(messages.items).toMatchObject([{ id: messageId, count: 3, text: 'Third failure' }])
-  expect(toasts.items).toHaveLength(0)
-  expect(toasts.sequence).toBe(toastId)
+  expect(toasts.items).toMatchObject([{ key: 'first', message: 'Third failure (Repeated 3 times)' }])
+  expect(toasts.sequence).toBe(toastId! + 1)
 })
 
-it('keeps one entry and does not raise a second toast when an identity returns later', () => {
+it('keeps one entry and raises a new toast when an identity returns after dismissal', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const toasts = useToastStore()
@@ -162,7 +162,7 @@ it('keeps one entry and does not raise a second toast when an identity returns l
   messages.add(input)
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]?.count).toBe(2)
-  expect(toasts.items).toHaveLength(0)
+  expect(toasts.items).toMatchObject([{ key: input.key, message: 'Review plan could not be loaded (Repeated 2 times)' }])
 })
 
 it('journals a store error toast once with a typed source identity', () => {

@@ -175,7 +175,7 @@ describe('native feedback form', () => {
     await wrapper.get('[data-ui="feedback.open"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('form').exists()).toBe(true)
-    expect(wrapper.get('[data-ui="feedback.summary"]').element.value).toBe('')
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.summary"]').element.value).toBe('')
     await wrapper.get('[data-ui="feedback.summary"]').setValue('Second report')
     await wrapper.get('form').trigger('submit')
     await flushPromises()

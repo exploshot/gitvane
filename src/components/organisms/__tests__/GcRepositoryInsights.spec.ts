@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import {
   INSIGHTS_CALENDAR_MAX_CELL, INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS,
-  INSIGHTS_DATE_PRESETS, INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR,
+  INSIGHTS_COPY, INSIGHTS_DATE_PRESETS, INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR,
   INSIGHTS_POLL_MS, INSIGHTS_PUNCH_MIN_RADIUS,
   INSIGHTS_SECONDS_PER_MINUTE, INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
@@ -473,7 +473,7 @@ describe('repository insights', () => {
   it('fills missing daily buckets and shows hover values across the full chart width', async () => {
     const wrapper = mountInsights()
     await flushPromises()
-    const year = wrapper.findAll('.insights-presets [role="tab"]').find(tab => tab.text() === `${YEAR_DAYS}d`)
+    const year = wrapper.findAll('.insights-presets [role="tab"]').find(tab => tab.text() === INSIGHTS_COPY.days(YEAR_DAYS))
     expect(year).toBeDefined()
     await year!.trigger('click')
     await wrapper.get('section[aria-label="Commit volume"] [role="tablist"] [role="tab"]').trigger('click')

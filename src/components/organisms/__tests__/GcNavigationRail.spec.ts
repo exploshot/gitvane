@@ -217,7 +217,7 @@ describe('GcNavigationRail', () => {
         expect(pullRequests.find('.provider-content').exists()).toBe(true)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       } else {
-        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(destination.view === 'repository' ? 1 : 0)
+        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(0)
         expect(wrapper.get('main').classes().includes('shell-scroll')).toBe(destination.view === 'agents')
       }
       const inactiveViews = Object.entries(views).filter(([name]) => name !== destination.view)
@@ -258,7 +258,7 @@ describe('GcNavigationRail', () => {
     expect(openRepository).toHaveBeenCalledTimes(1)
     const tab = useWorkspaceStore(pinia).repositoryTabFor('/selected-repository')
     expect(tab).not.toBeNull()
-    expect(load).toHaveBeenCalledWith('/selected-repository', tab?.id)
+    expect(load).toHaveBeenCalledWith('/selected-repository', tab?.id, true)
     expect(wrapper.get('main').findComponent(GcRepositoryView).exists()).toBe(true)
     expect(wrapper.getComponent(GcStatusBar).text()).toContain('main')
     expect(wrapper.getComponent(GcStatusBar).text()).toContain(SHELL_COPY.clean)

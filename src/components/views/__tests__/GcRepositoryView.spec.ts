@@ -1039,6 +1039,7 @@ describe('GcRepositoryView', () => {
 
   it('publishes one message and one toast for a failed worktree inspection', async () => {
     const { store, wrapper, pinia } = mountView()
+    await flushPromises()
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
       commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
@@ -1056,6 +1057,7 @@ describe('GcRepositoryView', () => {
 
   it('falls back and refreshes without publishing when the selected worktree vanishes', async () => {
     const { store, wrapper, pinia } = mountView()
+    await flushPromises()
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     store.$patch({ repoPath: '/repo', loadState: 'ready', worktreeLoadState: 'ready',
       commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
@@ -1078,6 +1080,7 @@ describe('GcRepositoryView', () => {
 
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
     const { store, wrapper } = mountView()
+    await flushPromises()
     const workspace = useWorkspaceStore()
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
@@ -1092,7 +1095,6 @@ describe('GcRepositoryView', () => {
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
     await flushPromises()
     const readsBeforeOpen = commands.getWorktreeState.mock.calls.length
-    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
     await wrapper.get('[data-ui="inspection.open-worktree"]').trigger('click')
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(readsBeforeOpen + 1)
@@ -1105,6 +1107,7 @@ describe('GcRepositoryView', () => {
 
   it('surfaces the admission refusal and never opens a tab for a refused inspected worktree', async () => {
     const { store, wrapper, pinia } = mountView()
+    await flushPromises()
     const workspace = useWorkspaceStore()
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
@@ -1117,7 +1120,6 @@ describe('GcRepositoryView', () => {
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
     await flushPromises()
     const readsBeforeOpen = commands.getWorktreeState.mock.calls.length
-    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
     await wrapper.get('[data-ui="inspection.open-worktree"]').trigger('click')
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(readsBeforeOpen + 1)
@@ -1758,7 +1760,6 @@ describe('repository view tab round trips', () => {
     expect(viewNotices(toasts).map(toast => toast.message)).toEqual([
       `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
     ])
-    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
     await wrapper.get('button.inspection-note').trigger('click')
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(2)
@@ -2101,7 +2102,7 @@ it('tracks direct diff file reads through supersession, failure and retry succes
   const abandon = vi.spyOn(tasks, 'abandon')
   const fail = vi.spyOn(tasks, 'fail')
   const settle = vi.spyOn(tasks, 'settle')
-  store.$patch({ repoPath: '/repo', workingDiffPath: first.newPath, diffFiles: [first],
+  store.$patch({ repoPath: '/repo', loadState: 'ready', workingDiffPath: first.newPath, diffFiles: [first],
     diffFileSummaries: summaries([first, second, third]), diffLoadState: 'ready' })
   await flushPromises()
   await wrapper.get('[data-ui="repo.changes"]').trigger('click')
@@ -2282,6 +2283,7 @@ describe('remote worktree inspection and submodule coherence', () => {
     const path = '/linked/\u202Eevil'
     const tree = { path, branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     const { store, wrapper } = mountView()
+    await flushPromises()
     const state = { worktree: tree, isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }
     commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [tree] })
     commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: state })
@@ -2294,8 +2296,7 @@ describe('remote worktree inspection and submodule coherence', () => {
     await flushPromises()
     expect(wrapper.get('.inspection-summary p').text()).toBe('/linked/\\u202Eevil')
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', path)
-    expect(commands.listDiffFiles).toHaveBeenCalledWith(path, expect.anything(),
-      expect.objectContaining({ queryKey: expect.any(String), sequence: expect.any(Number) }))
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(path, { kind: 'indexToHead' }, null)
   })
 
   it('passes resolved endpoint to downstream diff panel and working changes list, preserving physical labels', async () => {

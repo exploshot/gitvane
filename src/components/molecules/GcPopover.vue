@@ -42,10 +42,11 @@ function dismiss(restore: boolean): void {
 }
 function onPointerDown(event: PointerEvent): void {
   if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
-  dismiss(false)
+  dismiss(true)
 }
 function onFocusIn(event: FocusEvent): void {
   if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
+  if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return
   dismiss(false)
 }
 function onKeydown(event: KeyboardEvent): void {

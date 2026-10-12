@@ -29,7 +29,7 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY } from '@/constants/stash'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, StashEntry, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
@@ -968,7 +968,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(linkedRow).toBeDefined()
     expect(linkedRow!.text()).toContain(EXPLORER_COPY.statusUnknown)
     expect(linkedRow!.get('[data-ui="explorer-worktree-badge"]').attributes('aria-label')).toContain(EXPLORER_COPY.statusUnknown)
-    expect(useMessagesStore().items.some(item => item.text.includes('Permission denied'))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)).toBe(true)
     for (const row of rows) expect(row.text()).not.toContain(EXPLORER_COPY.clean)
   })
 

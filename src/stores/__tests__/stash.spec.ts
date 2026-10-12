@@ -7,7 +7,7 @@ import { STASH_COPY } from '@/constants/stash'
 import type { StashEntry, StashListing } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  listStashes: vi.fn(), saveStash: vi.fn(), applyStash: vi.fn(), popStash: vi.fn(), dropStash: vi.fn(), issueJobSequence: vi.fn(),
+  listStashes: vi.fn(), saveStash: vi.fn(), applyStash: vi.fn(), popStash: vi.fn(), dropStash: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -29,6 +29,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   let sequence = 0
   commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence }))
+  commands.cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
   setActivePinia(createPinia())
   vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
 })

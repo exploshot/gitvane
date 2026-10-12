@@ -27,7 +27,7 @@ import { EXPLORER_COPY, EXPLORER_FETCH_DOWNLOAD_TAGS, EXPLORER_FETCH_PRUNE, EXPL
 import type { ExplorerSectionId } from '@/constants/explorer';
 import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView';
 import type { SubmoduleLoadState } from '@/composables/useSubmodules';
-import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules';
+import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules';
 import { STASH_COPY } from '@/constants/stash';
 import { WORKTREE_COPY } from '@/constants/worktrees';
 import { AGENT_RUN_COPY } from '@/constants/agentRuns';
@@ -319,7 +319,7 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
       })
     }
     seenMessages = current
-  }, { immediate: true })
+  }, { immediate: true, flush: 'sync' })
   const { scrollBody, scrollElement, visibleRows, range, totalHeightPx, overflowCue, sticky,
     treeItem, trackTreeFocus, rowIndent, onTreeScroll, toggleRow, toggleStickySection,
     navigateTree, filterInput, cancelScrollRestore, openSection } = useSidebarTreeNavigation({

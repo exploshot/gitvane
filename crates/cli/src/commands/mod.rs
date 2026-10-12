@@ -743,13 +743,6 @@ where
         Command::Graph { command: Some(command), .. } => graph::insight_kind(command),
         _ => None,
     };
-    if matches!(
-        &command,
-        Command::Repo { command: repo::RepoCommand::Settings { .. } } | Command::Settings { .. }
-    ) && (global.remote.is_some() || global.daemon.is_some())
-    {
-        return Err(repo::remote_settings_refusal());
-    }
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
         Err(error) => {

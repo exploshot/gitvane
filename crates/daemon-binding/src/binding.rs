@@ -89,6 +89,7 @@ const RANDOM_BYTES: usize = 16;
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOCK_FAILED: &str = "remote session authority is unavailable";
 const SESSION_REFUSED: &str = "remote session is not active";
+const SETTINGS_STORE_UNAVAILABLE: &str = "repository settings store is unavailable";
 const GRANT_REFUSED: &str = "remote repository grant is not active";
 const REMOTE_SESSION_STATE: &str = "remote session";
 const REMOTE_SESSION_OWNER: &str = "gitvane-daemon";
@@ -2610,6 +2611,27 @@ impl ReadHandler for DaemonReadBinding {
                     Ok(RepositoryResult::PreviewMapping(outcome))
                 });
             }
+            RepositoryOperation::Settings(operation) => {
+                return self.scope.with_valid_admission(&grant.admission, || {
+                    operation_guard.checkpoint()?;
+                    stop.checkpoint()?;
+                    let store = match self.preview_mapping_store.as_ref() {
+                        Some(Ok(store)) => store,
+                        Some(Err(error)) => return Err(error.clone()),
+                        None => {
+                            return Err(Error::Validation {
+                                reason: SETTINGS_STORE_UNAVAILABLE.to_owned(),
+                            });
+                        }
+                    };
+                    let settings = workspace_runtime::repository_settings::execute(
+                        store,
+                        grant.admission.common(),
+                        operation,
+                    )?;
+                    Ok(RepositoryResult::Settings(settings))
+                });
+            }
             RepositoryOperation::JobProgress(job) => {
                 return self.scope.with_valid_admission(&grant.admission, || {
                     operation_guard.checkpoint()?;
@@ -2812,6 +2834,7 @@ impl ReadHandler for DaemonReadBinding {
                     .map(RepositoryResult::Transport)
                 }
                 RepositoryOperation::HostClone(_)
+                | RepositoryOperation::Settings(_)
                 | RepositoryOperation::LiveControl(_)
                 | RepositoryOperation::PreviewMapping
                 | RepositoryOperation::JobProgress(_)

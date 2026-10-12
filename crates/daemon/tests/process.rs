@@ -12,6 +12,7 @@ use shared_types::remote_codec::encode_hello;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
+use shared_types::repository_settings::RepositorySettingsOperation;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
@@ -107,6 +108,60 @@ fn daemon_spawn_clears_inherited_resource_dir() {
         .collect();
     assert_eq!(resource_overrides.len(), 1);
     assert!(resource_overrides[0].1.is_none());
+}
+
+#[tokio::test]
+async fn repository_settings_operations_persist_in_the_daemon_store() {
+    let root = setup();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().expect("daemon stdout");
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).expect("ready line");
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready)
+            .await
+            .expect("ready timeout")
+            .expect("ready join")
+            .trim(),
+        "GitVane daemon ready"
+    );
+    let client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
+        UnixStream::connect(root.path().join("gitvane.sock")).await.expect("socket"),
+        &AuthSecret::from_bytes(TOKEN),
+        hello(),
+        TransportLimits::default(),
+    )
+    .await
+    .expect("client");
+    let grants = &client.repository_grants().repositories;
+    assert_eq!(grants.len(), 1);
+    let grant = grants[0].grant_id.clone();
+    let set = client
+        .request(
+            grant.clone(),
+            RepositoryOperation::Settings(RepositorySettingsOperation::SetStructuralMergeEnabled(
+                false,
+            )),
+        )
+        .await
+        .expect("set response");
+    let RpcResponse::Success(set) = set else { panic!("settings set failed: {set:?}") };
+    let RepositoryResult::Settings(settings) = set.result else {
+        panic!("wrong settings set result")
+    };
+    assert!(!settings.structural_merge_enabled);
+    let show = client
+        .request(grant, RepositoryOperation::Settings(RepositorySettingsOperation::Show))
+        .await
+        .expect("show response");
+    let RpcResponse::Success(show) = show else { panic!("settings show failed: {show:?}") };
+    let RepositoryResult::Settings(settings) = show.result else {
+        panic!("wrong settings show result")
+    };
+    assert!(!settings.structural_merge_enabled);
 }
 
 #[tokio::test]

@@ -12,7 +12,8 @@ use shared_types::preview::PreviewMappingOutcome;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{RemoteSessionId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
-use shared_types::{JobCancelRequest, JobId, JobProgress};
+use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::{JobCancelRequest, JobId, JobProgress, RepositorySettings};
 
 pub const REMOTE_JOB_KEY_PREFIX: &str = "remote:";
 const REMOTE_JOB_SEQUENCE: u32 = 1;
@@ -28,6 +29,7 @@ pub fn remote_job_id(session: &RemoteSessionId, request: &str) -> JobId {
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RepositoryOperation {
     Read(ReadOperation),
+    Settings(RepositorySettingsOperation),
     PreviewMapping,
     JobProgress(JobId),
     JobCancel(JobCancelRequest),
@@ -55,6 +57,7 @@ pub enum RepositoryOperation {
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RepositoryResult {
     Read(ReadResult),
+    Settings(RepositorySettings),
     PreviewMapping(PreviewMappingOutcome),
     JobProgress(JobProgress),
     JobCancel(JobProgress),
@@ -72,6 +75,8 @@ impl RpcOperation for RepositoryOperation {
     fn method(&self) -> RpcMethod {
         match self {
             Self::Read(operation) => operation.method(),
+            Self::Settings(RepositorySettingsOperation::Show) => RpcMethod::RepositoryRead,
+            Self::Settings(_) => RpcMethod::RepositoryMutation,
             Self::PreviewMapping => RpcMethod::RepositoryRead,
             Self::JobProgress(_) => RpcMethod::RepositoryJobProgress,
             Self::JobCancel(_) => RpcMethod::RepositoryJobCancel,
@@ -149,6 +154,7 @@ impl RepositoryResult {
     pub fn matches(&self, operation: &RepositoryOperation) -> bool {
         match (self, operation) {
             (Self::Read(result), RepositoryOperation::Read(operation)) => result.matches(operation),
+            (Self::Settings(_), RepositoryOperation::Settings(_)) => true,
             (Self::PreviewMapping(_), RepositoryOperation::PreviewMapping) => true,
             (Self::JobProgress(result), RepositoryOperation::JobProgress(job)) => {
                 &result.job == job

@@ -3,6 +3,7 @@ use std::path::Path;
 use git_engine::StructuralPolicy;
 use shared_errors::{Error, Result};
 use shared_types::RepositorySettings;
+use shared_types::repository_settings::RepositorySettingsOperation;
 
 const REPOSITORY_IDENTITY_NOT_UTF8: &str = "repository identity is not UTF-8";
 
@@ -34,6 +35,22 @@ pub fn set_os_sandbox_agents(
     let mut settings = read(store, common_directory)?;
     settings.os_sandbox_agents_enabled = enabled;
     store::put_repository_settings(store, identity(common_directory)?, settings)
+}
+
+pub fn execute(
+    store: &store::SqlStore,
+    common_directory: &Path,
+    operation: RepositorySettingsOperation,
+) -> Result<RepositorySettings> {
+    match operation {
+        RepositorySettingsOperation::Show => read(store, common_directory),
+        RepositorySettingsOperation::SetStructuralMergeEnabled(enabled) => {
+            set(store, common_directory, enabled)
+        }
+        RepositorySettingsOperation::SetOsSandboxAgentsEnabled(enabled) => {
+            set_os_sandbox_agents(store, common_directory, enabled)
+        }
+    }
 }
 
 pub fn policy(store: &store::SqlStore, common_directory: &Path) -> Result<StructuralPolicy> {

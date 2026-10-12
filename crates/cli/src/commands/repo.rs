@@ -7,6 +7,7 @@ use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT;
+use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
     RepositoryUnavailableReason,
@@ -31,7 +32,8 @@ const GRANT_REVOKE_COMMAND: &str = "repo.grant.revoke";
 const SETTINGS_SHOW_COMMAND: &str = "repo.settings.show";
 const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
 const SETTINGS_GET_COMMAND: &str = "repo.settings.get";
-const SETTINGS_REMOTE_UNSUPPORTED: &str = "repository settings are unavailable for remote targets";
+const SETTINGS_APP_REMOTE_UNSUPPORTED: &str = "application settings are local-only";
+const SETTINGS_SIGNING_REMOTE_UNSUPPORTED: &str = "signing settings are local-only";
 const SETTINGS_UNKNOWN_KEY: &str = "unknown settings key";
 const SETTINGS_BAD_VALUE: &str = "invalid settings value";
 const SETTINGS_VALUE_SERIALIZATION: &str = "could not serialize setting value";
@@ -88,7 +90,7 @@ const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 
 pub fn remote_settings_refusal() -> Failure {
-    Error::Validation { reason: SETTINGS_REMOTE_UNSUPPORTED.to_owned() }.into()
+    Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into()
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -186,8 +188,17 @@ struct SettingsScopes {
     repository: RepositorySettings,
 }
 
+#[derive(Serialize)]
+struct RepositorySettingsScope {
+    repository: RepositorySettings,
+}
+
 fn setting_output(key: SettingsKey, settings: &SettingsScopes) -> Result<Output, Failure> {
     let value = key.value(settings)?;
+    setting_value_output(value)
+}
+
+fn setting_value_output(value: serde_json::Value) -> Result<Output, Failure> {
     let text = match &value {
         serde_json::Value::String(value) => value.clone(),
         _ => value.to_string(),
@@ -327,6 +338,42 @@ pub fn settings_key_names() -> impl Iterator<Item = &'static str> {
 }
 
 impl SettingsKey {
+    fn is_repository(&self) -> bool {
+        matches!(self, Self::StructuralMergeEnabled | Self::OsSandboxAgentsEnabled)
+    }
+
+    fn repository_value(&self, settings: &RepositorySettings) -> Result<serde_json::Value, Error> {
+        match self {
+            Self::StructuralMergeEnabled => setting_value(&settings.structural_merge_enabled),
+            Self::OsSandboxAgentsEnabled => setting_value(&settings.os_sandbox_agents_enabled),
+            _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
+        }
+    }
+
+    fn repository_operation(&self, value: bool) -> Option<RepositorySettingsOperation> {
+        match self {
+            Self::StructuralMergeEnabled => {
+                Some(RepositorySettingsOperation::SetStructuralMergeEnabled(value))
+            }
+            Self::OsSandboxAgentsEnabled => {
+                Some(RepositorySettingsOperation::SetOsSandboxAgentsEnabled(value))
+            }
+            _ => None,
+        }
+    }
+
+    fn remote_refusal(&self) -> Option<Failure> {
+        if self.is_repository() {
+            None
+        } else if self.signing_config_key().is_some() {
+            Some(
+                Error::Validation { reason: SETTINGS_SIGNING_REMOTE_UNSUPPORTED.to_owned() }.into(),
+            )
+        } else {
+            Some(Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into())
+        }
+    }
+
     fn value(&self, settings: &SettingsScopes) -> Result<serde_json::Value, Error> {
         match self {
             Self::StructuralMergeEnabled => {
@@ -799,11 +846,22 @@ fn settings_text(settings: &SettingsScopes) -> String {
     )
 }
 
+fn repository_settings_text(settings: &RepositorySettings) -> String {
+    format!(
+        "{SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
+        if settings.structural_merge_enabled { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
+        if settings.os_sandbox_agents_enabled { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
+    )
+}
+
 pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         RepoCommand::Settings { command } => {
+            if target.remote_settings_target() {
+                return run_remote_settings(command, target).await;
+            }
             let Target::Local(local) = target else {
-                return Err(remote_settings_refusal());
+                return Err(result_mismatch(SETTINGS_SHOW_COMMAND));
             };
             let metadata =
                 git_engine::repository_metadata(local.path().to_str().ok_or_else(|| {
@@ -926,6 +984,39 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
         }
         RepoCommand::Watch { timeout_seconds } => watch(target, timeout_seconds).await,
         _ => Err(result_mismatch("repo")),
+    }
+}
+
+async fn run_remote_settings(command: SettingsCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        SettingsCommand::Show => {
+            let repository = target.repository_settings(RepositorySettingsOperation::Show).await?;
+            let text = repository_settings_text(&repository);
+            Output::new(SETTINGS_SHOW_COMMAND, &RepositorySettingsScope { repository }, text)
+        }
+        SettingsCommand::Get { key } => {
+            let key = SettingsKey::parse(&key)?;
+            if let Some(refusal) = key.remote_refusal() {
+                return Err(refusal);
+            }
+            let repository = target.repository_settings(RepositorySettingsOperation::Show).await?;
+            setting_value_output(key.repository_value(&repository)?)
+        }
+        SettingsCommand::Set { key, value } => {
+            let key = SettingsKey::parse(&key)?;
+            if let Some(refusal) = key.remote_refusal() {
+                return Err(refusal);
+            }
+            let enabled = value
+                .parse()
+                .map_err(|_| Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() })?;
+            let operation = key
+                .repository_operation(enabled)
+                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
+            let repository = target.repository_settings(operation).await?;
+            let text = repository_settings_text(&repository);
+            Output::new(SETTINGS_SET_COMMAND, &RepositorySettingsScope { repository }, text)
+        }
     }
 }
 

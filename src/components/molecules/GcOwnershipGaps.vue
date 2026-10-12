@@ -2,6 +2,7 @@
 import type { OwnershipGaps } from '@/api/ownershipGaps'
 import type { OwnershipFreshness } from '@/composables/useOwnershipGaps'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { REVIEW_ANALYSIS_COPY as copy } from '@/constants/reviewAnalysis'
 
 defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness; showUnavailable?: boolean }>()
@@ -9,7 +10,7 @@ defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness; show
 
 <template>
   <section v-if="result?.state === 'available'" class="review-analysis-owners" :aria-label="copy.ownersTitle">
-    <p class="review-analysis-label">{{ copy.ownersTitle }}</p>
+    <GcSectionHeader variant="eyebrow" as="h3" :title="copy.ownersTitle" />
     <p v-if="freshness?.kind === 'degraded'" class="review-analysis-owners-not-live" role="status">{{ copy.ownersNotLive(copy.ownersWatchReason[freshness.reason]) }}</p>
     <GcEmptyState v-if="result.files.length === 0" icon="check" :line="copy.ownersNoGaps" />
     <ul v-else>
@@ -21,5 +22,17 @@ defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness; show
       </li>
     </ul>
   </section>
-  <p v-else-if="showUnavailable" class="review-analysis-owners-unavailable" role="status">{{ copy.ownersUnavailable }}</p>
+  <p v-else-if="showUnavailable" class="review-analysis-owners-unavailable review-analysis-inline-hint" role="status">{{ copy.ownersUnavailable }}</p>
 </template>
+
+<style scoped>
+.review-analysis-owners { padding: var(--gc-size-10) var(--gc-size-12); }
+.review-analysis-inline-hint {
+  margin: 0;
+  padding: var(--gc-size-10) var(--gc-size-12);
+  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-11);
+  line-height: var(--gc-line-body);
+}
+</style>

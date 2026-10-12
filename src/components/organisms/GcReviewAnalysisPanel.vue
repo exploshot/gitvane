@@ -24,6 +24,8 @@ import {
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_OVERSCAN,
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
+  REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX,
+  REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT,
   REVIEW_HOTSPOT_WINDOW_SECONDS,
   REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND,
   REVIEW_HOTSPOT_INDEX_POLL_MS,
@@ -252,7 +254,7 @@ const stackFileGroups = computed<readonly StackFileGroup[]>(() => {
     }))
 })
 const routeScrollTop = ref(0)
-const routeViewportHeight = ref(600)
+const routeViewportHeight = ref(REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX)
 const routeViewport = ref<HTMLElement | null>(null)
 watch(routeViewport, (element, _previous, onCleanup) => {
   if (element === null) return
@@ -382,12 +384,9 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       <section class="review-analysis-route" :aria-label="copy.stacks">
         <GcSectionHeader variant="eyebrow" as="h3" :title="copy.stacks" class="review-analysis-route-header">
           <template #actions>
-            <GcButton size="micro" variant="softLink"
-           
-            v-if="selectedStack !== null"
-            type="button"
-            @click="emit('selectStack', null)"
-          >{{ copy.clearStack }}</GcButton>
+            <GcButton v-if="selectedStack !== null" size="micro" variant="softLink"
+              type="button" @click="emit('selectStack', null)"
+            >{{ copy.clearStack }}</GcButton>
           </template>
         </GcSectionHeader>
         <GcReviewStackRail
@@ -420,7 +419,10 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           @unfold="unfold"
         />
       </section>
-      <section ref="routeViewport" class="review-analysis-files" :aria-label="copy.files" @scroll="scrollRoute">
+      <section ref="routeViewport" class="review-analysis-files"
+        :class="{ 'review-analysis-files--virtual': routeFileCount > REVIEW_ROUTE_FILE_WINDOW_THRESHOLD }"
+        :style="routeFileCount > REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? { maxHeight: `min(${REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX}px, ${REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT})` } : undefined"
+        :aria-label="copy.files" @scroll="scrollRoute">
         <GcEmptyState
           v-if="allFolded"
           :icon="REVIEW_ANALYSIS_ICONS.allFolded"
@@ -510,16 +512,22 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
 
 <style scoped>
 .review-analysis-panel {
+  box-sizing: border-box;
   display: flex;
   min-width: var(--gc-size-260);
   max-width: var(--gc-review-aside-width);
+  height: 100%;
+  max-height: 100dvh;
+  min-height: 0;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: var(--gc-size-1) solid var(--gc-bd);
   border-radius: var(--gc-size-8);
   background: var(--gc-bg);
   color: var(--gc-tx);
 }
+.review-analysis-panel > * { flex: none; }
 .review-analysis-header {
   display: flex;
   align-items: stretch;
@@ -531,14 +539,13 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
 }
 .review-analysis-identity { min-width: 0; }
 .review-analysis-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  justify-items: start;
   gap: var(--gc-size-8);
   border-bottom: var(--gc-size-1) solid var(--gc-bd2);
   padding: var(--gc-size-8) var(--gc-size-12);
 }
-.review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); text-align: right; }
+.review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
 .review-analysis-empty { display: grid; justify-items: start; gap: var(--gc-size-8); padding: var(--gc-size-12); }
 .review-analysis-route { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) 0 0; }
 .review-analysis-route-header {
@@ -548,8 +555,9 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
   gap: var(--gc-size-8);
   padding: 0 var(--gc-size-12) var(--gc-size-6);
 }
-.review-analysis-files { overflow-y: auto; padding: var(--gc-size-10) 0 var(--gc-size-12); }
-.review-analysis-expanded-file { flex: none; max-height: 40%; overflow-y: auto; border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
+.review-analysis-files { padding: var(--gc-size-10) 0 var(--gc-size-12); }
+.review-analysis-files--virtual { overflow-y: auto; }
+.review-analysis-expanded-file { border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
 .review-analysis-expanded-file-header { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); padding: var(--gc-size-6) var(--gc-size-12); background: var(--gc-panel); }
 .review-analysis-expanded-file-header span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-analysis-virtual-route { position: relative; margin: 0 var(--gc-size-12); }

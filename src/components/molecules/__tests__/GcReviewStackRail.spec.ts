@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_PATH_SEPARATOR, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
+import { REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_PATH_SEPARATOR, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
@@ -50,7 +50,7 @@ const STACK_RAIL_FIXTURE_STACKS = 12
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewStackRail', () => {
-  it('renders the small stack population inside a bounded rail', () => {
+  it('renders the small stack population in the panel flow', () => {
     const fixture = analysis(STACK_RAIL_FIXTURE_STACKS)
     expect(fixture.stacks.length).toBeGreaterThan(1)
     const wrapper = mount(GcReviewStackRail, {
@@ -60,19 +60,18 @@ describe('GcReviewStackRail', () => {
     const root = wrapper.get('.review-stack-rail')
     expect(root.classes()).toContain('review-stack-rail')
 
-    const rows = wrapper.findAll('[data-review-stack]').filter((row) => row.attributes('data-review-stack') !== 'all')
+    const rows = wrapper.findAll('[data-review-stack]')
+    expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(fixture.stacks.length)
   })
 
-  it('offers an all-stacks row that selects null', async () => {
+  it('leaves all-stack selection to the review route header', () => {
     const wrapper = mount(GcReviewStackRail, {
       props: { analysis: analysis(2), selectedStackId: 'stack-0' },
     })
-
-    const allRow = wrapper.get('[data-review-stack="all"]')
-    expect(allRow.text()).toContain(REVIEW_ANALYSIS_COPY.clearStack)
-    await allRow.trigger('click')
-    expect(wrapper.emitted('select')?.[0]).toEqual([null])
+    const rows = wrapper.findAll('[data-review-stack]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every(row => row.attributes('data-review-stack') !== 'all')).toBe(true)
   })
 })
 
@@ -139,6 +138,17 @@ it('keeps one visible separator between a truncated directory and basename', () 
     expect(row.get('.review-stack-file-separator').text()).toBe(REVIEW_STACK_PATH_SEPARATOR)
     expect(row.get('.review-stack-file-path').text()).toBe(path)
   })
+})
+
+it('preserves the basename before shrinking a long directory prefix', () => {
+  const fixture = analysis(1)
+  const basename = 'provider_adapter.rs'
+  fixture.files[0]!.path = `${'deep-directory/'.repeat(12)}${basename}`
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0' } })
+  const rows = wrapper.findAll('[data-review-file]')
+  expect(rows.length).toBeGreaterThan(0)
+  expect(rows[0]!.get('.review-stack-file-basename').text()).toBe(basename)
+  expect(rows[0]!.get('.review-stack-file-directory').text().length).toBeGreaterThan(basename.length)
 })
 
 it('lists every file in a ten-file stack with path space ahead of metadata', () => {

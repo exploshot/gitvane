@@ -186,3 +186,46 @@ async fn top_level_settings_remain_local_only_with_daemon_and_remote() {
         assert!(reply["message"].as_str().expect("message").contains("application"));
     }
 }
+
+#[test]
+fn unreachable_remote_refuses_non_repository_settings_before_connecting() {
+    let runtime = tempfile::tempdir().expect("remote runtime parent");
+    let missing_runtime = runtime.path().join("missing-remote-runtime");
+    assert!(!missing_runtime.exists());
+    let cases: &[(&[&str], &str)] = &[
+        (&["settings", "show"], "application settings are local-only"),
+        (
+            &["repo", "settings", "get", "app.appearance.theme"],
+            "application settings are local-only",
+        ),
+        (
+            &["repo", "settings", "set", "app.appearance.theme", "dark"],
+            "application settings are local-only",
+        ),
+        (&["repo", "settings", "get", "signing.key"], "signing settings are local-only"),
+        (
+            &["repo", "settings", "set", "signing.key", "fixture-key"],
+            "signing settings are local-only",
+        ),
+    ];
+    for &(args, message) in cases {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(&missing_runtime)
+            .args(["--grant", GRANT_LABEL, "--json"])
+            .args(args)
+            .output()
+            .expect("gv");
+        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+        let reply: Value = serde_json::from_slice(&output.stdout).expect("gv JSON");
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(gitvane_cli::reply::EXIT_INVALID_INPUT)),
+            "{reply}"
+        );
+        assert_eq!(reply["status"], "failure", "{reply}");
+        assert_eq!(reply["code"], "validation", "{reply}");
+        assert_eq!(reply["class"], "invalid_input", "{reply}");
+        assert_eq!(reply["message"], message, "{reply}");
+    }
+}

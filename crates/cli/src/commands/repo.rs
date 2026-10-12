@@ -89,8 +89,30 @@ const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REMOTE_GLOBAL_UNSUPPORTED: &str = "repository controls are unavailable for remote targets";
 const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 
-pub fn remote_settings_refusal() -> Failure {
+fn remote_settings_refusal() -> Failure {
     Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into()
+}
+
+pub fn validate_settings_target(
+    command: &super::Command,
+    global: &GlobalArgs,
+) -> Result<(), Failure> {
+    if global.remote.is_none() && global.daemon.is_none() {
+        return Ok(());
+    }
+    match command {
+        super::Command::Settings { .. } => Err(remote_settings_refusal()),
+        super::Command::Repo {
+            command:
+                RepoCommand::Settings {
+                    command: SettingsCommand::Get { key } | SettingsCommand::Set { key, .. },
+                },
+        } => match SettingsKey::parse(key)?.remote_refusal() {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
+        },
+        _ => Ok(()),
+    }
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -206,10 +228,7 @@ fn setting_value_output(value: serde_json::Value) -> Result<Output, Failure> {
     Output::new(SETTINGS_GET_COMMAND, &value, format!("{text}\n"))
 }
 
-pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result<Output, Failure> {
-    if global.remote.is_some() || global.daemon.is_some() {
-        return Err(remote_settings_refusal());
-    }
+pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
     let directory = data_dir::app_data_dir()?;
     let store = store::open_peer_sql_store(&directory)?;
     let mut settings = SettingsScopes {
@@ -996,17 +1015,11 @@ async fn run_remote_settings(command: SettingsCommand, target: &Target) -> Resul
         }
         SettingsCommand::Get { key } => {
             let key = SettingsKey::parse(&key)?;
-            if let Some(refusal) = key.remote_refusal() {
-                return Err(refusal);
-            }
             let repository = target.repository_settings(RepositorySettingsOperation::Show).await?;
             setting_value_output(key.repository_value(&repository)?)
         }
         SettingsCommand::Set { key, value } => {
             let key = SettingsKey::parse(&key)?;
-            if let Some(refusal) = key.remote_refusal() {
-                return Err(refusal);
-            }
             let enabled = value
                 .parse()
                 .map_err(|_| Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() })?;

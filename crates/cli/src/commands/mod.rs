@@ -651,6 +651,7 @@ where
     if let Command::Schema = command {
         return schema::run();
     }
+    repo::validate_settings_target(&command, global)?;
     let command = match command {
         Command::Layer { command } => return layer::run(command, global).await,
         Command::Flow { command } => return flow::run(command).await,
@@ -682,7 +683,7 @@ where
         Command::Repo { command } if repo::global(&command) => {
             return repo::run_global(command, global);
         }
-        Command::Settings { command } => return repo::run_app_settings(command, global),
+        Command::Settings { command } => return repo::run_app_settings(command),
         other => other,
     };
     if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
@@ -823,7 +824,7 @@ async fn dispatch(
         Command::Agent { command } => agent::run(command, target).await,
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
-        Command::Settings { command } => repo::run_app_settings(command, global),
+        Command::Settings { command } => repo::run_app_settings(command),
         Command::Pr { command } => pr::run(command, target).await,
         Command::Preview { command: preview::PreviewCommand::Mapping } => {
             preview::run_mapping(target).await

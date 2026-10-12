@@ -2832,9 +2832,11 @@ impl ReadHandler for DaemonReadBinding {
                         &self.scheduler,
                         admission,
                         gate,
-                        store,
-                        operation,
-                        job.clone(),
+                        workspace_runtime::repository_settings::AdmittedRepositorySettingsSet {
+                            store,
+                            operation,
+                            job: job.clone(),
+                        },
                         checkpoint,
                     )
                     .await

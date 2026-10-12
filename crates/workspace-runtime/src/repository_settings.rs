@@ -58,19 +58,24 @@ pub fn execute(
     }
 }
 
+pub struct AdmittedRepositorySettingsSet {
+    pub store: Arc<store::SqlStore>,
+    pub operation: RepositorySettingsOperation,
+    pub job: shared_types::JobId,
+}
+
 pub async fn execute_admitted_guarded_set<F>(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
     admission: Arc<RepositoryAdmission>,
     gate: Arc<dyn MutationAdmission>,
-    store: Arc<store::SqlStore>,
-    operation: RepositorySettingsOperation,
-    job: shared_types::JobId,
+    request: AdmittedRepositorySettingsSet,
     external_checkpoint: F,
 ) -> Result<RepositorySettings>
 where
     F: Fn() -> Result<()> + Send + Sync + 'static,
 {
+    let AdmittedRepositorySettingsSet { store, operation, job } = request;
     let common = admission.common().to_path_buf();
     scheduler
         .run_mutation(MutationInterruption::Unsupported, Some(common), Some(job), move |context| {

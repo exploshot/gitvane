@@ -820,7 +820,7 @@ describe('GcStackPanel', () => {
     expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_VIEW_COPY.renameFailed)
     expect(wrapper.get('.sp-title-name h2').text()).toBe('Phase 4 delivery')
     expect(mockCommands.updateStack.mock.calls.length).toBeGreaterThan(0)
-    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items.some(item => item.message === STACK_VIEW_COPY.renameFailed)).toBe(true)
   })
 
   it('NGG-1721 renames without submitting a concurrently edited stack payload', async () => {
@@ -3062,7 +3062,7 @@ describe('GcStackPanel', () => {
     expect(mutatingCalls()).toBe(0)
 
     for (const choice of preview.membershipChoices) {
-      await wrapper.get(`[data-stack-import-membership-option="${choice.branchName}:existing"]`).trigger('change')
+      await wrapper.get(`[data-stack-import-membership-option="${choice.branchName}:existing"]`).trigger('click')
     }
     await wrapper.get('[data-stack-confirm-import]').trigger('click')
     await flushPromises()
@@ -3162,7 +3162,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain(STACK_COPY.joinNavigationFailed)
+    expect(useMessagesStore().items.some(item => item.text === STACK_COPY.joinNavigationFailed && item.severity === 'error')).toBe(true)
     expect(stackRows(wrapper)).toHaveLength(stack.nodes.length)
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
   })

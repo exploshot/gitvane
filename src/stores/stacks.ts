@@ -645,8 +645,12 @@ export const useStacksStore = defineStore('stacks', {
         return state.stacks.some((candidate) => candidate.id === stack.id && candidate.displayName === displayName)
       } catch (reason: unknown) {
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
-        state.renameError = stackIpcError(reason)
-        recordRepositoryUnavailable(state, state.renameError)
+        const error = stackIpcError(reason)
+        state.renameError = error
+        recordRepositoryUnavailable(state, error)
+        useMessagesStore().add({ key: `stack-rename:${repoPath}:${stack.id}`, severity: 'error',
+          source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.renameFailed,
+          detail: stackRefusalMessage(error) })
         return false
       } finally {
         state.renameBusy = false

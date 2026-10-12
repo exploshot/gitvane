@@ -224,7 +224,7 @@ it('shows unavailable without a toast when a linked GitLab project was deleted',
   expect(useMessagesStore().items.some(item => item.text === copy.unavailable)).toBe(true)
 })
 
-it('shows unavailable without a toast when a linked GitLab path is reassigned', async () => {
+it('shows unavailable without a failed job when a linked GitLab path is reassigned', async () => {
   const path = '/repos/reassigned-gitlab'
   const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
     apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
@@ -1044,7 +1044,7 @@ it('keeps one tracker host rendered when another host fails', async () => {
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.connectionUnavailable })])
 })
 
-it('retains failed host rows and replaces successful host rows during automatic tracker refresh', async () => {
+it('retains failed host rows and reports automatic tracker refresh failures in the message centre', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const connections = ['first', 'second'].map(id => ({ connectionId: id, baseUrl: `https://${id}.example/`, label: id }))
   const trackerIssue = (connectionId: string, issueId: string) => ({ connectionId, issueId, summary: issueId,
@@ -1077,7 +1077,7 @@ it('retains failed host rows and replaces successful host rows during automatic 
     await wrapper.get('[data-ui="issues.refresh"]').trigger('focusin')
     await flushPromises()
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(copy.refresh)
-    expect(useToastStore().items).toEqual([])
+    expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: copy.trackerFailed })])
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
@@ -1492,7 +1492,7 @@ it('shows unavailable without a failed job, toast or retry when a mapped GitLab 
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
-it('records repeated automatic provider failures inline and in Background jobs without toasts', async () => {
+it('records repeated automatic provider failures in Background jobs and the message centre', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   try {
@@ -1502,18 +1502,18 @@ it('records repeated automatic provider failures inline and in Background jobs w
     await flushPromises()
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(wrapper.text()).not.toContain(copy.loadFailed)
-    expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(true)
-    expect(useToastStore().items).toEqual([])
+    expect(useMessagesStore().items.some(item => item.text === `${copy.loadFailed} ${copy.providerUnavailable}`)).toBe(true)
+    expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: `${copy.loadFailed} ${copy.providerUnavailable}` })])
 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_FAILURE_BACKOFF_MS)
     await flushPromises()
     expect(ipc.listProviderIssues).toHaveBeenCalledTimes(3)
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(useToastStore().items).toEqual([])
+    expect(useToastStore().items).toHaveLength(1)
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
-it('records automatic YouTrack failures inline and in Background jobs without toasts', async () => {
+it('records automatic YouTrack failures in Background jobs and the message centre', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [
@@ -1531,7 +1531,7 @@ it('records automatic YouTrack failures inline and in Background jobs without to
     expect(useBackgroundTasksStore().failures).toEqual([expect.objectContaining({ subject: copy.youtrack })])
     expect(wrapper.text()).not.toContain(copy.trackerFailed)
     expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed)).toBe(true)
-    expect(useToastStore().items).toEqual([])
+    expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: copy.trackerFailed })])
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 

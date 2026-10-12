@@ -335,6 +335,7 @@ export class Ci {
     for (const target of CARGO_FETCH_TARGETS) {
       fetch = fetch.withExec(['cargo', 'fetch', '--locked', '--target', target])
     }
+    fetch = fetch.withExec(['sh', '-c', "for d in /usr/local/cargo/registry/cache/*; do echo \"$d $(ls \"$d\" | wc -l)\"; ls \"$d\" | grep -E '^(axum|tauri-plugin-wdio)' || true; done; for d in /usr/local/cargo/registry/index/*; do echo \"index $d\"; done; cargo --version; echo $CARGO_HOME; ls /usr/local/cargo/registry/cache/*/axum-0.8.9.crate"])
     await fetch.sync()
   }
 
@@ -1750,6 +1751,7 @@ export class Ci {
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
+      .withExec(['sh', '-c', "for d in /usr/local/cargo/registry/cache/*; do echo \"$d $(ls \"$d\" | wc -l)\"; ls \"$d\" | grep -E '^(axum|tauri-plugin-wdio)' || true; done; for d in /usr/local/cargo/registry/index/*; do echo \"index $d\"; done; cargo --version; echo $CARGO_HOME; ls /usr/local/cargo/registry/cache/*/axum-0.8.9.crate"])
       .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
       .withExec(['chmod', '+x', '/src/tools/ci/tauri-cargo.sh'])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(profile === 'release' ? ['--release'] : [])])

@@ -76,6 +76,8 @@ const PNPM_CACHE_VOLUME = 'ngg-pnpm-store'
 const PNPM_STORE_SETTING = 'pnpm_config_store_dir'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
+const CARGO_FETCH_SESSION_VARIABLE = 'NGG_CARGO_FETCH_SESSION'
+const CARGO_FETCH_SESSION = `${process.pid}-${Date.now()}`
 const CARGO_NET_OFFLINE = 'CARGO_NET_OFFLINE'
 const CARGO_NET_OFFLINE_VALUE = 'true'
 const CARGO_DENY_HOME_PATH = '/opt/cargo-deny'
@@ -325,6 +327,7 @@ export class Ci {
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME), { sharing: CacheSharingMode.Locked })
       .withDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withWorkdir('/src')
+      .withEnvVariable(CARGO_FETCH_SESSION_VARIABLE, CARGO_FETCH_SESSION)
       .withExec(['cargo', 'fetch', '--locked'])
     for (const target of CARGO_FETCH_TARGETS) {
       fetch = fetch.withExec(['cargo', 'fetch', '--locked', '--target', target])

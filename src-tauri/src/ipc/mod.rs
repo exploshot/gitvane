@@ -1626,7 +1626,11 @@ fn global_signing_settings() -> shared_errors::Result<shared_types::SigningSetti
 #[tauri::command]
 #[specta::specta]
 pub async fn set_global_signing_value(key: String, value: String) -> Result<(), IpcError> {
-    blocking_ipc(move || git_engine::set_global_signing_value(&key, &value)).await
+    blocking_ipc(move || global_signing_value(&key, &value)).await
+}
+
+fn global_signing_value(key: &str, value: &str) -> shared_errors::Result<()> {
+    git_engine::set_global_signing_value(key, value)
 }
 
 #[tauri::command]

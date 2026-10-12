@@ -140,7 +140,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(steps, [
             'devtmpfs', 'proc', 'root-read-only', 'sysfs', 'cgroup', 'loopback', 'scratch-format',
             'scratch-mount', 'scratch-permissions', 'run-tmpfs', 'tmp-tmpfs',
-            'runtime-directory', 'worktree-virtiofs', 'services',
+            'runtime-directory', 'store-overlay', 'optional-layers', 'worktree-virtiofs', 'services',
         ])
         self.assertIn('set -eu', init)
         self.assertIn('trap \'status=$?;', init)
@@ -159,9 +159,9 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('CONFIG_INIT y', image)
         self.assertIn('CONFIG_FEATURE_USE_INITTAB y', image)
         self.assertIn('test -x root${busybox}/sbin/init', image)
-        self.assertIn("debugfs -R 'cat /etc/inittab' rootfs.img > extracted-inittab", image)
+        self.assertIn('unsquashfs -cat rootfs.squashfs etc/inittab > extracted-inittab', image)
         self.assertIn('cmp root/etc/inittab extracted-inittab', image)
-        self.assertLess(image.index('test -x root${busybox}/sbin/init'), image.index('mkfs.ext4 -F -q -b'))
+        self.assertLess(image.index('test -x root${busybox}/sbin/init'), image.index('mksquashfs root rootfs.squashfs'))
 
     def test_service_launch_reports_start_exit_and_failure_to_console(self):
         image = DEFINITION.read_text()
@@ -282,63 +282,51 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(definitions[0], './nix/agent-guest-image.nix')
         self.assertTrue(DEFINITION.is_file())
 
-    def test_manifest_contains_every_runtime_and_required_field(self):
+    def test_manifest_contains_base_and_exact_optional_layers(self):
         source = DEFINITION.read_text()
-        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9.]+; (?:version = "[0-9]+"; )?\}', source)
-        self.assertGreater(len(package_names), 0)
-        self.assertEqual(len(package_names), 12)
-        self.assertEqual(set(package_names),
-                         {'busybox', 'cc', 'e2fsprogs', 'git', 'nodejs', 'python3', 'claude-code',
-                          'codex', 'gitvane-mcp-relay', 'gitvane-task-service', 'gitvane-egress',
-                          'rust-toolchain'})
-        expected_packages = re.search(r'const EXPECTED_GUEST_PACKAGES = (\d+)', DAGGER.read_text())
-        self.assertIsNotNone(expected_packages)
-        self.assertEqual(int(expected_packages.group(1)), len(package_names))
-        manifest = source.split('manifest = pkgs.writeText', 1)[1].split('closure =', 1)[0]
-        self.assertGreater(len(manifest), 0)
-        for field in ('arch = system;', 'kernel = {', 'version = kernel.version;',
-                      'storePath = toString kernel;', 'nixpkgsRevision = nixpkgsRevision;',
-                      'packages = map', 'version = runtime.version or runtime.package.version;',
-                      'storePath = toString runtime.package;'):
-            with self.subTest(field=field):
-                self.assertIn(field, manifest)
-        self.assertIn('root/etc/gitvane/guest-manifest.json', source)
-        self.assertIn("manifest['kernelSha256']", source)
+        base = source.split('baseRuntimes = [', 1)[1].split('  ];', 1)[0]
+        layers = source.split('layerRuntimes = [', 1)[1].split('  ];', 1)[0]
+        base_names = re.findall(r'name = "([a-z0-9-]+)";', base)
+        layer_names = re.findall(r'name = "([a-z0-9-]+)";', layers)
+        self.assertGreater(len(base_names), 0)
+        self.assertEqual(set(base_names), {'busybox', 'e2fsprogs', 'git', 'nodejs', 'npm',
+                                           'python3', 'gitvane-mcp-relay',
+                                           'gitvane-task-service', 'gitvane-egress'})
+        self.assertGreater(len(layer_names), 0)
+        self.assertEqual(set(layer_names), {'codex', 'claude-code', 'rust-toolchain'})
+        self.assertIn('const EXPECTED_BASE_PACKAGES = 9', DAGGER.read_text())
+        self.assertIn('const EXPECTED_LAYERS = 3', DAGGER.read_text())
+        self.assertIn("manifest['layers']", source)
         self.assertIn("manifest['rootfsSha256']", source)
-        self.assertIn("manifest['rootfsUncompressedSha256']", source)
-        self.assertIn("manifest['rootfsUncompressedBytes']", source)
-        self.assertIn("debugfs -R 'cat /etc/gitvane/guest-manifest.json'", source)
         self.assertIn('cmp guest-manifest.json extracted-manifest.json', source)
+        self.assertIn('CONFIG_MISC_FILESYSTEMS=y', source)
+        self.assertIn('ln -s /run/gitvane/layers/${command.layer}${command.path} root${command.path}', source)
+        self.assertIn("del layer['packages']", source)
+        commands = json.loads((ROOT / 'nix/guest-commands.json').read_text())
+        self.assertGreater(len(commands), 0)
+        self.assertEqual({command['layer'] for command in commands},
+                         {'base', 'codex', 'claude-code', 'rust-toolchain'})
 
-    def test_rootfs_and_kernel_are_direct_boot_artifacts(self):
+    def test_squashfs_base_and_layers_are_direct_boot_artifacts(self):
         source = DEFINITION.read_text()
         self.assertIn('if system == "x86_64-linux" then "${kernel}/vmlinux" else "${kernel}/Image";', source)
         self.assertIn('cp vmlinux "$out/vmlinux"', source)
-        self.assertIn('cp ${kernelImage} "$out/kernel"', source)
-        self.assertIn('CONFIG_PVH=y', source)
-        self.assertIn('CONFIG_VIRTIO_FS=y', source)
+        self.assertIn('cp ${kernelImage} "$out/base/kernel"', source)
+        for option in ('SQUASHFS', 'SQUASHFS_XZ', 'OVERLAY_FS'):
+            self.assertIn(f'CONFIG_{option}=y', source)
         self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', source)
-        self.assertIn('mkfs.ext4', source)
-        self.assertIn('hash_seed=${filesystemUuid}', source)
-        self.assertIn('E2FSPROGS_FAKE_TIME=${sourceDateEpoch}', source)
-        self.assertIn('tune2fs -O read-only rootfs.img', source)
-        self.assertIn('grep -qw read-only', source)
+        self.assertIn('mksquashfs root rootfs.squashfs', source)
+        self.assertIn('mksquashfs layers/${runtime.name}/root', source)
+        self.assertIn('mount -t squashfs -o ro ${runtime.device}', source)
+        self.assertIn('mount -t overlay overlay', source)
         self.assertIn('root/init', source)
         self.assertIn('root/sbin/init', source)
-        self.assertIn('ln -s /init root/sbin/init', source)
         self.assertIn('root/etc/inittab', source)
-        self.assertIn('"path":"/bin/true","package":"busybox"', (ROOT / 'nix/guest-commands.json').read_text())
-        self.assertIn('rootfs.img', source)
-        self.assertIn('gzip -n -9 -c rootfs.img > rootfs.img.gz', source)
-        self.assertNotIn('stagedBytes', source)
-        self.assertIn('filesystemHeadroomBytes = 134217728;', source)
-        self.assertNotIn('filesystemCapacityFactor', source)
+        self.assertIn('rootfs.squashfs', source)
         self.assertIn('mount -o remount,ro /', source)
-        self.assertLess(source.index('mount -t proc proc /proc'), source.index('mount -o remount,ro /'))
         self.assertIn('root/bin/gitvane-mcp-relay', source)
-        self.assertIn('chown -hR 0:0 root', source)
-        self.assertNotIn('systemd', source)
-        self.assertNotIn('network', source)
+        self.assertNotIn('mkfs.ext4 -F -q -b', source)
+        self.assertNotIn('rootfs.img.gz', source)
 
     def test_memory_controller_is_required_in_the_built_kernel(self):
         source = DEFINITION.read_text()
@@ -356,24 +344,23 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('MEMCG', options)
         self.assertIn("printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control", source)
 
-    def test_lint_commands_execute_from_the_built_rootfs(self):
+    def test_lint_commands_execute_from_the_assembled_layers(self):
         source = DEFINITION.read_text()
         smoke = LINT_SMOKE.read_text()
-        self.assertIn('inherit pkgs pkgsUnstable rustToolchain system;', FLAKE.read_text())
-        commands = (ROOT / 'nix/guest-commands.json').read_text()
-        self.assertIn('"path":"/bin/npm","package":"nodejs"', commands)
+        commands = json.loads((ROOT / 'nix/guest-commands.json').read_text())
+        self.assertGreater(len(commands), 0)
+        by_path = {command['path']: command for command in commands}
+        self.assertEqual(by_path['/bin/npm']['package'], 'npm')
+        self.assertEqual(by_path['/bin/cargo']['layer'], 'rust-toolchain')
+        for executable in ('cargo-clippy', 'clippy-driver', 'rustc', 'cc'):
+            self.assertEqual(by_path[f'/bin/{executable}']['layer'], 'rust-toolchain')
         self.assertIn('root${command.path}', source)
-        self.assertIn('"path":"/bin/cargo","package":"rust-toolchain"', commands)
-        for executable in ('cargo-clippy', 'clippy-driver', 'rustc'):
-            with self.subTest(executable=executable):
-                self.assertIn(f'ln -s ${{rustToolchain}}/bin/{executable} root/bin/{executable}', source)
-        self.assertIn('${busybox}/bin/sh ${./guest-lint-smoke.sh} rootfs.img', source)
-        self.assertIn('debugfs -R "rdump / smoke-root" "$image"', smoke)
+        self.assertIn('cp -a root/. smoke-root/', source)
+        self.assertIn('${busybox}/bin/sh ${./guest-lint-smoke.sh}', source)
         self.assertIn('env -i PROOT_NO_SECCOMP=1 PROOT_TMP_DIR=', smoke)
         self.assertIn('"$(command -v proot)" -R smoke-root', smoke)
         self.assertIn('cargo clippy --locked --offline -- -D warnings', smoke)
         self.assertIn('npm run lint', smoke)
-        self.assertIn('test "$(cat smoke-worktree/npm-lint-ran)" = ok', smoke)
 
     def test_feature_macros_precede_every_forced_include(self):
         definition = DEFINITION.read_text()

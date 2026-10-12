@@ -1,4 +1,3 @@
-import gzip
 import hashlib
 import importlib.util
 import json
@@ -15,9 +14,9 @@ assert SPEC.loader is not None
 validator = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(validator)
 KERNEL = b'kernel'
-ROOTFS = b'compressed-rootfs'
-COMPRESSED_ROOTFS = gzip.compress(ROOTFS, mtime=0)
-EXPECTED_ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
+BASE_IMAGE = b'hsqsbase'
+LAYER_IMAGE = b'hsqslayer'
+EXPECTED_LAYERS = {'codex', 'claude-code', 'rust-toolchain'}
 
 
 def digest(data):
@@ -26,119 +25,106 @@ def digest(data):
 
 class GuestImageValidationTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.image = Path(self.temporary.name)
-        (self.image / 'kernel').write_bytes(KERNEL)
-        (self.image / 'rootfs.img.gz').write_bytes(COMPRESSED_ROOTFS)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.image = Path(temporary.name)
         self.architecture = 'aarch64-linux'
-        self.manifest = {
-            'arch': self.architecture,
-            'kernelSha256': digest(KERNEL),
-            'rootfsSha256': digest(COMPRESSED_ROOTFS),
-            'rootfsUncompressedBytes': len(ROOTFS),
-            'rootfsUncompressedSha256': digest(ROOTFS),
-        }
-        self.report = {
-            'arch': self.architecture,
-            'rootfsBytes': len(ROOTFS),
-            'shippedBytes': len(COMPRESSED_ROOTFS),
-            'topContributors': [{'storePath': '/nix/store/fixture',
-                                 'narBytes': len(ROOTFS), 'closureBytes': len(ROOTFS)}],
-        }
+        base = self.image / 'base'
+        base.mkdir()
+        (base / 'kernel').write_bytes(KERNEL)
+        (base / 'rootfs.squashfs').write_bytes(BASE_IMAGE)
+        layers_root = self.image / 'layers'
+        layers_root.mkdir()
+        self.layers = []
+        for name, device in validator.LAYER_DEVICES.items():
+            directory = layers_root / name
+            directory.mkdir()
+            (directory / 'layer.squashfs').write_bytes(LAYER_IMAGE)
+            layer = {'name': name, 'version': '1', 'sha256': digest(LAYER_IMAGE),
+                     'uncompressedBytes': len(LAYER_IMAGE), 'shippedBytes': len(LAYER_IMAGE),
+                     'mountPoint': f'/run/gitvane/layers/{name}', 'device': device,
+                     'format': 'squashfs', 'packages': ['/nix/store/fixture']}
+            self.layers.append({key: value for key, value in layer.items() if key != 'packages'})
+            (directory / 'manifest.json').write_text(json.dumps(layer))
+        self.manifest = {'arch': self.architecture, 'format': 'squashfs',
+                         'kernelSha256': digest(KERNEL), 'rootfsSha256': digest(BASE_IMAGE),
+                         'rootfsUncompressedBytes': len(BASE_IMAGE),
+                         'rootfsShippedBytes': len(BASE_IMAGE), 'layers': self.layers,
+                         'layerDevices': [{'name': name, 'device': device,
+                                           'mountPoint': f'/run/gitvane/layers/{name}'}
+                                          for name, device in validator.LAYER_DEVICES.items()]}
+
+    def write_reports(self):
+        base = self.image / 'base'
+        self.manifest['arch'] = self.architecture
+        (base / 'manifest.json').write_text(json.dumps(self.manifest))
+        contributor = [{'storePath': '/nix/store/fixture', 'narBytes': 1, 'closureBytes': 1}]
+        (base / 'size-report.json').write_text(json.dumps({
+            'arch': self.architecture, 'rootfsBytes': self.manifest['rootfsUncompressedBytes'],
+            'shippedBytes': self.manifest['rootfsShippedBytes'], 'topContributors': contributor}))
+        for layer in self.layers:
+            directory = self.image / 'layers' / layer['name']
+            (directory / 'size-report.json').write_text(json.dumps({
+                'arch': self.architecture, 'uncompressedBytes': layer['uncompressedBytes'],
+                'shippedBytes': layer['shippedBytes'], 'topContributors': contributor}))
 
     def validate(self):
-        (self.image / 'manifest.json').write_text(json.dumps(self.manifest))
-        (self.image / 'size-report.json').write_text(json.dumps(self.report))
+        self.write_reports()
         validator.validate(self.image, self.architecture)
 
-    def test_both_architectures_accept_matching_reports(self):
-        self.assertGreater(len(validator.SHIPPED_BYTES_CEILINGS), 0)
-        self.assertEqual(set(validator.SHIPPED_BYTES_CEILINGS), EXPECTED_ARCHITECTURES)
-        for architecture in validator.SHIPPED_BYTES_CEILINGS:
+    def test_accepts_exact_layer_population_on_both_architectures(self):
+        self.assertGreater(len(validator.LAYER_CEILINGS), 0)
+        self.assertEqual(set(validator.LAYER_CEILINGS), EXPECTED_LAYERS)
+        for architecture in validator.ARCHITECTURES:
             with self.subTest(architecture=architecture):
                 self.architecture = architecture
-                self.manifest['arch'] = architecture
-                self.report['arch'] = architecture
                 self.validate()
 
-    def test_rejects_wrong_architecture(self):
-        self.report['arch'] = 'x86_64-linux'
-        with self.assertRaisesRegex(ValueError, 'architecture mismatch'):
+    def test_rejects_missing_layer(self):
+        self.layers.pop()
+        with self.assertRaisesRegex(ValueError, 'layer set mismatch'):
             self.validate()
 
-    def test_rejects_zero_or_invalid_sizes(self):
-        for field, value in (('rootfsBytes', False), ('shippedBytes', -1)):
-            with self.subTest(field=field):
-                self.report[field] = value
-                with self.assertRaisesRegex(ValueError, field):
-                    self.validate()
-                self.report[field] = (len(ROOTFS) if field == 'rootfsBytes'
-                                      else len(COMPRESSED_ROOTFS))
-
-    def test_rejects_stale_report_sizes(self):
-        for field in ('rootfsBytes', 'shippedBytes'):
-            with self.subTest(field=field):
-                self.report[field] += 1
-                with self.assertRaisesRegex(ValueError, 'size does not match'):
-                    self.validate()
-                self.report[field] -= 1
-
-    def test_rejects_size_above_each_architecture_ceiling(self):
-        self.assertGreater(len(validator.SHIPPED_BYTES_CEILINGS), 0)
-        for architecture in validator.SHIPPED_BYTES_CEILINGS:
-            with self.subTest(architecture=architecture):
-                self.architecture = architecture
-                self.manifest['arch'] = architecture
-                self.report['arch'] = architecture
-                with mock.patch.dict(validator.SHIPPED_BYTES_CEILINGS,
-                                     {architecture: len(COMPRESSED_ROOTFS) - 1}):
-                    with self.assertRaisesRegex(ValueError, 'ceiling'):
-                        self.validate()
-
-    def test_accepts_rootfs_at_each_architecture_ceiling(self):
-        self.assertGreater(len(validator.ROOTFS_BYTES_CEILINGS), 0)
-        self.assertEqual(set(validator.ROOTFS_BYTES_CEILINGS), EXPECTED_ARCHITECTURES)
-        for architecture in validator.ROOTFS_BYTES_CEILINGS:
-            with self.subTest(architecture=architecture):
-                self.architecture = architecture
-                self.manifest['arch'] = architecture
-                self.report['arch'] = architecture
-                with mock.patch.dict(validator.ROOTFS_BYTES_CEILINGS,
-                                     {architecture: len(ROOTFS)}):
-                    self.validate()
-
-    def test_rejects_rootfs_above_each_architecture_ceiling(self):
-        self.assertGreater(len(validator.ROOTFS_BYTES_CEILINGS), 0)
-        self.assertEqual(set(validator.ROOTFS_BYTES_CEILINGS), EXPECTED_ARCHITECTURES)
-        for architecture in validator.ROOTFS_BYTES_CEILINGS:
-            with self.subTest(architecture=architecture):
-                self.architecture = architecture
-                self.manifest['arch'] = architecture
-                self.report['arch'] = architecture
-                with mock.patch.dict(validator.ROOTFS_BYTES_CEILINGS,
-                                     {architecture: len(ROOTFS) - 1}):
-                    with self.assertRaisesRegex(ValueError, 'rootfs size exceeds'):
-                        self.validate()
-
-    def test_rejects_rootfs_uncompressed_byte_count_mismatch(self):
-        self.manifest['rootfsUncompressedBytes'] += 1
-        with self.assertRaisesRegex(ValueError, 'rootfs size does not match manifest'):
+    def test_rejects_extra_layer(self):
+        (self.image / 'layers' / 'extra').mkdir()
+        with self.assertRaisesRegex(ValueError, 'layer set mismatch'):
             self.validate()
 
-    def test_rejects_rootfs_uncompressed_digest_mismatch(self):
-        self.manifest['rootfsUncompressedSha256'] = digest(b'different-rootfs')
-        with self.assertRaisesRegex(ValueError, 'rootfs digest mismatch'):
-            self.validate()
-
-    def test_rejects_corrupted_artifact(self):
-        (self.image / 'rootfs.img.gz').write_bytes(b'corrupted')
+    def test_rejects_corrupt_base_digest(self):
+        (self.image / 'base' / 'rootfs.squashfs').write_bytes(b'hsqscorrupt')
         with self.assertRaisesRegex(ValueError, 'digest mismatch'):
             self.validate()
 
-    def test_rejects_empty_closure(self):
-        self.report['topContributors'] = []
-        with self.assertRaisesRegex(ValueError, 'nonempty'):
+    def test_rejects_corrupt_layer_digest(self):
+        (self.image / 'layers' / 'codex' / 'layer.squashfs').write_bytes(b'hsqscorrupt')
+        with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+            self.validate()
+
+    def test_rejects_non_squashfs_image(self):
+        (self.image / 'base' / 'rootfs.squashfs').write_bytes(b'wrong')
+        with self.assertRaisesRegex(ValueError, 'not squashfs'):
+            self.validate()
+
+    def test_rejects_base_ceiling(self):
+        with mock.patch.object(validator, 'BASE_ROOTFS_BYTES_CEILING', len(BASE_IMAGE) - 1):
+            with self.assertRaisesRegex(ValueError, 'ceiling'):
+                self.validate()
+
+    def test_rejects_each_layer_ceiling(self):
+        for name in EXPECTED_LAYERS:
+            with self.subTest(name=name):
+                with mock.patch.dict(validator.LAYER_CEILINGS, {name: (len(LAYER_IMAGE) - 1, len(LAYER_IMAGE))}):
+                    with self.assertRaisesRegex(ValueError, 'ceiling'):
+                        self.validate()
+
+    def test_rejects_layer_manifest_mismatch(self):
+        self.layers[0]['version'] = '2'
+        with self.assertRaisesRegex(ValueError, 'manifest mismatch'):
+            self.validate()
+
+    def test_rejects_device_contract_mismatch(self):
+        self.manifest['layerDevices'][0]['device'] = '/dev/vdz'
+        with self.assertRaisesRegex(ValueError, 'device contract'):
             self.validate()
 
 

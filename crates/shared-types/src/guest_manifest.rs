@@ -2,27 +2,44 @@ use serde::Deserialize;
 use shared_errors::MicroVmRefusal;
 
 pub const MAX_GUEST_MANIFEST_BYTES: usize = 1024 * 1024;
-pub const MAX_UNCOMPRESSED_GUEST_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub const MAX_UNCOMPRESSED_GUEST_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_UNCOMPRESSED_LAYER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
 const SHA256_BYTES: usize = 32;
 const HEX_PAIR: usize = 2;
 const HEX_RADIX: u32 = 16;
+const LAYER_CONTRACT: [(&str, &str); 3] =
+    [("codex", "/dev/vdc"), ("claude-code", "/dev/vdd"), ("rust-toolchain", "/dev/vde")];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawGuestLayer {
+    name: String,
+    version: String,
+    sha256: String,
+    uncompressed_bytes: u64,
+    shipped_bytes: u64,
+    mount_point: String,
+    device: String,
+    format: String,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawGuestManifest {
     arch: String,
+    format: String,
     kernel_sha256: String,
     rootfs_sha256: String,
-    rootfs_uncompressed_sha256: String,
     rootfs_uncompressed_bytes: u64,
+    rootfs_shipped_bytes: u64,
+    layers: Vec<RawGuestLayer>,
 }
 
 pub struct GuestManifest {
     raw: RawGuestManifest,
     kernel_digest: [u8; SHA256_BYTES],
     rootfs_digest: [u8; SHA256_BYTES],
-    rootfs_uncompressed_digest: [u8; SHA256_BYTES],
 }
 
 impl GuestManifest {
@@ -35,20 +52,17 @@ impl GuestManifest {
     pub fn rootfs_sha256(&self) -> &str {
         &self.raw.rootfs_sha256
     }
-    pub fn rootfs_uncompressed_sha256(&self) -> &str {
-        &self.raw.rootfs_uncompressed_sha256
-    }
     pub fn rootfs_uncompressed_bytes(&self) -> u64 {
         self.raw.rootfs_uncompressed_bytes
+    }
+    pub fn rootfs_shipped_bytes(&self) -> u64 {
+        self.raw.rootfs_shipped_bytes
     }
     pub fn kernel_digest(&self) -> [u8; SHA256_BYTES] {
         self.kernel_digest
     }
     pub fn rootfs_digest(&self) -> [u8; SHA256_BYTES] {
         self.rootfs_digest
-    }
-    pub fn rootfs_uncompressed_digest(&self) -> [u8; SHA256_BYTES] {
-        self.rootfs_uncompressed_digest
     }
 }
 
@@ -61,15 +75,37 @@ pub fn decode_guest_manifest(bytes: &[u8]) -> Result<GuestManifest, MicroVmRefus
     if !matches!(raw.arch.as_str(), "aarch64-linux" | "x86_64-linux") {
         return Err(MicroVmRefusal::WrongArchitecture);
     }
-    let kernel_digest = parse_digest(&raw.kernel_sha256)?;
-    let rootfs_digest = parse_digest(&raw.rootfs_sha256)?;
-    let rootfs_uncompressed_digest = parse_digest(&raw.rootfs_uncompressed_sha256)?;
-    if raw.rootfs_uncompressed_bytes == 0
+    if raw.format != "squashfs"
+        || raw.rootfs_uncompressed_bytes == 0
         || raw.rootfs_uncompressed_bytes > MAX_UNCOMPRESSED_GUEST_BYTES
+        || raw.rootfs_shipped_bytes == 0
+        || raw.rootfs_shipped_bytes > raw.rootfs_uncompressed_bytes
+        || raw.layers.len() != LAYER_CONTRACT.len()
     {
         return Err(MicroVmRefusal::InvalidGuestDigest);
     }
-    Ok(GuestManifest { raw, kernel_digest, rootfs_digest, rootfs_uncompressed_digest })
+    for (name, device) in LAYER_CONTRACT {
+        let matching: Vec<_> = raw.layers.iter().filter(|layer| layer.name == name).collect();
+        if matching.len() != 1 {
+            return Err(MicroVmRefusal::InvalidGuestDigest);
+        }
+        let layer = matching[0];
+        if layer.device != device
+            || layer.mount_point != format!("/run/gitvane/layers/{name}")
+            || layer.format != "squashfs"
+            || layer.version.is_empty()
+            || layer.uncompressed_bytes == 0
+            || layer.uncompressed_bytes > MAX_UNCOMPRESSED_LAYER_BYTES
+            || layer.shipped_bytes == 0
+            || layer.shipped_bytes > layer.uncompressed_bytes
+        {
+            return Err(MicroVmRefusal::InvalidGuestDigest);
+        }
+        parse_digest(&layer.sha256)?;
+    }
+    let kernel_digest = parse_digest(&raw.kernel_sha256)?;
+    let rootfs_digest = parse_digest(&raw.rootfs_sha256)?;
+    Ok(GuestManifest { raw, kernel_digest, rootfs_digest })
 }
 
 fn parse_digest(value: &str) -> Result<[u8; SHA256_BYTES], MicroVmRefusal> {

@@ -1,25 +1,30 @@
 import hashlib
-import gzip
 import json
 import os
+import re
 from pathlib import Path
 
 
-X86_64_SHIPPED_BYTES_CEILING = 2 * 1024 * 1024 * 1024
-AARCH64_SHIPPED_BYTES_CEILING = 2 * 1024 * 1024 * 1024
-X86_64_ROOTFS_BYTES_CEILING = 2 * 1024 * 1024 * 1024
-AARCH64_ROOTFS_BYTES_CEILING = 2 * 1024 * 1024 * 1024
-SHIPPED_BYTES_CEILINGS = {
-    'x86_64-linux': X86_64_SHIPPED_BYTES_CEILING,
-    'aarch64-linux': AARCH64_SHIPPED_BYTES_CEILING,
+BASE_ROOTFS_BYTES_CEILING = 1024 * 1024 * 1024
+BASE_SHIPPED_BYTES_CEILING = 1024 * 1024 * 1024
+CODEX_UNCOMPRESSED_BYTES_CEILING = 1024 * 1024 * 1024
+CODEX_SHIPPED_BYTES_CEILING = 1024 * 1024 * 1024
+CLAUDE_CODE_UNCOMPRESSED_BYTES_CEILING = 1024 * 1024 * 1024
+CLAUDE_CODE_SHIPPED_BYTES_CEILING = 1024 * 1024 * 1024
+RUST_TOOLCHAIN_UNCOMPRESSED_BYTES_CEILING = 2 * 1024 * 1024 * 1024
+RUST_TOOLCHAIN_SHIPPED_BYTES_CEILING = 2 * 1024 * 1024 * 1024
+LAYER_CEILINGS = {
+    'codex': (CODEX_UNCOMPRESSED_BYTES_CEILING, CODEX_SHIPPED_BYTES_CEILING),
+    'claude-code': (CLAUDE_CODE_UNCOMPRESSED_BYTES_CEILING, CLAUDE_CODE_SHIPPED_BYTES_CEILING),
+    'rust-toolchain': (RUST_TOOLCHAIN_UNCOMPRESSED_BYTES_CEILING, RUST_TOOLCHAIN_SHIPPED_BYTES_CEILING),
 }
-ROOTFS_BYTES_CEILINGS = {
-    'x86_64-linux': X86_64_ROOTFS_BYTES_CEILING,
-    'aarch64-linux': AARCH64_ROOTFS_BYTES_CEILING,
-}
-ROOTFS_READ_CHUNK_BYTES = 1024 * 1024
-REPORT_SIZE_FIELDS = ('rootfsBytes', 'shippedBytes')
+ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
+BASE_FILES = {'kernel', 'rootfs.squashfs', 'manifest.json', 'size-report.json'}
+LAYER_FILES = {'layer.squashfs', 'manifest.json', 'size-report.json'}
+SQUASHFS_MAGIC = b'hsqs'
+SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
 CONTRIBUTOR_SIZE_FIELDS = ('narBytes', 'closureBytes')
+LAYER_DEVICES = {'codex': '/dev/vdc', 'claude-code': '/dev/vdd', 'rust-toolchain': '/dev/vde'}
 
 
 def positive_integer(document, field):
@@ -29,49 +34,94 @@ def positive_integer(document, field):
     return value
 
 
-def validate(image, architecture):
-    if architecture not in SHIPPED_BYTES_CEILINGS:
-        raise ValueError(f'unsupported guest architecture: {architecture}')
-    manifest = json.loads((image / 'manifest.json').read_text())
-    report = json.loads((image / 'size-report.json').read_text())
-    if manifest['arch'] != architecture or report['arch'] != architecture:
+def digest(path):
+    with path.open('rb') as artifact:
+        return hashlib.file_digest(artifact, 'sha256').hexdigest()
+
+
+def validate_report(path, architecture):
+    report = json.loads(path.read_text())
+    if report['arch'] != architecture:
         raise ValueError('guest architecture mismatch')
-    for name, key in (('kernel', 'kernelSha256'), ('rootfs.img.gz', 'rootfsSha256')):
-        path = image / name
-        with path.open('rb') as artifact:
-            digest = hashlib.file_digest(artifact, 'sha256').hexdigest()
-        if digest != manifest[key]:
-            raise ValueError(f'{name} digest mismatch')
-    for field in REPORT_SIZE_FIELDS:
-        positive_integer(report, field)
     contributors = report['topContributors']
     if not isinstance(contributors, list) or not contributors:
         raise ValueError('topContributors must be nonempty')
     for contributor in contributors:
         for field in CONTRIBUTOR_SIZE_FIELDS:
             positive_integer(contributor, field)
-    rootfs_bytes = 0
-    rootfs_digest = hashlib.sha256()
-    with gzip.open(image / 'rootfs.img.gz', 'rb') as artifact:
-        while chunk := artifact.read(ROOTFS_READ_CHUNK_BYTES):
-            rootfs_bytes += len(chunk)
-            rootfs_digest.update(chunk)
-    if rootfs_bytes != positive_integer(manifest, 'rootfsUncompressedBytes'):
-        raise ValueError('rootfs size does not match manifest')
-    if rootfs_digest.hexdigest() != manifest['rootfsUncompressedSha256']:
-        raise ValueError('rootfs digest mismatch')
-    if report['rootfsBytes'] != rootfs_bytes:
-        raise ValueError('rootfs size does not match artifact')
-    if report['shippedBytes'] != (image / 'rootfs.img.gz').stat().st_size:
-        raise ValueError('shipped size does not match artifact')
-    rootfs_ceiling = ROOTFS_BYTES_CEILINGS[architecture]
-    if rootfs_bytes > rootfs_ceiling:
-        raise ValueError(f'rootfs size exceeds {architecture} ceiling of {rootfs_ceiling} bytes')
-    ceiling = SHIPPED_BYTES_CEILINGS[architecture]
-    if report['shippedBytes'] > ceiling:
-        raise ValueError(f'shipped size exceeds {architecture} ceiling of {ceiling} bytes')
-    print(f'{architecture}: rootfs {rootfs_bytes} bytes (ceiling {rootfs_ceiling}), '
-          f'shipped {report["shippedBytes"]} bytes (ceiling {ceiling})')
+    return report
+
+
+def validate_image(path, expected_digest, expected_bytes):
+    with path.open('rb') as artifact:
+        magic = artifact.read(len(SQUASHFS_MAGIC))
+    if magic != SQUASHFS_MAGIC:
+        raise ValueError(f'{path.name} is not squashfs')
+    if SHA256_PATTERN.fullmatch(expected_digest) is None or digest(path) != expected_digest:
+        raise ValueError(f'{path.name} digest mismatch')
+    if path.stat().st_size != expected_bytes:
+        raise ValueError(f'{path.name} size mismatch')
+
+
+def validate(image, architecture):
+    if architecture not in ARCHITECTURES:
+        raise ValueError(f'unsupported guest architecture: {architecture}')
+    if {entry.name for entry in image.iterdir()} != {'base', 'layers'}:
+        raise ValueError('unexpected guest artifact layout')
+    base = image / 'base'
+    if {entry.name for entry in base.iterdir()} != BASE_FILES:
+        raise ValueError('unexpected base files')
+    manifest = json.loads((base / 'manifest.json').read_text())
+    report = validate_report(base / 'size-report.json', architecture)
+    if manifest['arch'] != architecture or manifest['format'] != 'squashfs':
+        raise ValueError('guest architecture or format mismatch')
+    if digest(base / 'kernel') != manifest['kernelSha256']:
+        raise ValueError('kernel digest mismatch')
+    base_bytes = positive_integer(manifest, 'rootfsUncompressedBytes')
+    shipped = positive_integer(manifest, 'rootfsShippedBytes')
+    validate_image(base / 'rootfs.squashfs', manifest['rootfsSha256'], shipped)
+    if report['rootfsBytes'] != base_bytes or report['shippedBytes'] != shipped:
+        raise ValueError('base size report mismatch')
+    if base_bytes > BASE_ROOTFS_BYTES_CEILING or shipped > BASE_SHIPPED_BYTES_CEILING:
+        raise ValueError('base rootfs size exceeds ceiling')
+    layers = manifest['layers']
+    if not isinstance(layers, list) or len(LAYER_CEILINGS) == 0:
+        raise ValueError('expected layer set is empty or invalid')
+    names = [layer['name'] for layer in layers]
+    expected = set(LAYER_CEILINGS)
+    actual = {entry.name for entry in (image / 'layers').iterdir()}
+    if len(names) != len(expected) or set(names) != expected or actual != expected:
+        raise ValueError('guest layer set mismatch')
+    devices = {entry['name']: entry['device'] for entry in manifest['layerDevices']}
+    if devices != LAYER_DEVICES:
+        raise ValueError('guest layer device contract mismatch')
+    for layer in layers:
+        name = layer['name']
+        directory = image / 'layers' / name
+        if {entry.name for entry in directory.iterdir()} != LAYER_FILES:
+            raise ValueError(f'{name} files mismatch')
+        layer_manifest = json.loads((directory / 'manifest.json').read_text())
+        packages = layer_manifest.pop('packages', None)
+        if layer_manifest != layer:
+            raise ValueError(f'{name} manifest mismatch')
+        if layer['format'] != 'squashfs' or layer['device'] != LAYER_DEVICES[name]:
+            raise ValueError(f'{name} format or device mismatch')
+        if layer['mountPoint'] != f'/run/gitvane/layers/{name}':
+            raise ValueError(f'{name} mount point mismatch')
+        if not layer['version'] or not isinstance(packages, list) or not packages:
+            raise ValueError(f'{name} package metadata missing')
+        uncompressed = positive_integer(layer, 'uncompressedBytes')
+        layer_shipped = positive_integer(layer, 'shippedBytes')
+        validate_image(directory / 'layer.squashfs', layer['sha256'], layer_shipped)
+        layer_report = validate_report(directory / 'size-report.json', architecture)
+        if layer_report['uncompressedBytes'] != uncompressed or layer_report['shippedBytes'] != layer_shipped:
+            raise ValueError(f'{name} size report mismatch')
+        uncompressed_ceiling, shipped_ceiling = LAYER_CEILINGS[name]
+        if uncompressed > uncompressed_ceiling or layer_shipped > shipped_ceiling:
+            raise ValueError(f'{name} size exceeds ceiling')
+    print(f'{architecture}: base {base_bytes}/{shipped} bytes; '
+          + ', '.join(f'{layer["name"]} {layer["uncompressedBytes"]}/{layer["shippedBytes"]} bytes'
+                      for layer in layers))
 
 
 if __name__ == '__main__':

@@ -22,6 +22,7 @@ const CLI_REQUEST_MAGIC: &[u8; 4] = b"GVT2";
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
+const UNAVAILABLE: &[u8; 4] = b"UNA1";
 const CANCELLATION: &[u8; 8] = b"\0\0\0\x04CAN1";
 const HEADER_BYTES: usize = 20;
 const CLI_HEADER_BYTES: usize = HEADER_BYTES + 2;
@@ -126,6 +127,12 @@ impl GuestTaskProtocol {
     pub fn acknowledge(&mut self, stream: &mut impl Read) -> Result<()> {
         let reply = read_frame(stream, ACKNOWLEDGEMENT.len(), None)
             .map_err(|_| invalid(MicroVmStage::Handshake))?;
+        if reply == UNAVAILABLE {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::GuestLayerUnavailable,
+            });
+        }
         if reply != ACKNOWLEDGEMENT {
             return Err(invalid(MicroVmStage::Handshake));
         }
@@ -134,6 +141,12 @@ impl GuestTaskProtocol {
 
     pub fn acknowledge_until(&mut self, stream: &mut impl Read, deadline: Instant) -> Result<()> {
         let reply = read_frame(stream, ACKNOWLEDGEMENT.len(), Some(deadline))?;
+        if reply == UNAVAILABLE {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::GuestLayerUnavailable,
+            });
+        }
         if reply != ACKNOWLEDGEMENT {
             return Err(invalid(MicroVmStage::Handshake));
         }

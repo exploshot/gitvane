@@ -3,7 +3,6 @@ import json
 import os
 import platform
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -15,13 +14,20 @@ OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 OCI_REFERENCE = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
 SHA256_DIGEST = re.compile(rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
-ARTIFACT_TYPE = 'application/vnd.gitvane.agent-guest.v1'
-LAYER_TYPES = {
+ARTIFACT_TYPE = 'application/vnd.gitvane.agent-guest.v2'
+BASE_TYPES = {
     'kernel': 'application/vnd.gitvane.agent-guest.kernel.v1',
-    'rootfs.img.gz': 'application/vnd.gitvane.agent-guest.rootfs-gzip.v1',
+    'rootfs.squashfs': 'application/vnd.gitvane.agent-guest.squashfs.v1',
     'manifest.json': 'application/vnd.gitvane.agent-guest.manifest.v1+json',
     'size-report.json': 'application/vnd.gitvane.agent-guest.size-report.v1+json',
 }
+LAYER_TYPES = {
+    'layer.squashfs': 'application/vnd.gitvane.agent-guest.layer-squashfs.v1',
+    'manifest.json': BASE_TYPES['manifest.json'],
+    'size-report.json': BASE_TYPES['size-report.json'],
+}
+ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain')
+ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
 CERTIFICATE_IDENTITY = (r'^https://github\.com/exploshot/next-git-gui/'
                         r'\.github/workflows/guest-image\.yml@refs/heads/main$')
 OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
@@ -32,6 +38,8 @@ PRIVATE_DIRECTORY_MODE = 0o700
 SINGLE_LINK = 1
 HOST_ARCHITECTURES = {'x86_64': 'x86_64-linux', 'AMD64': 'x86_64-linux',
                       'aarch64': 'aarch64-linux', 'arm64': 'aarch64-linux'}
+SQUASHFS_MAGIC = b'hsqs'
+PIN_FIELDS = 4
 
 
 def run(*command):
@@ -62,24 +70,41 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def validate_layers(document, directory):
+def read_pins(source, architecture):
+    pins = {}
+    for line in source.splitlines():
+        fields = line.split()
+        if len(fields) != PIN_FIELDS or ' '.join(fields) != line:
+            raise ValueError('malformed pins artifact line')
+        arch, artifact, reference, manifest_digest = fields
+        if arch not in ARCHITECTURES or artifact not in ARTIFACTS:
+            raise ValueError('unsupported pins artifact')
+        if OCI_REFERENCE.fullmatch(reference) is None or SHA256_DIGEST.fullmatch(manifest_digest) is None:
+            raise ValueError('malformed pins digest')
+        if (arch, artifact) in pins:
+            raise ValueError('duplicate pins artifact')
+        pins[arch, artifact] = (reference, manifest_digest)
+    expected = {(arch, artifact) for arch in ARCHITECTURES for artifact in ARTIFACTS}
+    if not expected or set(pins) != expected:
+        raise ValueError('missing pins artifact')
+    return {artifact: pins[architecture, artifact] for artifact in ARTIFACTS}
+
+
+def validate_oci(document, directory, expected_types):
     if document.get('artifactType') != ARTIFACT_TYPE:
         raise ValueError('unexpected OCI artifact type')
     layers = document.get('layers')
-    if not isinstance(layers, list) or len(layers) != len(LAYER_TYPES):
+    if not isinstance(layers, list) or len(layers) != len(expected_types):
         raise ValueError('unexpected OCI layer count')
     seen = set()
     for layer in layers:
-        if not isinstance(layer, dict):
+        if not isinstance(layer, dict) or not isinstance(layer.get('annotations'), dict):
             raise ValueError('invalid OCI layer')
-        annotations = layer.get('annotations')
-        if not isinstance(annotations, dict):
-            raise ValueError('missing OCI layer filename')
-        name = annotations.get('org.opencontainers.image.title')
-        if name not in LAYER_TYPES or name in seen:
+        name = layer['annotations'].get('org.opencontainers.image.title')
+        if name not in expected_types or name in seen:
             raise ValueError('unexpected or duplicate OCI layer')
         seen.add(name)
-        if layer.get('mediaType') != LAYER_TYPES[name]:
+        if layer.get('mediaType') != expected_types[name]:
             raise ValueError(f'{name} media type mismatch')
         digest = layer.get('digest')
         if not isinstance(digest, str) or not digest.startswith('sha256:') or SHA256_DIGEST.fullmatch(digest[7:]) is None:
@@ -89,66 +114,108 @@ def validate_layers(document, directory):
             raise ValueError(f'{name} OCI digest mismatch')
         if path.stat().st_size != layer.get('size'):
             raise ValueError(f'{name} OCI size mismatch')
-    if seen != set(LAYER_TYPES):
+    if seen != set(expected_types):
         raise ValueError('missing OCI layer')
 
 
-def validate_files(directory, oci_manifest):
-    entries = {entry.name for entry in directory.iterdir()}
-    if entries != set(LAYER_TYPES):
-        raise ValueError('unexpected guest image files')
-    for name in LAYER_TYPES:
-        entry = directory / name
-        info = entry.lstat()
+def validate_single(artifact, directory, oci_manifest, manifest_digest, architecture, base_manifest=None):
+    expected_types = BASE_TYPES if artifact == 'base' else LAYER_TYPES
+    if {entry.name for entry in directory.iterdir()} != set(expected_types):
+        raise ValueError(f'{artifact} files mismatch')
+    for name in expected_types:
+        info = (directory / name).lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != SINGLE_LINK:
-            raise ValueError(f'{name} must be a regular file')
-    validate_layers(oci_manifest, directory)
+            raise ValueError(f'{artifact}/{name} must be a regular file')
+    validate_oci(oci_manifest, directory, expected_types)
     manifest_path = directory / 'manifest.json'
-    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
-        raise ValueError('guest manifest is too large')
+    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES or sha256(manifest_path) != manifest_digest:
+        raise ValueError(f'{artifact} manifest digest mismatch')
     manifest = json.loads(manifest_path.read_text())
+    if artifact == 'base':
+        if manifest.get('arch') != architecture or manifest.get('format') != 'squashfs':
+            raise ValueError('guest architecture or format mismatch')
+        layers = manifest.get('layers')
+        if not isinstance(layers, list) or len(layers) != len(ARTIFACTS) - 1:
+            raise ValueError('unexpected guest layer set')
+        if {entry['name'] for entry in layers} != set(ARTIFACTS) - {'base'}:
+            raise ValueError('unexpected guest layer names')
+        if sha256(directory / 'kernel') != manifest['kernelSha256']:
+            raise ValueError('kernel manifest digest mismatch')
+        image = directory / 'rootfs.squashfs'
+        expected_sha = manifest['rootfsSha256']
+        expected_bytes = manifest['rootfsShippedBytes']
+    else:
+        if base_manifest is None:
+            raise ValueError('base manifest required for optional layer')
+        matching = [entry for entry in base_manifest['layers'] if entry['name'] == artifact]
+        manifest.pop('packages', None)
+        if len(matching) != 1 or matching[0] != manifest:
+            raise ValueError(f'{artifact} base manifest mismatch')
+        image = directory / 'layer.squashfs'
+        expected_sha = manifest['sha256']
+        expected_bytes = manifest['shippedBytes']
+    with image.open('rb') as stream:
+        if stream.read(len(SQUASHFS_MAGIC)) != SQUASHFS_MAGIC:
+            raise ValueError(f'{artifact} is not squashfs')
+    if sha256(image) != expected_sha or image.stat().st_size != expected_bytes:
+        raise ValueError(f'{artifact} image digest or size mismatch')
+    return manifest
+
+
+def install(pins_path, artifact):
     architecture = HOST_ARCHITECTURES.get(platform.machine())
-    if architecture is None or manifest.get('arch') != architecture:
-        raise ValueError('guest architecture does not match this host')
-    for name, field in (('kernel', 'kernelSha256'), ('rootfs.img.gz', 'rootfsSha256')):
-        digest = manifest.get(field)
-        if not isinstance(digest, str) or SHA256_DIGEST.fullmatch(digest) is None:
-            raise ValueError(f'{name} manifest digest is malformed')
-        if sha256(directory / name) != digest:
-            raise ValueError(f'{name} manifest digest mismatch')
-    report = json.loads((directory / 'size-report.json').read_text())
-    if report.get('arch') != architecture:
-        raise ValueError('guest size report architecture mismatch')
-
-
-def install(reference):
-    if OCI_REFERENCE.fullmatch(reference) is None:
-        raise ValueError('GUEST_IMAGE_REF must be the guest OCI digest reference')
-    run('cosign', 'verify', '--certificate-identity-regexp', CERTIFICATE_IDENTITY,
-        '--certificate-oidc-issuer', OIDC_ISSUER, reference)
+    if architecture is None:
+        raise ValueError('unsupported host architecture')
+    if artifact not in ARTIFACTS:
+        raise ValueError('unsupported guest artifact')
+    pins = read_pins(Path(pins_path).read_text(), architecture)
+    reference, manifest_digest = pins[artifact]
     destination_root = data_directory()
     destination_root.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIRECTORY_MODE)
-    destination = destination_root / GUEST_DIRECTORY
+    guest = destination_root / GUEST_DIRECTORY
+    destination = guest if artifact == 'base' else guest / 'layers' / artifact
+    base_manifest = None
+    if artifact != 'base':
+        guest_info = guest.lstat()
+        if not stat.S_ISDIR(guest_info.st_mode):
+            raise ValueError('base guest directory must be a directory')
+        base_path = guest / 'manifest.json'
+        info = base_path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != SINGLE_LINK
+                or info.st_size > MAX_MANIFEST_BYTES):
+            raise ValueError('base manifest must be a regular file')
+        if sha256(base_path) != pins['base'][1]:
+            raise ValueError('base manifest digest mismatch')
+        base_manifest = json.loads(base_path.read_text())
+        if base_manifest.get('arch') != architecture:
+            raise ValueError('base architecture mismatch')
+    run('cosign', 'verify', '--certificate-identity-regexp', CERTIFICATE_IDENTITY,
+        '--certificate-oidc-issuer', OIDC_ISSUER, reference)
     with tempfile.TemporaryDirectory(prefix='.guest-image-', dir=destination_root) as temporary:
-        oci_manifest_path = Path(temporary) / 'oci-manifest.json'
-        run('oras', 'manifest', 'fetch', '--output', str(oci_manifest_path), reference)
-        if sha256(oci_manifest_path) != reference.rsplit('@sha256:', 1)[1]:
-            raise ValueError('OCI manifest digest mismatch')
-        oci_manifest = json.loads(oci_manifest_path.read_text())
-        staged = Path(temporary) / GUEST_DIRECTORY
+        oci_path = Path(temporary) / 'oci-manifest.json'
+        run('oras', 'manifest', 'fetch', '--output', str(oci_path), reference)
+        if sha256(oci_path) != reference.rsplit('@sha256:', 1)[1]:
+            raise ValueError(f'{artifact} OCI manifest digest mismatch')
+        oci_manifest = json.loads(oci_path.read_text())
+        staged = Path(temporary) / artifact
         staged.mkdir(mode=PRIVATE_DIRECTORY_MODE)
         run('oras', 'pull', '--output', str(staged), reference)
-        validate_files(staged, oci_manifest)
+        validate_single(artifact, staged, oci_manifest, manifest_digest, architecture, base_manifest)
         if destination.exists() or destination.is_symlink():
             raise ValueError(f'{destination} already exists; remove it before installing')
+        if artifact != 'base' and destination.parent.exists():
+            parent_info = destination.parent.lstat()
+            if not stat.S_ISDIR(parent_info.st_mode):
+                raise ValueError('layer directory must be a directory')
+        destination.parent.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIRECTORY_MODE)
         staged.rename(destination)
     print(destination)
 
 
 def main():
     try:
-        install(os.environ.get('GUEST_IMAGE_REF', ''))
-    except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
+        install(os.environ.get('GUEST_IMAGE_PINS_FILE', ''), os.environ.get('GUEST_IMAGE_ARTIFACT', 'base'))
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, json.JSONDecodeError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'guest image install failed: {error}') from error
 
 

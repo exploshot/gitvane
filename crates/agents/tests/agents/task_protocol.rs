@@ -19,7 +19,21 @@ use shared_types::microvm::{GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
-const DECLARED_COMMAND_COUNT: usize = 14;
+const DECLARED_COMMAND_COUNT: usize = 18;
+const UNAVAILABLE_REPLY: &[u8] = b"\0\0\0\x04UNA1";
+
+#[test]
+fn unavailable_guest_layer_has_typed_refusal() {
+    let mut reply = Cursor::new(UNAVAILABLE_REPLY);
+    let error = GuestTaskProtocol::new().acknowledge(&mut reply).expect_err("unavailable layer");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
+        }
+    ));
+}
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
 const TEST_WINDOW: Duration = Duration::from_secs(2);

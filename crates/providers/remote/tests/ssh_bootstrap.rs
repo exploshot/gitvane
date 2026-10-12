@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use providers_remote::{
     DaemonDeploymentConsent, DeploymentConsentToken, SshConnectConfig, SshStagingConfig,
     StagedDaemon, VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
@@ -11,7 +9,6 @@ use providers_remote::{
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteConnectError, RemoteConnectPhase};
 use std::fs;
-use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -55,18 +52,21 @@ fn resource_fixture(root: &Path) -> PathBuf {
     let sidecars = resources.join("sidecars");
     fs::create_dir_all(&guest).unwrap();
     fs::create_dir_all(&sidecars).unwrap();
-    let mut compressor = GzEncoder::new(Vec::new(), Compression::default());
-    compressor.write_all(ROOTFS_BYTES).unwrap();
-    let compressed = compressor.finish().unwrap();
     let arch = format!("{}-linux", resource_target().arch());
     fs::write(guest.join("kernel"), KERNEL_BYTES).unwrap();
-    fs::write(guest.join("rootfs.img.gz"), &compressed).unwrap();
+    fs::write(guest.join("rootfs.squashfs"), ROOTFS_BYTES).unwrap();
     let manifest = serde_json::json!({
         "arch": arch.clone(),
         "kernelSha256": digest(KERNEL_BYTES),
-        "rootfsSha256": digest(&compressed),
-        "rootfsUncompressedSha256": digest(ROOTFS_BYTES),
-        "rootfsUncompressedBytes": ROOTFS_BYTES.len(),
+        "rootfsSha256": digest(ROOTFS_BYTES),
+                "rootfsUncompressedBytes": ROOTFS_BYTES.len(),
+        "rootfsShippedBytes": ROOTFS_BYTES.len(),
+        "format": "squashfs",
+        "layers": [
+            {"name":"codex","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/codex","device":"/dev/vdc","format":"squashfs"},
+            {"name":"claude-code","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/claude-code","device":"/dev/vdd","format":"squashfs"},
+            {"name":"rust-toolchain","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/rust-toolchain","device":"/dev/vde","format":"squashfs"}
+        ],
     });
     fs::write(guest.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
     for name in ["cloud-hypervisor", "virtiofsd"] {
@@ -100,11 +100,11 @@ fn rewrite_manifest(path: &Path, field: &str, value: serde_json::Value) {
 }
 
 #[test]
-fn resource_bundle_rejects_invalid_uncompressed_rootfs_digest() {
+fn resource_bundle_rejects_invalid_rootfs_digest() {
     let root = tempfile::tempdir().unwrap();
     let resources = resource_fixture(root.path());
     let manifest = resources.join("guest-image/manifest.json");
-    rewrite_manifest(&manifest, "rootfsUncompressedSha256", serde_json::json!(digest(b"wrong")));
+    rewrite_manifest(&manifest, "rootfsSha256", serde_json::json!(digest(b"wrong")));
     assert!(matches!(
         VerifiedResourceBundle::open(&resources, resource_target()),
         Err(RemoteConnectError::ResourceBundleUnavailable)
@@ -112,15 +112,11 @@ fn resource_bundle_rejects_invalid_uncompressed_rootfs_digest() {
 }
 
 #[test]
-fn resource_bundle_rejects_invalid_uncompressed_rootfs_length() {
+fn resource_bundle_rejects_invalid_shipped_rootfs_length() {
     let root = tempfile::tempdir().unwrap();
     let resources = resource_fixture(root.path());
     let manifest = resources.join("guest-image/manifest.json");
-    rewrite_manifest(
-        &manifest,
-        "rootfsUncompressedBytes",
-        serde_json::json!(ROOTFS_BYTES.len() - 1),
-    );
+    rewrite_manifest(&manifest, "rootfsShippedBytes", serde_json::json!(ROOTFS_BYTES.len() - 1));
     assert!(matches!(
         VerifiedResourceBundle::open(&resources, resource_target()),
         Err(RemoteConnectError::ResourceBundleUnavailable)

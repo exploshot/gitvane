@@ -11,6 +11,7 @@ import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfi
 import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_MINIMUMS } from '@/constants/graphWorkspace'
+import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
 import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
@@ -95,7 +96,7 @@ describe('GcCommitGraphPanel', () => {
     await wrapper.setProps({ query: 'feature' })
     commands.getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'internal', message: 'History page failed' } })
       .mockResolvedValueOnce({ status: 'ok', data: {
-        snapshotId: 'history-snapshot', nodes: [], layout: [], openingRails: [],
+        snapshotId: 'history-snapshot', refs: [], nodes: [], layout: [], openingRails: [],
         nextCursor: null, hasMore: false, truncation: null,
       } })
     wrapper.getComponent({ name: LIST_NAME }).vm.$emit('loadMore')
@@ -115,7 +116,7 @@ describe('GcCommitGraphPanel', () => {
     await wrapper.setProps({ query: 'feature' })
     commands.getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'internal', message: 'History page failed' } })
       .mockResolvedValueOnce({ status: 'ok', data: {
-        snapshotId: 'history-snapshot', nodes: [], layout: [], openingRails: [],
+        snapshotId: 'history-snapshot', refs: [], nodes: [], layout: [], openingRails: [],
         nextCursor: null, hasMore: false, truncation: null,
       } })
     seedGraphPin(REPO_PATH, branch.fullName)
@@ -325,8 +326,8 @@ describe('GcCommitGraphPanel', () => {
     indexed.vm.$emit('railWidth', 144)
     await nextTick()
     expect(header.props('requiredRail')).toBe(144)
-    expect(header.props('widths')?.graph).toBe(144)
-    expect(indexed.props('widths').graph).toBe(144)
+    expect(header.props('widths')?.graph).toBe(COMMIT_GRAPH_MAX_RAIL_WIDTH_PX)
+    expect(indexed.props('widths').graph).toBe(COMMIT_GRAPH_MAX_RAIL_WIDTH_PX)
 
     await wrapper.setProps({ query: 'feature' })
     expect(wrapper.findComponent({ name: INDEXED_NAME }).exists()).toBe(false)

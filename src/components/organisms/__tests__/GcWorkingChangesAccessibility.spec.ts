@@ -3,16 +3,18 @@ import { createPinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 
-const { listDiffFiles } = vi.hoisted(() => ({ listDiffFiles: vi.fn().mockResolvedValue({ status: 'ok', data: [] }) }))
+const { listDiffFiles } = vi.hoisted(() => ({ listDiffFiles: vi.fn() }))
 vi.mock('@/stores/repository', () => ({ useRepositoryStore: () => ({ listDiffFiles }) }))
 vi.mock('@/composables/useDiffStatsViewport', () => ({ useDiffStatsViewport: () => ({ refresh: vi.fn() }) }))
 enableAutoUnmount(afterEach)
 
 it('keeps each staging action beside an independent native disclosure button', async () => {
+  listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
   const mutateFiles = vi.fn()
   const wrapper = mount(GcWorkingChangesLists, { props: {
-    repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {}, selectedPath: null,
+    repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [diffFile], stats: {}, selectedPath: null,
     loadedFor: { repoPath: '/repo', target: JSON.stringify(['workdirToIndex']) }, target: { kind: 'workdirToIndex' }, query: '', revision: 1, stagingEnabled: true, mutateFiles,
   }, global: { plugins: [createPinia()] } })
   await flushPromises()

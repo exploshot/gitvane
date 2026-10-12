@@ -49,6 +49,12 @@ useBackgroundStatusTask({
   repoPath: () => props.repoPath, subject: () => CONFLICT_COPY.loading,
   failure: () => isSchedulerSaturated(error.value) ? null : error.value?.message ?? null,
 })
+watch(() => error.value?.message, failure => {
+  if (failure && !isSchedulerSaturated(error.value) && !messages.items.some(item => item.text === failure)) {
+    messages.add({ key: `${props.repoPath}:conflicts:${failure}`, severity: 'error',
+      source: CONFLICT_COPY.loading, text: failure, detail: error.value?.code })
+  }
+})
 
 const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT
   && (props.rebaseRequest !== null || props.mergeRequest !== null))

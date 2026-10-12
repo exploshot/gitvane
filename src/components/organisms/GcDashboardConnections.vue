@@ -23,6 +23,7 @@ import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { useProvidersStore } from '@/stores/providers'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
+import { useMessagesStore } from '@/stores/messages'
 import type { PrInboxBucket, PrInboxPage } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{ bucket?: PrInboxBucket | null }>(), { bucket: null })
@@ -33,10 +34,17 @@ const inbox = usePullRequestInboxStore()
 const shell = useShellStore()
 const { accounts } = storeToRefs(providers)
 const { pages, loading, syncing, error, syncError } = storeToRefs(store)
+const messages = useMessagesStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
   subject: () => copy.loading, failure: () => error.value })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => syncing.value,
   subject: () => copy.refreshing, failure: () => syncError.value })
+watch(syncError, failure => {
+  if (failure && !messages.items.some(item => item.detail === failure)) messages.add({
+    key: `dashboard-pr:sync:${failure}`, severity: 'error', source: copy.title,
+    text: copy.refreshFailed, detail: failure,
+  })
+})
 const accountKey = computed(() => JSON.stringify(accounts.value.map(account => [account.connectionId, account.login])))
 const groups = computed(() => DASHBOARD_PR_BUCKETS.filter(bucket => props.bucket === null || props.bucket === bucket).map(bucket => ({ bucket, page: pages.value[bucket], notice: pageNotice(pages.value[bucket], bucket) })))
 const filterTabs = [

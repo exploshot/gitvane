@@ -94,7 +94,7 @@ describe('working file editing in the diff panel', () => {
     expect(taskId).toBeDefined()
     finish({ status: 'error', error: { code: 'git', message: 'File unavailable' } })
     await flushPromises()
-    expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null)
+    expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null, true, undefined)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'File unavailable')).toBe(true)
     expect(wrapper.find(ERROR).exists()).toBe(false)
@@ -139,7 +139,7 @@ describe('working file editing in the diff panel', () => {
     await wrapper.get(INPUT).setValue('é'.repeat(SOURCE_EDIT.maximumBytes / 2 + 1))
 
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
-    expect(wrapper.get(ERROR).text()).toBe(SOURCE_EDIT_COPY.tooLarge)
+    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.tooLarge)).toBe(true)
     expect(readDraft(draftKey('/repo', 'after.ts'))?.content).toBe(EDITED)
 
     await wrapper.setProps({ path: 'another.ts' })
@@ -156,7 +156,7 @@ describe('working file editing in the diff panel', () => {
     await flushPromises()
 
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
-    expect(wrapper.get(ERROR).text()).toBe(SOURCE_EDIT_COPY.stale)
+    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.stale)).toBe(true)
     expect(wrapper.get(SAVE).attributes('disabled')).toBeUndefined()
     expect(wrapper.get(RELOAD).text()).toBe(SOURCE_EDIT_COPY.reload)
     expect(wrapper.get(RELOAD).attributes('title')).toBe(SOURCE_EDIT_COPY.reloadReason)
@@ -188,11 +188,11 @@ describe('working file editing in the diff panel', () => {
     await flushPromises()
     await wrapper.setProps({ editPending: true })
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
-    expect(wrapper.get(ERROR).text()).toBe(SOURCE_EDIT_COPY.stale)
+    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.stale)).toBe(true)
     expect(wrapper.get(SAVE).attributes('disabled')).toBeDefined()
     expect(wrapper.get(RELOAD).attributes('disabled')).toBeDefined()
     await wrapper.setProps({ editPending: false })
-    expect(wrapper.get(ERROR).text()).toBe(SOURCE_EDIT_COPY.stale)
+    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.stale)).toBe(true)
     expect(wrapper.get(SAVE).attributes('disabled')).toBeUndefined()
     expect(readWorkingFile).toHaveBeenCalledTimes(1)
     expect(save).toHaveBeenCalledTimes(1)
@@ -230,7 +230,7 @@ describe('working file editing in the diff panel', () => {
     await openEditor(wrapper)
 
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
-    expect(wrapper.get(ERROR).text()).toBe(SOURCE_EDIT_COPY.stale)
+    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.stale)).toBe(true)
     expect(wrapper.find(RELOAD).exists()).toBe(true)
     expect(readDraft(draftKey('/repo', 'after.ts'))?.content).toBe(EDITED)
   })
@@ -284,7 +284,7 @@ describe('working file editing in the diff panel', () => {
     await openEditor(wrapper)
 
     expect(wrapper.find(INPUT).exists()).toBe(false)
-    expect(wrapper.get(ERROR).text()).toBe(SOURCE_EDIT_COPY.draftLimit)
+    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.draftLimit)).toBe(true)
     expect(readDraft(draftKey('/repo', 'file-0.ts'))?.content).toBe(`${EDITED}0`)
     expect(readDraft(draftKey('/repo', 'one-too-many.ts'))).toBeUndefined()
   })
@@ -307,7 +307,7 @@ describe('working file editing in the diff panel', () => {
     await openEditor(wrapper)
 
     expect(wrapper.find(INPUT).exists()).toBe(false)
-    expect(wrapper.get(ERROR).text()).toBe(SOURCE_UNAVAILABLE_COPY.notUtf8)
+    expect(useMessagesStore().items.some(item => item.text === SOURCE_UNAVAILABLE_COPY.notUtf8)).toBe(true)
     expect(save).not.toHaveBeenCalled()
     await wrapper.get(CANCEL).trigger('click')
     expect(wrapper.find(EDIT).exists()).toBe(true)

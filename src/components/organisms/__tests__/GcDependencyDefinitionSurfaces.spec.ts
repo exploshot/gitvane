@@ -148,7 +148,8 @@ describe('dependency definition surfaces', () => {
     expect(failed.attributes('data-state')).not.toBe(unconfiguredState)
     expect(failed.text()).not.toContain(ADVISORY_CONFIGURATION_COPY.failed.title)
     expect(failed.text()).not.toContain(ADVISORY_CONFIGURATION_COPY.notConfigured.title)
-    expect(failed.get('svg').html()).not.toBe(unconfiguredIcon)
+    expect(failed.find('svg').exists()).toBe(false)
+    expect(unconfiguredIcon.length).toBeGreaterThan(0)
     expect(failed.classes()).not.toContain(GREEN_CLASS)
     expect(failed.find(`.${GREEN_CLASS}`).exists()).toBe(false)
 

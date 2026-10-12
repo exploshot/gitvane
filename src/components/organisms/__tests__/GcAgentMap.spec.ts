@@ -2,7 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
-import { AGENT_MAP_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { agentRun } from '@/tests/support/agentRunFixtures'
 import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunDetail } from '@/types/generated/bindings'
@@ -51,7 +51,7 @@ describe('GcAgentMap', () => {
     await wrapper.setProps({ selectedRunId: run.runId, selectedRun: run,
       detail: { run, worktreeAvailability: 'missing', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
         egressDenials: [], egressDenialOverflow: 0 } })
-    expect(wrapper.get('.agents-map-inspector').text()).toContain(run.runId)
+    expect(wrapper.get('.agents-map-inspector').text()).toContain(run.runId.slice(0, AGENT_MAP_LAYOUT.shortId))
     expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_WORKBENCH_COPY.unknown)
     expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_MAP_COPY.unavailableWorktree)
     await wrapper.get('.agents-map-inspector button').trigger('click')
@@ -65,7 +65,7 @@ describe('GcAgentMap', () => {
     const wrapper = mount(GcAgentMap, { props: { ...baseProps, runs: [run], selectedRunId: run.runId,
       selectedRun: run, historyPhase: 'loading' } })
     const inspector = wrapper.get('[data-ui="agent-workspace.map.inspector"]')
-    expect(inspector.text()).toContain(run.runId)
+    expect(inspector.text()).toContain(run.runId.slice(0, AGENT_MAP_LAYOUT.shortId))
     expect(inspector.find('[data-ui="agent-workspace.map.current-step"]').exists()).toBe(false)
     expect(inspector.find('[data-ui="agent-workspace.map.latest-event"]').exists()).toBe(false)
     expect(inspector.text()).not.toContain(AGENT_MAP_COPY.unavailableWorktree)
@@ -127,7 +127,7 @@ describe('GcAgentMap', () => {
       selectedRun: run, recordedLog: { phase: 'ready' as const, text: 'alpha\nbeta' } } })
     expect(wrapper.findAll('[data-ui^="agent-workspace.map.console."]').length).toBeGreaterThan(0)
     await wrapper.get('[data-ui="agent-workspace.map.console.raw"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map.console.raw"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-ui="agent-workspace.map.console.raw"]').attributes('aria-selected')).toBe('true')
     await wrapper.get('[data-ui="agent-workspace.map.log-filter"]').setValue('beta')
     expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe('beta')
     await wrapper.get('[data-ui="agent-workspace.map.console.commands"]').trigger('click')

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
-import { GRAPH_HOVER_DELAY_MS } from '@/constants/graphWorkspace'
+import { GRAPH_HOVER_DELAY_MS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
+import { useMessagesStore } from '@/stores/messages'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { GRAPH_COLUMN_IDS } from '@/constants/graphWorkspace'
@@ -21,7 +22,6 @@ const RESIZE_FRAME_FLUSH_MS = 20
 const VIEWPORT_HEIGHT_PX = 280
 const FIXTURE_SIZE = 100
 const FORMER_LANE_LIMIT = 24
-const FORMER_RAIL_CAP_PX = 144
 const FIXTURE_NOW_MS = 1_700_000_000_000
 const observers: RecordingResizeObserver[] = []
 
@@ -131,6 +131,7 @@ describe('GcCommitGraphList', () => {
     await wrapper.trigger('scroll')
     const updated = [makeCommit(FIXTURE_SIZE), ...commits]
     await wrapper.setProps({ commits: updated, layout: fixtureLayout(updated) })
+    await nextTick()
     expect(wrapper.element.scrollTop).toBe(0)
     expect(renderedIndices(wrapper)).toContain(0)
   })
@@ -153,7 +154,7 @@ describe('GcCommitGraphList', () => {
     const wrapper = mountList(first)
     await wrapper.setProps({ query: 'older subject', canLoadMore: true, searchComplete: false })
     expect(wrapper.emitted('loadMore')).toHaveLength(1)
-    expect(wrapper.text()).toContain('Search is incomplete')
+    expect(useMessagesStore().items.some(item => item.text === GRAPH_WORKSPACE_COPY.searchIncomplete)).toBe(true)
     expect(wrapper.text()).not.toContain('No commits or worktrees match')
 
     await wrapper.setProps({ loadingMore: true })
@@ -169,7 +170,7 @@ describe('GcCommitGraphList', () => {
     await wrapper.setProps({ loadingMore: false, canLoadMore: false, searchComplete: true })
     expect(wrapper.emitted('loadMore')).toHaveLength(2)
     expect(wrapper.findAllComponents(GcCommitGraphRow).map(row => row.props('commit').sha)).toEqual([older.sha])
-    expect(wrapper.text()).not.toContain('Search is incomplete')
+    expect(wrapper.text()).not.toContain(GRAPH_WORKSPACE_COPY.searchIncomplete)
     expect(wrapper.text()).not.toContain('No commits or worktrees match')
 
     await wrapper.setProps({ query: 'missing subject' })
@@ -179,7 +180,7 @@ describe('GcCommitGraphList', () => {
   it('keeps partial results visible when the history snapshot ends at its limit', async () => {
     const wrapper = mountList([makeCommit(0)])
     await wrapper.setProps({ query: 'missing subject', canLoadMore: false, searchComplete: false })
-    expect(wrapper.text()).toContain('Search is incomplete')
+    expect(useMessagesStore().items.some(item => item.text === GRAPH_WORKSPACE_COPY.searchIncomplete)).toBe(true)
     expect(wrapper.text()).not.toContain('No commits or worktrees match')
   })
 
@@ -313,14 +314,14 @@ describe('GcCommitGraphList', () => {
     observers[0]!.resize(wrapper.element, 0)
     await vi.advanceTimersByTimeAsync(RESIZE_FRAME_FLUSH_MS)
     await wrapper.setProps({ query: 'absent', revealTarget: { kind: 'commit', sha: makeCommit(80).sha } })
-    expect(wrapper.text()).toContain('The selected item is not in the loaded history.')
+    expect(useMessagesStore().items.some(item => item.text === GRAPH_WORKSPACE_COPY.revealUnavailable)).toBe(true)
     await wrapper.setProps({ query: '' })
     expect(wrapper.element.scrollTop).toBe(0)
     observers[0]!.resize(wrapper.element, VIEWPORT_HEIGHT_PX)
     await vi.advanceTimersByTimeAsync(RESIZE_FRAME_FLUSH_MS)
     expect(wrapper.element.scrollTop).toBe(79 * COMMIT_ROW_HEIGHT_PX)
     expect(renderedIndices(wrapper)).toContain(80)
-    expect(wrapper.text()).not.toContain('The selected item is not in the loaded history.')
+    expect(wrapper.text()).not.toContain(GRAPH_WORKSPACE_COPY.revealUnavailable)
   })
 
   it('reports an unloaded target without jumping to an unrelated commit', async () => {
@@ -330,9 +331,9 @@ describe('GcCommitGraphList', () => {
     await wrapper.trigger('scroll')
     await wrapper.setProps({ revealTarget: { kind: 'commit', sha: makeCommit(500).sha } })
     expect(wrapper.element.scrollTop).toBe(10 * COMMIT_ROW_HEIGHT_PX)
-    expect(wrapper.text()).toContain('The selected item is not in the loaded history.')
+    expect(useMessagesStore().items.some(item => item.text === GRAPH_WORKSPACE_COPY.revealUnavailable)).toBe(true)
     await wrapper.setProps({ revealTarget: null })
-    expect(wrapper.text()).not.toContain('The selected item is not in the loaded history.')
+    expect(wrapper.text()).not.toContain(GRAPH_WORKSPACE_COPY.revealUnavailable)
   })
 
   it('retains admitted row arrays while scrolling within the same row window', async () => {
@@ -545,7 +546,7 @@ describe('GcCommitGraphList', () => {
     const laneCount = canvas.props('laneCount')
     expect(laneCount).toBe(parentCount)
     const expectedRailWidth = Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount(laneCount) * COMMIT_GRAPH_LANE_WIDTH_PX)
-    if (parentCount === COMMIT_GRAPH_VISIBLE_LANE_LIMIT) expect(expectedRailWidth).toBeGreaterThan(FORMER_RAIL_CAP_PX)
+    if (parentCount > COMMIT_GRAPH_VISIBLE_LANE_LIMIT) expect(expectedRailWidth).toBe(COMMIT_GRAPH_MAX_RAIL_WIDTH_PX)
     const emittedRailWidths = wrapper.emitted('railWidth')
     expect(emittedRailWidths).toBeDefined()
     expect(emittedRailWidths?.at(-1)).toEqual([expectedRailWidth])

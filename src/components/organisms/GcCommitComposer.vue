@@ -38,9 +38,16 @@ const tasks = useBackgroundTasksStore()
 const messages = useMessagesStore()
 const workspace = useWorkspaceStore()
 const actions = useRepositoryCommands()
-const { pending, busy, error, errorCode, notice, stagedCount } = actions
+const { pending, busy, error, errorCode, notice, commitOutput, stagedCount } = actions
 watch(notice, message => {
   if (message) messages.add({ key: `${repository.repoPath}:${message}`, severity: 'info', source: copy.commit, text: message })
+})
+watch(commitOutput, output => {
+  for (const line of output) {
+    const text = line.trim()
+    if (text) messages.add({ key: `${repository.repoPath}:hook:${text}`,
+      severity: 'warning', source: copy.commit, text })
+  }
 })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value,
   repoPath: () => repository.repoPath, subject: () => copy.working,

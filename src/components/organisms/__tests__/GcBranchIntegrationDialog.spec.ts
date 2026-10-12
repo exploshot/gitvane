@@ -68,7 +68,7 @@ describe('branch integration recovery', () => {
 
     expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalled()
     expect(integration.recoveryUnavailable).toBe('remoteRepository')
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === BRANCH_INTEGRATION_COPY.recoveryRemoteUnavailable)).toBe(true)
     expect(integration.sessions).toEqual([])
 
     useRepositoryStore().$patch({ repoPath: '/repo' })
@@ -96,7 +96,7 @@ describe('branch integration recovery', () => {
     expect(integration.recoveryUnavailable).toBe('remoteRepository')
     expect(integration.sessions).toEqual([])
     expect(integration.mergeRequest).not.toEqual(request)
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useMessagesStore().items.some(item => item.text === BRANCH_INTEGRATION_COPY.recoveryRemoteUnavailable)).toBe(true)
   })
 
   it('discards a pending moved commit page after switching repositories', async () => {
@@ -381,8 +381,9 @@ describe('branch integration copy', () => {
       sourceWorktreePath: '/repo', paths: ['file.txt'], pause: null,
     }
     const dialog = mountDialog()
-    expect(dialog.get('[data-integration-conflict]').text()).not.toContain(path)
-    expect(dialog.get('[data-integration-conflict]').text()).toContain('Open conflict resolution')
+    expect(dialog.text()).not.toContain(path)
+    expect(dialog.get('[data-integration-inspect-conflicts]').text()).toBe(BRANCH_INTEGRATION_COPY.inspectConflicts)
+    expect(useMessagesStore().items.some(item => item.text === BRANCH_INTEGRATION_COPY.conflicted)).toBe(true)
   })
 
   it('NGG-1656 puts every operation radio in one named group', async () => {
@@ -618,7 +619,7 @@ describe('branch integration drag and drop', () => {
     await flushPromises()
     expect(commands.integrateBranches).toHaveBeenCalledWith('/repo', expect.objectContaining({ operation: 'fastForward' }))
     expect(useMessagesStore().items.at(-1)?.text).toContain('2 commits integrated')
-    expect(dialog.get('[data-integration-undo]').text()).toContain(`${main.fullName}@{1}`)
+    expect(dialog.get('[data-integration-undo]').text()).toContain(BRANCH_INTEGRATION_COPY.undoReference(`${main.fullName}@{1}`))
     expect(dialog.get('[data-integration-moved-commits]').text()).toContain(feature)
     expect(useBranchIntegrationStore().choice).toBeNull()
     await dialog.get('[data-integration-undo-action]').trigger('click')

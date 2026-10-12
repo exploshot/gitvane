@@ -98,7 +98,7 @@ describe('GcAgentBusPanel', () => {
     mocks.listBusInbox.mockResolvedValueOnce({ rows: [incoming, outgoing], nextSeq: 2, hasMore: false })
     const wrapper = mount(GcAgentBusPanel, { props: { principalId: principal }, global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-bus.thread.thread"]').text()).toContain('(2)')
+    expect(wrapper.get('[data-ui="agent-bus.thread.thread"]').text()).toContain(String([incoming, outgoing].length))
     await wrapper.get('[data-ui="agent-bus.thread.thread"]').trigger('click')
     await flushPromises()
     expect(wrapper.findAll('[data-ui="agent-bus.body"]').map(item => item.text())).toEqual([body, 'my reply'])

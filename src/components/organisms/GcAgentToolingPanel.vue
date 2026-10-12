@@ -13,13 +13,25 @@ import {
   agentToolingFailureLabel, toolDecisionLabel,
 } from '@/constants/agentTooling'
 import { useAgentToolingStore } from '@/stores/agentTooling'
+import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunId, GitVaneTool } from '@/types/generated/bindings'
 
 const props = defineProps<{ repositoryPath: string; runId: AgentRunId }>()
 const tooling = useAgentToolingStore()
+const messages = useMessagesStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => tooling.loading,
   repoPath: () => props.repositoryPath, subject: () => copy.loading,
   failure: () => tooling.error === null ? null : agentToolingFailureLabel(tooling.error) })
+watch(() => [tooling.error, tooling.previewError, tooling.auditError, tooling.scopeError, tooling.configurationError], failures => {
+  for (const [index, failure] of failures.entries()) {
+    if (failure === null) continue
+    const text = agentToolingFailureLabel(failure)
+    if (!messages.items.some(item => item.text === text)) messages.add({
+      key: JSON.stringify([props.repositoryPath, props.runId, index, failure.refusal]),
+      severity: 'error', source: copy.loading, text,
+    })
+  }
+})
 const selectedTools = ref<GitVaneTool[]>([])
 const selectedServerId = ref('')
 

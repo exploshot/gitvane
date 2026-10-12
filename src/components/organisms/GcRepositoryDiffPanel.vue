@@ -14,6 +14,7 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useDiffContext } from '@/composables/useDiffContext'
 import { useWorkingFileEditor } from '@/composables/useWorkingFileEditor'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useMessagesStore } from '@/stores/messages'
 import { applyTextareaEdit } from '@/composables/sourceEditText'
 import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
@@ -64,6 +65,7 @@ const editor = useWorkingFileEditor(
 )
 watch(() => props.contextKey ?? props.comparison, () => editor.detach(), { flush: 'sync' })
 const { phase: editorPhase, content: editorContent, error: editorError, dirty, busy, stale } = editor
+const messages = useMessagesStore()
 useBackgroundStatusTask({ kind: 'component-progress',
   status: () => ({ state: editorPhase.value === 'loading', error: editorError.value }),
   repoPath: () => props.repoPath ?? null, subject: () => SOURCE_EDIT_COPY.loading,
@@ -72,6 +74,12 @@ useBackgroundStatusTask({ kind: 'component-progress',
   status: () => props.hydrationStatus ?? { state: false, error: null },
   repoPath: () => props.repoPath ?? null, subject: () => DIFF_COPY.loadingFile,
   identityKey: () => diffContextKey.value })
+watch(editorError, failure => {
+  if (failure && !messages.items.some(item => item.text === failure)) messages.add({
+    key: JSON.stringify([props.repoPath, props.path, 'editor', failure]),
+    severity: 'error', source: SOURCE_EDIT_COPY.label, text: failure,
+  })
+})
 const textareaContent = computed(() => editorContent.value.replace(/\r\n?/g, '\n'))
 const editorBlocked = computed(() => busy.value || props.file === undefined || props.editPending === true || props.loading === true || props.error != null)
 const inputBlocked = computed(() => busy.value || props.editPending === true && props.loading !== true)
@@ -141,6 +149,7 @@ function onInput(event: Event): void {
           v-if="editable !== true"
           class="read-only"
           data-ui="repo.diff.read-only"
+          :title="SOURCE_EDIT_COPY.readOnlyReason"
         >
           {{ SOURCE_EDIT_COPY.readOnly }}
         </span>
@@ -219,6 +228,7 @@ function onInput(event: Event): void {
         <GcButton size="inline" variant="subtle"
           v-if="stale"
           data-ui="repo.diff.editor-reload"
+          :title="SOURCE_EDIT_COPY.reloadReason"
           :disabled="editorBlocked"
           @click="editor.reload"
         >

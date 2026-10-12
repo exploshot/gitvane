@@ -183,6 +183,7 @@ describe('GcCommitComposer', () => {
     await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(true))
     await wrapper.get(field('summary')).setValue('Plain subject')
     await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text === copy.messageExpectedConventional)).toBe(true))
+    await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(true))
     expect(wrapper.find(field('messageWarning')).exists()).toBe(false)
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeUndefined()
     await wrapper.get(field('suggestion')).find('button').trigger('click')
@@ -294,8 +295,8 @@ describe('GcCommitComposer', () => {
     await wrapper.get(field('summary')).setValue('Commit with warning')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(wrapper.get(field('output')).text()).toContain('stdout warning')
-    expect(wrapper.get(field('output')).text()).toContain('stderr warning')
+    expect(useMessagesStore().items.some(item => item.text === 'stdout warning')).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === 'stderr warning')).toBe(true)
   })
 
   it('uses effective Git identity with collapsed options and joins summary and description', async () => {
@@ -428,7 +429,8 @@ describe('GcCommitComposer', () => {
     const { wrapper } = composer()
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes(copy.identityFailed))).toBe(true)
+    const expected = kind === 'typed' ? 'Invalid configured identity' : kind === 'rejected' ? 'Config read failed' : copy.invalid
+    expect(useMessagesStore().items.some(item => item.text === expected)).toBe(true)
     expect(wrapper.get('details').attributes('open')).toBeDefined()
     expect(value(wrapper, 'authorEmail')).toBe('')
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
@@ -749,7 +751,7 @@ describe('commit draft amend target', () => {
 
     const second = mountComposer(context.pinia)
     await flushPromises()
-    expect(second.get(field('amendStale')).text()).toBe(copy.amendHeadChanged)
+    expect(useMessagesStore().items.some(item => item.text === copy.amendHeadChanged)).toBe(true)
     expect(second.get(field('submit')).attributes('disabled')).toBeDefined()
     expect(context.workspace.commitDrafts[context.tab]?.revision).toBe(invalidatedRevision)
     await second.get('form').trigger('submit')
@@ -801,7 +803,7 @@ describe('commit draft amend target', () => {
     context.repository.$patch({ status: statusOf(nextSha) })
     await flushPromises()
 
-    expect(wrapper.get(field('amendStale')).text()).toBe(copy.amendHeadChanged)
+    expect(useMessagesStore().items.some(item => item.text === copy.amendHeadChanged)).toBe(true)
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -866,7 +868,7 @@ describe('commit draft amend target', () => {
     context.repository.$patch({ status: statusOf(null) })
     await flushPromises()
 
-    expect(wrapper.get(field('amendUnknown')).text()).toBe(copy.amendHeadUnknown)
+    expect(useMessagesStore().items.some(item => item.text === copy.amendHeadUnknown)).toBe(true)
     expect(wrapper.find(field('amendRetarget')).exists()).toBe(false)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -887,7 +889,7 @@ describe('commit draft amend target', () => {
     const second = mountComposer(context.pinia)
     await flushPromises()
     expect((second.get(field('amend')).element as HTMLInputElement).checked).toBe(true)
-    expect(second.get(field('amendStale')).text()).toBe(copy.amendHeadChanged)
+    expect(useMessagesStore().items.some(item => item.text === copy.amendHeadChanged)).toBe(true)
     expect(second.get(field('submit')).attributes('disabled')).toBeDefined()
     await second.get('form').trigger('submit')
     await flushPromises()

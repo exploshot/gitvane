@@ -20,14 +20,15 @@ const filterOptions = [
   { value: 'completed', label: FLOW_COPY.filterCompleted },
   { value: 'failed', label: FLOW_COPY.filterFailed },
 ] as const
-const visibleSelectedExecution = computed(() => filteredExecutions.value.find(execution => execution.id === selectedExecution.value?.id) ?? null)
+const visibleSelectedExecution = computed(() => filteredExecutions.value.find(execution => execution.id === selectedExecution.value?.id)
+  ?? (availableExecutions.value.length === 0 ? selectedExecution.value : null))
 const emptyLine = computed(() => availableExecutions.value.length ? FLOW_COPY.noMatchingExecutions : FLOW_COPY.noExecution)
 const emptyDetail = computed(() => availableExecutions.value.length ? undefined
   : record.value?.versions.length ? FLOW_COPY.noExecutionDetail : FLOW_COPY.saveVersionFirst)
 </script>
 
 <template>
-  <GcFlowTabFrame :title="FLOW_COPY.execution" :inspector="availableExecutions.length > 0">
+  <GcFlowTabFrame :title="FLOW_COPY.execution" :inspector="availableExecutions.length > 0 || selectedExecution !== null || recordedRun !== null || workspaceReceipts.length > 0 || busReceipts.length > 0">
     <template #toolbar><GcTabs v-model="runFilter" :label="FLOW_COPY.filterStatus" :tabs="filterOptions" /></template>
     <template #actions><GcButton data-ui="flow.refresh-executions" :disabled="!record" @click="record && refreshExecutions(record.summary.id)">{{ FLOW_COPY.refresh }}</GcButton></template>
     <template #main>

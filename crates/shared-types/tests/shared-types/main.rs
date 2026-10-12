@@ -118,3 +118,6 @@ mod stack_submission_contract;
 mod team_membership;
 #[path = "../unused_validation_helpers.rs"]
 mod unused_validation_helpers;
+
+#[path = "../feedback.rs"]
+mod feedback;

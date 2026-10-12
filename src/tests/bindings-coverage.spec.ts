@@ -33,7 +33,7 @@ type Token = RustToken
 type Parameter = { name: string; type: string }
 type Signature = { name: string; parameters: Parameter[]; returns: string }
 
-const TAURI_INJECTED_PARAMETER_NAMES = new Set(['AppHandle', 'Window', 'WebviewWindow'])
+const TAURI_INJECTED_PARAMETER_NAMES = new Set(['AppHandle', 'Window', 'Webview', 'WebviewWindow'])
 
 function isTauriInjectedParameter(type: Token[]): boolean {
   if (type.length === 1) return TAURI_INJECTED_PARAMETER_NAMES.has(String(type[0]))
@@ -308,11 +308,11 @@ describe('NGG-32 generated IPC coverage', () => {
 
   it('excludes only native-injected window parameters from the client signature', () => {
     const { registered, generated } = fixtureSurface()
-    const source = FIXTURE_RUST.replace('repo_path: String,', 'repo_path: String, window: tauri::WebviewWindow,')
+    const source = FIXTURE_RUST.replace('repo_path: String,', 'repo_path: String, window: tauri::Webview,')
     const rust = rustCommands(source)
     expect(rust).toHaveLength(1)
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
-    expect(() => rustCommands(source.replace('tauri::WebviewWindow', 'custom::WebviewWindow'))).toThrow('Unsupported Rust type')
+    expect(() => rustCommands(source.replace('tauri::Webview', 'custom::Webview'))).toThrow('Unsupported Rust type')
   })
 
   it('parses mutable Rust parameter bindings without changing the client signature', () => {

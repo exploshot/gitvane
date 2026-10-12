@@ -40,6 +40,9 @@ NEW_COMMANDS = (
     "getFileHistory",
     "getFileBlame",
     "getChangelog",
+    "captureFeedbackView",
+    "getFeedbackLogPreview",
+    "validateFeedbackImage",
 )
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",

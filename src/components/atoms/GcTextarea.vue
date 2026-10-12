@@ -4,14 +4,14 @@ import type { Ref } from 'vue'
 import { FORM_FIELD_HINT_ID } from '@/constants/formField'
 const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID)
 
-defineProps<{ modelValue?: string; value?: string | null; disabled?: boolean; surface?: 'raised' | 'sunken' }>()
+defineProps<{ modelValue?: string; value?: string | null; disabled?: boolean; readonly?: boolean; surface?: 'raised' | 'sunken' }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const element = ref<HTMLTextAreaElement | null>(null)
 defineExpose({ focus: () => element.value?.focus(), element, getElement: () => element.value })
 </script>
 
 <template>
-  <textarea ref="element" :value="modelValue ?? value" :aria-describedby="hintId" :disabled="disabled" :class="{ 'gc-textarea-surface': surface, 'gc-textarea-sunken': surface === 'sunken' }" @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" />
+  <textarea ref="element" :value="modelValue ?? value" :aria-describedby="hintId" :disabled="disabled" :readonly="readonly" :class="{ 'gc-textarea-surface': surface, 'gc-textarea-sunken': surface === 'sunken' }" @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" />
 </template>
 
 <style scoped>

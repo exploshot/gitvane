@@ -1536,7 +1536,10 @@ pub struct OperationConsequence {
 }
 
 mod feedback;
-pub use feedback::{FeedbackDraft, FeedbackKind, FeedbackReceipt, FeedbackReporter};
+pub use feedback::{
+    FeedbackAttachment, FeedbackAttachmentKind, FeedbackDraft, FeedbackKind, FeedbackLogPreview,
+    FeedbackReceipt, FeedbackReporter,
+};
 
 mod youtrack;
 pub use youtrack::IssuePreviewDto;

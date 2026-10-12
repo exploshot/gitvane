@@ -1,9 +1,15 @@
 use std::time::Duration;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+use regex::Regex;
 use reqwest::{Client, Response, Url, multipart, redirect::Policy};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::{FeedbackDraft, FeedbackKind, FeedbackReceipt, FeedbackReporter};
+use shared_types::{
+    FeedbackAttachment, FeedbackAttachmentKind, FeedbackDraft, FeedbackKind, FeedbackReceipt,
+    FeedbackReporter,
+};
 use tokio::sync::Semaphore;
 
 pub const FEEDBACK_ORIGIN: &str = "https://aethercrystal.youtrack.cloud";
@@ -13,6 +19,38 @@ pub const FEEDBACK_ANONYMOUS_EMAIL: &str = "feedback@gitvane.dev";
 pub const FEEDBACK_MAX_EMAIL_BYTES: usize = 254;
 pub const FEEDBACK_MAX_SUMMARY_BYTES: usize = 255;
 pub const FEEDBACK_MAX_DESCRIPTION_BYTES: usize = 32_768;
+pub const FEEDBACK_MAX_ATTACHMENTS: usize = 5;
+pub const FEEDBACK_MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
+pub const FEEDBACK_MAX_TOTAL_BYTES: usize = 15 * 1024 * 1024;
+pub const FEEDBACK_MAX_LOG_BYTES: usize = 1024 * 1024;
+const BASE64_BYTES_PER_BLOCK: usize = 3;
+const BASE64_CHARS_PER_BLOCK: usize = 4;
+pub const FEEDBACK_MAX_BASE64_CHARS: usize =
+    FEEDBACK_MAX_FILE_BYTES.div_ceil(BASE64_BYTES_PER_BLOCK) * BASE64_CHARS_PER_BLOCK;
+const MAX_UNIQUE_KIND_COUNT: usize = 1;
+const REDACTED: &str = "[REDACTED]";
+const LOG_REGEX: &str = "log redaction pattern is invalid";
+const AUTH_HEADER_PATTERN: &str = r"(?im)\b((?:proxy-)?authorization\s*:\s*)[^\r\n]+";
+const AUTH_PATTERN: &str = r"(?i)\b(?:bearer|basic)\s+[^\s,;]+";
+const URL_PATTERN: &str = r"(?i)\b(https?://)[^\s/@:]+:[^\s/@]+@";
+const EMAIL_PATTERN: &str = r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b";
+const TOKEN_VALUE_PATTERN: &str =
+    r"(?i)\b(?:ghp_|gho_|github_pat_|glpat-|sk-|xox[a-z]-)[A-Za-z0-9_./+=-]{8,}";
+const JWT_PATTERN: &str = r"\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b";
+const AWS_KEY_PATTERN: &str = r"\bAKIA[0-9A-Z]{16}\b";
+const KEY_PATTERN: &str = r#"(?i)"?\b[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|access[_-]?key)[A-Za-z0-9_-]*"?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}\]]+)"#;
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+const JPEG_SIGNATURE: &[u8] = b"\xff\xd8\xff";
+const WEBP_RIFF: &[u8] = b"RIFF";
+const WEBP_SIGNATURE: &[u8] = b"WEBP";
+const WEBP_TAG_OFFSET: usize = 8;
+const MAX_FILE_NAME_BYTES: usize = 255;
+const PNG_TYPE: &str = "image/png";
+const JPEG_TYPE: &str = "image/jpeg";
+const WEBP_TYPE: &str = "image/webp";
+const LOG_TYPE: &str = "text/plain";
+const LOG_FILE_NAME: &str = "gitvane.log";
+const VIEW_FILE_NAME: &str = "gitvane-view.png";
 const MAX_RESPONSE_BYTES: usize = 131_072;
 const MAX_KIND_COUNT: usize = 64;
 const TIMEOUT_SECONDS: u64 = 15;
@@ -22,7 +60,7 @@ const CONTRACT_CHANGED: &str =
 const CONNECTION_FAILED: &str =
     "Could not reach the feedback service. Check your connection and try again.";
 const SUBMISSION_UNCERTAIN: &str = "Submission could not be confirmed. It may have reached YouTrack. Check your email before submitting again.";
-const CONFIG_FIELDS: &str = "form(uuid,useCaptcha,disabled,allowedOrigins,blocks(id,$type,projectField(id,$type,canBeEmpty,field(name,fieldType(isMultiValue,isBundleType,valueType)))))";
+const CONFIG_FIELDS: &str = "form(uuid,useCaptcha,disabled,allowedOrigins,blocks(id,$type,maxSize,maxFileSize,projectField(id,$type,canBeEmpty,field(name,fieldType(isMultiValue,isBundleType,valueType)))))";
 const FIXTURE_ORIGIN_ENV: &str = "GITVANE_FEEDBACK_TEST_ORIGIN";
 const LOOPBACK_HOST: &str = "127.0.0.1";
 const LOOPBACK_SCHEME: &str = "http";
@@ -93,6 +131,176 @@ fn valid_reporter_email(email: &str) -> bool {
         && !email.ends_with('@')
 }
 
+pub fn redact_log(input: &str) -> Result<String> {
+    let mut text = input.to_owned();
+    for pattern in [
+        AUTH_HEADER_PATTERN,
+        AUTH_PATTERN,
+        URL_PATTERN,
+        KEY_PATTERN,
+        TOKEN_VALUE_PATTERN,
+        JWT_PATTERN,
+        AWS_KEY_PATTERN,
+    ] {
+        let regex =
+            Regex::new(pattern).map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_REGEX })?;
+        if pattern == AUTH_HEADER_PATTERN {
+            text = regex.replace_all(&text, "${1}[REDACTED]").into_owned();
+        } else if pattern == URL_PATTERN {
+            text = regex.replace_all(&text, "${1}[REDACTED]@").into_owned();
+        } else {
+            text = regex.replace_all(&text, REDACTED).into_owned();
+        }
+    }
+    let email = Regex::new(EMAIL_PATTERN)
+        .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_REGEX })?;
+    Ok(email.replace_all(&text, REDACTED).into_owned())
+}
+
+fn detected_image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(PNG_SIGNATURE) {
+        Some(PNG_TYPE)
+    } else if bytes.starts_with(JPEG_SIGNATURE) {
+        Some(JPEG_TYPE)
+    } else if bytes.starts_with(WEBP_RIFF)
+        && bytes.get(WEBP_TAG_OFFSET..WEBP_TAG_OFFSET + WEBP_SIGNATURE.len())
+            == Some(WEBP_SIGNATURE)
+    {
+        Some(WEBP_TYPE)
+    } else {
+        None
+    }
+}
+
+fn valid_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_FILE_NAME_BYTES
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|character| character.is_control() || character == '/' || character == '\\')
+}
+
+fn decode_attachment(attachment: &FeedbackAttachment) -> Result<Vec<u8>> {
+    if !valid_file_name(&attachment.file_name) {
+        return Err(Error::FeedbackAttachmentInvalid { reason: "file name" });
+    }
+    if attachment.data_base64.len() > FEEDBACK_MAX_BASE64_CHARS {
+        return Err(Error::FeedbackAttachmentLimit { reason: "file size" });
+    }
+    let bytes = STANDARD
+        .decode(&attachment.data_base64)
+        .map_err(|_| Error::FeedbackAttachmentInvalid { reason: "base64 data" })?;
+    if bytes.is_empty() || bytes.len() > FEEDBACK_MAX_FILE_BYTES {
+        return Err(Error::FeedbackAttachmentLimit { reason: "file size" });
+    }
+    match attachment.kind {
+        FeedbackAttachmentKind::ViewScreenshot | FeedbackAttachmentKind::UserImage => {
+            let detected = detected_image_type(&bytes)
+                .ok_or(Error::FeedbackAttachmentInvalid { reason: "image signature" })?;
+            if attachment.content_type != detected
+                || (attachment.kind == FeedbackAttachmentKind::ViewScreenshot
+                    && detected != PNG_TYPE)
+            {
+                return Err(Error::FeedbackAttachmentInvalid { reason: "image content type" });
+            }
+        }
+        FeedbackAttachmentKind::Logs => {
+            if attachment.content_type != LOG_TYPE
+                || attachment.file_name != LOG_FILE_NAME
+                || bytes.len() > FEEDBACK_MAX_LOG_BYTES
+                || std::str::from_utf8(&bytes).is_err()
+            {
+                return Err(Error::FeedbackAttachmentInvalid { reason: "log data" });
+            }
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|_| Error::FeedbackAttachmentInvalid { reason: "log data" })?;
+            if redact_log(text)? != text {
+                return Err(Error::FeedbackAttachmentInvalid { reason: "unredacted log data" });
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+pub fn validate_attachments(attachments: &[FeedbackAttachment]) -> Result<Vec<Vec<u8>>> {
+    if attachments.len() > FEEDBACK_MAX_ATTACHMENTS {
+        return Err(Error::FeedbackAttachmentLimit { reason: "file count" });
+    }
+    let mut total = 0usize;
+    let mut view_count = 0usize;
+    let mut log_count = 0usize;
+    let mut bytes = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let content = decode_attachment(attachment)?;
+        total = total
+            .checked_add(content.len())
+            .ok_or(Error::FeedbackAttachmentLimit { reason: "total size" })?;
+        if total > FEEDBACK_MAX_TOTAL_BYTES {
+            return Err(Error::FeedbackAttachmentLimit { reason: "total size" });
+        }
+        view_count += usize::from(attachment.kind == FeedbackAttachmentKind::ViewScreenshot);
+        log_count += usize::from(attachment.kind == FeedbackAttachmentKind::Logs);
+        bytes.push(content);
+    }
+    if view_count > MAX_UNIQUE_KIND_COUNT || log_count > MAX_UNIQUE_KIND_COUNT {
+        return Err(Error::FeedbackAttachmentLimit { reason: "duplicate attachment kind" });
+    }
+    Ok(bytes)
+}
+
+pub fn image_attachment(
+    kind: FeedbackAttachmentKind,
+    file_name: String,
+    bytes: &[u8],
+) -> Result<FeedbackAttachment> {
+    if kind == FeedbackAttachmentKind::Logs {
+        return Err(Error::FeedbackAttachmentInvalid { reason: "image kind" });
+    }
+    if bytes.len() > FEEDBACK_MAX_FILE_BYTES {
+        return Err(Error::FeedbackAttachmentLimit { reason: "file size" });
+    }
+    let content_type = detected_image_type(bytes)
+        .ok_or(Error::FeedbackAttachmentInvalid { reason: "image signature" })?;
+    let attachment = FeedbackAttachment {
+        kind,
+        file_name,
+        content_type: content_type.to_owned(),
+        data_base64: STANDARD.encode(bytes),
+    };
+    decode_attachment(&attachment)?;
+    Ok(attachment)
+}
+
+pub fn view_attachment(bytes: &[u8]) -> Result<FeedbackAttachment> {
+    image_attachment(FeedbackAttachmentKind::ViewScreenshot, VIEW_FILE_NAME.to_owned(), bytes)
+}
+
+pub fn log_attachment(text: &str) -> Result<FeedbackAttachment> {
+    let attachment = FeedbackAttachment {
+        kind: FeedbackAttachmentKind::Logs,
+        file_name: LOG_FILE_NAME.to_owned(),
+        content_type: LOG_TYPE.to_owned(),
+        data_base64: STANDARD.encode(text.as_bytes()),
+    };
+    decode_attachment(&attachment)?;
+    Ok(attachment)
+}
+
+pub fn submission_form(draft: &FeedbackDraft, payload: Value) -> Result<multipart::Form> {
+    let contents = validate_attachments(&draft.attachments)?;
+    let mut form = multipart::Form::new().text("feedbackForm", payload.to_string());
+    for (attachment, bytes) in draft.attachments.iter().zip(contents) {
+        let part = multipart::Part::bytes(bytes)
+            .file_name(attachment.file_name.clone())
+            .mime_str(&attachment.content_type)
+            .map_err(|_| Error::FeedbackAttachmentInvalid { reason: "content type" })?;
+        form = form.part("files", part);
+    }
+    Ok(form)
+}
+
 pub fn validate_draft(draft: &FeedbackDraft) -> Result<()> {
     let reporter_valid = match &draft.reporter {
         FeedbackReporter::Anonymous => true,
@@ -111,6 +319,7 @@ pub fn validate_draft(draft: &FeedbackDraft) -> Result<()> {
                 .into(),
         });
     }
+    validate_attachments(&draft.attachments)?;
     Ok(())
 }
 
@@ -128,11 +337,13 @@ pub fn form_field(config: &Value) -> Result<(String, String)> {
     let mut summary = 0;
     let mut description = 0;
     let mut field = None;
+    let mut attachments = 0;
     for block in blocks {
         match block["$type"].as_str() {
             Some("EmailFeedbackBlock") => email += 1,
             Some("SummaryFeedbackBlock") => summary += 1,
             Some("DescriptionFeedbackBlock") => description += 1,
+            Some("AttachmentsFeedbackBlock") => attachments += 1,
             Some("CustomFieldFeedbackBlock") => {
                 let project_field = &block["projectField"];
                 if field.is_some()
@@ -154,7 +365,7 @@ pub fn form_field(config: &Value) -> Result<(String, String)> {
             _ => return Err(failure(CONTRACT_CHANGED)),
         }
     }
-    if email != 1 || summary != 1 || description != 1 {
+    if email != 1 || summary != 1 || description != 1 || attachments != 1 {
         return Err(failure(CONTRACT_CHANGED));
     }
     field.ok_or_else(|| failure(CONTRACT_CHANGED))
@@ -239,7 +450,7 @@ pub async fn submit_feedback(draft: FeedbackDraft) -> Result<FeedbackReceipt> {
     let response = client
         .post(format!("{}/submit", endpoint()?))
         .query(&[("fields", "idReadable")])
-        .multipart(multipart::Form::new().text("feedbackForm", payload.to_string()))
+        .multipart(submission_form(&draft, payload)?)
         .send()
         .await
         .map_err(|_| failure(SUBMISSION_UNCERTAIN))?;

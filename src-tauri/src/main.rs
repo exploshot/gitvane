@@ -952,6 +952,11 @@ fn main() {
         }
     };
 
+    if let Err(error) = gitvane_core::feedback_log::initialize() {
+        eprintln!("fatal: {error}");
+        std::process::exit(FATAL_EXIT_CODE);
+    }
+    tracing::info!("GitVane desktop starting");
     let specta_builder = ngg::specta_builder();
 
     let context = tauri::generate_context!();

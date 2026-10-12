@@ -11,6 +11,7 @@ pub mod dependency_corpus;
 pub mod dependency_local;
 pub mod dependency_requests;
 pub mod feedback;
+pub mod feedback_log;
 pub mod inbox_filters;
 pub mod issue_trackers;
 pub mod live_jobs;

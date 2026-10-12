@@ -3,18 +3,79 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import GcFeedbackButton from '@/components/organisms/GcFeedbackButton.vue'
+import { FEEDBACK_LIMITS, FEEDBACK_PASTED_IMAGE_NAME } from '@/constants/feedback'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 
-const { getFeedbackKinds, submitFeedback } = vi.hoisted(() => ({ getFeedbackKinds: vi.fn(), submitFeedback: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getFeedbackKinds, submitFeedback } }))
+const { getFeedbackKinds, submitFeedback, captureFeedbackView, getFeedbackLogPreview, validateFeedbackImage } = vi.hoisted(() => ({
+  getFeedbackKinds: vi.fn(), submitFeedback: vi.fn(), captureFeedbackView: vi.fn(),
+  getFeedbackLogPreview: vi.fn(), validateFeedbackImage: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands: {
+  getFeedbackKinds, submitFeedback, captureFeedbackView, getFeedbackLogPreview, validateFeedbackImage,
+} }))
+
+const validPngFixture = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII='
+const pngBase64 = validPngFixture
+const pngBytes = Uint8Array.from(atob(validPngFixture), character => character.charCodeAt(0))
+const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const jpegSignature = [0xff, 0xd8, 0xff]
+const webpRiff = [0x52, 0x49, 0x46, 0x46]
+const webpTag = [0x57, 0x45, 0x42, 0x50]
+const webpTagOffset = 8
+const viewAttachment = { kind: 'viewScreenshot', fileName: 'view.png', contentType: 'image/png', dataBase64: pngBase64 }
+const imageAttachment = { kind: 'userImage', fileName: 'own.png', contentType: 'image/png', dataBase64: pngBase64 }
+const logText = 'redacted log\n'
+const logAttachment = { kind: 'logs', fileName: 'gitvane.log', contentType: 'text/plain', dataBase64: btoa(logText) }
+
+function pngFile(name: string): File {
+  return new File([pngBytes.buffer as ArrayBuffer], name, { type: 'image/png' })
+}
+
+function hasImageSignature(attachment: { kind: string; contentType: string; dataBase64: string }): boolean {
+  if (attachment.kind === 'logs') return true
+  if (attachment.kind === 'viewScreenshot' && attachment.contentType !== 'image/png') return false
+  try {
+    const bytes = Uint8Array.from(atob(attachment.dataBase64), character => character.charCodeAt(0))
+    const startsWith = (signature: number[]): boolean => signature.every((value, index) => bytes[index] === value)
+    if (attachment.contentType === 'image/png') return startsWith(pngSignature)
+    if (attachment.contentType === 'image/jpeg') return startsWith(jpegSignature)
+    if (attachment.contentType === 'image/webp') {
+      return startsWith(webpRiff) && webpTag.every((value, index) => bytes[webpTagOffset + index] === value)
+    }
+    return false
+  } catch { return false }
+}
+
+function dispatchFiles(target: Element, type: 'paste' | 'drop', files: File[]): void {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: { files } })
+  target.dispatchEvent(event)
+}
+
+function dispatchTextDrop(target: Element): Event {
+  const event = new Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', { value: { files: [], types: ['text/plain'] } })
+  target.dispatchEvent(event)
+  return event
+}
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    setTimeout(() => callback(performance.now()), 0))
   getFeedbackKinds.mockReset().mockResolvedValue({ status: 'ok', data: [{ id: 'kind-1', name: 'Question' }] })
-  submitFeedback.mockReset()
+  submitFeedback.mockReset().mockImplementation(async (draft: { attachments: Array<{
+    kind: string; contentType: string; dataBase64: string
+  }> }) => draft.attachments.every(hasImageSignature)
+    ? { status: 'ok', data: { issueId: 'QA-4' } }
+    : { status: 'error', error: { code: 'feedback_attachment_invalid', message: 'Invalid image signature' } })
+  captureFeedbackView.mockReset().mockResolvedValue({ status: 'ok', data: viewAttachment })
+  getFeedbackLogPreview.mockReset().mockResolvedValue({ status: 'ok', data: { text: logText, attachment: logAttachment } })
+  validateFeedbackImage.mockReset().mockResolvedValue({ status: 'ok', data: imageAttachment })
 })
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals() })
 
 describe('native feedback form', () => {
   it('defaults to anonymous, hides the email field and sends the anonymous reporter', async () => {
@@ -35,6 +96,7 @@ describe('native feedback form', () => {
       summary: 'The selected row moved',
       description: 'Steps entered by the user.',
       kindId: 'kind-1',
+      attachments: [],
     })
     expect(useMessagesStore().items.at(-1)?.text).toBe('Thanks, feedback received')
     expect(useToastStore().items.at(-1)?.message).toBe('Thanks, feedback received')
@@ -55,6 +117,7 @@ describe('native feedback form', () => {
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     await emailInput.setValue('not-an-email')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(useMessagesStore().items.length).toBeGreaterThan(0)
     expect(useMessagesStore().items.some(item => item.text.includes('valid email'))).toBe(true)
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(submitFeedback).not.toHaveBeenCalled()
@@ -67,6 +130,7 @@ describe('native feedback form', () => {
       summary: 'The selected row moved',
       description: 'Steps entered by the user.',
       kindId: 'kind-1',
+      attachments: [],
     })
     expect(useToastStore().items.at(-1)?.message).toBe('Thanks, feedback received: QA-2')
     wrapper.unmount()
@@ -117,7 +181,7 @@ describe('native feedback form', () => {
     await flushPromises()
     expect(submitFeedback).toHaveBeenCalledTimes(2)
     expect(submitFeedback).toHaveBeenLastCalledWith({
-      reporter: { kind: 'anonymous' }, summary: 'Second report', description: '', kindId: 'kind-1',
+      reporter: { kind: 'anonymous' }, summary: 'Second report', description: '', kindId: 'kind-1', attachments: [],
     })
     expect(useMessagesStore().items.at(-1)).toMatchObject({ text: 'Thanks, feedback received', count: 1 })
     wrapper.unmount()
@@ -131,6 +195,242 @@ describe('native feedback form', () => {
     expect(useMessagesStore().items.at(-1)?.text).toContain('browser verification')
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(submitFeedback).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('adds a current-view screenshot before the modal reopens and removes it', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    captureFeedbackView.mockImplementation(async () => {
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(useBackgroundTasksStore().tasks.some(task => task.subject === 'Capturing feedback screenshot')).toBe(true)
+      return { status: 'ok', data: viewAttachment }
+    })
+    await wrapper.get('[data-ui="feedback.screenshot"]').setValue(true)
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true))
+    expect(captureFeedbackView).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="feedback.thumbnail"]').attributes('src')).toContain(viewAttachment.dataBase64)
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.screenshot"]').element.checked).toBe(true)
+    await wrapper.get('[data-ui="feedback.remove"]').trigger('click')
+    expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.screenshot"]').element.checked).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('waits for two animation frames with the modal hidden before capture', async () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    captureFeedbackView.mockImplementation(async () => {
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      return { status: 'ok', data: viewAttachment }
+    })
+    await wrapper.get('[data-ui="feedback.screenshot"]').setValue(true)
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(frames).toHaveLength(1)
+    expect(captureFeedbackView).not.toHaveBeenCalled()
+    frames.shift()?.(performance.now())
+    await flushPromises()
+    expect(frames).toHaveLength(1)
+    expect(captureFeedbackView).not.toHaveBeenCalled()
+    frames.shift()?.(performance.now())
+    await vi.waitFor(() => expect(captureFeedbackView).toHaveBeenCalledTimes(1))
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('adds and removes a selected image after backend validation', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    validateFeedbackImage.mockImplementation(async () => {
+      expect(useBackgroundTasksStore().tasks.some(task => task.subject === 'Validating feedback images')).toBe(true)
+      return { status: 'ok', data: imageAttachment }
+    })
+    const file = pngFile('own.png')
+    const input = wrapper.get<HTMLInputElement>('[data-ui="feedback.images"]')
+    Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
+    await input.trigger('change')
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true))
+    expect(validateFeedbackImage).toHaveBeenCalledWith('own.png', pngBase64)
+    expect(wrapper.get('[data-ui="feedback.thumbnail"]').attributes('alt')).toBe('own.png')
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    await wrapper.get('[data-ui="feedback.remove"]').trigger('click')
+    expect(wrapper.find('[data-ui="feedback.attachment"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('validates an image pasted into the modal', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    dispatchFiles(wrapper.get('[role="dialog"]').element, 'paste', [pngFile('paste.png')])
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true))
+    expect(validateFeedbackImage).toHaveBeenCalledWith('paste.png', pngBase64)
+    expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('names an unnamed image pasted into the modal', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    dispatchFiles(wrapper.get('[role="dialog"]').element, 'paste', [pngFile('')])
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true))
+    expect(validateFeedbackImage).toHaveBeenCalledWith(`${FEEDBACK_PASTED_IMAGE_NAME}.png`, pngBase64)
+    wrapper.unmount()
+  })
+
+  it('validates an image dropped into the modal', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    dispatchFiles(wrapper.get('[role="dialog"]').element, 'drop', [pngFile('drop.png')])
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true))
+    expect(validateFeedbackImage).toHaveBeenCalledWith('drop.png', pngBase64)
+    expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('does not cancel a text drop into the modal', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    const event = dispatchTextDrop(wrapper.get('[role="dialog"]').element)
+    expect(event.defaultPrevented).toBe(false)
+    expect(validateFeedbackImage).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('routes invalid images to the message centre', async () => {
+    validateFeedbackImage.mockResolvedValue({ status: 'error', error: { code: 'feedback_attachment_invalid', message: 'Invalid image signature' } })
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    dispatchFiles(wrapper.get('[role="dialog"]').element, 'paste', [new File(['bad'], 'bad.png', { type: 'image/png' })])
+    await vi.waitFor(() => expect(useMessagesStore().items.at(-1)?.text).toBe('Invalid image signature'))
+    expect(wrapper.find('[data-ui="feedback.attachment"]').exists()).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Invalid image signature')
+    expect(useToastStore().items.at(-1)?.message).toBe('Invalid image signature')
+    expect(useBackgroundTasksStore().failures.some(failure => failure.subject === 'Validating feedback images')).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('reports the attachment count cap without validating another image', async () => {
+    validateFeedbackImage.mockImplementation(async (fileName: string) => ({ status: 'ok', data: {
+      ...imageAttachment, fileName,
+    } }))
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    const files = Array.from({ length: FEEDBACK_LIMITS.attachments + 1 }, (_, index) =>
+      pngFile(`image-${index}.png`))
+    dispatchFiles(wrapper.get('[role="dialog"]').element, 'drop', files)
+    await vi.waitFor(() => expect(wrapper.findAll('[data-ui="feedback.attachment"]')).toHaveLength(FEEDBACK_LIMITS.attachments))
+    expect(validateFeedbackImage).toHaveBeenCalledTimes(FEEDBACK_LIMITS.attachments)
+    expect(wrapper.findAll('[data-ui="feedback.attachment"]').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-ui="feedback.attachment"]')).toHaveLength(FEEDBACK_LIMITS.attachments)
+    expect(useMessagesStore().items.at(-1)?.text).toContain('Too many attachments')
+    wrapper.unmount()
+  })
+
+  it('reports capture failure to the message centre', async () => {
+    captureFeedbackView.mockResolvedValue({ status: 'error', error: { code: 'feedback_snapshot_failed', message: 'Snapshot unavailable' } })
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.screenshot"]').setValue(true)
+    await vi.waitFor(() => expect(useMessagesStore().items.at(-1)?.text).toBe('Snapshot unavailable'))
+    expect(wrapper.find('[data-ui="feedback.attachment"]').exists()).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Snapshot unavailable')
+    expect(useToastStore().items.at(-1)?.message).toBe('Snapshot unavailable')
+    expect(useBackgroundTasksStore().failures.some(failure => failure.subject === 'Capturing feedback screenshot')).toBe(true)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('reports unavailable logs without selecting them', async () => {
+    getFeedbackLogPreview.mockResolvedValue({ status: 'error', error: { code: 'feedback_logs_unavailable', message: 'No app log' } })
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.logs"]').setValue(true)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="feedback.log-preview"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.logs"]').element.checked).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.text).toBe('No app log')
+    expect(useToastStore().items.at(-1)?.message).toBe('No app log')
+    expect(useBackgroundTasksStore().failures.some(failure => failure.subject === 'Loading redacted feedback logs')).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows exact redacted logs before they can be submitted and removes them', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.logs"]').element.checked).toBe(false)
+    getFeedbackLogPreview.mockImplementation(async () => {
+      expect(useBackgroundTasksStore().tasks.some(task => task.subject === 'Loading redacted feedback logs')).toBe(true)
+      return { status: 'ok', data: { text: logText, attachment: logAttachment } }
+    })
+    await wrapper.get('[data-ui="feedback.logs"]').setValue(true)
+    await flushPromises()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    const preview = wrapper.get<HTMLTextAreaElement>('[data-ui="feedback.log-preview"]')
+    expect(preview.element.value).toBe(logText)
+    expect(preview.element.readOnly).toBe(true)
+    expect(submitFeedback).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="feedback.logs"]').setValue(false)
+    expect(wrapper.find('[data-ui="feedback.log-preview"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('sends only previewed attachments and resets them after success', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.screenshot"]').setValue(true)
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true))
+    dispatchFiles(wrapper.get('[role="dialog"]').element, 'drop', [pngFile('own.png')])
+    await vi.waitFor(() => expect(wrapper.findAll('[data-ui="feedback.thumbnail"]')).toHaveLength(2))
+    await wrapper.get('[data-ui="feedback.logs"]').setValue(true)
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="feedback.thumbnail"]')).toHaveLength(2)
+    expect(wrapper.get<HTMLTextAreaElement>('[data-ui="feedback.log-preview"]').element.value).toBe(logText)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(submitFeedback).toHaveBeenCalledWith({
+      reporter: { kind: 'anonymous' }, summary: '', description: '', kindId: 'kind-1',
+      attachments: [viewAttachment, imageAttachment, logAttachment],
+    })
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Thanks, feedback received')
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="feedback.attachment"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.logs"]').element.checked).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.screenshot"]').element.checked).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('rejects an attachment without an image signature in the submit mock', async () => {
+    captureFeedbackView.mockResolvedValue({ status: 'ok', data: { ...viewAttachment, dataBase64: btoa('png') } })
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.screenshot"]').setValue(true)
+    await vi.waitFor(() => expect(wrapper.find('[data-ui="feedback.thumbnail"]').exists()).toBe(true))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(submitFeedback).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Invalid image signature')
+    expect(useToastStore().items.at(-1)?.message).toBe('Invalid image signature')
     wrapper.unmount()
   })
 })

@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "2eca54768eb64e773c7696827df57df5a96a2f4f",
-  "commandCount": 388,
+  "baselineCommit": "ec6499f490e9c3a72d2b8d76b94cd1bad89ce29c",
+  "commandCount": 391,
   "commands": [
     "list_flows",
     "list_flow_executions",
@@ -193,6 +193,9 @@
     "open_provider_sign_in_verification",
     "get_feedback_kinds",
     "submit_feedback",
+    "capture_feedback_view",
+    "get_feedback_log_preview",
+    "validate_feedback_image",
     "get_commit_graph",
     "get_commit_index_status",
     "get_message_insights",
@@ -392,6 +395,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 278882,
-  "sha256": "6e9c30c9b27224185d40fe94e6fcccf3fabb193fc04e2122689784689b58b6f7"
+  "byteLength": 280229,
+  "sha256": "041dd5dab5b7f83428130ffe66e074e1cdabb086069beb0158423e6494f185a3"
 }

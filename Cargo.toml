@@ -85,6 +85,7 @@ objc2-virtualization = { version = "=0.3.2", default-features = false, features 
 sha1 = "0.10"
 getrandom = "0.3"
 regex = "1"
+tracing = "0.1"
 tauri-plugin-clipboard-manager = "=2.3.3"
 tauri-plugin-deep-link = "=2.4.10"
 tauri-plugin-opener = "=2.5.5"

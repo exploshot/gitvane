@@ -2,6 +2,7 @@ use reqwest::{Client, StatusCode, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture};
 use std::collections::HashSet;
 use std::io::Write;
 use std::time::Duration;
@@ -9,7 +10,6 @@ use store::guest_layer_cache::GuestLayerStaging;
 
 const REGISTRY: &str = "https://ghcr.io";
 const REPOSITORY: &str = "exploshot/gitvane-agent-guest";
-const REFERENCE_PREFIX: &str = "ghcr.io/exploshot/gitvane-agent-guest@sha256:";
 const TOKEN_ENDPOINT: &str =
     "https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io";
 const ARTIFACT_TYPE: &str = "application/vnd.gitvane.agent-guest.v2";
@@ -26,45 +26,10 @@ const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_BASE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_LAYER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_TOKEN_BYTES: u64 = 16 * 1024;
-const SHA256_HEX_BYTES: usize = 64;
 pub const MAX_BLOB_ATTEMPTS: usize = 2;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = "GitVane/0.1";
-
-#[derive(Clone)]
-pub struct GuestArtifactPin {
-    reference: String,
-    manifest_sha256: String,
-    manifest_bytes: u64,
-}
-
-impl GuestArtifactPin {
-    pub fn new(reference: &str, manifest_sha256: &str, manifest_bytes: u64) -> Result<Self> {
-        let digest = reference.strip_prefix(REFERENCE_PREFIX).ok_or_else(invalid)?;
-        if !valid_digest(digest)
-            || !valid_digest(manifest_sha256)
-            || !(1..=MAX_MANIFEST_BYTES).contains(&manifest_bytes)
-        {
-            return Err(invalid());
-        }
-        Ok(Self {
-            reference: reference.to_owned(),
-            manifest_sha256: manifest_sha256.to_owned(),
-            manifest_bytes,
-        })
-    }
-
-    pub fn manifest_sha256(&self) -> &str {
-        &self.manifest_sha256
-    }
-    pub fn manifest_bytes(&self) -> u64 {
-        self.manifest_bytes
-    }
-    pub fn oci_digest(&self) -> &str {
-        &self.reference[REFERENCE_PREFIX.len()..]
-    }
-}
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -296,6 +261,17 @@ impl GuestLayerFetcher {
     }
 }
 
+impl GuestLayerFetch<GuestLayerStaging> for GuestLayerFetcher {
+    fn fetch<'a>(
+        &'a self,
+        pin: &'a GuestArtifactPin,
+        name: &'a str,
+        staging: &'a GuestLayerStaging,
+    ) -> GuestLayerFetchFuture<'a> {
+        Box::pin(GuestLayerFetcher::fetch(self, pin, name, staging))
+    }
+}
+
 async fn read_response_bounded(mut response: reqwest::Response, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
@@ -307,10 +283,6 @@ async fn read_response_bounded(mut response: reqwest::Response, limit: u64) -> R
     Ok(bytes)
 }
 
-fn valid_digest(digest: &str) -> bool {
-    digest.len() == SHA256_HEX_BYTES
-        && digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-}
 fn invalid() -> Error {
     Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,

@@ -12,6 +12,7 @@ use agents::microvm::session::{
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::GuestArchitecture;
 use std::fs::{self, File};
@@ -27,6 +28,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
+use store::guest_layer_cache::GuestLayerStaging;
 
 #[cfg(target_os = "linux")]
 use agents::microvm::{
@@ -527,6 +529,7 @@ impl MicroVmBundle {
         store: Arc<SqlStore>,
         gateway: Arc<dyn SessionGateway>,
         scheduler: crate::jobs::GitScheduler,
+        fetcher: Arc<dyn GuestLayerFetch<GuestLayerStaging>>,
     ) -> Result<MicroVmRunner> {
         let services = SessionServices::new(
             Arc::new(NativeSessionBackend),
@@ -552,6 +555,7 @@ impl MicroVmBundle {
             let root = app_data_dir.clone();
             let name = name.to_owned();
             let scheduler = scheduler.clone();
+            let fetcher = Arc::clone(&fetcher);
             Box::pin(async move {
                 let job = shared_types::JobId {
                     query_key: format!("guest-layer/{name}"),
@@ -559,10 +563,13 @@ impl MicroVmBundle {
                 };
                 let fetch_root = root.clone();
                 let fetch_name = name.clone();
+                let fetcher = Arc::clone(&fetcher);
                 scheduler
                     .run_background_async(job, move |context| async move {
                         context.report(0, Some(1))?;
-                        let status = crate::guest_layers::fetch(&fetch_root, &fetch_name).await?;
+                        let status =
+                            crate::guest_layers::fetch(&fetch_root, &fetch_name, fetcher.as_ref())
+                                .await?;
                         context.report(1, Some(1))?;
                         Ok(status)
                     })

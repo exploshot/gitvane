@@ -62,8 +62,8 @@ fn uninstalled_guest_layer_has_unavailable_error_class_and_ipc_refusal() {
     assert_eq!(error.code(), "microvm_guest_layer_unavailable");
     assert_eq!(error.class(), shared_errors::ErrorClass::Unavailable);
     let ipc = IpcError::from(error);
-    assert_eq!(ipc.code, IpcErrorCode::MicroVmRefused);
-    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_refused");
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmGuestLayerUnavailable);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_guest_layer_unavailable");
     assert!(ipc.message.contains("guest layer unavailable"));
 }
 

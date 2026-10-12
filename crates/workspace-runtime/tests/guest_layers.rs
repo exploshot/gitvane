@@ -1,5 +1,5 @@
-use providers::guest_layers::GuestArtifactPin;
 use sha2::{Digest, Sha256};
+use shared_types::guest_artifact::GuestArtifactPin;
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};

@@ -4137,6 +4137,15 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
 #[tokio::test]
 async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let fixture = Fixture::new(None);
+    const LAYER_BYTES: &[u8] = b"subscription codex layer";
+    let layer_path = fixture._root.path().join("codex-layer");
+    fs::write(&layer_path, LAYER_BYTES).expect("codex layer");
+    let artifacts = fixture.artifacts.clone().with_layers(vec![GuestLayerDisk::new(
+        "codex".to_owned(),
+        layer_path,
+        sha2::Sha256::digest(LAYER_BYTES).into(),
+        LAYER_BYTES.len() as u64,
+    )]);
     let credential = b"selected-run-credential";
     let selected_account =
         AccountId::try_from("00000000-0000-0000-0000-000000000075".to_owned()).expect("account id");
@@ -4229,7 +4238,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let runner = MicroVmRunner::new(
         GuestArchitecture::X86_64,
         MANIFEST_DIGEST.to_owned(),
-        fixture.artifacts,
+        artifacts,
         fixture.scratch_root,
         fixture.limits,
         REVISION,

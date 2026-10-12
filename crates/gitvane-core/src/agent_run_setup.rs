@@ -256,13 +256,20 @@ pub fn initialize_run_services(
                             &settings.sandboxing,
                         )
                     });
-                    bundle.runner(store, gateway, scheduler.clone()).map(|runner| {
-                        Arc::new(
-                            runner
-                                .with_selected_cli_profile(Arc::clone(&profile_loader))
-                                .with_limits_loader(limits_loader),
+                    bundle
+                        .runner(
+                            store,
+                            gateway,
+                            scheduler.clone(),
+                            Arc::new(providers::guest_layers::GuestLayerFetcher::new()?),
                         )
-                    })
+                        .map(|runner| {
+                            Arc::new(
+                                runner
+                                    .with_selected_cli_profile(Arc::clone(&profile_loader))
+                                    .with_limits_loader(limits_loader),
+                            )
+                        })
                 })
                 .transpose()
         });

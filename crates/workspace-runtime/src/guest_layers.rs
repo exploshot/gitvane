@@ -1,14 +1,16 @@
-use providers::guest_layers::{GuestArtifactPin, GuestLayerFetcher};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch};
 use shared_types::guest_manifest::{
     GuestLayer, GuestManifest, MAX_GUEST_MANIFEST_BYTES, decode_guest_manifest,
 };
 use shared_types::microvm::GuestArchitecture;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
+use store::guest_layer_cache::{
+    BaseViewInstall, GuestLayerCache, GuestLayerStaging, InstalledGuestLayer,
+};
 
 const PINS: &str = include_str!("guest_image_pins.txt");
 const ARCHITECTURES: [&str; 2] = ["x86_64-linux", "aarch64-linux"];
@@ -146,9 +148,7 @@ pub fn current_base_view(
     architecture: GuestArchitecture,
     pin: &GuestArtifactPin,
 ) -> Result<(Option<GuestManifest>, bool)> {
-    let bytes = match cache
-        .base_view_manifest(usize::try_from(pin.manifest_bytes()).map_err(|_| invalid())?)
-    {
+    let bytes = match cache.base_view_manifest(MAX_GUEST_MANIFEST_BYTES) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok((None, false)),
         Err(Error::MicroVmRefused {
@@ -181,21 +181,25 @@ pub fn current_base_view(
     }
 }
 
-pub async fn fetch(data_dir: &Path, name: &str) -> Result<GuestLayerStatus> {
+pub async fn fetch(
+    data_dir: &Path,
+    name: &str,
+    fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
+) -> Result<GuestLayerStatus> {
     if !ARTIFACTS.contains(&name) {
         return Err(refused(MicroVmRefusal::GuestLayerUnavailable));
     }
     let architecture = host_architecture()?;
     let cache = GuestLayerCache::new(data_dir)?;
     let base = if name == "base" {
-        fetch_base(data_dir, architecture, &cache).await?
+        fetch_base(data_dir, architecture, &cache, fetcher).await?
     } else {
-        let base = fetch_base(data_dir, architecture, &cache).await?;
+        let base = fetch_base(data_dir, architecture, &cache, fetcher).await?;
         let layer = base.layers().iter().find(|layer| layer.name() == name).ok_or_else(invalid)?;
         if cache.verified_layer(name, layer.sha256(), layer.shipped_bytes())?.is_none() {
             let pin = pinned_artifact(architecture, name)?;
             let staging = cache.staging(pin.oci_digest())?;
-            let manifest_bytes = GuestLayerFetcher::new()?.fetch(&pin, name, &staging).await?;
+            let manifest_bytes = fetcher.fetch(&pin, name, &staging).await?;
             validate_layer_manifest(
                 layer,
                 &cache.read_staged_file(
@@ -235,10 +239,13 @@ pub async fn fetch(data_dir: &Path, name: &str) -> Result<GuestLayerStatus> {
     })
 }
 
-pub async fn fetch_all(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
+pub async fn fetch_all(
+    data_dir: &Path,
+    fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
+) -> Result<Vec<GuestLayerStatus>> {
     let mut result = Vec::new();
     for name in ARTIFACTS {
-        result.push(fetch(data_dir, name).await?);
+        result.push(fetch(data_dir, name, fetcher).await?);
     }
     Ok(result)
 }
@@ -277,6 +284,7 @@ async fn fetch_base(
     data_dir: &Path,
     architecture: GuestArchitecture,
     cache: &GuestLayerCache,
+    fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
 ) -> Result<GuestManifest> {
     let pin = pinned_artifact(architecture, "base")?;
     if let (Some(manifest), _) = current_base_view(cache, architecture, &pin)? {
@@ -284,7 +292,7 @@ async fn fetch_base(
         return Ok(manifest);
     }
     let staging = cache.staging(pin.oci_digest())?;
-    let manifest_bytes = GuestLayerFetcher::new()?.fetch(&pin, "base", &staging).await?;
+    let manifest_bytes = fetcher.fetch(&pin, "base", &staging).await?;
     let manifest = decode_guest_manifest(&cache.read_staged_file(
         staging.path(),
         MANIFEST_FILE,

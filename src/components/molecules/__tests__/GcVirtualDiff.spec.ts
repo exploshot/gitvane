@@ -523,6 +523,7 @@ describe('GcVirtualDiff', () => {
     const second: DiffContextGap = { ...first, id: 1, oldStart: 40, newStart: 44, count: 12 }
     const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], filePath: 'src/a.ts', gaps: [first, second] } })
     const controls = wrapper.findAll('[data-context-up], [data-context-down], [data-context-less]')
+    expect(controls.length).toBeGreaterThan(1)
     expect(controls).toHaveLength(6)
     const names = controls.map(control => control.attributes('aria-label'))
     expect(new Set(names).size).toBe(controls.length)

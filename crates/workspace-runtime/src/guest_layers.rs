@@ -205,7 +205,7 @@ pub async fn fetch(
                 &cache.read_staged_file(
                     staging.path(),
                     MANIFEST_FILE,
-                    usize::try_from(manifest_bytes).map_err(|_| invalid())?,
+                    manifest_read_limit(manifest_bytes)?,
                 )?,
             )?;
             cache.install(
@@ -296,7 +296,7 @@ async fn fetch_base(
     let manifest = decode_guest_manifest(&cache.read_staged_file(
         staging.path(),
         MANIFEST_FILE,
-        usize::try_from(manifest_bytes).map_err(|_| invalid())?,
+        manifest_read_limit(manifest_bytes)?,
     )?)
     .map_err(refused)?;
     if manifest.arch() != architecture_name(architecture) {
@@ -352,4 +352,12 @@ fn unavailable() -> Error {
 }
 fn refused(reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason }
+}
+
+fn manifest_read_limit(fetched_bytes: u64) -> Result<usize> {
+    let limit = usize::try_from(fetched_bytes).map_err(|_| invalid())?;
+    if limit > MAX_GUEST_MANIFEST_BYTES {
+        return Err(invalid());
+    }
+    Ok(limit)
 }

@@ -169,7 +169,6 @@ define_error_codes! {
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
     Error::FileInspectionRefused { .. } => "file_inspection_refused", Refused,
-    Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestImageNotPublished, .. } => "microvm_guest_image_not_published", Unavailable,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerUnavailable, .. } => "microvm_guest_layer_unavailable", Unavailable,
     Error::MicroVmRefused { .. } => "microvm_refused", Refused,
     Error::MicroVmFailed { .. } => "microvm_failed", Internal,

@@ -54,14 +54,17 @@ fn microvm_errors_have_distinct_ipc_codes_and_redacted_messages() {
 }
 
 #[test]
-fn unpublished_guest_image_has_unavailable_ipc_code() {
-    let ipc = IpcError::from(Error::MicroVmRefused {
+fn uninstalled_guest_layer_has_unavailable_error_class_and_ipc_refusal() {
+    let error = Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestImageNotPublished,
-    });
-    assert_eq!(ipc.code, IpcErrorCode::MicroVmGuestImageNotPublished);
-    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_guest_image_not_published");
-    assert!(ipc.message.contains("guest image not published"));
+        reason: MicroVmRefusal::GuestLayerUnavailable,
+    };
+    assert_eq!(error.code(), "microvm_guest_layer_unavailable");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Unavailable);
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmRefused);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_refused");
+    assert!(ipc.message.contains("guest layer unavailable"));
 }
 
 #[test]

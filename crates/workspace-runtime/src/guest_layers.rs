@@ -52,9 +52,6 @@ pub fn pinned_artifact(
     architecture: GuestArchitecture,
     artifact: &str,
 ) -> Result<GuestArtifactPin> {
-    if PINS.is_empty() {
-        return Err(refused(MicroVmRefusal::GuestImageNotPublished));
-    }
     if !ARTIFACTS.contains(&artifact) {
         return Err(refused(MicroVmRefusal::GuestLayerUnavailable));
     }
@@ -87,25 +84,18 @@ pub fn pinned_artifact(
 
 pub fn status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
     let architecture = host_architecture()?;
-    let pin = match pinned_artifact(architecture, "base") {
-        Ok(pin) => Some(pin),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestImageNotPublished, .. }) => None,
-        Err(error) => return Err(error),
-    };
-    status_against_pin(data_dir, architecture, pin.as_ref())
+    let pin = pinned_artifact(architecture, "base")?;
+    status_against_pin(data_dir, architecture, &pin)
 }
 
 pub fn status_against_pin(
     data_dir: &Path,
     architecture: GuestArchitecture,
-    pin: Option<&GuestArtifactPin>,
+    pin: &GuestArtifactPin,
 ) -> Result<Vec<GuestLayerStatus>> {
     let cache = GuestLayerCache::new(data_dir)?;
     let installed = cache.installed()?;
-    let (base, base_corrupt) = match pin {
-        Some(pin) => current_base_view(&cache, architecture, pin)?,
-        None => (None, false),
-    };
+    let (base, base_corrupt) = current_base_view(&cache, architecture, pin)?;
     let mut statuses = Vec::new();
     for name in ARTIFACTS {
         let found = installed.iter().find(|entry| entry.name == name);

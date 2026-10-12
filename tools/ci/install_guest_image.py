@@ -14,6 +14,7 @@ OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 OCI_REFERENCE = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
 SHA256_DIGEST = re.compile(rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
+MANIFEST_BYTES = re.compile(r'[0-9]+')
 ARTIFACT_TYPE = 'application/vnd.gitvane.agent-guest.v2'
 BASE_TYPES = {
     'kernel': 'application/vnd.gitvane.agent-guest.kernel.v1',
@@ -40,7 +41,8 @@ SINGLE_LINK = 1
 HOST_ARCHITECTURES = {'x86_64': 'x86_64-linux', 'AMD64': 'x86_64-linux',
                       'aarch64': 'aarch64-linux', 'arm64': 'aarch64-linux'}
 SQUASHFS_MAGIC = b'hsqs'
-PIN_FIELDS = 5
+PINS_FILE = Path(__file__).resolve().parents[2] / 'crates' / 'workspace-runtime' / 'src' / 'guest_image_pins.txt'
+PIN_VALUE_FIELDS = 3
 
 
 def run(*command):
@@ -97,26 +99,30 @@ def sha256_pinned(path, expected_bytes):
 
 
 def read_pins(source, architecture):
+    if not source:
+        raise ValueError('pins file is empty')
     pins = {}
     for line in source.splitlines():
-        fields = line.split()
-        if len(fields) != PIN_FIELDS or ' '.join(fields) != line:
+        key, separator, value = line.partition('=')
+        arch, artifact_separator, artifact = key.partition('/')
+        fields = value.split(' ')
+        if not separator or not artifact_separator or len(fields) != PIN_VALUE_FIELDS:
             raise ValueError('malformed pins artifact line')
-        arch, artifact, reference, manifest_digest, manifest_bytes = fields
+        reference, manifest_digest, manifest_bytes = fields
         if arch not in ARCHITECTURES or artifact not in ARTIFACTS:
             raise ValueError('unsupported pins artifact')
         if (OCI_REFERENCE.fullmatch(reference) is None
                 or SHA256_DIGEST.fullmatch(manifest_digest) is None
-                or not manifest_bytes.isdecimal()
+                or MANIFEST_BYTES.fullmatch(manifest_bytes) is None
                 or not 0 < int(manifest_bytes) <= MAX_MANIFEST_BYTES):
             raise ValueError('malformed pins digest')
-        if (arch, artifact) in pins:
+        if key in pins:
             raise ValueError('duplicate pins artifact')
-        pins[arch, artifact] = (reference, manifest_digest, int(manifest_bytes))
-    expected = {(arch, artifact) for arch in ARCHITECTURES for artifact in ARTIFACTS}
-    if not expected or set(pins) != expected:
+        pins[key] = (reference, manifest_digest, int(manifest_bytes))
+    expected = {f'{arch}/{artifact}' for arch in ARCHITECTURES for artifact in ARTIFACTS}
+    if set(pins) != expected:
         raise ValueError('missing pins artifact')
-    return {artifact: pins[architecture, artifact] for artifact in ARTIFACTS}
+    return {artifact: pins[f'{architecture}/{artifact}'] for artifact in ARTIFACTS}
 
 
 def validate_oci(document, directory, expected_types):
@@ -246,7 +252,8 @@ def install(pins_path, artifact):
 
 def main():
     try:
-        install(os.environ.get('GUEST_IMAGE_PINS_FILE', ''), os.environ.get('GUEST_IMAGE_ARTIFACT', 'base'))
+        pins_path = os.environ.get('GUEST_IMAGE_PINS_FILE') or PINS_FILE
+        install(pins_path, os.environ.get('GUEST_IMAGE_ARTIFACT', 'base'))
     except (OSError, ValueError, KeyError, TypeError, StopIteration, json.JSONDecodeError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'guest image install failed: {error}') from error
 

@@ -321,8 +321,9 @@ async fn cancelled_prepared_runtime_is_discarded_before_staging_cleanup() {
 }
 
 #[tokio::test]
-async fn remote_staged_bundle_refuses_unpublished_guest_on_fake_host() {
+async fn remote_staged_bundle_refuses_uninstalled_guest_on_fake_host() {
     let fixture = Fixture::new("normal", HELPER);
+    assert!(!include_str!("../../../workspace-runtime/src/guest_image_pins.txt").is_empty());
     let resources = resource_fixture(fixture.root.path());
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let consent = resource_token(&fixture, &bundle);
@@ -343,7 +344,7 @@ async fn remote_staged_bundle_refuses_unpublished_guest_on_fake_host() {
         MicroVmBundle::locate(&installed, &app_data),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestImageNotPublished,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
         })
     ));
     assert_eq!(fs::read(installed.join("guest-image/kernel")).unwrap(), KERNEL_BYTES);

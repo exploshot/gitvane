@@ -331,7 +331,6 @@ impl MicroVmBundle {
         app_data_dir: &Path,
         limits: ResourceLimits,
     ) -> Result<Self> {
-        crate::guest_layers::pinned_artifact(crate::guest_layers::host_architecture()?, "base")?;
         #[cfg(target_os = "macos")]
         {
             Self::locate_with_verifier(
@@ -410,19 +409,16 @@ impl MicroVmBundle {
         }
         let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
-        let pinned = match crate::guest_layers::pinned_artifact(host_architecture()?, "base") {
-            Ok(pin) => Some(pin),
-            Err(Error::MicroVmRefused {
-                reason: MicroVmRefusal::GuestImageNotPublished, ..
-            }) if trusted_manifest_digest.is_some() => None,
-            Err(error) => return Err(error),
-        };
-        let manifest_limit = match &pinned {
-            Some(pin) => pin.manifest_bytes(),
-            None => MAX_MANIFEST_BYTES,
-        };
+        let (manifest_limit, trusted_manifest_digest, exact_manifest_bytes) =
+            match trusted_manifest_digest {
+                Some(digest) => (MAX_MANIFEST_BYTES, digest.to_owned(), false),
+                None => {
+                    let pin = crate::guest_layers::pinned_artifact(host_architecture()?, "base")?;
+                    (pin.manifest_bytes(), pin.manifest_sha256().to_owned(), true)
+                }
+            };
         let bytes = read_artifact(&manifest_path, manifest_limit)?;
-        if pinned.as_ref().is_some_and(|pin| bytes.len() as u64 != pin.manifest_bytes()) {
+        if exact_manifest_bytes && bytes.len() as u64 != manifest_limit {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
         let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
@@ -437,14 +433,6 @@ impl MicroVmBundle {
         let kernel_digest = manifest.kernel_digest();
         let base_digest = manifest.rootfs_digest();
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
-        let trusted_manifest_digest = match trusted_manifest_digest {
-            Some(digest) => digest.to_owned(),
-            None => pinned
-                .as_ref()
-                .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?
-                .manifest_sha256()
-                .to_owned(),
-        };
         if trusted_manifest_digest.len() != SHA256_HEX_BYTES
             || !trusted_manifest_digest
                 .bytes()

@@ -398,6 +398,9 @@ describe('branch integration copy', () => {
     const names = new Set(radios.map(radio => radio.attributes('name')))
     expect(names.size).toBe(1)
     expect([...names][0]).toBeTruthy()
+    await radios[0]!.trigger('keydown', { key: 'ArrowRight' })
+    expect(dialog.get('[data-integration-option="rebase"] input').element).toHaveProperty('checked', true)
+    expect(document.activeElement).toBe(dialog.get('[data-integration-option="rebase"] input').element)
   })
 
   it('closes the conflict result while the post-operation refresh is still running', async () => {

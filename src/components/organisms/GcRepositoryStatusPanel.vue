@@ -17,6 +17,7 @@ import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { useWorkingTreeRows } from '@/composables/useWorkingTreeRows'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
+import { SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
@@ -60,6 +61,10 @@ watch(() => [store.error, stagingError.value] as const, ([repositoryFailure, sta
       messages.add({ key: `status-panel:${repoPath.value}:${failure.message}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure.message })
     }
   }
+})
+
+watch(() => status.value !== null && !valid.value, invalid => {
+  if (invalid) messages.add({ key: `status-panel:${repoPath.value}:${SHELL_COPY.invalidDto}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: SHELL_COPY.invalidDto })
 })
 
 const stageableRows = () => filtered.value.filter(row => row.group !== 'staged')

@@ -1830,6 +1830,57 @@ async fn remote_mutation_uses_the_same_lease_service_and_rejects_a_forged_read_m
 }
 
 #[tokio::test]
+async fn remote_repository_settings_set_uses_the_mutation_lease() {
+    use shared_types::repository_settings::RepositorySettingsOperation;
+
+    let (root, _, _, binding) = fixture();
+    let data = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(data.path()).unwrap());
+    let binding = binding.with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let session = welcome("session-settings-lease-12345678");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let admission = binding
+        .capture_grant(&session.session_id, &session.incarnation, &grant)
+        .unwrap()
+        .admission();
+    let gate = LeaseMutationAdmission::new(Arc::clone(&binding.scope), Arc::clone(&binding.leases));
+    let worktree = gate.admit_worktree(Arc::clone(&admission)).unwrap();
+    let owner = binding.leases.open_session("Agent fixture").unwrap();
+    let worker =
+        binding.leases.acquire(&owner, &worktree, "fixture-task", Duration::from_secs(30)).unwrap();
+    let mut occupied = request(&session, grant.clone(), 1);
+    occupied.method = RpcMethod::RepositoryMutation;
+    occupied.params = RepositoryOperation::Settings(
+        RepositorySettingsOperation::SetStructuralMergeEnabled(false),
+    );
+    assert!(matches!(
+        binding.execute(occupied, Cancellation::default()).await,
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    assert!(
+        workspace_runtime::repository_settings::read(&store, admission.common())
+            .unwrap()
+            .structural_merge_enabled
+    );
+    drop(worker);
+    let mut available = request(&session, grant, 2);
+    available.method = RpcMethod::RepositoryMutation;
+    available.params = RepositoryOperation::Settings(
+        RepositorySettingsOperation::SetStructuralMergeEnabled(false),
+    );
+    assert!(matches!(
+        binding.execute(available, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Settings(settings) if !settings.structural_merge_enabled
+    ));
+    assert!(
+        !workspace_runtime::repository_settings::read(&store, admission.common())
+            .unwrap()
+            .structural_merge_enabled
+    );
+}
+
+#[tokio::test]
 async fn queued_remote_mutation_cannot_inherit_a_reenrolled_original_grant() {
     use workspace_runtime::mutations::MutationOperation;
     let (root, scope, scheduler, binding) = fixture();

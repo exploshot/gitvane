@@ -20,6 +20,7 @@ use shared_types::remote_workers::{
     WorkerOutputFrame, WorkerOutputUpdate, WorkerProfile, WorkerProfileId, WorkerProfileList,
     WorkerTaskId, WorkerTaskInput,
 };
+use shared_types::repository_settings::RepositorySettingsOperation;
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::agent_run_remote::{self, AgentRunResult, PERSISTENT_AGENT_RUN_HOST};
 use workspace_runtime::agent_runs::RunServices;
@@ -2611,7 +2612,7 @@ impl ReadHandler for DaemonReadBinding {
                     Ok(RepositoryResult::PreviewMapping(outcome))
                 });
             }
-            RepositoryOperation::Settings(operation) => {
+            RepositoryOperation::Settings(RepositorySettingsOperation::Show) => {
                 return self.scope.with_valid_admission(&grant.admission, || {
                     operation_guard.checkpoint()?;
                     stop.checkpoint()?;
@@ -2627,7 +2628,7 @@ impl ReadHandler for DaemonReadBinding {
                     let settings = workspace_runtime::repository_settings::execute(
                         store,
                         grant.admission.common(),
-                        operation,
+                        RepositorySettingsOperation::Show,
                     )?;
                     Ok(RepositoryResult::Settings(settings))
                 });
@@ -2816,6 +2817,29 @@ impl ReadHandler for DaemonReadBinding {
                 )
                 .await
                 .map(RepositoryResult::Mutation),
+                RepositoryOperation::Settings(operation) => {
+                    let store = match self.preview_mapping_store.as_ref() {
+                        Some(Ok(store)) => Arc::clone(store),
+                        Some(Err(error)) => return Err(error.clone()),
+                        None => {
+                            return Err(Error::Validation {
+                                reason: SETTINGS_STORE_UNAVAILABLE.to_owned(),
+                            });
+                        }
+                    };
+                    workspace_runtime::repository_settings::execute_admitted_guarded_set(
+                        scope,
+                        &self.scheduler,
+                        admission,
+                        gate,
+                        store,
+                        operation,
+                        job.clone(),
+                        checkpoint,
+                    )
+                    .await
+                    .map(RepositoryResult::Settings)
+                }
                 RepositoryOperation::Transport(operation) => {
                     let credentials = self
                         .transport_credentials
@@ -2834,7 +2858,6 @@ impl ReadHandler for DaemonReadBinding {
                     .map(RepositoryResult::Transport)
                 }
                 RepositoryOperation::HostClone(_)
-                | RepositoryOperation::Settings(_)
                 | RepositoryOperation::LiveControl(_)
                 | RepositoryOperation::PreviewMapping
                 | RepositoryOperation::JobProgress(_)

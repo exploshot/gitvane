@@ -93,14 +93,20 @@ async fn fixture() -> Fixture {
 
 async fn call(fixture: &Fixture, daemon: bool, args: &[&str]) -> Value {
     let mut selection = if daemon {
-        vec!["--repo", fixture.repository.path.to_str().expect("repository path"), "--daemon"]
+        vec![
+            "--repo",
+            fixture.repository.path.to_str().expect("repository path"),
+            "--daemon",
+            fixture.runtime.path().to_str().expect("runtime path"),
+        ]
     } else {
-        vec!["--remote", fixture.runtime.path().to_str().expect("runtime path")]
+        vec![
+            "--remote",
+            fixture.runtime.path().to_str().expect("runtime path"),
+            "--grant",
+            GRANT_LABEL,
+        ]
     };
-    selection.push(fixture.runtime.path().to_str().expect("runtime path"));
-    if !daemon {
-        selection.extend(["--grant", GRANT_LABEL]);
-    }
     selection.push("--json");
     selection.extend_from_slice(args);
     let selection: Vec<String> = selection.into_iter().map(str::to_owned).collect();

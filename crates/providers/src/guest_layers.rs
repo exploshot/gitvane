@@ -2,7 +2,9 @@ use reqwest::{Client, StatusCode, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
-use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture};
+use shared_types::guest_artifact::{
+    GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture, valid_digest,
+};
 use std::collections::HashSet;
 use std::io::Write;
 use std::time::Duration;

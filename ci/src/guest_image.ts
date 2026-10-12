@@ -20,6 +20,7 @@ export async function guestImage(source: Directory, requestedArch: string): Prom
       python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
       mkdir -p /guest-image
       cp -R "$image"/. /guest-image/
+      chmod -R u+w /guest-image
       "$python/bin/python3" - /guest-image '${CLOSURE_TOP_COUNT}' '${EXPECTED_BASE_PACKAGES}' '${EXPECTED_LAYERS}' <<'PY'
 import json
 import pathlib
@@ -51,7 +52,7 @@ for directory in [base, *layers]:
         'uncompressedBytes': entry['uncompressedBytes'], 'shippedBytes': entry['shippedBytes']}
     report['arch'] = manifest['arch']
     report['topContributors'] = sorted(members, key=lambda member: member['narBytes'], reverse=True)[:limit]
-    (directory / 'size-report.json').write_text(json.dumps(report, sort_keys=True, indent=2) + '\n')
+    (directory / 'size-report.json').write_text(json.dumps(report, sort_keys=True, indent=2) + '\\n')
 PY`])
     .directory('/guest-image')
 }

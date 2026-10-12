@@ -442,7 +442,10 @@ PY
     cp ${kernelImage} "$out/base/kernel"
     cp rootfs.squashfs "$out/base/rootfs.squashfs"
     cp size-report.json "$out/base/size-report.json"
-    cp -a layers/* "$out/layers/"
+    for layer in layers/*; do
+      mkdir -p "$out/$layer"
+      cp "$layer/layer.squashfs" "$layer/manifest.json" "$out/$layer/"
+    done
     python3 - "$out/base" guest-manifest.json size-report.json <<'PY'
 import hashlib
 import json
@@ -458,6 +461,5 @@ manifest['rootfsUncompressedBytes'] = report['rootfsBytes']
 manifest['rootfsShippedBytes'] = report['shippedBytes']
 (destination / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
 PY
-    rm -r "$out"/layers/*/root
   '';
 }

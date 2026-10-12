@@ -160,7 +160,7 @@ describe('GcNodeCanvas', () => {
     expect(wrapper.findAll('.node-canvas-output-label')).toHaveLength(3)
     expect(wrapper.get('[data-node="worker"]').attributes('style')).toContain(`height: ${flowNodeHeight(graph().nodes[1]!)}px`)
     expect(wrapper.find('.node-canvas-state').exists()).toBe(false)
-    expect(wrapper.find('.node-canvas-wire-label').exists()).toBe(false)
+    expect(wrapper.get('.canvas-edge-label').text()).toBe('received')
     expect(wrapper.find('[data-ui="flow.add-node"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="Auto layout"]').exists()).toBe(false)
     await wrapper.get('[data-node="worker"]').trigger('click')
@@ -178,7 +178,7 @@ describe('GcNodeCanvas', () => {
     expect(wrapper.get('.node-canvas-state').text()).toBe('running')
   })
 
-  it('draws a forward arrow and uses the source port label for a back edge', () => {
+  it('draws a forward arrow and labels the back edge', () => {
     const data = graph()
     const edges = [...data.edges, { id: 'worker:failed', from: 'worker', port: 'failed', to: 'start', label: 'failed', taken: false }]
     expect(edges).toHaveLength(2)
@@ -187,7 +187,8 @@ describe('GcNodeCanvas', () => {
     const forward = wrapper.get('[data-edge-id="start:received"]')
     expect(forward.attributes('marker-end')).toBe('url(#flow-canvas-arrow)')
     expect(forward.attributes('d')).toContain(`L ${data.nodes[1]!.x} ${data.nodes[1]!.y + FLOW_CANVAS.nodeOutputTop}`)
-    expect(wrapper.find('.node-canvas-wire-label').exists()).toBe(false)
+    expect(wrapper.findAll('.canvas-edge-label')).toHaveLength(data.edges.length)
+    expect(wrapper.findAll('.canvas-edge-label').map(label => label.text())).toContain('failed')
     expect(wrapper.get('[data-node="worker"] .node-canvas-output-label:last-child').text()).toBe('failed')
   })
 

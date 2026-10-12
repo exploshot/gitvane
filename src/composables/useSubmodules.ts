@@ -158,7 +158,7 @@ export function useSubmodules() {
     }
     let job: JobId
     try {
-      job = await issueJobId(listQueryKey)
+      job = await issueJobId(`${listQueryKey}:${request}`)
     } catch (reason: unknown) {
       if (current()) {
         listError.value = submoduleError(reason)

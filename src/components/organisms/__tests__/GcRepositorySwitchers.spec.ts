@@ -102,7 +102,7 @@ describe('GcRepositorySwitchers', () => {
       .find(button => button.dataset.repositoryPath === path)
     if (option === undefined) throw new Error('Expected bidi repository option')
     expect(option.querySelector('b')?.textContent).toBe(`${escaped}evil`)
-    expect(option.querySelector('small')?.textContent).toBe(`/qa/${escaped}evil`)
+    expect(option.querySelector('.truncate')?.textContent).toBe(`/qa/${escaped}evil`)
     option.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     await flushPromises()
     const tooltip = document.getElementById(option.getAttribute('aria-describedby') ?? '')

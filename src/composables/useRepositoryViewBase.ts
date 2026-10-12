@@ -36,7 +36,7 @@ import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import { REPOSITORY_HEADER_COMPACT_BELOW_PX } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
-import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -411,6 +411,11 @@ async function inspectWorktree(path: string, reveal = false): Promise<void> {
     return
   }
   await inspection.inspect(path)
+  if (inspectionPath.value === path && inspectionError.value !== null && WORKTREE_MISSING_ERROR_CODES.has(inspectionError.value.code)) {
+    inspection.close()
+    repository.selectUncommitted()
+    await repository.loadWorktrees()
+  }
 }
 async function selectStatusFile(path: string, group: RepositoryStatusGroup): Promise<void> {
   acceptSelection()

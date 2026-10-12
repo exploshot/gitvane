@@ -59,11 +59,11 @@ export function useWorktreeInspection() {
   const loading = computed(() => listLoading.value || fileLoading.value)
   const error = ref<IpcError | null>(null)
   watch(error, failure => {
-    if (failure === null || path.value === null || WORKTREE_MISSING_ERROR_CODES.has(failure.code)) return
+    if (failure === null || path.value === null || loading.value || WORKTREE_MISSING_ERROR_CODES.has(failure.code)) return
     messages.add({ key: `worktree-inspection:${store.repoPath}:${path.value}:${failure.code}`,
       identity: { kind: 'worktree-inspection', subject: JSON.stringify([store.repoPath, path.value, failure.code]) },
       severity: 'error', source: WORKTREE_COPY.heading, text: failure.message })
-  })
+  }, { flush: 'sync' })
   const counts = useDiffFileStats()
   let generation = 0
   let fileGeneration = 0

@@ -45,7 +45,7 @@ const emit = defineEmits<{
                 :class="candidate.id === stack?.id ? 'is-selected text-tx' : 'text-tx2'"
                 @click="emit('selectStack', candidate.id)"
               >
-                <span class="sp-card-top"><strong class="truncate">{{ stackTitle(candidate) }}</strong><span class="sp-health-dot" :class="{ 'is-healthy': stackHealth(candidate) === 'healthy', 'is-unavailable': stackHealth(candidate) === 'unavailable' }" :aria-label="stackHealth(candidate) === 'healthy' ? STACK_VIEW_COPY.healthy : undefined" /></span>
+                <span class="sp-card-top"><strong class="truncate">{{ stackTitle(candidate) }}</strong><span class="sp-health-dot" :class="{ 'is-healthy': stackHealth(candidate) === 'healthy', 'is-unavailable': stackHealth(candidate) === 'unavailable' }" :aria-label="stackHealth(candidate) === 'healthy' ? STACK_VIEW_COPY.healthy : stackHealth(candidate) === 'unavailable' ? STACK_VIEW_COPY.healthUnavailable : STACK_VIEW_COPY.needsAttention" /></span>
                 <span v-if="candidate.displayName === null && stackRootLabel(candidate)" data-stack-root class="sp-card-trunk">{{ stackRootLabel(candidate) }}</span>
                 <span data-stack-trunk class="sp-card-trunk">{{ STACK_VIEW_COPY.trunkCard(candidate.trunkBranch) }}</span>
                 <span class="sp-card-meta"><GcStatusPill tone="neutral" :label="provenanceLabel(candidate)" /><GcStatusPill tone="neutral" :label="shapeLabel(candidate)" /><GcCountBadge :count="STACK_COPY.nodeCount(candidate.nodes.length)" /></span>

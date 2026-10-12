@@ -12,11 +12,13 @@ import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
-import { ref } from 'vue'
+import { useMessagesStore } from '@/stores/messages'
+import { ref, watch } from 'vue'
 
 const menuAnchor = ref<HTMLElement | null>(null)
 
 const props = defineProps<{ repoPath: string | null }>()
+const messages = useMessagesStore()
 const {
   state, issues, trackerBindings, trackerLoading, trackerError, trackerHosts, trackerListReady,
   source, filter, issueState, sort, search, selectedKey, menuKey,
@@ -29,6 +31,11 @@ const {
   relativeShort, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_TIME_UNIT_MS, copy,
   useProvidersStore
 } = useIssueIntake(props)
+watch(state, current => {
+  if (current.kind !== 'unavailable' && current.kind !== 'authorization') return
+  if (messages.items.some(item => item.text === current.message)) return
+  messages.add({ key: `repository-issues:state:${props.repoPath ?? ''}`, severity: props.repoPath === null ? 'warning' : 'error', source: copy.title, text: current.message })
+}, { immediate: true })
 </script>
 
 <template>

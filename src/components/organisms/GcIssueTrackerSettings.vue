@@ -7,10 +7,17 @@ import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_LIMITS as limits } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { useMessagesStore } from '@/stores/messages'
 import type { TrackerConnection } from '@/types/generated/bindings'
 const tracker = useIssueTrackerStore()
+const messages = useMessagesStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => tracker.loading,
   repoPath: () => tracker.repoPath, subject: () => copy.loading, failure: () => tracker.error })
+watch(() => tracker.recovery, recovery => {
+  if (recovery) messages.add({ key: `issue-tracker:partial:${recovery.connection.connectionId}`,
+    severity: 'warning', source: copy.title, text: copy.partial,
+    detail: recovery.metadataError?.message ?? recovery.cleanupError?.message })
+})
 const selectedId = ref('')
 const label = ref('')
 const baseUrl = ref('')
@@ -99,6 +106,5 @@ input, select { padding: 7px; color: var(--gc-tx); background: var(--gc-bg); bor
 header, .actions { display: flex; justify-content: space-between; gap: 8px; }
 button { padding: 6px 10px; border-radius: 4px; background: var(--gc-acbg); color: var(--gc-ac2); }
 button:disabled { opacity: .5; } p, small { overflow-wrap: anywhere; color: var(--gc-tx2); }
-.partial { padding: 12px; border: 1px solid var(--gc-yellow); border-radius: 6px; }
 .loading { min-height: 30px; background: var(--gc-elev); }
 </style>

@@ -6,6 +6,7 @@ import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { getAgentRunDetail, getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
 import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
@@ -18,6 +19,7 @@ const props = defineProps<{ runId: AgentRunId; revision: number }>()
 const emit = defineEmits<{ state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }] }>()
 const detail = ref<AgentRunDetail | null>(null)
 const backgroundTasks = useBackgroundTasksStore()
+const messages = useMessagesStore()
 watch(detail, value => {
   if (value === null) return
   if (value.worktreeAvailability === 'removed' || value.worktreeAvailability === 'missing' || value.worktreeAvailability === 'unavailable') {
@@ -182,7 +184,8 @@ async function download(artifact: AgentArtifact): Promise<void> {
     anchor.remove()
     setTimeout(() => URL.revokeObjectURL(url), AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS)
   } catch {
-    error.value = AGENT_RUN_COPY.downloadFailed
+    messages.add({ key: `${props.runId}:artifact:${artifact.id}`, severity: 'error',
+      source: AGENT_RUN_COPY.history, text: AGENT_RUN_COPY.downloadFailed })
   } finally {
     downloading.value = null
   }

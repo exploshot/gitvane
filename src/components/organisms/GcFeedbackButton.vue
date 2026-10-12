@@ -40,6 +40,10 @@ watch(receipt, value => {
 })
 
 const emailValid = computed(() => anonymous.value || FEEDBACK_EMAIL_PATTERN.test(email.value))
+watch([email, anonymous], () => {
+  if (!emailValid.value && email.value) messages.add({ key: 'feedback:invalid-email',
+    severity: 'error', source: copy.title, text: copy.invalidEmail })
+})
 
 watch(anonymous, value => { if (value) email.value = '' })
 

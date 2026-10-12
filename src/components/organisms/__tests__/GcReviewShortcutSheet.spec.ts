@@ -15,7 +15,7 @@ describe('GcReviewShortcutSheet', () => {
 
   it('lists every bound shortcut under its group heading', () => {
     expect(boundShortcuts.length).toBeGreaterThan(15)
-    const wrapper = mount(GcReviewShortcutSheet, { props: { open: true } })
+    const wrapper = mount(GcReviewShortcutSheet, { props: { open: true }, global: { stubs: { teleport: true } } })
 
     const dialog = wrapper.get('[role="dialog"]')
     expect(dialog.attributes('aria-modal')).toBe('true')
@@ -39,14 +39,14 @@ describe('GcReviewShortcutSheet', () => {
   it('omits shortcuts that declare no key', () => {
     const unbound = REVIEW_SHORTCUTS.filter((shortcut) => shortcut.keys.length === 0)
     expect(unbound.length).toBeGreaterThan(0)
-    const wrapper = mount(GcReviewShortcutSheet, { props: { open: true } })
+    const wrapper = mount(GcReviewShortcutSheet, { props: { open: true }, global: { stubs: { teleport: true } } })
     for (const shortcut of unbound) {
       expect(wrapper.find(`[data-review-shortcut="${shortcut.id}"]`).exists()).toBe(false)
     }
   })
 
   it('closes on Escape and on the close control', async () => {
-    const wrapper = mount(GcReviewShortcutSheet, { props: { open: true }, attachTo: document.body })
+    const wrapper = mount(GcReviewShortcutSheet, { props: { open: true }, attachTo: document.body, global: { stubs: { teleport: true } } })
 
     await wrapper.get('[role="dialog"]').trigger('keydown', { key: 'Escape' })
     expect(wrapper.emitted('close')).toHaveLength(1)
@@ -57,7 +57,7 @@ describe('GcReviewShortcutSheet', () => {
   })
 
   it('keeps Tab inside the dialog', async () => {
-    const wrapper = mount(GcReviewShortcutSheet, { props: { open: true }, attachTo: document.body })
+    const wrapper = mount(GcReviewShortcutSheet, { props: { open: true }, attachTo: document.body, global: { stubs: { teleport: true } } })
     await wrapper.vm.$nextTick()
 
     const close = wrapper.get(`[aria-label="${REVIEW_SHORTCUT_SHEET_COPY.closeLabel}"]`)

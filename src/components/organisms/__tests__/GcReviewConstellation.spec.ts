@@ -75,7 +75,8 @@ function constellationDeclarations(
   styles = constellationStyles(),
 ): Record<string, string> {
   const declarations: Record<string, string> = {}
-  styles.walkRules(selector, (rule) => {
+  styles.walkRules((rule) => {
+    if (!rule.selector.split(',').some(part => part.trim() === selector)) return
     const parent = rule.parent
     const matchesScope = media === undefined
       ? parent === styles
@@ -676,7 +677,9 @@ describe('GcReviewConstellation', () => {
     expect(card(wrapper, 'guide').attributes('aria-current')).toBe('step')
     await wrapper.setProps({ density: '0.1x' })
     expect(wrapper.find('.review-stack-label').exists()).toBe(true)
-    expect(card(wrapper, 'handler').attributes('data-review-canvas-card')).toBe('handler')
+    const fileTiles = wrapper.findAll('[data-review-canvas-file]')
+    expect(fileTiles.length).toBeGreaterThanOrEqual(plan.files.length)
+    expect(fileTiles.map(tile => tile.attributes('data-review-canvas-file'))).toEqual(expect.arrayContaining(['runtime', 'docs', 'bundle']))
   })
 
   it('selects the first planned section when a stack is chosen', async () => {

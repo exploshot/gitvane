@@ -7,11 +7,25 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import { BRANCH_INTEGRATION_COPY as copy, BRANCH_INTEGRATION_OPERATIONS, branchIntegrationReason } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationOperation } from '@/types/generated/bindings'
 
 const emit = defineEmits<{ inspectConflicts: [path: string, sourceWorktreePath: string | null] }>()
 const integration = useBranchIntegrationStore()
+const messages = useMessagesStore()
 const selected = ref<BranchIntegrationOperation>('merge')
+watch(() => integration.error, (error) => {
+  if (error === null || messages.items.some(item => item.text === error)) return
+  messages.add({ key: `branch-integration:${error}`, severity: 'error', source: copy.resultTitle, text: error })
+})
+watch(() => integration.outcome, (outcome) => {
+  if (outcome?.kind === 'applied') {
+    const message = copy.applied(outcome.operation, outcome.movedCommits, outcome.branchRef)
+    messages.add({ key: `branch-integration:${outcome.resultOid}`, severity: 'success', source: copy.resultTitle, text: message })
+  } else if (outcome?.kind === 'conflicted') {
+    messages.add({ key: `branch-integration-conflict:${outcome.worktreePath}`, severity: 'warning', source: copy.resultTitle, text: copy.conflicted })
+  }
+}, { immediate: true })
 watch(() => integration.choice, () => {
   selected.value = integration.selectedOperation ?? 'merge'
   if (reason(selected.value) !== null) {

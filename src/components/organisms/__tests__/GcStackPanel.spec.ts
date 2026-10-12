@@ -86,6 +86,7 @@ import type { IpcError, ProviderAccountView, Stack, StackBranchSummary, StackImp
 
 const mockCommands = vi.hoisted(() => ({
   issueJobSequence: vi.fn(),
+  listBranches: vi.fn(),
   getStackOperation: vi.fn(),
   reconcileStack: vi.fn(),
   readStackBranchSummaries: vi.fn(),
@@ -461,10 +462,9 @@ it('shows a mapped error toast when a repository lease holder blocks recovery', 
   await wrapper.get(`[data-stack-recover="${uncertain.id}"]`).trigger('click')
   await flushPromises()
 
-  expect(toasts.items).toMatchObject([{
-    kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionLeaseHeld,
-  }])
-  expect(toasts.items[0]?.message).not.toContain('/private/path')
+  const recoveryToast = toasts.items.find(item => item.message === STACK_VIEW_COPY.recoverSubmissionLeaseHeld)
+  expect(recoveryToast?.kind).toBe('error')
+  expect(recoveryToast?.message).not.toContain('/private/path')
   expect(wrapper.text()).not.toContain('agent-private')
   expect(wrapper.text()).not.toContain('task-private')
   expect(wrapper.text()).not.toContain('worktree /private/path owned by agent agent-private for task task-private')
@@ -477,6 +477,7 @@ beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
   jobSequence = 0
   mockCommands.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
+  mockCommands.listBranches.mockImplementation(async () => ok([...liveTips()].map(([name, targetSha]) => makeBranch(name, targetSha))))
   mockCommands.stackRevision.mockResolvedValue(ok(0))
   mockCommands.getStackOperation.mockImplementation(async (_repoPath: string, operationId: string) =>
     ok(stackOperationFixture({ id: operationId })),
@@ -791,7 +792,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-rename]').trigger('click')
     await wrapper.get('[data-stack-name-input]').setValue('   ')
     await wrapper.get('[data-stack-rename-save]').trigger('click')
-    expect(wrapper.get('[data-stack-name-required]').text()).toBe(STACK_VIEW_COPY.nameRequired)
+    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.nameRequired)).toBe(true)
     expect(mockCommands.updateStack).not.toHaveBeenCalled()
     await wrapper.get('[data-stack-name-input]').setValue('Phase 4 delivery')
     await wrapper.get('[data-stack-rename-save]').trigger('click')

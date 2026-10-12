@@ -133,7 +133,7 @@ it('shows the connect state for an unbound YouTrack source', async () => {
   await flushPromises()
   await wrapper.get('[aria-label="Issue source"]').setValue('youtrack')
 
-  expect(wrapper.text()).toContain(copy.trackerUnconfigured)
+  expect(useMessagesStore().items.some(item => item.text === copy.trackerUnconfigured)).toBe(true)
   expect(wrapper.text()).not.toContain(copy.empty)
   expect(ipc.listOpenIssueTrackerIssues).not.toHaveBeenCalled()
   await wrapper.get('.issue-message button').trigger('click')
@@ -286,7 +286,8 @@ it('shows typed unavailable when no repository is open', async () => {
   await flushPromises()
 
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
-  expect(wrapper.text()).toContain(copy.noRepository)
+  expect(wrapper.text()).not.toContain(copy.noRepository)
+  expect(useMessagesStore().items.some(item => item.text === copy.noRepository)).toBe(true)
   expect(ipc.resolveRepositoryProviderLink).not.toHaveBeenCalled()
 })
 
@@ -332,7 +333,8 @@ it('surfaces an ungranted remote branch repository as authorization', async () =
 
   expect(ipc.listBranches).toHaveBeenCalledWith(endpoint)
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('authorization')
-  expect(wrapper.text()).toContain(copy.authorization)
+  expect(wrapper.text()).not.toContain(copy.authorization)
+  expect(useMessagesStore().items.some(item => item.text === copy.authorization)).toBe(true)
   expect(useToastStore().items).toEqual([])
 })
 
@@ -1334,11 +1336,11 @@ it('filters issues by search and source and sorts rows by title', async () => {
   expect(wrapper.get('.issue-row').text()).toContain('Zulu fix')
   await wrapper.get('[aria-label="Issue source"]').setValue('youtrack')
   expect(wrapper.findAll('.issue-row')).toHaveLength(0)
-  expect(wrapper.text()).toContain(copy.trackerUnconfigured)
+  expect(useMessagesStore().items.some(item => item.text === copy.trackerUnconfigured)).toBe(true)
 })
 
 it('opens compact actions and a context menu without opening the detail pane', async () => {
-  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  const wrapper = mount(GcIssueIntake, { attachTo: document.body, props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   await wrapper.get('[data-ui="issue.open"]').trigger('click')
   expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(repository, issue.number)

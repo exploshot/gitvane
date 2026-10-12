@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FlowApiError } from '@/api/flows'
 import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
+import { layoutFlow } from '@/composables/flowLayout'
 import type { AgentRunDetail, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
 import { agentRun } from '@/tests/support/agentRunFixtures'
 import { AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
@@ -116,8 +117,8 @@ describe('GcFlowsView', () => {
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.flow-tab-toolbar-left').text()).toBe('')
-    expect(wrapper.get('.flow-tab-toolbar-actions').text()).toContain(FLOW_COPY.openInDesigner)
+    expect(wrapper.get('[data-ui="workspace.toolbar"] .gc-toolbar-start').text()).toBe('')
+    expect(wrapper.get('[data-ui="workspace.toolbar"] .gc-toolbar-end').text()).toContain(FLOW_COPY.openInDesigner)
     expect(wrapper.get('.flow-tab-inspector-content').text()).toContain(FLOW_COPY.nodeCount)
   })
 
@@ -202,7 +203,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
     expect(wrapper.get('.flow-tab-inspector').classes()).toContain('collapsed')
     await wrapper.get('[data-ui="flow.inspector-toggle"]').trigger('click')
-    expect(wrapper.get('.flow-tab-inspector-content').text()).toContain(FLOW_COPY.flowDetails)
+    expect(wrapper.get('.flow-tab-inspector').text()).toContain(FLOW_COPY.flowDetails)
   })
 
   it('collapses the active inspector when either flow canvas needs readable width', async () => {
@@ -305,6 +306,8 @@ describe('GcFlowsView', () => {
     const run = agentRun()
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId,
+      runDetail: { run, worktreeAvailability: 'none', steps: [], artifacts: [],
+        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true,
       workspaceReceiptsPhase: 'ready',
       workspaceReceipts: [{
@@ -618,7 +621,9 @@ describe('GcFlowsView', () => {
   })
   it('edits the designer and saves an immutable version after the draft', async () => {
     const wrapper = await openDesigner()
-        await wrapper.get('[data-ui="flow.node-label"]').setValue('Updated worker')
+    wrapper.getComponent(GcNodeCanvas).vm.$emit('select', 'worker')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.node-label"]').setValue('Updated worker')
     await wrapper.get('[data-ui="flow.node-label"]').trigger('change')
     await flushPromises()
     await wrapper.get('[data-ui="flow.save-version"]').trigger('click')
@@ -670,11 +675,12 @@ describe('GcFlowsView', () => {
     canvas.vm.$emit('duplicate', ['worker'])
     await flushPromises()
     expect(wrapper.getComponent(GcNodeCanvas).props('graph').nodes).toHaveLength(5)
+    const expected = layoutFlow(wrapper.getComponent(GcNodeCanvas).props('graph')).positions
     canvas.vm.$emit('layout')
     await flushPromises()
-    const positions = wrapper.getComponent(GcNodeCanvas).props('graph').nodes.map(node => node.x)
-    expect(positions).toHaveLength(5)
-    expect(positions).toEqual([...positions].sort((left, right) => left - right))
+    const nodes = wrapper.getComponent(GcNodeCanvas).props('graph').nodes
+    expect(nodes).toHaveLength(expected.size)
+    for (const node of nodes) expect({ x: node.x, y: node.y }).toEqual(expected.get(node.id))
   })
 
   it('copies, pastes and duplicates nodes from a reactive flow without clone errors', async () => {
@@ -706,7 +712,9 @@ describe('GcFlowsView', () => {
 
   it('renders visual edits as YAML before opening the YAML editor', async () => {
     const wrapper = await openDesigner()
-        await wrapper.get('[data-ui="flow.node-label"]').setValue('Visual worker')
+    wrapper.getComponent(GcNodeCanvas).vm.$emit('select', 'worker')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.node-label"]').setValue('Visual worker')
     await wrapper.get('[data-ui="flow.editor.yaml"]').trigger('click')
     await flushPromises()
     const rendered = mocks.renderFlowYaml.mock.calls.at(-1)?.[0] as FlowDefinition

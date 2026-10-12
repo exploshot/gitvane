@@ -3,6 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSettings.vue'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
@@ -25,9 +26,9 @@ it('clears the password before awaiting IPC and renders partial setup as a recov
   const connection = ipc.connectIssueTracker.mock.calls[0][0]
   resolve({ status: 'ok', data: { kind: 'partial', connection, credentials: 'saved', metadataError: { code: 'store', message: 'Disk full' }, cleanupError: null } })
   await flushPromises()
-  expect(wrapper.get('.partial').text()).toContain(copy.partial)
+  expect(useMessagesStore().items.some(item => item.text === copy.partial && item.detail === 'Disk full')).toBe(true)
   expect(wrapper.text()).not.toContain(copy.connected)
-  expect(wrapper.get('.partial').text()).toContain(copy.cleanup)
+  expect(wrapper.findAll('button').some(button => button.text() === copy.cleanup)).toBe(true)
   expect(JSON.stringify(useIssueTrackerStore().$state)).not.toContain('private-test-token')
 })
 it('clears a typed token when repository context changes', async () => {

@@ -7,7 +7,7 @@ use std::time::Duration;
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult};
 use git2::{BranchType, Oid, Repository, WorktreeAddOptions};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, RemoteServer, TransportLimits};
-use shared_types::remote_events::InvalidationKind;
+use shared_types::remote_events::{InvalidationKind, InvalidationOrder};
 use shared_types::remote_protocol::*;
 use shared_types::{BranchCreateRequest, PullPolicy, PullRequest, PullStatus};
 use workspace_runtime::jobs::GitScheduler;
@@ -335,6 +335,8 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     let initial = tokio::time::timeout(WAIT, events.next()).await??;
     assert_eq!(initial.grant_id, grant);
     assert_eq!(initial.sequence.value(), 1);
+    let mut order = InvalidationOrder::default();
+    order.accept(&initial, &client.welcome().session_id, &client.welcome().incarnation)?;
 
     let first_branch = "topic/first";
     git_engine::create_branch(
@@ -347,6 +349,7 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     let terminal = tokio::time::timeout(WAIT, async {
         loop {
             let event = events.next().await?;
+            order.accept(&event, &client.welcome().session_id, &client.welcome().incarnation)?;
             if event.kind == InvalidationKind::ResyncRequired {
                 return Ok::<_, shared_errors::Error>(event);
             }
@@ -355,6 +358,7 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     .await??;
     assert_eq!(terminal.epoch, initial.epoch);
     let replacement = tokio::time::timeout(WAIT, events.next()).await??;
+    order.accept(&replacement, &client.welcome().session_id, &client.welcome().incarnation)?;
     assert!(replacement.epoch > initial.epoch);
     assert_eq!(replacement.sequence.value(), 1);
 
@@ -367,41 +371,24 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
         },
     )?;
     let expected_ref = format!("refs/heads/{second_branch}");
-    let mut previous_epoch = replacement.epoch;
-    let mut previous_sequence = replacement.sequence;
-    let mut previous_resync = replacement.kind == InvalidationKind::ResyncRequired;
-    let mut saw_resync = previous_resync;
     let changed = tokio::time::timeout(WAIT, async {
         loop {
             let event = events.next().await?;
             assert_eq!(event.grant_id, grant);
-            if event.epoch == previous_epoch {
-                assert!(event.sequence > previous_sequence);
-            } else {
-                assert!(event.epoch > previous_epoch);
-                assert!(previous_resync || event.kind == InvalidationKind::ResyncRequired);
-            }
-            previous_epoch = event.epoch;
-            previous_sequence = event.sequence;
-            previous_resync = event.kind == InvalidationKind::ResyncRequired;
-            saw_resync |= previous_resync;
-            if event.updated_refs.iter().any(|name| name == &expected_ref)
-                || (event.kind == InvalidationKind::Changed
-                    && event.epoch > replacement.epoch
-                    && saw_resync)
-            {
+            order.accept(&event, &client.welcome().session_id, &client.welcome().incarnation)?;
+            if event.updated_refs.iter().any(|name| name == &expected_ref) {
                 return Ok::<_, shared_errors::Error>(event);
+            }
+            if event.kind == InvalidationKind::ResyncRequired {
+                let response = client.request(grant.clone(), ReadOperation::Branches {}.into()).await?;
+                if matches!(response, RpcResponse::Success(success) if matches!(&success.result, RepositoryResult::Read(ReadResult::Branches(branches)) if branches.iter().any(|branch| branch.full_name.as_str() == expected_ref.as_str()))) {
+                    return Ok::<_, shared_errors::Error>(event);
+                }
             }
         }
     })
     .await??;
     assert_eq!(changed.head_oid.as_deref(), Some(head_text.as_str()));
-    if !changed.updated_refs.iter().any(|name| name == &expected_ref) {
-        let response = client.request(grant.clone(), ReadOperation::Branches {}.into()).await?;
-        assert!(
-            matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Read(ReadResult::Branches(branches)) if branches.iter().any(|branch| branch.full_name == expected_ref)))
-        );
-    }
 
     client.close().await?;
     tokio::time::timeout(WAIT, serving).await???;

@@ -9,7 +9,7 @@ use shared_types::agent_runtime::{
     IsolationClass, RunKind, RunState,
 };
 use shared_types::remote_codec::encode_hello;
-use shared_types::remote_events::InvalidationKind;
+use shared_types::remote_events::{InvalidationKind, InvalidationOrder};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
@@ -1028,6 +1028,8 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     let initial = tokio::time::timeout(DEADLINE, events.next()).await.unwrap().unwrap();
     assert_eq!(initial.grant_id, catalog.repositories[0].grant_id);
     assert_eq!(initial.sequence.value(), 1);
+    let mut order = InvalidationOrder::default();
+    order.accept(&initial, &client.welcome().session_id, &client.welcome().incarnation).unwrap();
     let repository = git2::Repository::open(root.path().join("repository")).unwrap();
     let parent = repository.head().unwrap().peel_to_commit().unwrap();
     let tree = parent.tree().unwrap();
@@ -1035,26 +1037,17 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     let changed_oid = repository
         .commit(Some("HEAD"), &signature, &signature, "Second commit", &tree, &[&parent])
         .unwrap();
-    let mut previous_epoch = initial.epoch;
-    let mut previous_sequence = initial.sequence;
-    let mut previous_resync = initial.kind == InvalidationKind::ResyncRequired;
-    let mut saw_resync = previous_resync;
+    let mut saw_resync = false;
     let changed = tokio::time::timeout(DEADLINE, async {
         loop {
             let event = events.next().await.unwrap();
             assert_eq!(event.session_id, client.welcome().session_id);
             assert_eq!(event.incarnation, client.welcome().incarnation);
             assert_eq!(event.grant_id, catalog.repositories[0].grant_id);
-            if event.epoch == previous_epoch {
-                assert!(event.sequence > previous_sequence);
-            } else {
-                assert!(event.epoch > previous_epoch);
-                assert!(previous_resync || event.kind == InvalidationKind::ResyncRequired);
-            }
-            previous_epoch = event.epoch;
-            previous_sequence = event.sequence;
-            previous_resync = event.kind == InvalidationKind::ResyncRequired;
-            saw_resync |= previous_resync;
+            order
+                .accept(&event, &client.welcome().session_id, &client.welcome().incarnation)
+                .unwrap();
+            saw_resync |= event.kind == InvalidationKind::ResyncRequired;
             if event.kind == InvalidationKind::Changed
                 && event.head_oid.as_deref() == Some(changed_oid.to_string().as_str())
             {

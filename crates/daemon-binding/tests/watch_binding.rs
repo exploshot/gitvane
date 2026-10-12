@@ -7,7 +7,7 @@ use daemon_binding::{
     DaemonReadBinding, RepositoryOperation, RepositoryResult, watch_binding::DaemonWatchHub,
 };
 use providers_remote::{AuthSecret, ReadHandler, RemoteClient, RemoteServer, TransportLimits};
-use shared_types::remote_events::InvalidationKind;
+use shared_types::remote_events::{InvalidationKind, InvalidationOrder};
 use shared_types::remote_protocol::*;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
@@ -162,6 +162,8 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
     assert_eq!(first.grant_id, grant);
     assert_eq!(first.sequence.value(), 1);
     assert!(first.head_oid.is_none());
+    let mut order = InvalidationOrder::default();
+    order.accept(&first, &owner.session, &owner.incarnation)?;
     let objects = repo.path().join("objects");
     let object_directories_before: Vec<_> = std::fs::read_dir(&objects)?
         .map(|entry| entry.map(|entry| entry.file_name()))
@@ -170,9 +172,6 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
     let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
     let mut index = repo.index()?;
     let mut parent = None;
-    let mut previous_epoch = first.epoch;
-    let mut previous_sequence = first.sequence;
-    let mut previous_resync = first.kind == InvalidationKind::ResyncRequired;
     let mut latencies = Vec::with_capacity(COMMIT_SAMPLES);
     for sample in 0..COMMIT_SAMPLES {
         std::fs::write(root.path().join("source.txt"), format!("change {sample}\n"))?;
@@ -184,21 +183,13 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
         let committed_at = Instant::now();
         let oid =
             repo.commit(Some("HEAD"), &signature, &signature, "agent commit", &tree, &parents)?;
-        let mut saw_resync = previous_resync;
+        let mut saw_resync = false;
         let changed = tokio::time::timeout(WAIT, async {
             loop {
                 let event = events.next().await?;
                 assert_eq!(event.grant_id, grant);
-                if event.epoch == previous_epoch {
-                    assert!(event.sequence > previous_sequence);
-                } else {
-                    assert!(event.epoch > previous_epoch);
-                    assert!(previous_resync || event.kind == InvalidationKind::ResyncRequired);
-                }
-                previous_epoch = event.epoch;
-                previous_sequence = event.sequence;
-                previous_resync = event.kind == InvalidationKind::ResyncRequired;
-                saw_resync |= previous_resync;
+                order.accept(&event, &owner.session, &owner.incarnation)?;
+                saw_resync |= event.kind == InvalidationKind::ResyncRequired;
                 if event.kind == InvalidationKind::Changed
                     && event.head_oid == Some(oid.to_string())
                 {

@@ -83,9 +83,10 @@ afterEach(() => {
 function mountPanel() {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
+  const messages = useMessagesStore(pinia)
   store.registerTab('status-panel-test-tab')
   const wrapper = mount(GcRepositoryStatusPanel, { global: { plugins: [pinia] } })
-  return { store, wrapper }
+  return { store, messages, wrapper }
 }
 
 function expectStatusRead() {
@@ -195,7 +196,7 @@ describe('GcRepositoryStatusPanel', () => {
   })
 
   it('never announces clean while status is loading, unknown or failed', async () => {
-    const { store, wrapper } = mountPanel()
+    const { store, messages, wrapper } = mountPanel()
     store.$patch({ repoPath: REPO_PATH, loadState: 'loading', status: emptyStatus })
     await nextTick()
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
@@ -205,7 +206,7 @@ describe('GcRepositoryStatusPanel', () => {
     store.$patch({ status: emptyStatus, stagingError: { code: 'git', message: 'Status read failed' } })
     await nextTick()
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
-    expect(useMessagesStore().items.at(-1)?.text).toContain('Status read failed')
+    expect(messages.items.at(-1)?.text).toContain('Status read failed')
   })
 
   it('expresses group membership per row at the History row height', async () => {
@@ -290,18 +291,18 @@ describe('GcRepositoryStatusPanel', () => {
   it('keeps a long error message reachable outside the row list', async () => {
     const error = { code: 'status', message: 'Status unavailable' }
     fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
-    const { store, wrapper } = mountPanel()
+    const { store, messages, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
     expect(wrapper.findAll('[data-ui="working-tree-scroll"]')).toHaveLength(0)
     const notices = wrapper.findAll('[data-ui="working-tree-notice"]')
     expect(notices).toHaveLength(1)
     expect(notices[0].classes()).toContain('overflow-y-auto')
     expect(notices[0].text()).not.toContain(error.message)
-    expect(useMessagesStore().items.some(item => item.text.includes(error.message))).toBe(true)
+    expect(messages.items.some(item => item.text.includes(error.message))).toBe(true)
   })
 
   it('surfaces a typed status IPC error after clearing previously rendered changes', async () => {
-    const { store, wrapper } = mountPanel()
+    const { store, messages, wrapper } = mountPanel()
     store.$patch({ loadState: 'ready', status: changedStatus })
     await nextTick()
     expect(wrapper.findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
@@ -309,41 +310,41 @@ describe('GcRepositoryStatusPanel', () => {
     fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
     await store.loadRepository(REPO_PATH)
     expectStatusRead()
-    expect(useMessagesStore().items.at(-1)?.text).toContain(error.message)
+    expect(messages.items.at(-1)?.text).toContain(error.message)
     expect(wrapper.text()).not.toContain(error.message)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
   it('surfaces a rejected IPC invocation', async () => {
     fetchRepositoryStatus.mockRejectedValue(new Error('Connection lost'))
-    const { store, wrapper } = mountPanel()
+    const { store, messages, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
     expectStatusRead()
-    expect(useMessagesStore().items.at(-1)?.text).toContain('Connection lost')
+    expect(messages.items.at(-1)?.text).toContain('Connection lost')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Connection lost')
   })
 
   it('shows staging failures on their own and prefixes failed status loads', async () => {
-    const { store, wrapper } = mountPanel()
+    const { store, messages, wrapper } = mountPanel()
     store.$patch({
       loadState: 'ready',
       status: changedStatus,
       stagingError: { code: 'staging', message: 'Locked' },
     })
     await nextTick()
-    expect(useMessagesStore().items.at(-1)?.text).toBe('Locked')
+    expect(messages.items.at(-1)?.text).toBe('Locked')
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.unavailable)
 
     store.$patch({ status: null, stagingError: { code: 'git', message: 'Status scan failed' } })
     await nextTick()
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('Status scan failed')
-    expect(useMessagesStore().items.at(-1)?.text).toContain('Status scan failed')
+    expect(messages.items.at(-1)?.text).toContain('Status scan failed')
   })
 
   it('rejects malformed entries without silently displaying a clean repository', async () => {
-    const { store, wrapper } = mountPanel()
+    const { store, messages, wrapper } = mountPanel()
     store.$patch({ loadState: 'ready', status: changedStatus })
     await nextTick()
     expect(wrapper.findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
@@ -352,8 +353,9 @@ describe('GcRepositoryStatusPanel', () => {
       data: { ...emptyStatus, entries: [{ path: '<script>bad</script>', indexStatus: 'unknown' }] },
     })
     await store.loadRepository(REPO_PATH)
+    await flushPromises()
     expectStatusRead()
-    expect(useMessagesStore().items.at(-1)?.text).toContain(SHELL_COPY.invalidDto)
+    expect(messages.items.at(-1)?.text).toContain(SHELL_COPY.invalidDto)
     expect(wrapper.findAll('li')).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
   })
@@ -372,7 +374,6 @@ describe('GcRepositoryStatusPanel', () => {
         GcContextMenu: false,
       } },
     })
-    expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
     store.$patch({
       loadState: 'ready',
       status: changedStatus,
@@ -384,6 +385,7 @@ describe('GcRepositoryStatusPanel', () => {
       commitGraphLayout: [{ sha: 'commit', row: 0, lane: 0, edges: [] }],
     })
     await nextTick()
+    expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
     expect(wrapper.getComponent({ name: 'GcCommitGraphList' }).props('commits')).toEqual(store.commitGraph)
     expect(wrapper.getComponent(GcRepositoryStatusPanel).findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
   })

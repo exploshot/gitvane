@@ -733,7 +733,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
-                SettingsCommand::Get { key } => return diff_layout_output(&key, &settings.app),
+                SettingsCommand::Get { key } => return app_setting_output(&key, &settings.app),
                 SettingsCommand::Set { key, value } => {
                     let key = SettingsKey::parse(&key)?;
                     key.apply(&mut settings, &value)?;

@@ -55,51 +55,9 @@ const SETTINGS_ONLINE: &str = "online";
 const SETTINGS_OFFLINE: &str = "offline";
 const SETTINGS_ENABLED: &str = "enabled";
 const SETTINGS_DISABLED: &str = "disabled";
-pub const SETTINGS_KEY_NAMES: &[&str] = &[
-    "repository.structuralMergeEnabled",
-    "repository.osSandboxAgentsEnabled",
-    "app.general.restoreSessionOnLaunch",
-    "app.appearance.density",
-    "app.appearance.theme",
-    "app.appearance.accent",
-    "app.appearance.fontSizePx",
-    "app.appearance.scalePercent",
-    "app.appearance.contentWidth",
-    "app.diffLayout",
-    "app.reviewOrder",
-    "app.dependencyInsights.offlineOnly",
-    "app.dependencyInsights.enabledEcosystems",
-    "app.dependencyInsights.onlineScanEnabled",
-    "app.dependencyInsights.syncCadenceHours",
-    "app.dependencyInsights.corpusBudgetBytes",
-    "app.branchIntegration.defaultOperation",
-    "app.branchIntegration.showChoiceMenu",
-    "app.performance.graphPageSize",
-    "app.performance.graphNodeLimit",
-    "app.performance.refreshIntervalMs",
-    "app.performance.reconciliationIntervalMs",
-    "keyboard.repo-fetch",
-    "keyboard.resetAll",
-    "app.agents.reviewerCli",
-    "app.agents.featureCli",
-    "app.agents.conflictCli",
-    "app.agents.maxConcurrentAgents",
-    "app.sandboxing.isolationBackend",
-    "app.sandboxing.networkPolicy",
-    "app.sandboxing.cpuCount",
-    "app.sandboxing.memoryBytes",
-    "app.sandboxing.runtimeSeconds",
-    "app.sandboxing.outputBytes",
-    "app.worktrees.defaultParentTemplate",
-    "app.worktrees.branchPrefix",
-    "app.worktrees.pruneStaleOnOpen",
-    "signing.format",
-    "signing.key",
-    "signing.commitSign",
-    "signing.tagSign",
-    "signing.gpgProgram",
-    "signing.sshProgram",
-];
+const SETTINGS_APP_KEY_ALIASES: &[&str] =
+    &["diffLayout", "performance.", "agents.", "sandboxing.", "worktrees."];
+const SETTINGS_KEYBOARD_PREFIX: &str = "keyboard.";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
 const PATH_PROBE_COMMAND: &str = "repo.path.probe";
 const OPEN_ABOUT: &str = "Open and grant a local repository";
@@ -228,8 +186,8 @@ struct SettingsScopes {
     repository: RepositorySettings,
 }
 
-fn setting_output(key: &str, settings: &SettingsScopes) -> Result<Output, Failure> {
-    let value = SettingsKey::parse(key)?.value(settings)?;
+fn setting_output(key: SettingsKey, settings: &SettingsScopes) -> Result<Output, Failure> {
+    let value = key.value(settings)?;
     let text = match &value {
         serde_json::Value::String(value) => value.clone(),
         _ => value.to_string(),
@@ -250,15 +208,11 @@ pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result
     };
     let command_name = match command {
         SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
-        SettingsCommand::Get { key } => return setting_output(&key, &settings),
+        SettingsCommand::Get { key } => {
+            return setting_output(SettingsKey::parse_app(&key)?, &settings);
+        }
         SettingsCommand::Set { key, value } => {
-            let key = SettingsKey::parse(&key)?;
-            if matches!(
-                key,
-                SettingsKey::StructuralMergeEnabled | SettingsKey::OsSandboxAgentsEnabled
-            ) {
-                return Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }.into());
-            }
+            let key = SettingsKey::parse_app(&key)?;
             if key.signing_config_key().is_some() {
                 key.store_signing_value(&value)?;
             } else {
@@ -320,6 +274,56 @@ enum SettingsKey {
     SigningTags,
     SigningGpgProgram,
     SigningSshProgram,
+}
+
+const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
+    ("repository.structuralMergeEnabled", SettingsKey::StructuralMergeEnabled),
+    ("repository.osSandboxAgentsEnabled", SettingsKey::OsSandboxAgentsEnabled),
+    ("app.general.restoreSessionOnLaunch", SettingsKey::RestoreSessionOnLaunch),
+    ("app.appearance.density", SettingsKey::AppearanceDensity),
+    ("app.appearance.theme", SettingsKey::AppearanceTheme),
+    ("app.appearance.accent", SettingsKey::AppearanceAccent),
+    ("app.appearance.fontSizePx", SettingsKey::AppearanceFontSizePx),
+    ("app.appearance.scalePercent", SettingsKey::AppearanceScalePercent),
+    ("app.appearance.contentWidth", SettingsKey::AppearanceContentWidth),
+    ("app.diffLayout", SettingsKey::DiffLayout),
+    ("app.reviewOrder", SettingsKey::ReviewOrder),
+    ("app.dependencyInsights.offlineOnly", SettingsKey::DependencyOfflineOnly),
+    ("app.dependencyInsights.enabledEcosystems", SettingsKey::DependencyEnabledEcosystems),
+    ("app.dependencyInsights.onlineScanEnabled", SettingsKey::DependencyOnlineScanEnabled),
+    ("app.dependencyInsights.syncCadenceHours", SettingsKey::DependencySyncCadenceHours),
+    ("app.dependencyInsights.corpusBudgetBytes", SettingsKey::DependencyCorpusBudgetBytes),
+    ("app.branchIntegration.defaultOperation", SettingsKey::BranchIntegrationDefaultOperation),
+    ("app.branchIntegration.showChoiceMenu", SettingsKey::BranchIntegrationShowChoiceMenu),
+    ("app.performance.graphPageSize", SettingsKey::PerformanceGraphPageSize),
+    ("app.performance.graphNodeLimit", SettingsKey::PerformanceGraphNodeLimit),
+    ("app.performance.refreshIntervalMs", SettingsKey::PerformanceRefreshIntervalMs),
+    ("app.performance.reconciliationIntervalMs", SettingsKey::PerformanceReconciliationIntervalMs),
+    ("keyboard.repo-fetch", SettingsKey::KeyboardBinding(String::new())),
+    ("keyboard.resetAll", SettingsKey::KeyboardResetAll),
+    ("app.agents.reviewerCli", SettingsKey::AgentsReviewerCli),
+    ("app.agents.featureCli", SettingsKey::AgentsFeatureCli),
+    ("app.agents.conflictCli", SettingsKey::AgentsConflictCli),
+    ("app.agents.maxConcurrentAgents", SettingsKey::AgentsMaxConcurrentAgents),
+    ("app.sandboxing.isolationBackend", SettingsKey::SandboxingIsolationBackend),
+    ("app.sandboxing.networkPolicy", SettingsKey::SandboxingNetworkPolicy),
+    ("app.sandboxing.cpuCount", SettingsKey::SandboxingCpuCount),
+    ("app.sandboxing.memoryBytes", SettingsKey::SandboxingMemoryBytes),
+    ("app.sandboxing.runtimeSeconds", SettingsKey::SandboxingRuntimeSeconds),
+    ("app.sandboxing.outputBytes", SettingsKey::SandboxingOutputBytes),
+    ("app.worktrees.defaultParentTemplate", SettingsKey::WorktreeDefaultParentTemplate),
+    ("app.worktrees.branchPrefix", SettingsKey::WorktreeBranchPrefix),
+    ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
+    ("signing.format", SettingsKey::SigningFormat),
+    ("signing.key", SettingsKey::SigningKey),
+    ("signing.commitSign", SettingsKey::SigningCommits),
+    ("signing.tagSign", SettingsKey::SigningTags),
+    ("signing.gpgProgram", SettingsKey::SigningGpgProgram),
+    ("signing.sshProgram", SettingsKey::SigningSshProgram),
+];
+
+pub fn settings_key_names() -> impl Iterator<Item = &'static str> {
+    SETTINGS_KEYS.iter().map(|(name, _)| *name)
 }
 
 impl SettingsKey {
@@ -413,79 +417,37 @@ impl SettingsKey {
     }
 
     fn parse(key: &str) -> Result<Self, Error> {
-        match key {
-            "repository.structuralMergeEnabled" => Ok(Self::StructuralMergeEnabled),
-            "repository.osSandboxAgentsEnabled" => Ok(Self::OsSandboxAgentsEnabled),
-            "app.general.restoreSessionOnLaunch" => Ok(Self::RestoreSessionOnLaunch),
-            "app.appearance.density" => Ok(Self::AppearanceDensity),
-            "app.appearance.theme" => Ok(Self::AppearanceTheme),
-            "app.appearance.accent" => Ok(Self::AppearanceAccent),
-            "app.appearance.fontSizePx" => Ok(Self::AppearanceFontSizePx),
-            "app.appearance.scalePercent" => Ok(Self::AppearanceScalePercent),
-            "app.appearance.contentWidth" => Ok(Self::AppearanceContentWidth),
-            "diffLayout" | "app.diffLayout" => Ok(Self::DiffLayout),
-            "app.reviewOrder" => Ok(Self::ReviewOrder),
-            "app.dependencyInsights.offlineOnly" => Ok(Self::DependencyOfflineOnly),
-            "app.dependencyInsights.enabledEcosystems" => Ok(Self::DependencyEnabledEcosystems),
-            "app.dependencyInsights.onlineScanEnabled" => Ok(Self::DependencyOnlineScanEnabled),
-            "app.dependencyInsights.syncCadenceHours" => Ok(Self::DependencySyncCadenceHours),
-            "app.dependencyInsights.corpusBudgetBytes" => Ok(Self::DependencyCorpusBudgetBytes),
-            "app.branchIntegration.defaultOperation" => Ok(Self::BranchIntegrationDefaultOperation),
-            "app.branchIntegration.showChoiceMenu" => Ok(Self::BranchIntegrationShowChoiceMenu),
-            "performance.graphPageSize" | "app.performance.graphPageSize" => {
-                Ok(Self::PerformanceGraphPageSize)
+        let canonical = if SETTINGS_APP_KEY_ALIASES.iter().any(|alias| key.starts_with(alias)) {
+            format!("app.{key}")
+        } else {
+            key.to_owned()
+        };
+        let entry = SETTINGS_KEYS.iter().find(|(name, _)| *name == canonical);
+        match entry {
+            Some((_, Self::KeyboardBinding(_))) => {
+                Ok(Self::KeyboardBinding(key[SETTINGS_KEYBOARD_PREFIX.len()..].to_owned()))
             }
-            "performance.graphNodeLimit" | "app.performance.graphNodeLimit" => {
-                Ok(Self::PerformanceGraphNodeLimit)
+            Some((_, variant)) => Ok(variant.clone()),
+            None if key.starts_with(SETTINGS_KEYBOARD_PREFIX) => SETTINGS_KEYS
+                .iter()
+                .find_map(|(_, variant)| match variant {
+                    Self::KeyboardBinding(_) => Some(Self::KeyboardBinding(
+                        key[SETTINGS_KEYBOARD_PREFIX.len()..].to_owned(),
+                    )),
+                    _ => None,
+                })
+                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
+            None => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
+        }
+    }
+
+    fn parse_app(key: &str) -> Result<Self, Error> {
+        let parsed = Self::parse(key)?;
+        match parsed {
+            Self::StructuralMergeEnabled | Self::OsSandboxAgentsEnabled => {
+                Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
             }
-            "performance.refreshIntervalMs" | "app.performance.refreshIntervalMs" => {
-                Ok(Self::PerformanceRefreshIntervalMs)
-            }
-            "performance.reconciliationIntervalMs" | "app.performance.reconciliationIntervalMs" => {
-                Ok(Self::PerformanceReconciliationIntervalMs)
-            }
-            "keyboard.resetAll" => Ok(Self::KeyboardResetAll),
-            value if value.starts_with("keyboard.") => {
-                Ok(Self::KeyboardBinding(value["keyboard.".len()..].to_owned()))
-            }
-            "agents.reviewerCli" | "app.agents.reviewerCli" => Ok(Self::AgentsReviewerCli),
-            "agents.featureCli" | "app.agents.featureCli" => Ok(Self::AgentsFeatureCli),
-            "agents.conflictCli" | "app.agents.conflictCli" => Ok(Self::AgentsConflictCli),
-            "agents.maxConcurrentAgents" | "app.agents.maxConcurrentAgents" => {
-                Ok(Self::AgentsMaxConcurrentAgents)
-            }
-            "sandboxing.isolationBackend" | "app.sandboxing.isolationBackend" => {
-                Ok(Self::SandboxingIsolationBackend)
-            }
-            "sandboxing.networkPolicy" | "app.sandboxing.networkPolicy" => {
-                Ok(Self::SandboxingNetworkPolicy)
-            }
-            "sandboxing.cpuCount" | "app.sandboxing.cpuCount" => Ok(Self::SandboxingCpuCount),
-            "sandboxing.memoryBytes" | "app.sandboxing.memoryBytes" => {
-                Ok(Self::SandboxingMemoryBytes)
-            }
-            "sandboxing.runtimeSeconds" | "app.sandboxing.runtimeSeconds" => {
-                Ok(Self::SandboxingRuntimeSeconds)
-            }
-            "sandboxing.outputBytes" | "app.sandboxing.outputBytes" => {
-                Ok(Self::SandboxingOutputBytes)
-            }
-            "worktrees.defaultParentTemplate" | "app.worktrees.defaultParentTemplate" => {
-                Ok(Self::WorktreeDefaultParentTemplate)
-            }
-            "worktrees.branchPrefix" | "app.worktrees.branchPrefix" => {
-                Ok(Self::WorktreeBranchPrefix)
-            }
-            "worktrees.pruneStaleOnOpen" | "app.worktrees.pruneStaleOnOpen" => {
-                Ok(Self::WorktreePruneStaleOnOpen)
-            }
-            "signing.format" => Ok(Self::SigningFormat),
-            "signing.key" => Ok(Self::SigningKey),
-            "signing.commitSign" => Ok(Self::SigningCommits),
-            "signing.tagSign" => Ok(Self::SigningTags),
-            "signing.gpgProgram" => Ok(Self::SigningGpgProgram),
-            "signing.sshProgram" => Ok(Self::SigningSshProgram),
-            _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
+            other => Ok(other),
         }
     }
 
@@ -863,7 +825,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
-                SettingsCommand::Get { key } => return setting_output(&key, &settings),
+                SettingsCommand::Get { key } => {
+                    return setting_output(SettingsKey::parse(&key)?, &settings);
+                }
                 SettingsCommand::Set { key, value } => {
                     let key = SettingsKey::parse(&key)?;
                     key.apply(&mut settings, &value)?;

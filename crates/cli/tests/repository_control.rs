@@ -1,5 +1,5 @@
 use crate::common;
-use gitvane_cli::commands::repo::SETTINGS_KEY_NAMES;
+use gitvane_cli::commands::repo::settings_key_names;
 use serde_json::{Value, json};
 use shared_types::{AppSettings, RepositoryUnavailableReason};
 use std::collections::HashSet;
@@ -661,6 +661,94 @@ fn settings_set_rejects_unknown_keys_and_invalid_values() {
 }
 
 #[test]
+fn top_level_settings_get_refuses_repository_keys_after_repository_set() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+
+    for (key, value, expected) in [
+        ("repository.structuralMergeEnabled", "false", json!(false)),
+        ("repository.osSandboxAgentsEnabled", "true", json!(true)),
+    ] {
+        let stored =
+            json(data.path(), &["--repo", path, "--json", "repo", "settings", "set", key, value]);
+        assert_eq!(stored["status"], "success", "{key}: {stored}");
+
+        let retrieved =
+            json(data.path(), &["--repo", path, "--json", "repo", "settings", "get", key]);
+        assert_eq!(retrieved["status"], "success", "{key}: {retrieved}");
+        assert_eq!(retrieved["result"], expected, "{key}: {retrieved}");
+
+        let refused_get = json(data.path(), &["--repo", path, "--json", "settings", "get", key]);
+        let refused_set =
+            json(data.path(), &["--repo", path, "--json", "settings", "set", key, value]);
+        assert_eq!(refused_get["status"], "failure", "{key}: {refused_get}");
+        assert_eq!(refused_get["code"], "validation", "{key}: {refused_get}");
+        assert_eq!(refused_get["class"], "invalid_input", "{key}: {refused_get}");
+        assert_eq!(
+            refused_get["message"], "validation rejected input: unknown settings key",
+            "{key}: {refused_get}"
+        );
+        for field in ["status", "code", "class", "message"] {
+            assert_eq!(refused_get[field], refused_set[field], "{key}: {field}");
+        }
+    }
+}
+
+fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
+    match key {
+        "repository.structuralMergeEnabled" => ("false", json!(false)),
+        "repository.osSandboxAgentsEnabled" => ("true", json!(true)),
+        "app.general.restoreSessionOnLaunch" => ("false", json!(false)),
+        "app.appearance.density" => ("compact", json!("compact")),
+        "app.appearance.theme" => ("dark", json!("dark")),
+        "app.appearance.accent" => ("blue", json!("blue")),
+        "app.appearance.fontSizePx" => ("14", json!(14)),
+        "app.appearance.scalePercent" => ("110", json!(110)),
+        "app.appearance.contentWidth" => ("readable", json!("readable")),
+        "app.diffLayout" => ("split", json!("split")),
+        "app.reviewOrder" => {
+            (review_order, serde_json::from_str(review_order).expect("review order value"))
+        }
+        "app.dependencyInsights.offlineOnly" => ("false", json!(false)),
+        "app.dependencyInsights.enabledEcosystems" => ("[\"npm\"]", json!(["npm"])),
+        "app.dependencyInsights.onlineScanEnabled" => ("false", json!(false)),
+        "app.dependencyInsights.syncCadenceHours" => ("12", json!(12)),
+        "app.dependencyInsights.corpusBudgetBytes" => ("1073741824", json!(1073741824u64)),
+        "app.branchIntegration.defaultOperation" => ("rebase", json!("rebase")),
+        "app.branchIntegration.showChoiceMenu" => ("false", json!(false)),
+        "app.performance.graphPageSize" => ("1000", json!(1000)),
+        "app.performance.graphNodeLimit" => ("20000", json!(20000)),
+        "app.performance.refreshIntervalMs" => ("20000", json!(20000)),
+        "app.performance.reconciliationIntervalMs" => ("90000", json!(90000)),
+        "keyboard.repo-fetch" => ("Mod+Alt+KeyK", json!("Mod+Alt+KeyK")),
+        "keyboard.resetAll" => ("true", json!({})),
+        "app.agents.reviewerCli" => ("claudeCode", json!("claudeCode")),
+        "app.agents.featureCli" => ("claudeCode", json!("claudeCode")),
+        "app.agents.conflictCli" => ("claudeCode", json!("claudeCode")),
+        "app.agents.maxConcurrentAgents" => ("2", json!(2)),
+        "app.sandboxing.isolationBackend" => ("microVm", json!("microVm")),
+        "app.sandboxing.networkPolicy" => ("off", json!("off")),
+        "app.sandboxing.cpuCount" => ("2", json!(2)),
+        "app.sandboxing.memoryBytes" => ("1073741824", json!(1073741824u64)),
+        "app.sandboxing.runtimeSeconds" => ("3600", json!(3600)),
+        "app.sandboxing.outputBytes" => ("1048576", json!(1048576)),
+        "app.worktrees.defaultParentTemplate" => {
+            ("/tmp/{repo}/{branch}", json!("/tmp/{repo}/{branch}"))
+        }
+        "app.worktrees.branchPrefix" => ("task/", json!("task/")),
+        "app.worktrees.pruneStaleOnOpen" => ("true", json!(true)),
+        "signing.format" => ("ssh", json!("ssh")),
+        "signing.key" => ("test-signing-key", json!("test-signing-key")),
+        "signing.commitSign" => ("true", json!(true)),
+        "signing.tagSign" => ("false", json!(false)),
+        "signing.gpgProgram" => ("/usr/bin/gpg", json!("/usr/bin/gpg")),
+        "signing.sshProgram" => ("/usr/bin/ssh", json!("/usr/bin/ssh")),
+        _ => panic!("missing sample for production setting key: {key}"),
+    }
+}
+
+#[test]
 fn every_settings_key_round_trips_through_get() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
@@ -668,77 +756,20 @@ fn every_settings_key_round_trips_through_get() {
     let path = fixture.path.to_str().expect("repository path");
     let review_order =
         serde_json::to_string(&AppSettings::default().review_order).expect("review order JSON");
-    let ecosystems = "[\"npm\"]";
-    let cases = [
-        ("repository.structuralMergeEnabled", "false", json!(false), true),
-        ("repository.osSandboxAgentsEnabled", "true", json!(true), true),
-        ("app.general.restoreSessionOnLaunch", "false", json!(false), false),
-        ("app.appearance.density", "compact", json!("compact"), false),
-        ("app.appearance.theme", "dark", json!("dark"), false),
-        ("app.appearance.accent", "blue", json!("blue"), false),
-        ("app.appearance.fontSizePx", "14", json!(14), false),
-        ("app.appearance.scalePercent", "110", json!(110), false),
-        ("app.appearance.contentWidth", "readable", json!("readable"), false),
-        ("app.diffLayout", "split", json!("split"), false),
-        (
-            "app.reviewOrder",
-            review_order.as_str(),
-            serde_json::from_str(&review_order).expect("review order value"),
-            false,
-        ),
-        ("app.dependencyInsights.offlineOnly", "false", json!(false), false),
-        ("app.dependencyInsights.enabledEcosystems", ecosystems, json!(["npm"]), false),
-        ("app.dependencyInsights.onlineScanEnabled", "false", json!(false), false),
-        ("app.dependencyInsights.syncCadenceHours", "12", json!(12), false),
-        ("app.dependencyInsights.corpusBudgetBytes", "1073741824", json!(1073741824u64), false),
-        ("app.branchIntegration.defaultOperation", "rebase", json!("rebase"), false),
-        ("app.branchIntegration.showChoiceMenu", "false", json!(false), false),
-        ("app.performance.graphPageSize", "1000", json!(1000), false),
-        ("app.performance.graphNodeLimit", "20000", json!(20000), false),
-        ("app.performance.refreshIntervalMs", "20000", json!(20000), false),
-        ("app.performance.reconciliationIntervalMs", "90000", json!(90000), false),
-        ("keyboard.repo-fetch", "Mod+Alt+KeyK", json!("Mod+Alt+KeyK"), false),
-        ("keyboard.resetAll", "true", json!({}), false),
-        ("app.agents.reviewerCli", "claudeCode", json!("claudeCode"), false),
-        ("app.agents.featureCli", "claudeCode", json!("claudeCode"), false),
-        ("app.agents.conflictCli", "claudeCode", json!("claudeCode"), false),
-        ("app.agents.maxConcurrentAgents", "2", json!(2), false),
-        ("app.sandboxing.isolationBackend", "microVm", json!("microVm"), false),
-        ("app.sandboxing.networkPolicy", "off", json!("off"), false),
-        ("app.sandboxing.cpuCount", "2", json!(2), false),
-        ("app.sandboxing.memoryBytes", "1073741824", json!(1073741824u64), false),
-        ("app.sandboxing.runtimeSeconds", "3600", json!(3600), false),
-        ("app.sandboxing.outputBytes", "1048576", json!(1048576), false),
-        (
-            "app.worktrees.defaultParentTemplate",
-            "/tmp/{repo}/{branch}",
-            json!("/tmp/{repo}/{branch}"),
-            false,
-        ),
-        ("app.worktrees.branchPrefix", "task/", json!("task/"), false),
-        ("app.worktrees.pruneStaleOnOpen", "true", json!(true), false),
-        ("signing.format", "ssh", json!("ssh"), false),
-        ("signing.key", "test-signing-key", json!("test-signing-key"), false),
-        ("signing.commitSign", "true", json!(true), false),
-        ("signing.tagSign", "false", json!(false), false),
-        ("signing.gpgProgram", "/usr/bin/gpg", json!("/usr/bin/gpg"), false),
-        ("signing.sshProgram", "/usr/bin/ssh", json!("/usr/bin/ssh"), false),
-    ];
+    let keys: Vec<_> = settings_key_names().collect();
     let mut exercised = HashSet::new();
-    for &key in SETTINGS_KEY_NAMES {
+    for &key in &keys {
         assert!(exercised.insert(key), "duplicate production setting key: {key}");
-        let (_, value, expected, repository_scoped) = cases
-            .iter()
-            .find(|(case_key, _, _, _)| *case_key == key)
-            .expect("fixture for production setting key");
-        let set_args = if *repository_scoped {
-            vec!["--repo", path, "--json", "repo", "settings", "set", key, *value]
+        let (value, expected) = setting_sample(key, &review_order);
+        let repository_scoped = key.starts_with("repository.");
+        let set_args = if repository_scoped {
+            vec!["--repo", path, "--json", "repo", "settings", "set", key, value]
         } else {
-            vec!["--repo", path, "--json", "settings", "set", key, *value]
+            vec!["--repo", path, "--json", "settings", "set", key, value]
         };
         let set = gv_with_home(data.path(), home.path(), &set_args);
         assert!(set.status.success(), "{key}: {}", String::from_utf8_lossy(&set.stdout));
-        let get_args = if *repository_scoped {
+        let get_args = if repository_scoped {
             vec!["--repo", path, "--json", "repo", "settings", "get", key]
         } else {
             vec!["--repo", path, "--json", "settings", "get", key]
@@ -747,23 +778,22 @@ fn every_settings_key_round_trips_through_get() {
         assert!(get.status.success(), "{key}: {}", String::from_utf8_lossy(&get.stdout));
         let reply: Value = serde_json::from_slice(&get.stdout).expect("get JSON reply");
         assert_eq!(reply["status"], "success", "{key}: {reply}");
-        assert_eq!(&reply["result"], expected, "{key}: {reply}");
-        let text_args = if *repository_scoped {
+        assert_eq!(reply["result"], expected, "{key}: {reply}");
+        let text_args = if repository_scoped {
             vec!["--repo", path, "repo", "settings", "get", key]
         } else {
             vec!["--repo", path, "settings", "get", key]
         };
         let text = gv_with_home(data.path(), home.path(), &text_args);
-        let expected_text = match expected {
+        let expected_text = match &expected {
             Value::String(value) => value.clone(),
             _ => expected.to_string(),
         };
         assert!(text.status.success(), "{key}: {}", String::from_utf8_lossy(&text.stderr));
         assert_eq!(text.stdout, format!("{expected_text}\n").as_bytes(), "{key}");
     }
-    assert_eq!(exercised.len(), SETTINGS_KEY_NAMES.len());
+    assert_eq!(exercised.len(), keys.len());
     assert!(exercised.len() >= 43);
-    assert_eq!(cases.len(), SETTINGS_KEY_NAMES.len());
 
     let daemon_runtime = home.path().to_str().expect("daemon runtime");
     let daemon_set = gv_with_home(

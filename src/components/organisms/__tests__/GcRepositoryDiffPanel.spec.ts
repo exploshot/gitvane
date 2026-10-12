@@ -6,6 +6,7 @@ import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtur
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import { useSettingsStore } from '@/stores/settings'
 
 const { getDiffContext, issueJobSequence } = vi.hoisted(() => ({ getDiffContext: vi.fn(), issueJobSequence: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext, issueJobSequence } }))
@@ -21,6 +22,13 @@ const file = { ...diffFile, context: { id: 'a'.repeat(40), target: { kind: 'work
 const props = { file, path: 'after.ts', repoPath: '/inspected-worktree', comparison: 'Working tree to index', contextKey: 'repo-a', focused: false }
 
 describe('repository diff context', () => {
+  it('reads the shared split layout', () => {
+    expect(file.hunks.length).toBeGreaterThan(0)
+    useSettingsStore().settings.diffLayout = 'split'
+    const wrapper = mount(GcRepositoryDiffPanel, { props })
+    expect(wrapper.getComponent(GcVirtualDiff).props('mode')).toBe('split')
+    expect(wrapper.get('[aria-selected="true"]').text()).toBe('Split')
+  })
   it('marks staging ready only after the selected diff is hydrated and mutation is idle', async () => {
     expect(file.hunks.length).toBeGreaterThan(0)
     const wrapper = mount(GcRepositoryDiffPanel, {

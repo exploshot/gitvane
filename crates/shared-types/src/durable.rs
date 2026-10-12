@@ -43,6 +43,16 @@ pub enum ContentWidth {
     Readable,
 }
 
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffLayout {
+    #[default]
+    Unified,
+    Split,
+}
+
 pub const MIN_UI_FONT_SIZE_PX: u8 = 12;
 pub const MAX_UI_FONT_SIZE_PX: u8 = 18;
 pub const DEFAULT_UI_FONT_SIZE_PX: u8 = 13;
@@ -402,6 +412,7 @@ pub struct WorktreeSettings {
 pub struct AppSettings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
+    pub diff_layout: DiffLayout,
     pub review_order: crate::review_order::ReviewOrderRules,
     pub dependency_insights: crate::dependency_insights::DependencyInsightSettings,
     pub branch_integration: BranchIntegrationSettings,

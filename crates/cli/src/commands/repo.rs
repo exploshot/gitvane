@@ -7,7 +7,7 @@ use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
-    AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
+    AppSettings, CommitIdentity, DiffLayout, RepositoryEndpoint, RepositorySettings,
     RepositoryUnavailableReason,
 };
 use std::path::PathBuf;
@@ -29,6 +29,7 @@ const GRANT_LIST_COMMAND: &str = "repo.grant.list";
 const GRANT_REVOKE_COMMAND: &str = "repo.grant.revoke";
 const SETTINGS_SHOW_COMMAND: &str = "repo.settings.show";
 const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
+const SETTINGS_GET_COMMAND: &str = "repo.settings.get";
 const SETTINGS_REMOTE_UNSUPPORTED: &str = "repository settings are unavailable for remote targets";
 const SETTINGS_UNKNOWN_KEY: &str = "unknown settings key";
 const SETTINGS_BAD_VALUE: &str = "invalid settings value";
@@ -36,6 +37,9 @@ const SETTINGS_DEFAULT_VALUE: &str = "default";
 const SETTINGS_RESET_ALL_VALUE: &str = "true";
 const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
 const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
+const SETTINGS_GET_ABOUT: &str = "Get one application setting";
+const SETTINGS_DIFF_LAYOUT_UNIFIED: &str = "unified\n";
+const SETTINGS_DIFF_LAYOUT_SPLIT: &str = "split\n";
 const SETTINGS_KEY_HELP: &str = "Typed setting key with app. or repository. scope";
 const SETTINGS_VALUE_HELP: &str = "Value for the selected key";
 const SETTINGS_APP_LABEL: &str = "application";
@@ -151,6 +155,11 @@ pub enum PathCommand {
 pub enum SettingsCommand {
     #[command(about = SETTINGS_SHOW_ABOUT)]
     Show,
+    #[command(about = SETTINGS_GET_ABOUT)]
+    Get {
+        #[arg(value_name = "KEY", value_parser = crate::parse_text, help = SETTINGS_KEY_HELP)]
+        key: String,
+    },
     #[command(about = SETTINGS_SET_ABOUT)]
     Set {
         #[arg(value_name = "KEY", value_parser = crate::parse_text, help = SETTINGS_KEY_HELP)]
@@ -174,6 +183,17 @@ struct SettingsScopes {
     repository: RepositorySettings,
 }
 
+fn diff_layout_output(key: &str, settings: &AppSettings) -> Result<Output, Failure> {
+    if !matches!(SettingsKey::parse(key)?, SettingsKey::DiffLayout) {
+        return Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }.into());
+    }
+    let text = match settings.diff_layout {
+        DiffLayout::Unified => SETTINGS_DIFF_LAYOUT_UNIFIED,
+        DiffLayout::Split => SETTINGS_DIFF_LAYOUT_SPLIT,
+    };
+    Output::new(SETTINGS_GET_COMMAND, &settings.diff_layout, text.to_owned())
+}
+
 pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     if global.remote.is_some() || global.daemon.is_some() {
         return Err(remote_settings_refusal());
@@ -187,6 +207,7 @@ pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result
     };
     let command_name = match command {
         SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+        SettingsCommand::Get { key } => return diff_layout_output(&key, &settings.app),
         SettingsCommand::Set { key, value } => {
             let key = SettingsKey::parse(&key)?;
             if matches!(
@@ -221,6 +242,7 @@ enum SettingsKey {
     AppearanceAccent,
     AppearanceFontSizePx,
     AppearanceContentWidth,
+    DiffLayout,
     ReviewOrder,
     DependencyOfflineOnly,
     DependencyEnabledEcosystems,
@@ -267,6 +289,7 @@ impl SettingsKey {
             "app.appearance.accent" => Ok(Self::AppearanceAccent),
             "app.appearance.fontSizePx" => Ok(Self::AppearanceFontSizePx),
             "app.appearance.contentWidth" => Ok(Self::AppearanceContentWidth),
+            "diffLayout" | "app.diffLayout" => Ok(Self::DiffLayout),
             "app.reviewOrder" => Ok(Self::ReviewOrder),
             "app.dependencyInsights.offlineOnly" => Ok(Self::DependencyOfflineOnly),
             "app.dependencyInsights.enabledEcosystems" => Ok(Self::DependencyEnabledEcosystems),
@@ -391,6 +414,10 @@ impl SettingsKey {
             }
             Self::AppearanceContentWidth => {
                 settings.app.appearance.content_width =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::DiffLayout => {
+                settings.app.diff_layout =
                     serde_json::from_value(string()).map_err(|_| invalid())?
             }
             Self::ReviewOrder => {
@@ -690,6 +717,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+                SettingsCommand::Get { key } => return diff_layout_output(&key, &settings.app),
                 SettingsCommand::Set { key, value } => {
                     let key = SettingsKey::parse(&key)?;
                     key.apply(&mut settings, &value)?;

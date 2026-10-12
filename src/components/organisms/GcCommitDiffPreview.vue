@@ -5,7 +5,7 @@ import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsig
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
-import { REPOSITORY_COPY } from '@/constants/copy'
+import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import type { DiffFile, DiffTarget } from '@/types/generated/bindings'
 
@@ -35,9 +35,7 @@ const dependencyContext = computed<DependencyDiffContext>(() => {
       >
         {{ path }}
       </span>
-      <span class="shrink-0 text-gc-10 uppercase tracking-gc-column text-tx3">
-        {{ REPOSITORY_COPY.unified }}
-      </span>
+      <GcDiffLayoutToggle />
     </header>
     <GcEmptyState
       v-if="file.binary"

@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
+import { useSettingsStore } from '@/stores/settings'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
@@ -35,6 +37,15 @@ function card() {
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewCanvasCard', () => {
+  it('reads the shared split layout in the preview', () => {
+    expect(diffFile.hunks.length).toBeGreaterThan(0)
+    useSettingsStore().settings.diffLayout = 'split'
+    const wrapper = mount(GcReviewCanvasCard, {
+      props: { section: section(), fileId: 'file-1', path, density: '10x', diff: diffFile },
+    })
+    expect(wrapper.getComponent(GcVirtualDiff).props('mode')).toBe('split')
+    expect(wrapper.get('[aria-selected="true"]').text()).toBe('Split')
+  })
   it('shows the title and source location with explanation in the accessible label', () => {
     const wrapper = card()
     expect(wrapper.get('.review-canvas-basename').text()).toBe('request.ts')

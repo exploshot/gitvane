@@ -12,6 +12,7 @@ import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
 import { diffFilePath, diffStatBar, fileDiffStats } from '@/composables/useDiffStats'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { DIFF_LAYOUT_OPTIONS } from '@/constants/diffLayout'
 import { DIFF_COPY } from '@/constants/diff'
 import { DIFF_STAT_BAR_SEGMENTS, DIFF_STAT_BAR_TONES } from '@/constants/repositoryView'
 import { STATUS_CODE_LETTERS, STATUS_CODE_TONES } from '@/constants/repositoryStatus'
@@ -104,7 +105,7 @@ describe('GcCommitDiffPreview', () => {
   it('renders a small diff through the shared unified viewport', () => {
     const wrapper = mount(GcCommitDiffPreview, { props: { file: diffFile, path: filePath } })
     expect(wrapper.get('header').text()).toContain(filePath)
-    expect(wrapper.get('header').text()).toContain(REPOSITORY_COPY.unified)
+    expect(wrapper.get('header').text()).toContain(DIFF_LAYOUT_OPTIONS[0]!.label)
     const lines = wrapper.findAllComponents(GcDiffLine)
     expect(lines.length).toBeGreaterThan(0)
     expect(lines).toHaveLength(mixedHunk.lines.length)

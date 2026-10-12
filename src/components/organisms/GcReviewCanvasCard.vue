@@ -2,7 +2,8 @@
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
-import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_CARD_COPY, REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
@@ -11,6 +12,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY, REVIEW_CANVAS_NODE_COPY, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES } from '@/constants/reviewAnalysis'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
+import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile, ReviewDensity, ReviewSection } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -51,6 +53,7 @@ const emit = defineEmits<{
 }>()
 
 const marks = useReviewMarksStore()
+const settings = useSettingsStore()
 const nodeId = computed(() => ({ kind: 'section' as const, fileId: props.fileId, sectionId: props.section.id }))
 const markStatus = computed(() => marks.status(nodeId.value))
 const markLabel = computed(() => markStatus.value === 'reviewed' ? REVIEW_DETAIL_PANE_COPY.unmarkReviewed : REVIEW_DETAIL_PANE_COPY.markReviewed)
@@ -61,11 +64,7 @@ const basename = computed(() => props.path.split('/').at(-1) ?? props.path)
 const directory = computed(() => props.path.slice(0, props.path.length - basename.value.length))
 const expandLabel = computed(() => copy.toggleSection(props.section.title, props.expanded))
 
-const previewLines = computed(() => {
-  const hunks = scopeHunksToChangedRanges(props.diff?.hunks ?? [], props.section.changedLineRanges).visible
-  const lines = hunks.flatMap((hunk) => hunk.lines)
-  return props.density === '10x' ? lines : lines.slice(0, REVIEW_CANVAS_CARD_PREVIEW_LINES)
-})
+const previewHunks = computed(() => scopeHunksToChangedRanges(props.diff?.hunks ?? [], props.section.changedLineRanges).visible)
 const previewPending = computed(() => props.diffLoading || (props.diff === null && props.diffError === null))
 
 function openFullDetail(event: MouseEvent): void {
@@ -94,6 +93,7 @@ function openFullDetail(event: MouseEvent): void {
         <span class="review-canvas-explanation">{{ section.explanation }}</span>
       </GcButton>
       <div class="review-canvas-actions">
+        <GcDiffLayoutToggle />
         <GcButton
           size="roundIcon" variant="roundSurface" type="button"
           class="review-canvas-reviewed"
@@ -124,9 +124,7 @@ function openFullDetail(event: MouseEvent): void {
       <div v-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true">
         <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-preview-skeleton-line" />
       </div>
-      <template v-else-if="previewLines.length > 0">
-        <GcDiffLine v-for="(line, index) in previewLines" preview :key="index" :line="line" :data-review-new-line="markStatus === 'changed' && line.origin === 'addition' ? true : undefined" />
-      </template>
+      <GcVirtualDiff v-else-if="previewHunks.length > 0" :hunks="previewHunks" :mode="settings.diffLayout" :context-key="`${fileId}:${section.id}`" :file-path="path" />
       <GcEmptyState v-else icon="fileDiff" :line="REVIEW_CANVAS_NODE_COPY.diffEmpty" />
     </div>
     <GcButton size="roundStep" variant="raised"
@@ -183,6 +181,7 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-card[data-review-mark='olderHead'] { border-color: var(--gc-amber); }
 .review-canvas-card[data-review-mark='changed'] { border-color: var(--gc-amber); }
 .review-canvas-card[data-review-mark='changed'] { --gc-review-addition-background: color-mix(in srgb, var(--gc-amber) 18%, transparent); }
+.review-canvas-card[data-review-mark='changed'] :deep(.split-row > [data-origin='addition']) { background: var(--gc-review-addition-background); }
 .review-canvas-card { --gc-review-new-line-background: color-mix(in srgb, var(--gc-amber) 18%, transparent); }
 .review-canvas-older-head { position: absolute; right: var(--gc-size-8); bottom: var(--gc-size-8); z-index: 1; border-radius: var(--gc-size-6); background: var(--gc-panel); padding: var(--gc-size-2) var(--gc-size-6); color: var(--gc-amber); font-size: var(--gc-size-10_5); }
 .review-canvas-card.current { box-shadow: 0 0 0 var(--gc-size-2) var(--gc-review-anchor-ring); }
@@ -280,7 +279,7 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-preview {
   --gc-review-gutter-width: var(--gc-size-24);
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   border-top: var(--gc-size-1) solid var(--gc-bd);
   border-radius: 0 0 var(--gc-review-node-radius) var(--gc-review-node-radius);
   background: var(--gc-review-canvas-bg);

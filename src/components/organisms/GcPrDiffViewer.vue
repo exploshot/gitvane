@@ -3,7 +3,6 @@ import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
-import { storeToRefs } from 'pinia'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
@@ -19,7 +18,7 @@ import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffIns
 import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
-import GcTabs from '@/components/molecules/GcTabs.vue'
+import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
@@ -31,13 +30,14 @@ import {
   matchesKeyboardShortcut,
 } from '@/constants/keyboardShortcuts'
 import {
-  REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX,
+  REVIEW_DIFF_COPY, REVIEW_DIFF_STICKY_PX,
   reviewDiffKindLabel, reviewOpenHunkCount,
 } from '@/constants/reviewDiff'
 import { REVIEW_FILE_TREE_COPY } from '@/constants/reviewFileTree'
+import { DIFF_LAYOUT_COPY } from '@/constants/diffLayout'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
-import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
+import { useSettingsStore } from '@/stores/settings'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -54,10 +54,9 @@ const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?
   stackScope?: ReviewStackScope | null }>()
 const emit = defineEmits<{ selectedPath: [value: string | null]; clearStackScope: [] }>()
 
-const preferences = useReviewDiffPreferencesStore()
+const settings = useSettingsStore()
 const reviews = useReviewTabsStore()
 const messages = useMessagesStore()
-const { mode } = storeToRefs(preferences)
 
 const lineComposer = ref<{ focus: () => void } | null>(null)
 const lineComments = useReviewLineComments({
@@ -170,8 +169,6 @@ const hunks = computed(() => {
   if (file.patch === null && recovered?.path === file.path) return recovered.hunks
   return parseProviderPatch(file.patch)
 })
-const diffMode = computed(() => selectedFile.value?.kind === 'added'
-  || selectedFile.value?.kind === 'removed' || selectedFile.value?.kind === 'deleted' ? 'unified' : mode.value)
 const dependencyContext = computed<DependencyDiffContext>(() => ({
   repoPath: null, reviewTabId: props.reviewTabId ?? null,
   headRevision: props.headOid ?? null, baseRevision: props.baseOid ?? null,
@@ -280,14 +277,9 @@ function downloadPatch(): void {
     class="diff-viewer relative"
     @keydown="onViewerKeydown"
   >
-    <GcToolbar :label="REVIEW_DIFF_COPY.viewMode" density="compact" bordered>
+    <GcToolbar :label="DIFF_LAYOUT_COPY.label" density="compact" bordered>
       <template #start>
-      <GcTabs
-        :label="REVIEW_DIFF_COPY.viewMode"
-        :model-value="mode"
-        :tabs="REVIEW_DIFF_MODE_OPTIONS"
-        @update:model-value="preferences.setMode($event)"
-      />
+      <GcDiffLayoutToggle />
       <div class="flex items-center gap-gc-4" role="group" :aria-label="REVIEW_DIFF_COPY.files">
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousFile, REVIEW_DIFF_COPY.previousFileShortcut)">
           <template #default="{ describedBy }">
@@ -416,7 +408,7 @@ function downloadPatch(): void {
                     v-if="isHunkOpen(index)"
                     :hunk="hunk"
                     :decorations="decorations"
-                    :mode="diffMode"
+                    :mode="settings.diffLayout"
                     :selected-anchor="currentAnchor"
                     :bounded="!hunkContainsActiveLine(hunk)"
                     :active-line="hunkContainsActiveLine(hunk) ? commentingLine : null"

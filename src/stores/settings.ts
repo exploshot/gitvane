@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
+import { DEFAULT_DIFF_LAYOUT, LEGACY_REVIEW_DIFF_PREFERENCES_KEY } from '@/constants/diffLayout'
+import type { DiffMode } from '@/constants/repositoryWorkbench'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { KEYBOARD_BINDING_COPY, KEYBOARD_SHORTCUTS, keyboardBindingConflict, setActiveKeyboardBindings, validKeyboardChord } from '@/constants/keyboardShortcuts'
 import { DEFAULT_PERFORMANCE_SETTINGS, PERFORMANCE_COPY, PERFORMANCE_FIELDS } from '@/constants/performance'
@@ -9,8 +11,9 @@ import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SE
 import type { AgentSettingsStatus, AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
+import { readStoredJson } from '@/utils/storedJson'
 
-export type ResolvedAppSettings = AppSettings & Required<Pick<AppSettings, 'performance' | 'keyboard' | 'agents' | 'sandboxing' | 'worktrees'>>
+export type ResolvedAppSettings = AppSettings & { diffLayout: DiffMode } & Required<Pick<AppSettings, 'performance' | 'keyboard' | 'agents' | 'sandboxing' | 'worktrees'>>
 
 interface SettingsStoreState {
   settings: ResolvedAppSettings
@@ -39,6 +42,7 @@ function defaultSettings(): ResolvedAppSettings {
   return {
     general: { restoreSessionOnLaunch: false },
     appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: DEFAULT_UI_FONT_SIZE_PX, contentWidth: 'fluid' },
+    diffLayout: DEFAULT_DIFF_LAYOUT,
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
@@ -54,6 +58,7 @@ function resolveSettings(settings: AppSettings): ResolvedAppSettings {
   const defaults = defaultSettings()
   return {
     ...settings,
+    diffLayout: (settings as AppSettings & { diffLayout?: DiffMode }).diffLayout ?? defaults.diffLayout,
     performance: settings.performance ?? defaults.performance,
     keyboard: settings.keyboard ?? defaults.keyboard,
     agents: settings.agents ?? defaults.agents,
@@ -131,6 +136,9 @@ export const useSettingsStore = defineStore('settings', {
     contentWidth(state): AppSettings['appearance']['contentWidth'] {
       return state.settings.appearance.contentWidth
     },
+    diffLayout(state): DiffMode {
+      return state.settings.diffLayout
+    },
     restoreSessionOnLaunch(state): boolean {
       return state.settings.general.restoreSessionOnLaunch
     },
@@ -204,6 +212,7 @@ export const useSettingsStore = defineStore('settings', {
           this.error = null
           toasts.remove(SETTINGS_TOAST_KEYS.load)
           applyAppearance(this.settings.appearance)
+          await this.migrateReviewDiffLayout()
           return true
         } catch {
           this.error = SETTINGS_COPY.loadFailed
@@ -298,6 +307,23 @@ export const useSettingsStore = defineStore('settings', {
         () => undefined,
       )
       return queued
+    },
+    async migrateReviewDiffLayout(): Promise<void> {
+      const legacy = readStoredJson(LEGACY_REVIEW_DIFF_PREFERENCES_KEY,
+        (value): value is { mode: DiffMode } => typeof value === 'object' && value !== null
+          && 'mode' in value && (value.mode === 'unified' || value.mode === 'split'))
+      if (legacy === null) return
+      if (this.diffLayout === DEFAULT_DIFF_LAYOUT && legacy.mode !== DEFAULT_DIFF_LAYOUT) {
+        if (!await this.setDiffLayout(legacy.mode)) return
+      }
+      try {
+        globalThis.localStorage.removeItem(LEGACY_REVIEW_DIFF_PREFERENCES_KEY)
+      } catch {
+        useToastStore().show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: SETTINGS_COPY.saveFailed })
+      }
+    },
+    setDiffLayout(diffLayout: DiffMode): Promise<boolean> {
+      return this.persist(current => ({ ...current, diffLayout }))
     },
     setWorktreeParentTemplate(defaultParentTemplate: string): Promise<boolean> {
       return this.persist(current => ({ ...current, worktrees: { ...current.worktrees, defaultParentTemplate } }))

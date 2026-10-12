@@ -14,6 +14,7 @@ import { pendingAgentSuggestionsForLine } from '@/constants/localAgentReview'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
+import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import { menuItem } from '@/constants/contextMenu'
@@ -291,6 +292,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
           </GcSelect>
         </GcFormField>
         <article v-if="selectedFile" class="local-review-diff">
+          <GcDiffLayoutToggle />
           <GcContextMenu :label="selectedPath" :actions="[menuItem('purge-history', HISTORY_PURGE_COPY.action, true)]" @select="selectedPath !== null && historyPurge.open(review.identity.repoPath, [selectedPath])">
             <GcDiffFileHeader :file="selectedFile" />
           </GcContextMenu>

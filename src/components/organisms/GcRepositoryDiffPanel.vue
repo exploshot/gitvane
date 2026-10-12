@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
-import GcTabs from '@/components/molecules/GcTabs.vue'
+import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -22,7 +22,7 @@ import { DIFF_COPY } from '@/constants/diff'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
-import type { DiffMode } from '@/constants/repositoryWorkbench'
+import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile, DiffHunk, DiffTarget, HunkSelection, IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
 const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; hydrationStatus?: { state: boolean; error: string | null }; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; target?: DiffTarget | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
@@ -38,8 +38,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
 })
 const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))
 const emit = defineEmits<{ close: []; focus: []; retry: [] }>()
-const mode = ref<DiffMode>('unified')
-const modeTabs = [{ id: 'unified', label: copy.unified }, { id: 'split', label: copy.split }] as const
+const settings = useSettingsStore()
 const context = useDiffContext(toRef(props, 'file'), computed(() => props.repoPath ?? null), {})
 const { gaps, hasExpanded } = context
 defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown }>()
@@ -134,7 +133,7 @@ function onInput(event: Event): void {
       </span>
       </template>
       <template #end>
-      <GcTabs v-model="mode" :label="copy.viewMode" :tabs="modeTabs" size="compact" />
+      <GcDiffLayoutToggle />
       </template>
     </GcToolbar>
     <GcToolbar class="comparison" :label="comparison" density="compact" bordered>
@@ -182,7 +181,7 @@ function onInput(event: Event): void {
       </div>
       </template>
     </GcToolbar>
-    <GcDiffComparisonLabels v-if="mode === 'split' && editorPhase === 'closed'" :target="target ?? file?.context?.target ?? null" />
+    <GcDiffComparisonLabels v-if="settings.diffLayout === 'split' && editorPhase === 'closed'" :target="target ?? file?.context?.target ?? null" />
     <section
       v-if="editorPhase !== 'closed'"
       class="source-edit"
@@ -284,7 +283,7 @@ function onInput(event: Event): void {
             :file-path="path"
             :decorations="decorations"
             :hunks="file.hunks"
-            :mode="mode"
+            :mode="settings.diffLayout"
             :context-key="diffContextKey"
             :gaps="gaps"
             :selectable="selectable"
@@ -310,7 +309,7 @@ function onInput(event: Event): void {
         :key="path"
         :file-path="path"
         :hunks="file.hunks"
-        :mode="mode"
+        :mode="settings.diffLayout"
         :context-key="diffContextKey"
         :gaps="gaps"
         :selectable="selectable"

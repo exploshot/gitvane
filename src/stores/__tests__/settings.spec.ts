@@ -5,6 +5,7 @@ import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, DEF
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
+import { LEGACY_REVIEW_DIFF_PREFERENCES_KEY } from '@/constants/diffLayout'
 
 const commands = vi.hoisted(() => ({
   getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(), getAgentSettingsStatus: vi.fn(),
@@ -12,7 +13,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const, theme: 'system' as const, accent: 'violet' as const, fontSizePx: 13, contentWidth: 'fluid' as const }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } }
-const resolvedSettings = { ...compactSettings,
+const resolvedSettings = { ...compactSettings, diffLayout: 'unified',
   agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
   sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU,
     memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
@@ -30,6 +31,57 @@ beforeEach(() => {
 })
 
 describe('settings store', () => {
+  it('defaults diff layout to unified and persists a toggle round trip', async () => {
+    const settings = useSettingsStore()
+    expect(settings.diffLayout).toBe('unified')
+    expect(await settings.load()).toBe(true)
+    expect(settings.diffLayout).toBe('unified')
+    expect(await settings.setDiffLayout('split')).toBe(true)
+    expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({ diffLayout: 'split' }))
+    commands.getAppSettings.mockResolvedValueOnce({ status: 'ok', data: { ...compactSettings, diffLayout: 'split' } })
+    expect(await settings.load()).toBe(true)
+    expect(settings.diffLayout).toBe('split')
+  })
+
+  it('migrates the old review mode once after a durable save', async () => {
+    const legacy = new Map([[LEGACY_REVIEW_DIFF_PREFERENCES_KEY, JSON.stringify({ mode: 'split' })]])
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: (key: string) => legacy.get(key) ?? null,
+      removeItem: (key: string) => { legacy.delete(key) },
+    } })
+    try {
+      const settings = useSettingsStore()
+      expect(await settings.load()).toBe(true)
+      expect(settings.diffLayout).toBe('split')
+      expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
+      expect(legacy.size).toBe(0)
+      expect(await settings.load()).toBe(true)
+      expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
+    } finally {
+      if (original === undefined) delete (globalThis as { localStorage?: Storage }).localStorage
+      else Object.defineProperty(globalThis, 'localStorage', original)
+    }
+  })
+
+  it('retains the old review mode when its durable migration fails', async () => {
+    const legacy = new Map([[LEGACY_REVIEW_DIFF_PREFERENCES_KEY, JSON.stringify({ mode: 'split' })]])
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: (key: string) => legacy.get(key) ?? null,
+      removeItem: (key: string) => { legacy.delete(key) },
+    } })
+    commands.saveAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'disk full' } })
+    try {
+      const settings = useSettingsStore()
+      expect(await settings.load()).toBe(true)
+      expect(settings.diffLayout).toBe('unified')
+      expect(legacy.size).toBeGreaterThan(0)
+    } finally {
+      if (original === undefined) delete (globalThis as { localStorage?: Storage }).localStorage
+      else Object.defineProperty(globalThis, 'localStorage', original)
+    }
+  })
   it('persists bounded performance values and resets a row', async () => {
     const settings = useSettingsStore()
     await settings.load()

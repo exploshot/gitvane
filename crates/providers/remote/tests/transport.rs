@@ -59,6 +59,8 @@ const SCRIPTED_VERSION: &str = "scripted-version";
 const AFTER_TERMINAL_READ_VALUE: u32 = 2;
 const GRANT: &str = "fixture-grant-one";
 const HOST_GRANT: &str = "fixture-host-grant-one";
+const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
+const HIGHER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -283,6 +285,111 @@ async fn connect_with(
     )
     .await?;
     Ok((client, task))
+}
+
+#[tokio::test]
+async fn mismatched_client_hello_versions_receive_bounded_typed_refusals_and_close() -> TestResult {
+    for client_version in [LOWER_PROTOCOL_VERSION, HIGHER_PROTOCOL_VERSION] {
+        let state = Arc::new(State::default());
+        let (stream, task) = pair(server(Arc::clone(&state), limits())?).await?;
+        let mut request = SOCKET_URL.into_client_request()?;
+        request.headers_mut().insert(
+            "authorization",
+            format!("Bearer {}", AUTH_SECRET_HEX_BYTE.repeat(AUTH_SECRET_BYTES)).parse()?,
+        );
+        let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await?;
+        let mut hello = hello()?;
+        hello.protocol_version = client_version;
+        socket.send(Message::Text(serde_json::to_string(&hello)?.into())).await?;
+        let frame = timeout(WAIT, socket.next()).await?.ok_or("missing refusal frame")??;
+        let text = frame.into_text()?;
+        assert!(text.len() <= MIN_FRAME_BYTES);
+        let refusal: ServerVersionRefusal = serde_json::from_str(&text)?;
+        assert_eq!(refusal.server_version, REMOTE_PROTOCOL_VERSION);
+        assert_eq!(refusal.client_version, client_version);
+        assert!(matches!(
+            decode_welcome(text.as_bytes(), &hello),
+            Err(Error::RemoteProtocolVersionMismatch { server_version, client_version: observed })
+                if server_version == REMOTE_PROTOCOL_VERSION && observed == client_version
+        ));
+        let close = timeout(WAIT, socket.next()).await?.ok_or("missing close frame")??;
+        assert!(matches!(close, Message::Close(_)));
+        assert!(matches!(
+            timeout(WAIT, task).await??,
+            Err(Error::RemoteProtocolVersionMismatch { server_version, client_version: observed })
+                if server_version == REMOTE_PROTOCOL_VERSION && observed == client_version
+        ));
+        assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+        assert_eq!(state.started.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn refusal_codec_rejects_oversized_and_unbound_versions() -> TestResult {
+    let hello = hello()?;
+    assert!(matches!(
+        decode_welcome(&vec![b'x'; MIN_FRAME_BYTES + 1], &hello),
+        Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::FrameTooLarge })
+    ));
+    for refusal in [
+        ServerVersionRefusal {
+            server_version: LOWER_PROTOCOL_VERSION,
+            client_version: HIGHER_PROTOCOL_VERSION,
+        },
+        ServerVersionRefusal {
+            server_version: REMOTE_PROTOCOL_VERSION,
+            client_version: REMOTE_PROTOCOL_VERSION,
+        },
+    ] {
+        let bytes = serde_json::to_vec(&refusal)?;
+        assert!(matches!(
+            decode_welcome(&bytes, &hello),
+            Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope })
+        ));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_connect_maps_version_refusal_with_both_versions() -> TestResult {
+    let (client_stream, server_stream) = UnixStream::pair()?;
+    let task = tokio::spawn(async move {
+        let mut socket = tokio_tungstenite::accept_async(server_stream).await?;
+        let frame = socket.next().await.ok_or("missing client hello")??;
+        let hello = decode_hello(frame.into_text()?.as_bytes())?;
+        let refusal = ServerVersionRefusal {
+            server_version: LOWER_PROTOCOL_VERSION,
+            client_version: hello.protocol_version,
+        };
+        socket.send(Message::Text(serde_json::to_string(&refusal)?.into())).await?;
+        socket.send(Message::Close(None)).await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    let result = RemoteClient::<Operation, u32>::connect_private_stream(
+        client_stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::RemoteProtocolVersionMismatch { server_version, client_version })
+            if server_version == LOWER_PROTOCOL_VERSION && client_version == REMOTE_PROTOCOL_VERSION
+    ));
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn equal_protocol_version_opens_session() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 1);
+    client.shutdown().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
 }
 
 #[tokio::test]

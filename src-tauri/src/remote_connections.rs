@@ -1693,6 +1693,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "remote_worktree_occupied_by_agent" => Ok(IpcErrorCode::WorktreeOccupiedByAgent),
         "remote_host_credential_unavailable" => Ok(IpcErrorCode::Credential),
         "remote_protocol" => Ok(IpcErrorCode::RemoteProtocol),
+        "remote_protocol_version_mismatch" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_watch_retries_exhausted" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_cleanup_lock_poisoned" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_clone" => Ok(IpcErrorCode::RemoteClone),

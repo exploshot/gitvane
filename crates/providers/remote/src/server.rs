@@ -23,7 +23,8 @@ use shared_errors::{Error, ErrorClass, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
 use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
-    ProtocolBinding, RequestReplayGuard, decode_hello, encode_welcome,
+    ProtocolBinding, RequestReplayGuard, decode_hello_unchecked, encode_version_refusal,
+    encode_welcome,
 };
 use shared_types::remote_events::{InvalidationOrder, RepositoryInvalidation};
 use shared_types::remote_leases::RemoteOccupiedRefusal;
@@ -309,7 +310,19 @@ impl<H: ReadHandler> RemoteServer<H> {
         .map_err(|error| {
             connection::socket_failure(error, "HTTP authentication or upgrade failed")
         })?;
-        let hello = decode_hello(&connection::text(&mut socket).await?)?;
+        let hello = decode_hello_unchecked(&connection::text(&mut socket).await?)?;
+        if hello.protocol_version != REMOTE_PROTOCOL_VERSION {
+            send(
+                &mut socket,
+                connection::message(encode_version_refusal(hello.protocol_version)?)?,
+            )
+            .await?;
+            send(&mut socket, Message::Close(None)).await?;
+            return Err(Error::RemoteProtocolVersionMismatch {
+                server_version: REMOTE_PROTOCOL_VERSION,
+                client_version: hello.protocol_version,
+            });
+        }
         let session_text = AuthSecret::generate()?.identifier();
         let welcome = ServerWelcome {
             protocol_version: REMOTE_PROTOCOL_VERSION,

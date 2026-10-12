@@ -280,6 +280,8 @@ pub enum Error {
     RemoteCall { code: &'static str, class: code::ErrorClass, message: String },
     #[error("remote protocol refused: {reason}")]
     RemoteProtocol { reason: RemoteProtocolRefusal },
+    #[error("remote protocol version mismatch")]
+    RemoteProtocolVersionMismatch { server_version: u16, client_version: u16 },
     #[error("remote clone refused: {reason}")]
     RemoteClone { reason: RemoteCloneRefusal },
     #[error("account registry refused: {reason}")]

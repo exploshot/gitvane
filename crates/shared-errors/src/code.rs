@@ -336,6 +336,7 @@ define_error_codes! {
     Error::OAuthSessionUnavailable => "oauth_session_unavailable", Transport,
     Error::RemoteConnection { .. } => "remote_connect", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,
+    Error::RemoteProtocolVersionMismatch { .. } => "remote_protocol_version_mismatch", Conflict,
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteCleanupLockPoisoned => "remote_cleanup_lock_poisoned", Internal,
     Error::RemoteGrantRevoked => "remote_grant_revoked", Refused,

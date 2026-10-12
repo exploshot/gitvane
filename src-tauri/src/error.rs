@@ -447,6 +447,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RemoteConnection { .. } => RemoteConnect,
     shared_errors::Error::RemoteCall { .. } => RemoteProtocol,
     shared_errors::Error::RemoteProtocol { .. } => RemoteProtocol,
+    shared_errors::Error::RemoteProtocolVersionMismatch { .. } => RemoteProtocol,
     shared_errors::Error::RemoteWatchRetriesExhausted { .. } => RemoteProtocol,
     shared_errors::Error::RemoteCleanupLockPoisoned => RemoteProtocol,
     shared_errors::Error::RemoteClone { .. } => RemoteClone,

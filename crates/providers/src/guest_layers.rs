@@ -27,7 +27,7 @@ const MAX_BASE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_LAYER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_TOKEN_BYTES: u64 = 16 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
-const MAX_BLOB_ATTEMPTS: usize = 2;
+pub const MAX_BLOB_ATTEMPTS: usize = 2;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = "GitVane/0.1";
@@ -108,6 +108,10 @@ impl GuestLayerFetcher {
             .build()
             .map_err(|_| unavailable())?;
         Ok(Self { client })
+    }
+
+    pub fn with_client(client: Client) -> Self {
+        Self { client }
     }
 
     pub async fn fetch(
@@ -205,7 +209,7 @@ impl GuestLayerFetcher {
         pinned_manifest_bytes.ok_or_else(invalid)
     }
 
-    async fn download_blob(
+    pub async fn download_blob(
         &self,
         blob_url: &str,
         token: &str,

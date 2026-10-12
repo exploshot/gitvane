@@ -1,4 +1,8 @@
-include!("../src/guest_layers.rs");
+use providers::guest_layers::{GuestLayerFetcher, MAX_BLOB_ATTEMPTS};
+use reqwest::Client;
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, MicroVmRefusal};
+use std::time::Duration;
 
 const TEST_BYTES: &[u8] = b"valid guest layer";
 const WRONG_PREFIX: &[u8] = b"wrong";
@@ -111,7 +115,7 @@ async fn resumed_wrong_prefix_retries_once_from_zero() {
         std::fs::write(staging.path().join("layer.part"), WRONG_PREFIX).expect("wrong prefix");
         let (url, server) = serve_blob(valid_retry);
         let fetcher =
-            GuestLayerFetcher { client: Client::builder().no_proxy().build().expect("client") };
+            GuestLayerFetcher::with_client(Client::builder().no_proxy().build().expect("client"));
         let result = fetcher
             .download_blob(
                 &url,
@@ -157,7 +161,7 @@ async fn ignored_or_rejected_range_resets_partial() {
         std::fs::write(staging.path().join("layer.part"), WRONG_PREFIX).expect("prefix");
         let (url, server) = serve_single_blob(status, body);
         let fetcher =
-            GuestLayerFetcher { client: Client::builder().no_proxy().build().expect("client") };
+            GuestLayerFetcher::with_client(Client::builder().no_proxy().build().expect("client"));
         let result = fetcher
             .download_blob(
                 &url,

@@ -33,7 +33,7 @@ fn cap_file(path: &Path) -> Result<u64> {
         bytes[tail_start..]
             .iter()
             .position(|byte| *byte == b'\n')
-            .map_or(tail_start, |offset| tail_start + offset + 1)
+            .map_or(bytes.len(), |offset| tail_start + offset + 1)
     };
     fs::write(path, &bytes[start..])
         .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_IO })?;

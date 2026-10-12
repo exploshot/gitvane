@@ -1,13 +1,12 @@
 import { computed, ref } from 'vue'
 import type { Ref } from 'vue'
-import { CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { useCanvasViewport } from '@/composables/useCanvasViewport'
 import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewCanvasFileNodeId } from '@/composables/useReviewConstellationLayout'
 import type { ReviewCanvasCard, ReviewCanvasMinimapNode, ReviewCanvasNode, ReviewCanvasNodeSize } from '@/composables/useReviewConstellationLayout'
 import type { useReviewDensity } from '@/composables/useReviewDensity'
 import type { ReviewConstellationProps } from '@/composables/reviewConstellationTypes'
 import { reviewGroupLabels, reviewNodeRect, reviewNodeStyle, reviewOverviewPaths, reviewRelationEdgeStyle, visibleReviewEdges, visibleReviewNodes, visibleReviewRelationEdges } from '@/composables/reviewConstellationGeometry'
-import { REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX, REVIEW_CANVAS_FIT_PADDING_PX, REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_WINDOW_THRESHOLD, REVIEW_CANVAS_SIMPLIFY_ZOOM, REVIEW_CANVAS_EDGE_DETAIL_ZOOM, REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX, REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX, REVIEW_CANVAS_TILE_FONT_PX, reviewCanvasCardHeight, reviewCanvasFileHeight } from '@/constants/reviewCanvas'
+import { REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, REVIEW_CANVAS_FIT_PADDING_PX, REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_WINDOW_THRESHOLD, REVIEW_CANVAS_SIMPLIFY_ZOOM, REVIEW_CANVAS_EDGE_DETAIL_ZOOM, REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX, REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX, REVIEW_CANVAS_TILE_FONT_PX, reviewCanvasCardHeight, reviewCanvasExpandedCardHeight, reviewCanvasFileHeight } from '@/constants/reviewCanvas'
 import type { ReviewSection, ReviewStack } from '@/types/generated/bindings'
 
 export interface PlacedCard { node: ReviewCanvasNode; card: ReviewCanvasCard }
@@ -22,17 +21,18 @@ export function useReviewConstellationScene(
 ) {
 const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
   const sizes = new Map<string, ReviewCanvasNodeSize>()
+  const expanded = new Set(expandedCardIds.value)
   for (const file of props.analysis?.files ?? []) {
     sizes.set(reviewCanvasFileNodeId(file.id), { width: REVIEW_CANVAS_FILE_WIDTH_PX, height: reviewCanvasFileHeight(file) })
     for (const section of file.sectionTree?.sections ?? []) {
-      sizes.set(`section:${file.id}:${section.id}`, {
-        width: REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY[props.density],
-        height: reviewCanvasCardHeight(section, props.density),
+      const id = `section:${file.id}:${section.id}`
+      const isExpanded = expanded.has(id)
+      sizes.set(id, {
+        width: isExpanded ? REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX : REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY[props.density],
+        height: isExpanded ? reviewCanvasExpandedCardHeight(section, props.fileDiffs[file.id]?.diff ?? null)
+          : reviewCanvasCardHeight(section, props.density),
       })
     }
-  }
-  for (const id of expandedCardIds.value) {
-    sizes.set(id, { width: REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, height: REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX })
   }
   return sizes
 })
@@ -47,11 +47,11 @@ const fullConstellation = computed(() => buildReviewConstellation(
   [], null, nodeSizes.value,
 ))
 const layout = computed(() => {
-  const nodes = props.density === '0.1x' || props.selectedStackId === null
+  const nodes = props.selectedStackId === null
     ? constellation.value.nodes
     : constellation.value.nodes.filter(node => node.stackId === props.selectedStackId)
   return layoutMode.value === 'source'
-    ? computeReviewSourceLayout(nodes)
+    ? computeReviewSourceLayout(nodes, constellation.value.steps)
     : computeReviewCanvasLayout(nodes, constellation.value.relations)
 })
 const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
@@ -59,11 +59,10 @@ const minimapOpen = ref(false)
 const viewport = useCanvasViewport(() => ({ width: layout.value.width, height: layout.value.height }),
   () => true, Number.EPSILON, () => ({
     left: REVIEW_CANVAS_FIT_PADDING_PX, top: REVIEW_CANVAS_FIT_PADDING_PX,
-    right: REVIEW_CANVAS_FIT_PADDING_PX
-      + (minimapOpen.value && minimapVisible.value ? CANVAS_MINIMAP.width + CANVAS_OVERLAY_INSET : 0),
-    bottom: REVIEW_CANVAS_FIT_PADDING_PX
-      + (minimapOpen.value && minimapVisible.value ? CANVAS_MINIMAP.height + CANVAS_OVERLAY_INSET : 0),
+    right: REVIEW_CANVAS_FIT_PADDING_PX,
+    bottom: REVIEW_CANVAS_FIT_PADDING_PX,
   }))
+viewport.setKeyboardEnabled(false)
 
 const currentStepId = computed(() => selectedId.value)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
@@ -99,9 +98,8 @@ const measurementInteractionRevision = ref(viewport.interactionRevision.value)
 const nodeRect = reviewNodeRect
 const nodeStyle = reviewNodeStyle
 const relationEdgeStyle = reviewRelationEdgeStyle
-const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => props.density === '0.1x'
-  ? layout.value.nodes
-  : visibleReviewNodes(layout.value.nodes, viewport.visibleRect.value, currentStepId.value, windowed.value))
+const visibleNodes = computed<readonly ReviewCanvasNode[]>(() =>
+  visibleReviewNodes(layout.value.nodes, viewport.visibleRect.value, currentStepId.value, windowed.value))
 const placedCards = computed<readonly PlacedCard[]>(() => {
   const placed: PlacedCard[] = []
   for (const node of visibleNodes.value) {
@@ -161,23 +159,23 @@ function tileLabelVisible(node: ReviewCanvasNode): boolean {
 }
 
 const tileLabelStyle = computed(() => ({ fontSize: `${REVIEW_CANVAS_TILE_FONT_PX / viewport.zoom.value}px` }))
+const tileControlStyle = computed(() => ({ transform: `scale(${1 / viewport.zoom.value})` }))
 
 function toggleMinimap(): void {
   minimapOpen.value = !minimapOpen.value
-  if (measured.value) viewport.fitToView()
 }
 
-const panStyle = computed(() => {
+const stageStyle = computed(() => {
   const ratio = window.devicePixelRatio || 1
   const x = Math.round(viewport.offset.value.x * ratio) / ratio
   const y = Math.round(viewport.offset.value.y * ratio) / ratio
-  return { transform: `translate(${x}px, ${y}px)` }
+  return {
+    width: `${layout.value.width}px`,
+    height: `${layout.value.height}px`,
+    transform: `translate(${x}px, ${y}px) scale(${viewport.zoom.value})`,
+    transformOrigin: '0 0',
+  }
 })
-const stageStyle = computed(() => ({
-  width: `${layout.value.width}px`,
-  height: `${layout.value.height}px`,
-  zoom: `${viewport.zoom.value}`,
-}))
 
 const groupLabels = computed(() => layoutMode.value === 'source'
   ? reviewGroupLabels(layout.value, constellation.value.cards, pathByFileId.value)
@@ -186,6 +184,6 @@ return { constellation, fullConstellation, layout, minimapVisible, minimapOpen, 
   zoomPercent, simplified, detailedEdges, pathByFileId, priorityByNodeId, nodePositions, windowed, measured,
   measurementInteractionRevision, nodeRect, visibleNodes, placedCards, previewFileIds, visibleEdges,
   visibleRelationEdges, activeEdgeIds, focusedNodeId, activeRelationEdgeIds, setHoveredNode,
-  relationEdgeStyle, minimapNodes, overviewPaths, tileLabelVisible, tileLabelStyle, toggleMinimap,
-  panStyle, stageStyle, nodeStyle, groupLabels }
+  relationEdgeStyle, minimapNodes, overviewPaths, tileLabelVisible, tileLabelStyle, tileControlStyle, toggleMinimap,
+  stageStyle, nodeStyle, groupLabels }
 }

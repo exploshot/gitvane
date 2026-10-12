@@ -130,7 +130,7 @@ export const REVIEW_CONSTELLATION_COPY = {
   treeView: 'Tree',
   sourceView: 'Source',
   viewToggle: (path: string) => `Choose how ${path} is shown`,
-  stepCounter: (step: number, total: number) => `${step} / ${total}`,
+  stepCounter: (step: number, total: number) => `Card ${step} of ${total}`,
   stepLabel: 'Review step',
   nextStep: 'Next step',
   previousStep: 'Previous step',
@@ -147,6 +147,7 @@ export const REVIEW_CONSTELLATION_COPY = {
   pageTaskDetail: (ordinal: number, total: number, phase: string) => `Stack ${ordinal + 1} of ${total} · ${phase}`,
   movedTo: (title: string, step: number, total: number) => `Moved to ${title}, step ${step} of ${total}`,
   foldPreview: (title: string) => `First: ${title}`,
+  foldSeparator: ' · ',
   relationOverflow: (count: number) => `${pluralize(count, 'relation edge')} hidden past the display limit`,
   relationDropped: (count: number) => `${pluralize(count, 'relation')} dropped for a missing node`,
 } as const
@@ -158,8 +159,8 @@ export const REVIEW_CANVAS_ARIA = {
   zoomPercent: (percent: number) => `Zoom ${percent}%`,
   minimap: 'Constellation overview',
   minimapToggle: 'Toggle overview map',
-  positionPill: (node: number, nodeTotal: number, stack: number, stackTotal: number) =>
-    `Node ${node} / ${nodeTotal} · Stack ${stack} of ${stackTotal}`,
+  positionPill: (card: number, cardTotal: number, stack: number, stackTotal: number) =>
+    `Card ${card} of ${cardTotal} · Stack ${stack} of ${stackTotal}`,
   tree: 'Review constellation',
 } as const
 
@@ -294,13 +295,12 @@ export const REVIEW_DENSITY_COPY = {
   label: 'Detail',
   groupLabel: 'How much of the change to show',
   shownFolded: (shown: number, folded: number) => `${shown} shown · ${folded} folded`,
-  foldedNone: 'Nothing folded',
 } as const
 
 export const REVIEW_DENSITY_OPTIONS: readonly { value: ReviewDensity; label: string; hint: string }[] = [
   { value: '0.1x', label: 'Skim', hint: 'Primary-priority files and sections only.' },
   { value: '1x', label: 'Standard', hint: 'Folds noise: config, docs, generated, formatting, imports.' },
-  { value: '10x', label: 'Everything', hint: 'Nothing is folded.' },
+  { value: '10x', label: 'Everything', hint: '' },
 ]
 
 export const REVIEW_PRIORITY_ORDER: readonly ReviewPriority[] = ['primary', 'secondary', 'skim']

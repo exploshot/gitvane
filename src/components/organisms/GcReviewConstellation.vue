@@ -49,18 +49,18 @@ const emit = defineEmits<ReviewConstellationEvents>()
 defineSlots<{ detail?(): unknown }>()
 const state = useReviewConstellationController(props, emit)
 provide(reviewConstellationKey, state)
-const { view, canvasRef, announcement, steps, stepCounter, currentStepId, stacks,
+const { canvasRef, announcement, steps, stepCounter, stepTotal, foldedCount, currentStepId, stacks,
   positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail, primaryAction, layout,
   busy, progressDetail, progressPercent,
   minimapVisible, minimapOpen, viewport, selectedFileId, foldedSectionIds,
   chooseDensity, selectFile, chooseStack, stackForStep,
   centerFromMinimap, zoomPercent, zoomOut, zoomIn, toggleMinimap, minimapNodes,
   markCurrentRead, selectNode, nextStep, previousStep, nextFile, previousFile,
-  moveStack, toggleExpandCurrent, panStyle, stageStyle, simplified, placedCards,
+  moveStack, toggleExpandCurrent, stageStyle, simplified, placedCards,
   isExpanded, nodePositions, nodeStyle, onNodeKeydown, setHoveredNode,
-  compactTitle, compactSummary, compactDirectory, activateCompactCard, tileLabelStyle, tileLabelVisible, goToStep,
-  diffFor, pathByFileId, stepDisabled, toggleExpanded, stepFrom, hasLongDiff,
-  openDetailFromCanvasTrigger, anchorOf, unfold } = state
+  compactTitle, compactSummary, compactDirectory, activateCompactCard, tileLabelStyle, tileControlStyle, tileLabelVisible, goToStep,
+  diffFor, stepDisabled, toggleExpanded, stepFrom,
+  openFullDiff, pathFor, anchorOf, unfold } = state
 
 defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousStep, nextFile,
   previousFile, nextStack: () => moveStack(1), previousStack: () => moveStack(-1),
@@ -82,8 +82,8 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       <GcReviewDensityControl
         class="review-rail-density"
         :density="density"
-        :shown="view.visibleCount.value"
-        :folded="view.foldedCount.value"
+        :shown="stepTotal"
+        :folded="foldedCount"
         :busy="densityBusy"
         @update:density="chooseDensity"
       />
@@ -94,7 +94,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         :page-errors="pageErrors"
         :page-loading="pageLoading"
         :page-recoveries="pageRecoveries"
-        :selected-stack-id="selectedStackId ?? (currentStepId === null ? null : stackForStep(currentStepId)?.id ?? null)"
+        :selected-stack-id="selectedStackId"
         :selected-file-id="selectedFileId"
         :folded-section-ids="foldedSectionIds"
         @select-file="selectFile"
@@ -140,7 +140,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         </GcButton>
       </div>
       <template v-else>
-        <div class="review-canvas-pan" :style="panStyle">
         <div class="review-canvas-stage" :class="{ panning: viewport.isPanning.value, simplified }"
           role="tree" :aria-label="REVIEW_CANVAS_ARIA.tree" :style="stageStyle">
           <GcReviewConstellationLegend />
@@ -163,8 +162,8 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     @mouseenter="setHoveredNode(placed.node.id)"
     @mouseleave="setHoveredNode(null)"
   >
+    <template v-if="simplified && !isExpanded(placed.node.id)">
     <GcButton unstyled
-      v-if="simplified"
       type="button"
       class="review-canvas-tile"
       :data-review-canvas-file="placed.card.kind === 'file' ? placed.card.file.id : undefined"
@@ -178,6 +177,15 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         <span v-if="tileLabelVisible(placed.node) && compactSummary(placed.card) !== null" class="review-canvas-tile-summary">{{ compactSummary(placed.card) }}</span>
       </span>
     </GcButton>
+    <GcButton v-if="placed.card.kind === 'section'"
+      size="roundIcon" variant="roundSurface" type="button"
+      class="review-canvas-tile-expand"
+      :style="tileControlStyle"
+      :aria-label="copy.toggleSection(placed.card.section.title, false)"
+      :aria-expanded="false"
+      @click.stop="toggleExpanded(placed.node.id)"
+    ><GcIcon name="chevron" size="tiny" /></GcButton>
+    </template>
     <GcButton unstyled
       v-else-if="placed.card.kind === 'file'"
       type="button"
@@ -201,18 +209,17 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         :diff-loading="fileDiffs[placed.card.fileId]?.loading ?? false"
         :diff-error="fileDiffs[placed.card.fileId]?.error ?? null"
         :file-id="placed.card.fileId"
-        :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
+        :path="pathFor(placed.card.fileId)"
         :active="placed.node.id === currentStepId"
         :current="placed.node.id === currentStepId"
         :expanded="isExpanded(placed.node.id)"
         :step-prev-disabled="stepDisabled(placed.node.id, -1)"
         :step-next-disabled="stepDisabled(placed.node.id, 1)"
-        :full-detail-available="hasLongDiff(diffFor(placed.card.fileId))"
         @activate="goToStep(steps.indexOf(placed.node.id))"
         @update:expanded="toggleExpanded(placed.node.id)"
         @step-prev="stepFrom(placed.node.id, -1)"
         @step-next="stepFrom(placed.node.id, 1)"
-        @open-detail="openDetailFromCanvasTrigger($event, placed.node.id, placed.card.section, diffFor(placed.card.fileId))"
+        @open-detail="openFullDiff(placed.card.section, placed.card.fileId)"
       >
         <template #expanded>
           <div
@@ -233,7 +240,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         :dependency-visible-rect="viewport.visibleRect.value"
         :hunks="diffFor(placed.card.fileId)?.hunks ?? []"
         :changed-ranges="placed.card.section.changedLineRanges"
-        :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
+        :path="pathFor(placed.card.fileId)"
         :context-key="placed.node.id"
         :selected-anchor="anchorOf(placed.card.section)"
         :review-tab-id="reviewTabId"
@@ -257,7 +264,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       @unfold="unfold"
     />
   </div>
-        </div>
         </div>
         <div class="review-canvas-overlay">
           <GcReviewConstellationToolbar />
@@ -340,22 +346,19 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   position: relative;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   background: var(--gc-review-canvas-bg);
   background-image:
     radial-gradient(var(--gc-review-canvas-grid) var(--gc-size-1), transparent var(--gc-size-1));
   background-size: var(--gc-review-canvas-grid-size) var(--gc-review-canvas-grid-size);
   touch-action: none;
 }
-.review-canvas-pan {
-  position: absolute;
-  inset: 0 auto auto 0;
-}
-.review-canvas-stage { position: relative; }
+.review-canvas-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; z-index: 0; }
 .review-canvas-stage.panning { cursor: grabbing; }
 .review-canvas-overlay {
   position: absolute;
   inset: 0;
+  z-index: 5;
   display: grid;
   align-content: space-between;
   justify-items: end;
@@ -424,6 +427,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
 }
 .review-constellation-node {
   position: absolute;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -464,6 +468,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   text-align: left;
   cursor: pointer;
 }
+.review-canvas-tile-expand { position: absolute; top: var(--gc-size-4); right: var(--gc-size-4); z-index: 2; transform-origin: top right; }
 .review-canvas-tile-copy { display: grid; min-width: 0; width: 100%; gap: var(--gc-size-2); line-height: var(--gc-line-identity); }
 .review-canvas-tile-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-canvas-tile-directory { display: block; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }

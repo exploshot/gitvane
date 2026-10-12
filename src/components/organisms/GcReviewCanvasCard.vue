@@ -25,7 +25,6 @@ const props = withDefaults(defineProps<{
   active?: boolean
   current?: boolean
   expanded?: boolean
-  fullDetailAvailable?: boolean
   stepPrevDisabled?: boolean
   stepNextDisabled?: boolean
 }>(), {
@@ -37,7 +36,6 @@ const props = withDefaults(defineProps<{
   active: false,
   current: false,
   expanded: false,
-  fullDetailAvailable: false,
   stepPrevDisabled: false,
   stepNextDisabled: false,
 })
@@ -76,7 +74,7 @@ function openFullDetail(event: MouseEvent): void {
 <template>
   <article
     class="review-canvas-card"
-    :class="{ active, current, expanded }"
+    :class="{ active, current, expanded, 'has-preview': density === '10x' && !expanded && !diffError }"
     :data-density="density"
     :data-review-mark="markStatus"
     :data-review-canvas-card="section.id"
@@ -109,7 +107,6 @@ function openFullDetail(event: MouseEvent): void {
         <span v-if="markStatus === 'changed'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.changedSinceReview }}</span>
         <span v-if="markStatus === 'new'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.newSinceReview }}</span>
         <GcButton size="roundIcon" variant="roundSurface"
-          v-if="fullDetailAvailable"
           type="button"
           class="review-canvas-open-detail"
           :aria-label="REVIEW_DETAIL_PANE_COPY.openFullDiff"
@@ -166,7 +163,7 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-card {
   position: relative;
   display: grid;
-  grid-template-rows: var(--gc-review-card-header-height) minmax(0, 1fr);
+  grid-template-rows: auto;
   gap: 0;
   align-content: start;
   width: 100%;
@@ -177,7 +174,8 @@ function openFullDetail(event: MouseEvent): void {
   box-shadow: var(--gc-review-node-shadow);
   transition: border-color var(--gc-review-motion) ease, background var(--gc-review-motion) ease;
 }
-.review-canvas-card.expanded { grid-template-rows: var(--gc-review-card-header-height) minmax(0, 1fr); }
+.review-canvas-card.expanded,
+.review-canvas-card.has-preview { grid-template-rows: auto minmax(0, 1fr); }
 .review-canvas-card.active { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='reviewed'] { border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='olderHead'] { border-color: var(--gc-amber); }
@@ -204,8 +202,7 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-dot[data-review-priority='secondary'] { background: var(--gc-review-secondary); }
 .review-canvas-dot[data-review-priority='skim'] { background: var(--gc-review-skim); }
 .review-canvas-title {
-  display: -webkit-box;
-  overflow: hidden;
+  display: block;
   max-width: var(--gc-review-card-measure);
   color: var(--gc-tx);
   font-size: var(--gc-size-12_5);
@@ -214,8 +211,6 @@ function openFullDetail(event: MouseEvent): void {
   line-height: var(--gc-line-identity);
   overflow-wrap: break-word;
   word-break: normal;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 .review-canvas-path {
   display: flex;
@@ -228,7 +223,7 @@ function openFullDetail(event: MouseEvent): void {
 }
 .review-canvas-basename { flex: none; max-width: 100%; overflow: hidden; color: var(--gc-tx); text-overflow: ellipsis; direction: rtl; text-align: left; }
 .review-canvas-directory { min-width: 0; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; direction: rtl; text-align: left; }
-.review-canvas-explanation { display: -webkit-box; overflow: hidden; color: var(--gc-tx2); font-size: var(--gc-size-11); line-height: var(--gc-line-description); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.review-canvas-explanation { display: block; color: var(--gc-tx2); font-size: var(--gc-size-11); line-height: var(--gc-line-description); overflow-wrap: anywhere; white-space: pre-wrap; }
 .review-canvas-actions { display: inline-flex; flex: none; align-items: center; gap: var(--gc-size-4); padding: var(--gc-size-10) var(--gc-size-8) 0 0; }
 .review-canvas-open-detail:hover,
 .review-canvas-open-detail:focus-visible { color: var(--gc-ac2); }
@@ -247,8 +242,8 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-step:focus-visible { opacity: 1; pointer-events: auto; }
 .review-canvas-step:not(:disabled):hover { border-color: var(--gc-ac); color: var(--gc-ac2); }
 .review-canvas-card .review-canvas-step:disabled { opacity: 0; pointer-events: none; }
-.review-canvas-step-prev { left: calc(var(--gc-size-28) * -0.5); }
-.review-canvas-step-next { right: calc(var(--gc-size-28) * -0.5); }
+.review-canvas-step-prev { left: calc(var(--gc-size-28) * -1 - var(--gc-size-8)); }
+.review-canvas-step-next { right: calc(var(--gc-size-28) * -1 - var(--gc-size-8)); }
 .review-canvas-expand {
   position: absolute;
   bottom: calc(var(--gc-size-18) * -0.5);

@@ -1,17 +1,22 @@
 import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
-import type { ReviewDensity, ReviewFile, ReviewRelationKind, ReviewSection } from '@/types/generated/bindings'
+import type { DiffFile, ReviewDensity, ReviewFile, ReviewRelationKind, ReviewSection } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
 export const REVIEW_CANVAS_FILE_WIDTH_PX = 264
 export const REVIEW_CANVAS_FILE_HEIGHT_PX = 88
 export const REVIEW_CANVAS_CARD_WIDTH_PX = 288
-export const REVIEW_CANVAS_CARD_HEIGHT_PX = 124
+export const REVIEW_CANVAS_CARD_HEIGHT_PX = 104
 export const REVIEW_CANVAS_CARD_PREVIEW_BASE_HEIGHT_PX = 220
 export const REVIEW_CANVAS_CARD_TEXT_LINE_HEIGHT_PX = 18
 export const REVIEW_CANVAS_CARD_TEXT_CHARS_PER_LINE = 36
 export const REVIEW_CANVAS_CARD_TEXT_LINE_LIMIT = 2
-export const REVIEW_CANVAS_FOLD_WIDTH_PX = 240
-export const REVIEW_CANVAS_FOLD_HEIGHT_PX = 48
+export const REVIEW_CANVAS_CARD_TEXT_CHARS_BY_DENSITY: Readonly<Record<ReviewDensity, number>> = {
+  '0.1x': REVIEW_CANVAS_CARD_TEXT_CHARS_PER_LINE,
+  '1x': 28,
+  '10x': 44,
+}
+export const REVIEW_CANVAS_FOLD_WIDTH_PX = 288
+export const REVIEW_CANVAS_FOLD_HEIGHT_PX = 72
 export const REVIEW_CANVAS_COLUMN_GAP_PX = 28
 export const REVIEW_CANVAS_ROW_GAP_PX = 64
 export const REVIEW_CANVAS_PADDING_PX = 32
@@ -25,12 +30,16 @@ export const REVIEW_CANVAS_ZOOM_MIN = 0.2
 export const REVIEW_CANVAS_ZOOM_MAX = 2
 export const REVIEW_CANVAS_ZOOM_STEP = 1.2
 export const REVIEW_CANVAS_FIT_PADDING_PX = 48
+export const REVIEW_CANVAS_FOCUS_INSETS = { left: 48, right: 48, top: 80, bottom: 64 } as const
 export const REVIEW_CANVAS_SIMPLIFY_ZOOM = 1
 export const REVIEW_CANVAS_TILE_FONT_PX = 10
 export const REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX = 72
 export const REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX = 38
 export const REVIEW_CANVAS_EDGE_DETAIL_ZOOM = 0.5
-export const REVIEW_CANVAS_EDGE_LABEL_MAX_CHARS = 42
+export const REVIEW_CANVAS_EDGE_LABEL_CHAR_WIDTH_PX = 8
+export const REVIEW_CANVAS_EDGE_LABEL_PADDING_PX = 8
+export const REVIEW_CANVAS_EDGE_LABEL_HEIGHT_PX = 20
+export const REVIEW_CANVAS_EDGE_LABEL_BASELINE_OFFSET_PX = 6
 export const REVIEW_CANVAS_CULL_MARGIN_PX = 480
 export const REVIEW_CANVAS_MAX_RENDERED_NODES = 400
 export const REVIEW_CANVAS_MAX_RENDERED_EDGES = 400
@@ -43,7 +52,9 @@ export const REVIEW_CANVAS_MINIMAP = { minNodes: 1 } as const
 
 export const REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX = 640
 export const REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX = 480
-export const REVIEW_CARD_LONG_DIFF_LINE_THRESHOLD = 15
+export const REVIEW_CANVAS_EXPANDED_DIFF_ROW_HEIGHT_PX = 24
+export const REVIEW_CANVAS_EXPANDED_DIFF_PADDING_PX = 32
+export const REVIEW_CANVAS_EXPANDED_EMPTY_HEIGHT_PX = 64
 
 export const REVIEW_CANVAS_SCROLLABLE_SELECTOR = '.diff-viewport, .review-canvas-preview, .review-canvas-expanded'
 
@@ -104,9 +115,19 @@ export const REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY: Readonly<Record<ReviewDensity
 export function reviewCanvasCardHeight(section: Pick<ReviewSection, 'title' | 'explanation'>, density: ReviewDensity): number {
   const base = REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY[density]
   if (density === '0.1x') return base
+  const charsPerLine = REVIEW_CANVAS_CARD_TEXT_CHARS_BY_DENSITY[density]
   const lines = [section.title, section.explanation].reduce((total, value) =>
-    total + Math.min(REVIEW_CANVAS_CARD_TEXT_LINE_LIMIT, Math.max(1, Math.ceil(value.length / REVIEW_CANVAS_CARD_TEXT_CHARS_PER_LINE))) - 1, 0)
+    total + value.split(/\r?\n/).reduce((count, part) => count + Math.max(1, Math.ceil(part.length / charsPerLine)), 0) - 1, 0)
   return base + lines * REVIEW_CANVAS_CARD_TEXT_LINE_HEIGHT_PX
+}
+export function reviewCanvasExpandedCardHeight(section: Pick<ReviewSection, 'title' | 'explanation'>, diff: DiffFile | null): number {
+  const headerHeight = reviewCanvasCardHeight(section, '1x')
+  const lineCount = diff === null ? REVIEW_CANVAS_CARD_PREVIEW_LINES
+    : diff.hunks.reduce((total, hunk) => total + hunk.lines.length, 0)
+  const detailHeight = Math.max(REVIEW_CANVAS_EXPANDED_EMPTY_HEIGHT_PX,
+    lineCount * REVIEW_CANVAS_EXPANDED_DIFF_ROW_HEIGHT_PX + REVIEW_CANVAS_EXPANDED_DIFF_PADDING_PX)
+  return Math.max(headerHeight + REVIEW_CANVAS_EXPANDED_EMPTY_HEIGHT_PX,
+    Math.min(REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX, headerHeight + detailHeight))
 }
 export function reviewCanvasFileHeight(file: Pick<ReviewFile, 'explanation'>): number {
   const lines = Math.min(REVIEW_CANVAS_CARD_TEXT_LINE_LIMIT,

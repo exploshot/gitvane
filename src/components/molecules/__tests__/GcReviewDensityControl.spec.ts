@@ -31,7 +31,16 @@ describe('GcReviewDensityControl', () => {
 
   it('shows the live shown/folded count', () => {
     expect(control('1x', 12, 3).text()).toContain(REVIEW_DENSITY_COPY.shownFolded(12, 3))
-    expect(control('10x', 15, 0).text()).toContain(REVIEW_DENSITY_COPY.foldedNone)
+    expect(control('10x', 15, 0).text()).toContain(REVIEW_DENSITY_COPY.shownFolded(15, 0))
+  })
+
+  it('states the empty folded count once at Everything detail', () => {
+    const wrapper = control('10x', 15, 0)
+    const lines = wrapper.findAll('.review-density-hint, .review-density-count')
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.filter(line => line.text().includes('Nothing folded') || line.text().includes('Nothing is folded'))).toHaveLength(0)
+    expect(wrapper.get('.review-density-count').text()).toBe(REVIEW_DENSITY_COPY.shownFolded(15, 0))
+    expect(wrapper.find('.review-density-hint').exists()).toBe(false)
   })
 
   it('exposes a tablist with arrow-key selection', async () => {

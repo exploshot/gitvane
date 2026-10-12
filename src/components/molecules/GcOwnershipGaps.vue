@@ -23,3 +23,14 @@ defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness; show
   </section>
   <p v-else-if="showUnavailable && result?.state !== 'available'" class="review-analysis-owners-unavailable" role="status">{{ copy.ownersUnavailable }}</p>
 </template>
+
+<style scoped>
+.review-analysis-owners-unavailable {
+  margin: var(--gc-size-8) var(--gc-size-12);
+  padding: var(--gc-size-10) var(--gc-size-12);
+  border: var(--gc-size-1) solid var(--gc-bd2);
+  border-radius: var(--gc-size-8);
+  background: var(--gc-panel);
+  color: var(--gc-tx3);
+}
+</style>

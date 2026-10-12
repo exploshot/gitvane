@@ -18,6 +18,12 @@ export function reviewNodeRect(node: ReviewCanvasNode): CanvasRect {
   return { left: node.x, top: node.y, width: node.width, height: node.height }
 }
 
+function reviewNodeFullyVisible(rect: CanvasRect, node: ReviewCanvasNode): boolean {
+  return node.x >= rect.left && node.y >= rect.top
+    && node.x + node.width <= rect.left + rect.width
+    && node.y + node.height <= rect.top + rect.height
+}
+
 export function visibleReviewNodes(
   nodes: readonly ReviewCanvasNode[], rect: CanvasRect, selectedId: string | null, windowed: boolean,
 ): readonly ReviewCanvasNode[] {
@@ -48,7 +54,7 @@ export function visibleReviewNodes(
 export function visibleReviewEdges(layout: ReviewCanvasLayout, rect: CanvasRect): ReviewCanvasLayout['edges'] {
   const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
   const nodes = new Map(layout.nodes.map((node) => [node.id, node]))
-  const onscreen = new Set(layout.nodes.filter(node => canvasRectIntersects(rect, reviewNodeRect(node))).map(node => node.id))
+  const onscreen = new Set(layout.nodes.filter(node => reviewNodeFullyVisible(rect, node)).map(node => node.id))
   const candidates = layout.edges.flatMap((edge, index) => {
     if (!onscreen.has(edge.parentId) || !onscreen.has(edge.childId)) return []
     const parent = nodes.get(edge.parentId)
@@ -77,7 +83,7 @@ export function visibleReviewRelationEdges(
   layout: ReviewCanvasLayout, rect: CanvasRect, focusId: string | null, activeIds: ReadonlySet<string>,
 ): ReviewCanvasLayout['relationEdges'] {
   const onscreen = new Set(layout.nodes
-    .filter((node) => canvasRectIntersects(rect, reviewNodeRect(node)))
+    .filter((node) => reviewNodeFullyVisible(rect, node))
     .map((node) => node.id))
   const nodes = new Map(layout.nodes.map((node) => [node.id, node]))
   const focus = nodes.get(focusId ?? '')

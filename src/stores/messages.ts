@@ -85,6 +85,7 @@ export const useMessagesStore = defineStore('messages', {
     },
     markRead(): void { for (const item of this.items) item.read = true },
     dismiss(id: number): void { this.items = this.items.filter(item => item.id !== id) },
+    dismissKey(key: string): void { this.items = this.items.filter(item => item.key !== key) },
     clear(): void { this.items = [] },
     async act(id: number): Promise<void> {
       const item = this.items.find(message => message.id === id)

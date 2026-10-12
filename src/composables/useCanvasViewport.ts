@@ -59,7 +59,8 @@ export interface CanvasViewport {
   zoomAt(factor: number, clientX: number, clientY: number): void
   setZoom(value: number): void
   fitToView(minimumZoom?: number): void
-  centerOn(target: CanvasRect, animate: boolean, force?: boolean): void
+  centerOn(target: CanvasRect, animate: boolean, force?: boolean, insets?: CanvasFitInsets): void
+  setKeyboardEnabled(enabled: boolean): void
   attach(element: HTMLElement): void
   detach(): void
 }
@@ -73,11 +74,11 @@ export function canvasRectIntersects(a: CanvasRect, b: CanvasRect): boolean {
   return a.left < b.left + b.width && a.left + a.width > b.left && a.top < b.top + b.height && a.top + a.height > b.top
 }
 
-function canvasRectContains(outer: CanvasRect, inner: CanvasRect): boolean {
-  return inner.left >= outer.left
-    && inner.top >= outer.top
-    && inner.left + inner.width <= outer.left + outer.width
-    && inner.top + inner.height <= outer.top + outer.height
+function canvasRectContains(outer: CanvasRect, inner: CanvasRect, insets: CanvasFitInsets, zoomValue: number): boolean {
+  return inner.left >= outer.left + insets.left / zoomValue
+    && inner.top >= outer.top + insets.top / zoomValue
+    && inner.left + inner.width <= outer.left + outer.width - insets.right / zoomValue
+    && inner.top + inner.height <= outer.top + outer.height - insets.bottom / zoomValue
 }
 
 function prefersReducedMotionActive(): boolean {
@@ -162,6 +163,11 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
   let dragPendingOffset: CanvasPoint | null = null
 
   let centerFrame: number | null = null
+  let keyboardEnabled = true
+
+  function setKeyboardEnabled(enabled: boolean): void {
+    keyboardEnabled = enabled
+  }
 
   function markInteraction(): void {
     interactionGeneration += 1
@@ -231,16 +237,28 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
     centerFrame = null
   }
 
-  function centerOn(target: CanvasRect, animate: boolean, force = false): void {
-    if (!force && canvasRectContains(visibleRect.value, target)) return
+  function centerOn(target: CanvasRect, animate: boolean, force = false, insets: CanvasFitInsets = {
+    left: 0, right: 0, top: 0, bottom: 0,
+  }): void {
+    const availableWidth = Math.max(0, elementWidth.value - insets.left - insets.right)
+    const availableHeight = Math.max(0, elementHeight.value - insets.top - insets.bottom)
+    const requiredZoom = Math.min(
+      target.width > 0 ? availableWidth / target.width : zoom.value,
+      target.height > 0 ? availableHeight / target.height : zoom.value,
+    )
+    const nextZoom = Math.min(zoom.value, requiredZoom)
+    if (!force && nextZoom === zoom.value && canvasRectContains(visibleRect.value, target, insets, zoom.value)) return
     const centerX = target.left + target.width / 2
     const centerY = target.top + target.height / 2
-    const desired = clampOffset({
-      x: elementWidth.value / 2 - centerX * zoom.value,
-      y: elementHeight.value / 2 - centerY * zoom.value,
-    })
+    const targetOffset = {
+      x: insets.left + availableWidth / 2 - centerX * nextZoom,
+      y: insets.top + availableHeight / 2 - centerY * nextZoom,
+    }
+    const desired = insets.left + insets.right + insets.top + insets.bottom > 0
+      ? targetOffset : clampOffset(targetOffset, nextZoom)
     cancelCenterAnimation()
     markInteraction()
+    zoom.value = nextZoom
     const generation = interactionGeneration
     if (!animate || prefersReducedMotionActive()) {
       offset.value = desired
@@ -326,7 +344,7 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    if (event.target !== attachedElement || event.altKey || event.ctrlKey || event.metaKey) return
+    if (!keyboardEnabled || event.target !== attachedElement || event.altKey || event.ctrlKey || event.metaKey) return
     const center = attachedElement?.getBoundingClientRect()
     if (event.key === 'ArrowLeft') panBy(CANVAS_KEYBOARD.panStep, 0)
     else if (event.key === 'ArrowRight') panBy(-CANVAS_KEYBOARD.panStep, 0)
@@ -392,5 +410,5 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
 
   onScopeDispose(detach)
 
-  return { offset, zoom, interactionRevision, isPanning, hostSize, visibleRect, panBy, zoomAt, setZoom, fitToView, centerOn, attach, detach }
+  return { offset, zoom, interactionRevision, isPanning, hostSize, visibleRect, panBy, zoomAt, setZoom, fitToView, centerOn, setKeyboardEnabled, attach, detach }
 }

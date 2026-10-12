@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -6,6 +8,7 @@ import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcDependencySegments from '@/components/atoms/GcDependencySegments.vue'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { dependencyLineKey } from '@/constants/dependencyInsights'
+import { DIFF_WRAP_INDENT_MAX_CHARS } from '@/constants/diffPresentation'
 import type { DecorationSpan } from '@/constants/dependencyInsights'
 import type { DiffLine } from '@/types/generated/bindings'
 
@@ -74,5 +77,17 @@ describe('diff presentation', () => {
     const wrapper = mount(GcVirtualDiff, { props: { hunks: [{ ...mixedHunk, lines: [line] }], filePath: 'file.constructor' } })
     expect(wrapper.get('code[data-content]').element.textContent).toBe(line.content)
     expect(wrapper.find('[data-syntax]').exists()).toBe(false)
+  })
+
+  it('keeps wrapped continuation text aligned after the gutter and source indent', () => {
+    const lines = [changedLine('    const value = fetchLongNameWithSeveralArguments()', 'addition'),
+      changedLine(' '.repeat(DIFF_WRAP_INDENT_MAX_CHARS + 8) + 'return value', 'addition')]
+    expect(lines.length).toBeGreaterThan(0)
+    const wrappers = lines.map(line => mount(GcDependencySegments, { props: { line } }))
+    expect(wrappers[0]?.get('code[data-content]').attributes('style')).toContain('--gc-diff-wrap-indent: 4ch')
+    expect(wrappers[1]?.get('code[data-content]').attributes('style')).toContain(`--gc-diff-wrap-indent: ${DIFF_WRAP_INDENT_MAX_CHARS}ch`)
+    const source = readFileSync(resolve(process.cwd(), 'src/components/atoms/GcDependencySegments.vue'), 'utf8')
+    expect(source).toContain('padding-inline-start: var(--gc-diff-wrap-indent)')
+    expect(source).toContain('text-indent: calc(var(--gc-diff-wrap-indent) * -1)')
   })
 })

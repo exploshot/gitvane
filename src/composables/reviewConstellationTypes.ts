@@ -1,12 +1,6 @@
 import type { ReviewAnalysisRecovery, ReviewPageRecovery, ReviewFileDiffState } from '@/stores/reviewAnalysis'
-import type { DiffFile, ProviderReviewComment, ReviewRepositoryProgress, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnchor, ReviewDensity, ReviewNodeId, ReviewStack, SetReviewDensityRequest, SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
+import type { ProviderReviewComment, ReviewRepositoryProgress, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnchor, ReviewDensity, ReviewNodeId, ReviewStack, SetReviewDensityRequest, SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 
-export interface ReviewDetailOpenRequest {
-  trigger: HTMLElement
-  origin: { left: number; top: number; width: number; height: number }
-  diff: DiffFile
-  anchor: ReviewAnchor | null
-}
 export interface ReviewConstellationProps {
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
@@ -36,7 +30,7 @@ export interface ReviewConstellationProps {
 
 export interface ReviewConstellationEvents {
   dependencyDetails: [anchor: HTMLElement | null]
-  openDetail: [request: ReviewDetailOpenRequest]
+  openFullDiff: [selection: { path: string; anchor: ReviewAnchor | null }]
   selectAnchor: [anchor: ReviewAnchor]
   selectNode: [node: ReviewNodeId]
   requestFileDiffs: [fileIds: readonly string[]]

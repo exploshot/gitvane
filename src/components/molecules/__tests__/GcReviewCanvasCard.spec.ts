@@ -6,7 +6,7 @@ import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
-import type { ReviewAnchor, ReviewSection } from '@/types/generated/bindings'
+import type { ReviewAnchor, ReviewDensity, ReviewSection } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
@@ -56,6 +56,16 @@ describe('GcReviewCanvasCard', () => {
     expect(wrapper.emitted('update:expanded')?.[0]).toEqual([true])
   })
 
+  it('keeps the expand control on cards at every detail level', () => {
+    const densities: ReviewDensity[] = ['0.1x', '1x', '10x']
+    expect(densities.length).toBeGreaterThan(0)
+    for (const density of densities) {
+      const wrapper = mount(GcReviewCanvasCard, { props: { section: section(), fileId: 'file-1', path, density } })
+      expect(wrapper.findAll('.review-canvas-expand')).toHaveLength(1)
+      expect(wrapper.get('.review-canvas-expand').attributes('aria-expanded')).toBe('false')
+    }
+  })
+
   it('requires a loaded analysis scope before marking', () => {
     const wrapper = card()
     const reviewedButton = wrapper.get('.review-canvas-reviewed')
@@ -87,8 +97,8 @@ describe('GcReviewCanvasCard', () => {
     expect(wrapper.find('.review-canvas-preview').exists()).toBe(false)
   })
 
-  it('exposes the long-diff action in the card header when available', async () => {
-    const wrapper = mount(GcReviewCanvasCard, { props: { section: section(), fileId: 'file-1', path, fullDetailAvailable: true } })
+  it('exposes the full-diff action for every section card', async () => {
+    const wrapper = card()
     expect(wrapper.get('.review-canvas-actions').find('.review-canvas-open-detail').exists()).toBe(true)
     const button = wrapper.get('.review-canvas-open-detail')
     expect(button.attributes('aria-label')).toBe('Open full diff')

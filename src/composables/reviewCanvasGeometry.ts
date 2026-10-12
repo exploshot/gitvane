@@ -1,4 +1,4 @@
-import { REVIEW_CANVAS_ARROW_GAP_PX, REVIEW_CANVAS_COLUMN_GAP_PX, REVIEW_CANVAS_MAX_RELATION_EDGES, REVIEW_CANVAS_PADDING_PX, REVIEW_CANVAS_ROW_GAP_PX } from '@/constants/reviewCanvas';
+import { REVIEW_CANVAS_ARROW_GAP_PX, REVIEW_CANVAS_COLUMN_GAP_PX, REVIEW_CANVAS_EDGE_LABEL_CHAR_WIDTH_PX, REVIEW_CANVAS_EDGE_LABEL_PADDING_PX, REVIEW_CANVAS_MAX_RELATION_EDGES, REVIEW_CANVAS_PADDING_PX, REVIEW_CANVAS_ROW_GAP_PX } from '@/constants/reviewCanvas';
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity';
 import type { ReviewFile, ReviewNodeId, ReviewPriority, ReviewRelation, ReviewRelationKind, ReviewSection } from '@/types/generated/bindings';
 
@@ -43,6 +43,7 @@ export interface ReviewCanvasEdge {
   explanation: string | null
   labelX: number
   labelY: number
+  labelWidth: number
 }
 
 export interface ReviewCanvasRelationInput {
@@ -209,11 +210,17 @@ function treeEdgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): string
 }
 
 function relationEdgePath(from: ReviewCanvasNode, to: ReviewCanvasNode, nodes: readonly ReviewCanvasNode[]): string {
-  if (from.depth !== to.depth) return treeEdgePath(from, to)
-  const laneY = Math.min(...nodes.filter(node => node.depth === from.depth).map(node => node.y)) - REVIEW_CANVAS_ARROW_GAP_PX
   const fromX = from.x + from.width / 2
   const toX = to.x + to.width / 2
-  return `M ${fromX} ${from.y} V ${laneY} H ${toX} V ${to.y}`
+  if (from.depth === to.depth) {
+    const laneY = Math.min(...nodes.filter(node => node.depth === from.depth).map(node => node.y)) - REVIEW_CANVAS_ARROW_GAP_PX
+    return `M ${fromX} ${from.y} V ${laneY} H ${toX} V ${to.y}`
+  }
+  const movingDown = from.y < to.y
+  const fromY = movingDown ? from.y + from.height : from.y
+  const toY = movingDown ? to.y : to.y + to.height
+  const middleY = (fromY + toY) / 2
+  return `M ${fromX} ${fromY} V ${middleY} H ${toX} V ${toY}`
 }
 
 function layoutEdges(nodes: readonly ReviewCanvasNode[], relations: readonly ReviewCanvasRelationInput[]) {
@@ -229,6 +236,8 @@ function layoutEdges(nodes: readonly ReviewCanvasNode[], relations: readonly Rev
       path, straightPath: path, explanation: node.explanation ?? null,
       labelX: node.x + node.width / 2,
       labelY: (parent.y + parent.height + node.y) / 2,
+      labelWidth: node.explanation === undefined ? 0
+        : node.explanation.length * REVIEW_CANVAS_EDGE_LABEL_CHAR_WIDTH_PX + REVIEW_CANVAS_EDGE_LABEL_PADDING_PX * 2,
     })
   }
   const relationEdges: ReviewCanvasRelationEdge[] = []
@@ -313,10 +322,19 @@ export function computeReviewCanvasLayout(
   }
 }
 
-export function computeReviewSourceLayout(inputs: readonly ReviewCanvasNodeInput[]): ReviewCanvasLayout {
+export function computeReviewSourceLayout(
+  inputs: readonly ReviewCanvasNodeInput[], steps: readonly string[] = [],
+): ReviewCanvasLayout {
   if (inputs.length === 0) return emptyLayout()
   let y = REVIEW_CANVAS_PADDING_PX
-  const nodes = [...inputs].sort((left, right) => (left.sourceOrder ?? left.order) - (right.sourceOrder ?? right.order))
+  const stepOrder = new Map(steps.map((id, index) => [id, index]))
+  const nodes = [...inputs].sort((left, right) => {
+    const leftStep = stepOrder.get(left.id) ?? Number.POSITIVE_INFINITY
+    const rightStep = stepOrder.get(right.id) ?? Number.POSITIVE_INFINITY
+    return leftStep === rightStep
+      ? (left.sourceOrder ?? left.order) - (right.sourceOrder ?? right.order)
+      : leftStep - rightStep
+  })
     .map((node) => {
       const placed = { ...node, depth: 0, x: REVIEW_CANVAS_PADDING_PX, y }
       y += node.height + REVIEW_CANVAS_ROW_GAP_PX

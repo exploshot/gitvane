@@ -77,6 +77,15 @@ it('shows informational messages in a toast and the footer history', () => {
   expect(toasts.items).toMatchObject([{ kind: 'success', message: 'Scan complete' }])
 })
 
+it('dismisses only messages from the requested workspace key', () => {
+  const messages = useMessagesStore()
+  messages.add({ key: 'workspace-view:notice', severity: 'warning', source: 'Workspace', text: 'Saved file is missing' })
+  messages.add({ key: 'review:failure', severity: 'error', source: 'Review', text: 'Review unavailable' })
+  expect(messages.items.length).toBeGreaterThan(0)
+  messages.dismissKey('workspace-view:notice')
+  expect(messages.items.map(item => item.key)).toEqual(['review:failure'])
+})
+
 it('keeps distinct failure kinds separate despite identical text', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()

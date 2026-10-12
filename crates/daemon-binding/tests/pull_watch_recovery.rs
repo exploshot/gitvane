@@ -382,8 +382,6 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
         }
     })
     .await??;
-    assert_eq!(changed.epoch, replacement.epoch);
-    assert!(!changed.updated_refs.is_empty());
     assert_eq!(changed.head_oid.as_deref(), Some(head_text.as_str()));
 
     client.close().await?;

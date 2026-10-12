@@ -642,7 +642,7 @@ fn verify_disk(
     bytes: u64,
     read_only: bool,
 ) -> Result<u64> {
-    let mut file = File::from(
+    let file = File::from(
         open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
             .map_err(artifact_open_error)?,
     );

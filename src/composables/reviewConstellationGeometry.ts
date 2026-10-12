@@ -12,7 +12,7 @@ import {
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
   reviewRelationKindOpacity,
 } from '@/constants/reviewCanvas'
-import type { ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import type { ReviewPriority } from '@/types/generated/bindings'
 
 export function reviewNodeRect(node: ReviewCanvasNode): CanvasRect {
   return { left: node.x, top: node.y, width: node.width, height: node.height }
@@ -48,7 +48,9 @@ export function visibleReviewNodes(
 export function visibleReviewEdges(layout: ReviewCanvasLayout, rect: CanvasRect): ReviewCanvasLayout['edges'] {
   const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
   const nodes = new Map(layout.nodes.map((node) => [node.id, node]))
+  const onscreen = new Set(layout.nodes.filter(node => canvasRectIntersects(rect, reviewNodeRect(node))).map(node => node.id))
   const candidates = layout.edges.flatMap((edge, index) => {
+    if (!onscreen.has(edge.parentId) || !onscreen.has(edge.childId)) return []
     const parent = nodes.get(edge.parentId)
     const child = nodes.get(edge.childId)
     if (parent === undefined || child === undefined) return []
@@ -83,7 +85,7 @@ export function visibleReviewRelationEdges(
   const focusX = focus.x + focus.width / 2
   const focusY = focus.y + focus.height / 2
   return layout.relationEdges.flatMap((edge, index) => {
-    if (!activeIds.has(edge.id) || (!onscreen.has(edge.fromId) && !onscreen.has(edge.toId))) return []
+    if (!activeIds.has(edge.id) || !onscreen.has(edge.fromId) || !onscreen.has(edge.toId)) return []
     const from = nodes.get(edge.fromId)
     const to = nodes.get(edge.toId)
     if (from === undefined || to === undefined) return []
@@ -98,16 +100,16 @@ export function visibleReviewRelationEdges(
 }
 
 export function reviewGroupLabels(
-  layout: ReviewCanvasLayout, cards: ReadonlyMap<string, ReviewCanvasCard>, source: boolean,
-  paths: ReadonlyMap<string, string>, stacks: readonly ReviewStack[],
+  layout: ReviewCanvasLayout, cards: ReadonlyMap<string, ReviewCanvasCard>,
+  paths: ReadonlyMap<string, string>,
 ): readonly { id: string; title: string; left: number; top: number; width: number }[] {
   const groups = new Map<string, { id: string; title: string; left: number; top: number; width: number }>()
   for (const node of layout.nodes) {
     const card = cards.get(node.id)
     const fileId = card?.kind === 'section' ? card.fileId : card?.kind === 'file' ? card.file.id : card?.group.nodeIds[0]?.fileId ?? null
-    const id = source ? fileId : node.stackId
+    const id = fileId
     if (id === undefined || id === null) continue
-    const title = source ? paths.get(id) : stacks.find(stack => stack.id === id)?.title
+    const title = paths.get(id)
     if (title === undefined) continue
     const previous = groups.get(id)
     const left = Math.min(previous?.left ?? node.x, node.x)

@@ -5,7 +5,7 @@ import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_PATH_SEPARATOR, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
@@ -89,7 +89,12 @@ const currentFiles = computed(() => {
       }
       return count
     }
-    return { file, read, folded, changes: file.lineCoverage.kind === 'complete' && sections.length > 0 ? REVIEW_DETAIL_PANE_COPY.fileChanges(coveredLines('new'), coveredLines('old')) : null }
+    const separatorIndex = file.path.lastIndexOf(REVIEW_STACK_PATH_SEPARATOR)
+    return { file, read, folded,
+      directory: separatorIndex < 0 ? '' : file.path.slice(0, separatorIndex),
+      hasDirectory: separatorIndex >= 0,
+      basename: file.path.slice(separatorIndex + 1),
+      changes: file.lineCoverage.kind === 'complete' && sections.length > 0 ? REVIEW_DETAIL_PANE_COPY.fileChanges(coveredLines('new'), coveredLines('old')) : null }
   })
 })
 const fileWindowStart = computed(() => currentFiles.value.length <= REVIEW_STACK_FILE_WINDOW_THRESHOLD ? 0
@@ -208,7 +213,7 @@ watch(() => props.selectedStackId, (id) => {
       <GcSectionHeader variant="eyebrow" as="h3" :title="REVIEW_DETAIL_PANE_COPY.files" class="mb-gc-8" />
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
       <GcListRow v-for="row in visibleFiles" :key="row.file.id" density="compact" :data-review-file="row.file.id" :data-reviewed="row.read" :selected="row.file.id === selectedFileId" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
-        <template #title><span class="review-stack-file-copy"><span class="review-stack-file-path"><span class="review-stack-file-directory">{{ row.file.path.slice(0, row.file.path.lastIndexOf('/') + 1) }}</span><strong class="review-stack-file-basename">{{ row.file.path.slice(row.file.path.lastIndexOf('/') + 1) }}</strong></span><span class="review-stack-file-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span></span></template>
+        <template #title><span class="review-stack-file-copy"><span class="review-stack-file-path"><span v-if="row.hasDirectory" class="review-stack-file-directory">{{ row.directory }}</span><span v-if="row.hasDirectory" class="review-stack-file-separator">{{ REVIEW_STACK_PATH_SEPARATOR }}</span><strong class="review-stack-file-basename">{{ row.basename }}</strong></span><span class="review-stack-file-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span></span></template>
       </GcListRow>
       <div v-if="fileWindowEnd < currentFiles.length" :style="{ height: `${(currentFiles.length - fileWindowEnd) * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     </section>
@@ -224,7 +229,8 @@ progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
 .review-stack-file-copy { display: grid; min-width: 0; gap: var(--gc-size-4); }
 .review-stack-file-path { display: flex; min-width: 0; overflow: hidden; color: var(--gc-tx); font-family: var(--gc-font-mono); white-space: nowrap; }
 .review-stack-file-directory { min-width: 0; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; direction: rtl; text-align: left; }
-.review-stack-file-basename { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-stack-file-separator { flex: none; color: var(--gc-tx3); }
+.review-stack-file-basename { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .review-stack-file-meta { display: flex; min-width: 0; align-items: center; gap: var(--gc-size-4); overflow: hidden; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .review-stack-row { min-width: var(--gc-review-stack-row-min-width); }
 .review-stack-bar { align-self: stretch; width: var(--gc-size-2); border-radius: var(--gc-size-2); }

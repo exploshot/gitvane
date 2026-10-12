@@ -179,9 +179,9 @@ const stageStyle = computed(() => ({
   zoom: `${viewport.zoom.value}`,
 }))
 
-const groupLabels = computed(() => reviewGroupLabels(
-  layout.value, constellation.value.cards, layoutMode.value === 'source', pathByFileId.value, stacks.value,
-))
+const groupLabels = computed(() => layoutMode.value === 'source'
+  ? reviewGroupLabels(layout.value, constellation.value.cards, pathByFileId.value)
+  : [])
 return { constellation, fullConstellation, layout, minimapVisible, minimapOpen, viewport, currentStepId, stacks,
   zoomPercent, simplified, detailedEdges, pathByFileId, priorityByNodeId, nodePositions, windowed, measured,
   measurementInteractionRevision, nodeRect, visibleNodes, placedCards, previewFileIds, visibleEdges,

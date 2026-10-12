@@ -24,6 +24,7 @@ import {
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_CANVAS_CARD_PREVIEW_LINES,
+  REVIEW_CANVAS_FIT_PADDING_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RELATION_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES,
@@ -403,6 +404,24 @@ function stageTranslate(wrapper: Canvas): { x: number; y: number } {
   return { x: Number(matched[1]), y: Number(matched[2]) }
 }
 
+function expectPlacedNodesFit(wrapper: Canvas): void {
+  const nodes = wrapper.findAll('[data-review-canvas-node]')
+  expect(nodes.length).toBeGreaterThan(0)
+  const zoom = stageZoom(wrapper)
+  const pan = stageTranslate(wrapper)
+  for (const entry of nodes) {
+    const node = entry.element as HTMLElement
+    const left = pan.x + Number.parseFloat(node.style.left) * zoom
+    const top = pan.y + Number.parseFloat(node.style.top) * zoom
+    const right = left + Number.parseFloat(node.style.width) * zoom
+    const bottom = top + Number.parseFloat(node.style.height) * zoom
+    expect(left).toBeGreaterThanOrEqual(REVIEW_CANVAS_FIT_PADDING_PX / 2)
+    expect(top).toBeGreaterThanOrEqual(REVIEW_CANVAS_FIT_PADDING_PX / 2)
+    expect(right).toBeLessThanOrEqual(VIEWPORT_WIDTH_PX - REVIEW_CANVAS_FIT_PADDING_PX / 2)
+    expect(bottom).toBeLessThanOrEqual(VIEWPORT_HEIGHT_PX - REVIEW_CANVAS_FIT_PADDING_PX / 2)
+  }
+}
+
 function wheelEvent(deltaY: number, ctrlKey: boolean): WheelEvent {
   return new WheelEvent('wheel', {
     bubbles: true,
@@ -468,6 +487,9 @@ describe('GcReviewConstellation', () => {
 
   it('offers tree and Source-order as canvas layouts', async () => {
     const wrapper = canvas()
+    const treeNodes = wrapper.findAll('[data-review-canvas-node]')
+    expect(treeNodes.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('.review-stack-label')).toHaveLength(0)
     const toggle = wrapper.get(`[aria-label="${REVIEW_CONSTELLATION_DESIGN_COPY.layout}"]`)
     const buttons = toggle.findAll('button')
     expect(buttons).toHaveLength(2)
@@ -500,10 +522,10 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.findAll('[aria-current="step"]')).toHaveLength(1)
   })
 
-  it('centers the first step at native zoom and exposes step navigation beside the counter', async () => {
+  it('fits the first paint and exposes step navigation beside the counter', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '10x' } })
     await nextTick()
-    expect(stageZoom(wrapper)).toBe(1)
+    expectPlacedNodesFit(wrapper)
     const controls = wrapper.get('[data-review-canvas-pill]')
     expect(controls.findAll('button')).toHaveLength(2)
     expect(controls.get(`[aria-label="${REVIEW_CONSTELLATION_COPY.previousStep}"]`).attributes('disabled')).toBeDefined()
@@ -513,7 +535,7 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.findAll('[data-review-canvas-node][aria-selected="true"]')).toHaveLength(1)
   })
 
-  it('opens on a selected first step far from the layout origin in a measured host', async () => {
+  it('opens with the first step and its neighbours fully below the canvas header', async () => {
     const plan = analysis()
     const runtime = plan.files.find(file => file.id === 'runtime')
     if (runtime?.sectionTree === null || runtime?.sectionTree === undefined) throw new Error('Missing runtime tree')
@@ -527,13 +549,13 @@ describe('GcReviewConstellation', () => {
     await nextTick()
     const selected = wrapper.get('[data-review-canvas-node][aria-selected="true"]').element as HTMLElement
     const left = parseFloat(selected.style.left)
-    const width = parseFloat(selected.style.width)
     expect(left).toBeGreaterThan(VIEWPORT_WIDTH_PX)
-    expect(stageZoom(wrapper)).toBe(1)
-    expect(stageTranslate(wrapper).x + left + width / 2).toBeCloseTo(VIEWPORT_WIDTH_PX / 2, 0)
+    expect(wrapper.findAll('[data-review-canvas-node]').length).toBeGreaterThan(1)
+    expect(stageZoom(wrapper)).toBeLessThan(1)
+    expectPlacedNodesFit(wrapper)
   })
 
-  it('refocuses the selected step when the analysis or stack changes', async () => {
+  it('refits the selected step when the analysis or stack changes', async () => {
     const plan = analysis()
     plan.stacks = [
       reviewStack({ id: 'runtime-stack', title: 'Runtime', explanation: 'Runtime first.', fileIds: ['runtime'] }),
@@ -548,11 +570,11 @@ describe('GcReviewConstellation', () => {
     await wrapper.setProps({ analysis: { ...plan, summary: 'Updated review plan' } })
     await nextTick()
     expect(wrapper.get('[data-review-canvas-node][aria-selected="true"]').attributes('data-review-canvas-node')).toBe(selectedBefore)
-    expect(stageZoom(wrapper)).toBe(1)
+    expectPlacedNodesFit(wrapper)
     await wrapper.setProps({ selectedStackId: 'support-stack' })
     await nextTick()
     expect(wrapper.get('[data-review-canvas-node][aria-selected="true"]').attributes('data-review-canvas-node')).toBe('section:docs:guide')
-    expect(stageZoom(wrapper)).toBe(1)
+    expectPlacedNodesFit(wrapper)
   })
 
   it('disables the backward card control on the first step and leaves the forward one usable', () => {
@@ -676,7 +698,7 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(1)
     expect(card(wrapper, 'guide').attributes('aria-current')).toBe('step')
     await wrapper.setProps({ density: '0.1x' })
-    expect(wrapper.find('.review-stack-label').exists()).toBe(true)
+    expect(wrapper.findAll('.review-stack-label')).toHaveLength(0)
     const fileTiles = wrapper.findAll('[data-review-canvas-file]')
     expect(fileTiles.length).toBeGreaterThanOrEqual(plan.files.length)
     expect(fileTiles.map(tile => tile.attributes('data-review-canvas-file'))).toEqual(expect.arrayContaining(['runtime', 'docs', 'bundle']))
@@ -1370,6 +1392,7 @@ describe('constellation QA regressions', () => {
     await nextTick()
     await wrapper.get('[data-review-canvas-node="section:file-0:section-0"]').trigger('mouseenter')
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(1)
+    await wrapper.get('[data-review-canvas-node="section:file-0:section-0"] .review-canvas-tile').trigger('click')
     canvasElement(wrapper).dispatchEvent(new WheelEvent('wheel', { deltaX: 100000, bubbles: true, cancelable: true }))
     await nextTick()
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)

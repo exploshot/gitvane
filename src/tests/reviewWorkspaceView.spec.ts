@@ -1153,7 +1153,7 @@ describe('GcReviewWorkspaceView', () => {
     for (const file of excluded) expect(lists(file.path)).toBe(false)
     expect(useReviewTabsStore().records[id]?.selectedPath).toBe(included[0]?.path)
 
-    await wrapper.get('[data-review-stack="all"]').trigger('click')
+    await wrapper.get('.review-analysis-route-header button').trigger('click')
     await flushPromises()
 
     expect(listed()).toHaveLength(plan.files.length)

@@ -5,7 +5,7 @@ import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_PATH_SEPARATOR, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_LIST_MAX_HEIGHT_PX, REVIEW_STACK_PATH_SEPARATOR, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD, REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
@@ -38,10 +38,10 @@ const props = withDefaults(defineProps<{
 
 const marks = useReviewMarksStore()
 
-const emit = defineEmits<{ select: [stack: ReviewStack | null]; selectFile: [file: ReviewFile]; requestOrdinal: [ordinal: number] }>()
+const emit = defineEmits<{ select: [stack: ReviewStack]; selectFile: [file: ReviewFile]; requestOrdinal: [ordinal: number] }>()
 const scrollTop = ref(0)
 const rail = ref<HTMLElement | null>(null)
-const viewportHeight = ref(600)
+const viewportHeight = ref(REVIEW_STACK_LIST_MAX_HEIGHT_PX)
 const filesScrollTop = ref(0)
 const filesViewportHeight = ref(REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX)
 function onScroll(event: Event): void {
@@ -163,53 +163,45 @@ watch(() => props.selectedStackId, (id) => {
 </script>
 
 <template>
-  <div ref="rail" class="review-stack-rail" role="group" :aria-label="copy.stackRail" @scroll="onScroll">
-    <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-    <GcListRow
-      v-for="row in visibleRows"
-      :key="row.id"
-      class="review-stack-row"
-      :class="{ 'review-stack-row--unrelated': row.stack?.cohesion.kind === 'unrelated' }"
-      :data-review-stack="row.id"
-      :data-review-priority="row.priority"
-      :selected="row.id === selectedStackId"
-      :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] ? row.summary?.title ?? row.id : pageRecoveries[row.index] === 'reanalyze' || pageErrors[row.index] ? routeCopy.pageRetry : routeCopy.pageLoad"
-      :aria-busy="row.stack === null && (row.pending || pageLoading[row.index])"
-      :disabled="row.stack === null && (row.pending || pageRecoveries[row.index] === 'reanalyze')"
-      :title="row.stack ? `${row.stack.title}\n${row.stack.explanation}` : row.summary?.title ?? row.id"
-      :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
-      @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
-    >
-      <template #leading><span class="review-stack-bar h-gc-32" aria-hidden="true" /></template>
-      <template #title><span class="review-stack-copy">
-        <span class="review-stack-title" :title="row.stack?.title ?? row.summary?.title ?? row.id">
-          <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
-        </span>
-        <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
-        <span v-if="row.stack === null && !row.pending && !pageLoading[row.index]" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
-        <span v-if="row.stack" class="review-stack-meta">
-          <GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.priority]" :label="REVIEW_PRIORITY_LABELS[row.priority]" :data-review-priority="row.priority" />
-          <GcCountBadge :title="copy.stackCounts(row.fileCount, row.changedLineCount)" :count="copy.stackCounts(row.fileCount, row.changedLineCount)" />
-          <GcCountBadge data-review-progress :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :count="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
-        </span>
-        <progress v-if="row.stack" :value="row.reviewed" :max="Math.max(1, row.total)" :aria-label="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
-      </span></template>
-    </GcListRow>
-    <div v-if="windowEnd < rows.length" :style="{ height: `${(rows.length - windowEnd) * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-    <GcListRow
-      class="review-stack-row review-stack-row--all"
-      data-review-stack="all"
-      :selected="selectedStackId === null"
-      :aria-label="copy.clearStack"
-      :title="copy.allStacksTitle"
-      @click="emit('select', null)"
-    >
-      <template #leading><span class="review-stack-bar h-gc-32" aria-hidden="true" /></template>
-      <template #title><span class="review-stack-copy">
-        <span class="review-stack-title">{{ copy.clearStack }}</span>
-      </span></template>
-    </GcListRow>
-    <section v-if="currentFiles.length" class="review-stack-files" :style="currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD ? { maxHeight: `${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px` } : undefined" @scroll="onFilesScroll">
+  <div class="review-stack-rail" role="group" :aria-label="copy.stackRail">
+    <div ref="rail" class="review-stack-list" :class="{ 'review-stack-list--virtual': rows.length > REVIEW_STACK_WINDOW_THRESHOLD }"
+      :style="rows.length > REVIEW_STACK_WINDOW_THRESHOLD ? { maxHeight: `min(${REVIEW_STACK_LIST_MAX_HEIGHT_PX}px, ${REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT})` } : undefined" @scroll="onScroll">
+      <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
+      <GcListRow
+        v-for="row in visibleRows"
+        :key="row.id"
+        class="review-stack-row"
+        :class="{ 'review-stack-row--unrelated': row.stack?.cohesion.kind === 'unrelated' }"
+        :data-review-stack="row.id"
+        :data-review-priority="row.priority"
+        :selected="row.id === selectedStackId"
+        :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] ? row.summary?.title ?? row.id : pageRecoveries[row.index] === 'reanalyze' || pageErrors[row.index] ? routeCopy.pageRetry : routeCopy.pageLoad"
+        :aria-busy="row.stack === null && (row.pending || pageLoading[row.index])"
+        :disabled="row.stack === null && (row.pending || pageRecoveries[row.index] === 'reanalyze')"
+        :title="row.stack ? `${row.stack.title}\n${row.stack.explanation}` : row.summary?.title ?? row.id"
+        :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
+        @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
+      >
+        <template #leading><span class="review-stack-bar h-gc-32" aria-hidden="true" /></template>
+        <template #title><span class="review-stack-copy">
+          <span class="review-stack-title" :title="row.stack?.title ?? row.summary?.title ?? row.id">
+            <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
+          </span>
+          <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
+          <span v-if="row.stack === null && !row.pending && !pageLoading[row.index]" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
+          <span v-if="row.stack" class="review-stack-meta">
+            <GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.priority]" :label="REVIEW_PRIORITY_LABELS[row.priority]" :data-review-priority="row.priority" />
+            <GcCountBadge :title="copy.stackCounts(row.fileCount, row.changedLineCount)" :count="copy.stackCounts(row.fileCount, row.changedLineCount)" />
+            <GcCountBadge data-review-progress :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :count="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
+          </span>
+          <progress v-if="row.stack" :value="row.reviewed" :max="Math.max(1, row.total)" :aria-label="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
+        </span></template>
+      </GcListRow>
+      <div v-if="windowEnd < rows.length" :style="{ height: `${(rows.length - windowEnd) * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
+    </div>
+    <section v-if="currentFiles.length" class="review-stack-files"
+      :class="{ 'review-stack-files--virtual': currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD }"
+      :style="currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD ? { maxHeight: `min(${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px, ${REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT})` } : undefined" @scroll="onFilesScroll">
       <GcSectionHeader variant="eyebrow" as="h3" :title="REVIEW_DETAIL_PANE_COPY.files" class="mb-gc-8" />
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
       <GcListRow v-for="row in visibleFiles" :key="row.file.id" density="compact" :data-review-file="row.file.id" :data-reviewed="row.read" :selected="row.file.id === selectedFileId" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
@@ -221,16 +213,18 @@ watch(() => props.selectedStackId, (id) => {
 </template>
 
 <style scoped>
-.review-stack-rail { display: grid; align-content: start; overflow-y: auto; min-height: 0; height: 100%; }
-.review-stack-rail > .review-stack-row:not(.review-stack-row--all) { box-sizing: border-box; overflow: hidden; }
+.review-stack-rail, .review-stack-list { display: grid; align-content: start; min-width: 0; }
+.review-stack-list--virtual { overflow-y: auto; }
+.review-stack-list > .review-stack-row { box-sizing: border-box; overflow: hidden; }
 .review-stack-row--unrelated { opacity: 0.6; }
 progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
-.review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); overflow-y: auto; }
+.review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); }
+.review-stack-files--virtual { overflow-y: auto; }
 .review-stack-file-copy { display: grid; min-width: 0; gap: var(--gc-size-4); }
 .review-stack-file-path { display: flex; min-width: 0; overflow: hidden; color: var(--gc-tx); font-family: var(--gc-font-mono); white-space: nowrap; }
-.review-stack-file-directory { min-width: 0; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-stack-file-directory { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--gc-tx3); text-overflow: ellipsis; direction: rtl; text-align: left; }
 .review-stack-file-separator { flex: none; color: var(--gc-tx3); }
-.review-stack-file-basename { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.review-stack-file-basename { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .review-stack-file-meta { display: flex; min-width: 0; align-items: center; gap: var(--gc-size-4); overflow: hidden; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .review-stack-row { min-width: var(--gc-review-stack-row-min-width); }
 .review-stack-bar { align-self: stretch; width: var(--gc-size-2); border-radius: var(--gc-size-2); }
@@ -238,9 +232,6 @@ progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
 .review-stack-row[data-review-priority='secondary'] .review-stack-bar { background: var(--gc-review-secondary); }
 .review-stack-row[data-review-priority='skim'] .review-stack-bar { background: var(--gc-review-skim); }
 .review-stack-row[aria-current='true'] .review-stack-bar { background: var(--gc-ac); }
-.review-stack-row--all { border-bottom-style: dashed; }
-.review-stack-row--all .review-stack-bar { background: transparent; }
-.review-stack-row--all .review-stack-title { color: var(--gc-tx3); font-weight: 500; }
 .review-stack-ordinal { margin-right: var(--gc-size-4); color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11); font-variant-numeric: tabular-nums; }
 .review-stack-copy { display: grid; min-width: 0; min-height: 0; overflow: hidden; gap: var(--gc-size-2); }
 .review-stack-title {

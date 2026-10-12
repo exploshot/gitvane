@@ -16,7 +16,10 @@ import {
   REVIEW_HOTSPOT_INDEX_POLL_MS,
   REVIEW_NODE_EXPANSION_BATCH_LIMIT,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
+  REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
+  REVIEW_STACK_LIST_MAX_HEIGHT_PX,
+  REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT,
 } from '@/constants/reviewAnalysis'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
@@ -107,6 +110,38 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcReviewAnalysisPanel', () => {
+  it('keeps the header above the full review route in one panel scroller', () => {
+    const wrapper = panel()
+    const scrollers = wrapper.findAll('.review-analysis-panel')
+    expect(scrollers.length).toBeGreaterThan(0)
+    expect(scrollers).toHaveLength(1)
+    expect(scrollers[0]!.find('.review-analysis-header').exists()).toBe(true)
+    expect(scrollers[0]!.find('.review-analysis-actions').exists()).toBe(true)
+    expect(scrollers[0]!.find('.review-analysis-route').exists()).toBe(true)
+    expect(scrollers[0]!.find('.review-analysis-files').exists()).toBe(true)
+  })
+
+  it('offers one show-every-stack control in the route header', async () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: twoStackAnalysis(), density: '10x', selectedStackId: 'request-path',
+    } })
+    const controls = wrapper.findAll('button').filter(button => button.text() === REVIEW_ANALYSIS_COPY.clearStack)
+    expect(controls.length).toBeGreaterThan(0)
+    expect(controls).toHaveLength(1)
+    expect(wrapper.get('.review-analysis-route-header').element.contains(controls[0]!.element)).toBe(true)
+    await controls[0]!.trigger('click')
+    expect(wrapper.emitted('selectStack')?.[0]).toEqual([null])
+  })
+
+  it('renders unavailable ownership as an inline status hint', () => {
+    const wrapper = panel()
+    const hints = wrapper.findAll('.review-analysis-owners-unavailable')
+    expect(hints.length).toBeGreaterThan(0)
+    expect(hints).toHaveLength(1)
+    expect(hints[0]!.classes()).toContain('review-analysis-inline-hint')
+    expect(hints[0]!.attributes('role')).toBe('status')
+  })
+
   it('shows repository owner coverage gaps and clears them when the repository disappears', async () => {
     vi.mocked(getOwnershipGaps).mockResolvedValueOnce({
       state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
@@ -520,6 +555,8 @@ describe('GcReviewAnalysisPanel', () => {
     expect(mountedFiles.length).toBeLessThan(plan.files.length)
     expect(mountedStacks.length).toBeGreaterThan(0)
     expect(mountedStacks.length).toBeLessThan(manifest.stackIds.length)
+    expect(wrapper.get('.review-analysis-files').attributes('style')).toContain(`max-height: min(${REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX}px, ${REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT})`)
+    expect(wrapper.get('.review-stack-list').attributes('style')).toContain(`max-height: min(${REVIEW_STACK_LIST_MAX_HEIGHT_PX}px, ${REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT})`)
     await wrapper.get('[data-review-stack="stack-1"]').trigger('click')
     expect(wrapper.emitted('requestOrdinal')?.[0]).toEqual([1])
   })

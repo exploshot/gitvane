@@ -91,7 +91,6 @@ export const REVIEW_ANALYSIS_COPY = {
   filesUnavailable: 'Line evidence is unavailable for this file.',
   noTextualChanges: 'This file has no textual changes to inspect.',
   stackRail: 'Review stacks',
-  allStacksTitle: 'Every stack is shown',
   clearStack: 'Show every stack',
   allFoldedTitle: 'Everything here is folded',
   allFoldedBody: 'Raise the review density or unfold a group to bring these nodes back.',
@@ -262,9 +261,12 @@ export function reviewProgressFraction(progress: ReviewRepositoryProgress | null
 export const REVIEW_STACK_ROW_HEIGHT_PX = 88
 export const REVIEW_STACK_WINDOW_OVERSCAN = 4
 export const REVIEW_STACK_WINDOW_THRESHOLD = 40
+export const REVIEW_STACK_LIST_MAX_HEIGHT_PX = 600
+export const REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT = '50dvh'
 export const REVIEW_ROUTE_FILE_ROW_HEIGHT_PX = 96
 export const REVIEW_ROUTE_FILE_WINDOW_OVERSCAN = 8
 export const REVIEW_ROUTE_FILE_WINDOW_THRESHOLD = 100
+export const REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX = 600
 export const REVIEW_NODE_EXPANSION_BATCH_LIMIT = 4096
 export const REVIEW_STACK_FILE_ROW_HEIGHT_PX = 76
 export const REVIEW_STACK_PATH_SEPARATOR = '/'

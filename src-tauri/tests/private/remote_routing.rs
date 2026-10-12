@@ -1980,6 +1980,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
         ("microvm_refused", IpcErrorCode::MicroVmRefused),
         ("microvm_guest_image_not_published", IpcErrorCode::MicroVmGuestImageNotPublished),
+        ("microvm_guest_layer_unavailable", IpcErrorCode::MicroVmGuestLayerUnavailable),
         (
             "agent_environment_configuration_invalid",
             IpcErrorCode::AgentEnvironmentConfigurationInvalid,
@@ -2152,6 +2153,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_worktree_occupied_by_agent", IpcErrorCode::WorktreeOccupiedByAgent),
         ("remote_host_credential_unavailable", IpcErrorCode::Credential),
         ("remote_protocol", IpcErrorCode::RemoteProtocol),
+        ("remote_protocol_version_mismatch", IpcErrorCode::RemoteProtocolVersionMismatch),
         ("remote_watch_retries_exhausted", IpcErrorCode::RemoteProtocol),
         ("remote_cleanup_lock_poisoned", IpcErrorCode::RemoteProtocol),
         ("remote_clone", IpcErrorCode::RemoteClone),

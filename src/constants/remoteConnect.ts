@@ -238,6 +238,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   preparationFailed: 'Preparing the remote daemon failed.',
   tunnelFailed: 'Could not open a tunnel to the host.',
   protocolFailed: 'The remote protocol handshake failed.',
+  protocolVersionMismatch: 'The remote protocol versions do not match.',
   versionMismatch: 'The remote daemon version does not match this client.',
   invalidCatalog: 'The remote host returned an invalid repository catalog.',
   invalidEvent: 'The remote host sent an invalid event.',
@@ -266,7 +267,10 @@ export function remoteConnectFailureMessage(code: string): string {
 }
 
 export function remoteConnectFailureDetails(failure: RemoteConnectFailure): string {
-  const primary = remoteConnectFailureMessage(failure.code)
+  const primary = failure.code === 'protocolVersionMismatch'
+    && failure.serverVersion != null && failure.clientVersion != null
+    ? REMOTE_CONNECT_VERSION_MISMATCH_COPY(failure.serverVersion, failure.clientVersion)
+    : remoteConnectFailureMessage(failure.code)
   if (failure.cleanupCode === null && failure.stagingPath === null) return primary
   const cleanup = failure.cleanupCode === null
     ? REMOTE_CONNECT_FAILURE_COPY.cleanupFailed
@@ -276,6 +280,9 @@ export function remoteConnectFailureDetails(failure: RemoteConnectFailure): stri
     : ` Leftover staging path: ${failure.stagingPath}`
   return `${primary} ${cleanup}${path}`
 }
+
+export const REMOTE_CONNECT_VERSION_MISMATCH_COPY = (serverVersion: number, clientVersion: number): string =>
+  `The remote host uses protocol version ${serverVersion}; this client uses version ${clientVersion}. Update GitVane or the remote daemon.`
 
 // see NGG-244/NGG-264: RemoteRepositoryEventKind only carries Invalidated and
 export type RemoteConnectionPresentationKey = 'connected' | 'syncing' | 'reconnecting' | 'disconnected'

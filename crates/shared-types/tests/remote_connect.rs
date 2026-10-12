@@ -443,6 +443,8 @@ fn maximum_identifier_lengths_produce_bounded_catalog_and_endpoint_events() {
 fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanup_text() {
     use RemoteConnectFailureCode as Code;
     const SENTINEL: &str = "SECRET-SENTINEL-provider-output-and-token";
+    const BASE_FAILURE_FIELDS: usize = 6;
+    const PROTOCOL_VERSION_FIELDS: usize = 2;
     fn source() -> std::io::Error {
         std::io::Error::other(SENTINEL)
     }
@@ -488,6 +490,13 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         (
             RemoteConnectError::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable),
             Code::ArtifactUnavailable,
+        ),
+        (
+            RemoteConnectError::Protocol(shared_errors::Error::RemoteProtocolVersionMismatch {
+                server_version: REMOTE_PROTOCOL_VERSION,
+                client_version: REMOTE_PROTOCOL_VERSION - 1,
+            }),
+            Code::ProtocolVersionMismatch,
         ),
         (RemoteConnectError::VersionMismatch, Code::VersionMismatch),
         (RemoteConnectError::InvalidCatalog, Code::InvalidCatalog),
@@ -549,8 +558,27 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         let public = RemoteConnectFailure::from_error(&internal);
         assert_eq!(public.code(), expected);
         let value = serde_json::to_value(&public).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 6);
+        assert_eq!(
+            value.as_object().unwrap().len(),
+            BASE_FAILURE_FIELDS
+                + if expected == Code::ProtocolVersionMismatch {
+                    PROTOCOL_VERSION_FIELDS
+                } else {
+                    0
+                }
+        );
         assert_eq!(value["schemaVersion"], REMOTE_CONNECT_FAILURE_SCHEMA_VERSION);
+        if expected == Code::ProtocolVersionMismatch {
+            assert_eq!(public.server_version(), Some(REMOTE_PROTOCOL_VERSION));
+            assert_eq!(public.client_version(), Some(REMOTE_PROTOCOL_VERSION - 1));
+            assert_eq!(value["serverVersion"], serde_json::json!(REMOTE_PROTOCOL_VERSION));
+            assert_eq!(value["clientVersion"], serde_json::json!(REMOTE_PROTOCOL_VERSION - 1));
+        } else {
+            assert_eq!(public.server_version(), None);
+            assert_eq!(public.client_version(), None);
+            assert!(value.get("serverVersion").is_none());
+            assert!(value.get("clientVersion").is_none());
+        }
         if expected == Code::ProcessExited {
             process_exited_count += 1;
             assert_eq!(public.exit_code(), Some(255));

@@ -1928,6 +1928,14 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             FailureCode::ProtocolFailed,
         ),
         (
+            ConnectError::Protocol(Error::RemoteProtocolVersionMismatch {
+                server_version: REMOTE_PROTOCOL_VERSION,
+                client_version: REMOTE_PROTOCOL_VERSION - 1,
+            }),
+            IpcErrorCode::RemoteProtocolVersionMismatch,
+            FailureCode::ProtocolVersionMismatch,
+        ),
+        (
             ConnectError::Protocol(Error::RemoteDaemonArtifactUnavailable),
             IpcErrorCode::RemoteDaemonArtifactUnavailable,
             FailureCode::ArtifactUnavailable,
@@ -2020,6 +2028,11 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         let variant = connect_error_variant(&error);
         let mapped = ipc_error(error);
         assert_eq!(mapped.code, expected_code, "{variant}");
+        if expected_failure == FailureCode::ProtocolVersionMismatch {
+            let failure = mapped.remote_connect.as_ref().expect("structured version refusal");
+            assert_eq!(failure.server_version(), Some(REMOTE_PROTOCOL_VERSION));
+            assert_eq!(failure.client_version(), Some(REMOTE_PROTOCOL_VERSION - 1));
+        }
         assert_eq!(mapped.remote_connect.map(|failure| failure.code()), Some(expected_failure));
         assert!(!mapped.message.is_empty(), "{variant}");
     }

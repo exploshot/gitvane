@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent } from '@/types/generated/bindings'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
@@ -10,6 +11,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const { useRemoteConnectionsStore } = await import('@/stores/remoteConnections')
+const { useMessagesStore } = await import('@/stores/messages')
 const { useWorkspaceStore } = await import('@/stores/workspace')
 const { useRepositoryStore } = await import('@/stores/repository')
 
@@ -125,6 +127,31 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(store.connectFailure).toEqual({ schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null })
     expect(store.connectError).toBe('host unreachable')
     expect(store.recordFor(ENDPOINT)).toBeNull()
+  })
+
+  it('names both protocol versions in the dialog and message centre', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_protocol_version_mismatch', message: 'remote protocol version mismatch',
+        remoteConnect: {
+          schemaVersion: 2, code: 'protocolVersionMismatch', phase: null, exitCode: null,
+          cleanupCode: null, stagingPath: null, serverVersion: REMOTE_PROTOCOL_VERSION - 1,
+          clientVersion: REMOTE_PROTOCOL_VERSION,
+        },
+      },
+    })
+    const store = useRemoteConnectionsStore()
+    expect(await store.connect(DRAFT)).toBeNull()
+    expect(store.connectFailure?.serverVersion).toBe(REMOTE_PROTOCOL_VERSION - 1)
+    expect(store.connectFailure?.clientVersion).toBe(REMOTE_PROTOCOL_VERSION)
+    expect(store.connectError).toContain(String(REMOTE_PROTOCOL_VERSION - 1))
+    expect(store.connectError).toContain(String(REMOTE_PROTOCOL_VERSION))
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toContain(String(REMOTE_PROTOCOL_VERSION - 1))
+    expect(messages[0]?.text).toContain(String(REMOTE_PROTOCOL_VERSION))
   })
 
   it('surfaces a registration failure and never calls connect', async () => {

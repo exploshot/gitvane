@@ -265,7 +265,7 @@ describe('GcReviewAnalysisPanel', () => {
     repository.$patch({ repoPath: '/repo', loadState: 'ready' })
     const cases = [
       'repository_not_found', 'repository_path_unavailable', 'worktree_not_a_working_tree',
-      'remote_peer_closed', 'transport', 'remote_connect', 'remote_protocol',
+      'remote_peer_closed', 'transport', 'remote_connect', 'remote_protocol', 'remote_protocol_version_mismatch',
       'remote_request_capacity_busy',
     ] as const
     expect(cases.length).toBeGreaterThan(0)

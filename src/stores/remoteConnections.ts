@@ -221,9 +221,11 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (generation !== this.windowRegistrationGeneration || !this.windowRegistered) return null
         if (result.status === 'error') {
           this.connectFailure = result.error.remoteConnect ?? null
-          this.connectError = result.error.message
-          publishConnectFailure(draft, this.connectFailure === null
-            ? result.error.message : remoteConnectFailureDetails(this.connectFailure))
+          const message = this.connectFailure === null
+            ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
+          this.connectError = this.connectFailure?.code === 'protocolVersionMismatch'
+            ? message : result.error.message
+          publishConnectFailure(draft, message)
           return null
         }
         for (const repository of result.data.repositories) {

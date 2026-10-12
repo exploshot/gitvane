@@ -64,6 +64,8 @@ pub enum IpcErrorCode {
     MicroVmRefused,
     #[serde(rename = "microvm_guest_image_not_published")]
     MicroVmGuestImageNotPublished,
+    #[serde(rename = "microvm_guest_layer_unavailable")]
+    MicroVmGuestLayerUnavailable,
     #[serde(rename = "microvm_failed")]
     MicroVmFailed,
     #[serde(rename = "microvm_teardown")]
@@ -239,6 +241,7 @@ pub enum IpcErrorCode {
     HistoryEditRefused,
     WorktreeRemovalPartiallySucceeded,
     RemoteProtocol,
+    RemoteProtocolVersionMismatch,
     RemoteClone,
     RemoteConnect,
     RemoteDaemonArtifactUnavailable,
@@ -324,6 +327,10 @@ define_ipc_error_codes! {
         reason: shared_errors::MicroVmRefusal::GuestImageNotPublished,
         ..
     } => MicroVmGuestImageNotPublished,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+        ..
+    } => MicroVmGuestLayerUnavailable,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
@@ -447,6 +454,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RemoteConnection { .. } => RemoteConnect,
     shared_errors::Error::RemoteCall { .. } => RemoteProtocol,
     shared_errors::Error::RemoteProtocol { .. } => RemoteProtocol,
+    shared_errors::Error::RemoteProtocolVersionMismatch { .. } => RemoteProtocolVersionMismatch,
     shared_errors::Error::RemoteWatchRetriesExhausted { .. } => RemoteProtocol,
     shared_errors::Error::RemoteCleanupLockPoisoned => RemoteProtocol,
     shared_errors::Error::RemoteClone { .. } => RemoteClone,

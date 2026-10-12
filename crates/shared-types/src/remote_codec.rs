@@ -4,7 +4,8 @@ use crate::remote_protocol::{
     CancelNotification, ClientHello, MAX_CHUNKED_REQUEST_BYTES, MAX_CHUNKED_REQUEST_FRAMING_BYTES,
     MAX_CHUNKED_REQUEST_WIRE_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES,
     REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
-    RpcMethod, RpcRequest, RpcResponse, ServerVersionRefusal, ServerWelcome,
+    RpcMethod, RpcRequest, RpcResponse, SERVER_VERSION_REFUSAL_KIND, ServerVersionRefusal,
+    ServerVersionRefusalKind, ServerWelcome,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -199,17 +200,17 @@ pub fn decode_hello_unchecked(bytes: &[u8]) -> Result<ClientHello> {
 
 pub fn decode_welcome(bytes: &[u8], hello: &ClientHello) -> Result<ServerWelcome> {
     let frame: Value = decode(bytes, MIN_FRAME_BYTES)?;
-    if frame.get("serverVersion").is_some() || frame.get("clientVersion").is_some() {
-        let refusal: ServerVersionRefusal = serde_json::from_value(frame)
+    if frame.get("kind").and_then(Value::as_str) == Some(SERVER_VERSION_REFUSAL_KIND) {
+        let version_refusal: ServerVersionRefusal = serde_json::from_value(frame)
             .map_err(|_| refusal(RemoteProtocolRefusal::InvalidEnvelope))?;
-        if refusal.client_version != hello.protocol_version
-            || refusal.server_version == refusal.client_version
+        if version_refusal.client_version != hello.protocol_version
+            || version_refusal.server_version == version_refusal.client_version
         {
             return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
         }
         return Err(Error::RemoteProtocolVersionMismatch {
-            server_version: refusal.server_version,
-            client_version: refusal.client_version,
+            server_version: version_refusal.server_version,
+            client_version: version_refusal.client_version,
         });
     }
     let welcome: ServerWelcome = serde_json::from_value(frame)
@@ -230,7 +231,11 @@ pub fn encode_welcome(welcome: &ServerWelcome, hello: &ClientHello) -> Result<Ve
 
 pub fn encode_version_refusal(client_version: u16) -> Result<Vec<u8>> {
     encode(
-        &ServerVersionRefusal { server_version: REMOTE_PROTOCOL_VERSION, client_version },
+        &ServerVersionRefusal {
+            kind: ServerVersionRefusalKind::ProtocolVersionRefusal,
+            server_version: REMOTE_PROTOCOL_VERSION,
+            client_version,
+        },
         MIN_FRAME_BYTES,
     )
 }

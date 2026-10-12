@@ -28,6 +28,6 @@ fn remote_protocol_version_mismatch_keeps_both_versions_and_a_constant_message()
     assert_eq!(error.to_string(), "remote protocol version mismatch");
     assert_eq!(error.code(), "remote_protocol_version_mismatch");
     let shell = IpcError::from(error);
-    assert_eq!(shell.code, IpcErrorCode::RemoteProtocol);
+    assert_eq!(shell.code, IpcErrorCode::RemoteProtocolVersionMismatch);
     assert_eq!(shell.message, "remote protocol version mismatch");
 }

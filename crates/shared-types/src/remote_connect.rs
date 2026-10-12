@@ -393,6 +393,7 @@ pub enum RemoteConnectFailureCode {
     PreparationFailed,
     TunnelFailed,
     ProtocolFailed,
+    ProtocolVersionMismatch,
     VersionMismatch,
     InvalidCatalog,
     InvalidEvent,
@@ -443,6 +444,12 @@ pub struct RemoteConnectFailure {
     exit_code: Option<i32>,
     cleanup_code: Option<RemoteConnectFailureCode>,
     staging_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    server_version: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    client_version: Option<u16>,
 }
 impl RemoteConnectFailure {
     pub fn from_error(error: &Error) -> Self {
@@ -466,6 +473,9 @@ impl RemoteConnectFailure {
             // before any SSH work; keep it apart from a real handshake failure.
             Error::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {
                 (Code::ArtifactUnavailable, None)
+            }
+            Error::Protocol(shared_errors::Error::RemoteProtocolVersionMismatch { .. }) => {
+                (Code::ProtocolVersionMismatch, None)
             }
             Error::Protocol(_) => (Code::ProtocolFailed, None),
             Error::VersionMismatch => (Code::VersionMismatch, Some(Phase::Catalog)),
@@ -502,6 +512,13 @@ impl RemoteConnectFailure {
             Error::Exited { code, .. } => *code,
             _ => None,
         };
+        let (server_version, client_version) = match error {
+            Error::Protocol(shared_errors::Error::RemoteProtocolVersionMismatch {
+                server_version,
+                client_version,
+            }) => (Some(*server_version), Some(*client_version)),
+            _ => (None, None),
+        };
         Self {
             schema_version: REMOTE_CONNECT_FAILURE_SCHEMA_VERSION,
             code,
@@ -509,6 +526,8 @@ impl RemoteConnectFailure {
             exit_code,
             cleanup_code: None,
             staging_path: None,
+            server_version,
+            client_version,
         }
     }
     pub fn code(&self) -> RemoteConnectFailureCode {
@@ -525,6 +544,12 @@ impl RemoteConnectFailure {
     }
     pub fn staging_path(&self) -> Option<&str> {
         self.staging_path.as_deref()
+    }
+    pub fn server_version(&self) -> Option<u16> {
+        self.server_version
+    }
+    pub fn client_version(&self) -> Option<u16> {
+        self.client_version
     }
 }
 

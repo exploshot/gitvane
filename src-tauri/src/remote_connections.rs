@@ -1521,6 +1521,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "flow_execution_unavailable" => Ok(IpcErrorCode::FlowExecutionUnavailable),
         "microvm_refused" => Ok(IpcErrorCode::MicroVmRefused),
         "microvm_guest_image_not_published" => Ok(IpcErrorCode::MicroVmGuestImageNotPublished),
+        "microvm_guest_layer_unavailable" => Ok(IpcErrorCode::MicroVmGuestLayerUnavailable),
         "agent_environment_configuration_invalid" => {
             Ok(IpcErrorCode::AgentEnvironmentConfigurationInvalid)
         }
@@ -1693,7 +1694,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "remote_worktree_occupied_by_agent" => Ok(IpcErrorCode::WorktreeOccupiedByAgent),
         "remote_host_credential_unavailable" => Ok(IpcErrorCode::Credential),
         "remote_protocol" => Ok(IpcErrorCode::RemoteProtocol),
-        "remote_protocol_version_mismatch" => Ok(IpcErrorCode::RemoteProtocol),
+        "remote_protocol_version_mismatch" => Ok(IpcErrorCode::RemoteProtocolVersionMismatch),
         "remote_watch_retries_exhausted" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_cleanup_lock_poisoned" => Ok(IpcErrorCode::RemoteProtocol),
         "remote_clone" => Ok(IpcErrorCode::RemoteClone),

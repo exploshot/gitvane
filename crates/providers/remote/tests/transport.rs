@@ -61,6 +61,8 @@ const GRANT: &str = "fixture-grant-one";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
 const HIGHER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
+const PINNED_REFUSAL_FRAME: &[u8] =
+    br#"{"kind":"protocolVersionRefusal","serverVersion":17,"clientVersion":16}"#;
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -334,10 +336,12 @@ fn refusal_codec_rejects_oversized_and_unbound_versions() -> TestResult {
     ));
     for refusal in [
         ServerVersionRefusal {
+            kind: ServerVersionRefusalKind::ProtocolVersionRefusal,
             server_version: LOWER_PROTOCOL_VERSION,
             client_version: HIGHER_PROTOCOL_VERSION,
         },
         ServerVersionRefusal {
+            kind: ServerVersionRefusalKind::ProtocolVersionRefusal,
             server_version: REMOTE_PROTOCOL_VERSION,
             client_version: REMOTE_PROTOCOL_VERSION,
         },
@@ -351,6 +355,23 @@ fn refusal_codec_rejects_oversized_and_unbound_versions() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn refusal_codec_decodes_pinned_wire_fixture_without_encoding() -> TestResult {
+    let mut hello = hello()?;
+    hello.protocol_version = LOWER_PROTOCOL_VERSION;
+    assert!(matches!(
+        decode_welcome(PINNED_REFUSAL_FRAME, &hello),
+        Err(Error::RemoteProtocolVersionMismatch { server_version, client_version })
+            if server_version == REMOTE_PROTOCOL_VERSION && client_version == LOWER_PROTOCOL_VERSION
+    ));
+    let missing_kind = br#"{"serverVersion":17,"clientVersion":16}"#;
+    assert!(matches!(
+        decode_welcome(missing_kind, &hello),
+        Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope })
+    ));
+    Ok(())
+}
+
 #[tokio::test]
 async fn client_connect_maps_version_refusal_with_both_versions() -> TestResult {
     let (client_stream, server_stream) = UnixStream::pair()?;
@@ -359,6 +380,7 @@ async fn client_connect_maps_version_refusal_with_both_versions() -> TestResult 
         let frame = socket.next().await.ok_or("missing client hello")??;
         let hello = decode_hello(frame.into_text()?.as_bytes())?;
         let refusal = ServerVersionRefusal {
+            kind: ServerVersionRefusalKind::ProtocolVersionRefusal,
             server_version: LOWER_PROTOCOL_VERSION,
             client_version: hello.protocol_version,
         };

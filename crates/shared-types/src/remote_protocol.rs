@@ -199,10 +199,19 @@ pub struct ServerWelcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerVersionRefusal {
+    pub kind: ServerVersionRefusalKind,
     pub server_version: u16,
     pub client_version: u16,
+}
+
+pub const SERVER_VERSION_REFUSAL_KIND: &str = "protocolVersionRefusal";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ServerVersionRefusalKind {
+    #[serde(rename = "protocolVersionRefusal")]
+    ProtocolVersionRefusal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -40,6 +40,6 @@ describe('review header draft persistence warning', () => {
       detail, draftNotice: REVIEW_DRAFT_COPY.persisted, draftWarning: false,
     } })
     expect(wrapper.find('.review-draft-warning').exists()).toBe(false)
-    expect(wrapper.get('.review-supporting-meta').text()).toContain(REVIEW_DRAFT_COPY.persisted)
+    expect(wrapper.get('.review-autosave-badge').attributes('title')).toBe(REVIEW_DRAFT_COPY.persisted)
   })
 })

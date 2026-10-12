@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import GcCanvasMinimap from '@/components/molecules/GcCanvasMinimap.vue'
+import { CANVAS_ARIA } from '@/constants/canvas'
 import { buildReviewConstellation, computeReviewCanvasLayout } from '@/composables/useReviewConstellationLayout'
 import { computeReviewDensity } from '@/composables/useReviewDensity'
 import {
@@ -108,6 +109,7 @@ describe('NGG-943 constellation at PR scale', () => {
       global: { plugins: [createPinia()], stubs: { GcReviewStackRail: true } },
     })
     await nextTick()
+    await wrapper.get(`[aria-label="${CANVAS_ARIA.minimapToggle}"]`).trigger('click')
     const canvas = wrapper.get('.review-canvas').element
     const measure = observers.get(canvas)
     expect(measure).toBeDefined()

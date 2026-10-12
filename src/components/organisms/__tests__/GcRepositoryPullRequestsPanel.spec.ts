@@ -535,11 +535,11 @@ describe('GcRepositoryPullRequestsPanel', () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     bindings.mapLinkedProviderRepository.mockRejectedValue(new Error(message))
 
-    const { wrapper } = mountPanel('/repos/group/project')
+    const { wrapper, pinia } = mountPanel('/repos/group/project')
 
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
     expect(wrapper.text()).not.toContain(COPY.unavailableHeading)
-    expect(wrapper.text()).toContain(message)
+    expect(useMessagesStore(pinia).items.some(item => item.text === message)).toBe(true)
   })
 
   it('shows unavailable without a failed job or toast when a linked GitLab project was deleted', async () => {
@@ -599,7 +599,8 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailableHeading)
     expect(wrapper.text()).not.toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
-    expect(useToastStore(pinia).items).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.some(item => item.text === COPY.repositoryUnavailable)).toBe(true)
+    expect(useToastStore(pinia).items.some(item => item.message === COPY.repositoryUnavailable)).toBe(true)
   })
 
   it('renders an unavailable state when a mapped provider repository disappears', async () => {

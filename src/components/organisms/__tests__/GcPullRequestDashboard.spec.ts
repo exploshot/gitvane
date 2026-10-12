@@ -3,7 +3,6 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcButton from '@/components/atoms/GcButton.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -178,7 +177,7 @@ describe('GcPullRequestDashboard', () => {
     const { wrapper, store } = mountDashboard()
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
-    const trigger = wrapper.getComponent(GcButton).get('button')
+    const trigger = wrapper.get('[data-ui="pull-request.sync"]')
     const tasks = useBackgroundTasksStore()
 
     await trigger.trigger('click')
@@ -208,7 +207,7 @@ describe('GcPullRequestDashboard', () => {
     const { wrapper, store } = mountDashboard()
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
-    const trigger = wrapper.getComponent(GcButton).get('button')
+    const trigger = wrapper.get('[data-ui="pull-request.sync"]')
     await trigger.trigger('click')
     expect(store.syncState).toBe('syncing')
     expect(trigger.attributes('disabled')).toBeDefined()

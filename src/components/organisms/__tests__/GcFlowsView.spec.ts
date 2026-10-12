@@ -788,7 +788,7 @@ describe('GcFlowsView', () => {
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text.includes(FLOW_COPY.operationFailed))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text.includes(FLOW_COPY.unavailableDetail))).toBe(true)
     expect(wrapper.find('[data-flow="example"]').exists()).toBe(false)
   })
 

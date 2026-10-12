@@ -1,6 +1,6 @@
 import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -137,7 +137,7 @@ describe('GcDiffViewer', () => {
     await flushPromises()
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(listDiffFiles).toHaveBeenCalledWith('/repo', kind === 'treeToTree'
-      ? { kind, oldSha: 'old-sha', newSha: 'new-sha' } : { kind })
+      ? { kind, oldSha: 'old-sha', newSha: 'new-sha' } : { kind }, null)
     const hunks = wrapper.findAllComponents(GcVirtualDiff)
     expect(hunks.length).toBeGreaterThan(0)
     expect(hunks).toHaveLength(1)
@@ -288,19 +288,21 @@ describe('GcDiffViewer', () => {
   })
 
   it('opens the explicit comparison tool and restores repository status on return', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
     const wrapper = mount(GcRepositoryView, {
-      global: { plugins: [createPinia()], stubs: { GcCommitGraphList: true, GcRepositoryStatusPanel: true } },
+      global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcRepositoryStatusPanel: true } },
     })
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
-    expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(true)
+    expect(wrapper.find('gc-repository-status-panel-stub').exists()).toBe(true)
     expect(wrapper.find('[data-repository-surface="compare"]').exists()).toBe(false)
     useShellStore().navigate({ view: 'repository', surface: 'compare' })
     await nextTick()
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(true)
     expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-selected')).toBe('true')
-    expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(false)
+    expect(wrapper.find('gc-repository-status-panel-stub').exists()).toBe(false)
     await wrapper.get('[data-repository-surface="graph"]').trigger('click')
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
-    expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(true)
+    expect(wrapper.find('gc-repository-status-panel-stub').exists()).toBe(true)
   })
 })

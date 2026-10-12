@@ -446,7 +446,7 @@ describe('dependency integration', () => {
     const wrapper = mount(GcDiffViewer, { attachTo: document.body })
     await flushPromises()
     expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
-    expect(wrapper.get('[data-dependency-analysis]').text()).toContain('source exceeds analysis limit')
+    expect(useMessagesStore().items.some(item => item.text.includes('source exceeds analysis limit'))).toBe(true)
   })
   it.each([
     { target: { kind: 'treeToTree' as const, oldSha: BASE, newSha: HEAD }, baseRevision: BASE },

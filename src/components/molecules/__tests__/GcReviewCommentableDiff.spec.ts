@@ -148,7 +148,7 @@ describe('GcReviewCommentableDiff session comments', () => {
     const confirm = remounted.get('[role="alertdialog"]')
     expect(confirm.attributes('aria-label')).toBe(REVIEW_DRAFT_COPY.discardTitle)
     expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('Discard this')
-    await confirm.findAll('button')[1]!.trigger('click')
+    await confirm.findAll('.gc-modal-actions button')[1]!.trigger('click')
     expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('')
   })
 
@@ -165,12 +165,12 @@ describe('GcReviewCommentableDiff session comments', () => {
     const confirm = remounted.get('[role="alertdialog"]')
     expect(confirm.attributes('aria-label')).toBe(REVIEW_DRAFT_COPY.discardTitle)
 
-    await confirm.findAll('button')[0]!.trigger('click')
+    await confirm.findAll('.gc-modal-actions button')[0]!.trigger('click')
     expect(remounted.find('[role="alertdialog"]').exists()).toBe(false)
     expect((remounted.get('textarea').element as HTMLTextAreaElement).value).toBe('Restored but unsaved')
 
     await remounted.get('[data-ui="pr-comment-composer"]').findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.cancel)!.trigger('click')
-    await remounted.findAll('[role="alertdialog"] button')[1]!.trigger('click')
+    await remounted.findAll('[role="alertdialog"] .gc-modal-actions button')[1]!.trigger('click')
     expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('')
   })
 
@@ -186,7 +186,7 @@ describe('GcReviewCommentableDiff session comments', () => {
     await wrapper.get('[data-ui="pr-comment-composer"]').findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.cancel)!.trigger('click')
     const confirm = wrapper.get('[role="alertdialog"]')
     expect(confirm.attributes('aria-label')).toBe(REVIEW_DRAFT_COPY.discardTitle)
-    await confirm.findAll('button')[1]!.trigger('click')
+    await confirm.findAll('.gc-modal-actions button')[1]!.trigger('click')
     expect(useReviewDraftsStore().records[TAB_ID]?.sessionDraft?.comments[0]?.body).toBe('Original text')
 
     await wrapper.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.editComment)!.trigger('click')

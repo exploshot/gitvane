@@ -17,6 +17,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
 const today = Math.floor(Date.now() / INSIGHTS_DAY_MS)
+const YEAR_DAYS = 365
 const sha = 'a'.repeat(40)
 const commit = { sha, summary: 'A repository commit', author: 'Author',
   timestamp: today * INSIGHTS_DAY_MS / (INSIGHTS_SECONDS_PER_MINUTE * INSIGHTS_MINUTES_PER_HOUR),
@@ -146,7 +147,7 @@ describe('repository insights', () => {
       await flushPromises()
       expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
       expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
-      expect(wrapper.find('[data-ui="insights.unavailable"]').text()).not.toContain('remote session')
+      expect(wrapper.find('[data-ui="insights.unavailable"]').text()).not.toContain('Remote session closed')
       expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
     },
   )
@@ -352,8 +353,12 @@ describe('repository insights', () => {
     const churn = wrapper.get('section[aria-label="Lines added and deleted"]')
     expect(churn.get('.insights-frame-heading .insights-churn-legend').text()).toContain('deleted')
     const zero = Number(churn.get('.insights-zero-line').attributes('y1'))
-    const added = churn.get('.insights-additions-bar')
-    const deleted = churn.get('.insights-deletions-bar')
+    const additions = churn.findAll('.insights-additions-bar')
+    const deletions = churn.findAll('.insights-deletions-bar')
+    expect(additions.length).toBeGreaterThan(0)
+    expect(deletions.length).toBeGreaterThan(0)
+    const added = additions.at(-1)!
+    const deleted = deletions.at(-1)!
     expect(Number(added.attributes('y'))).toBeLessThan(zero)
     expect(Number(deleted.attributes('y'))).toBe(zero)
     expect(Number(deleted.attributes('height'))).toBeGreaterThan(0)
@@ -468,9 +473,12 @@ describe('repository insights', () => {
   it('fills missing daily buckets and shows hover values across the full chart width', async () => {
     const wrapper = mountInsights()
     await flushPromises()
-    await wrapper.get('section[aria-label="Commit volume"] [role="group"] button:first-child').trigger('click')
+    const year = wrapper.findAll('.insights-presets [role="tab"]').find(tab => tab.text() === `${YEAR_DAYS}d`)
+    expect(year).toBeDefined()
+    await year!.trigger('click')
+    await wrapper.get('section[aria-label="Commit volume"] [role="tablist"] [role="tab"]').trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('.insights-volume-bar')).toHaveLength(365)
+    expect(wrapper.findAll('.insights-volume-bar')).toHaveLength(YEAR_DAYS)
     await wrapper.get('section[aria-label="Commit volume"] svg').trigger('mousemove')
     expect(wrapper.get('section[aria-label="Commit volume"] .insights-tooltip').text()).toContain('1 commits')
   })

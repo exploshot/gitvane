@@ -203,7 +203,7 @@ describe('NGG-135 selected-file diff loading', () => {
     await store.mutateHunk('selection:second', 'stage')
     expect(commands.stageHunk).toHaveBeenCalledTimes(1)
     expect(commands.stageHunk).toHaveBeenCalledWith('/repo', { id: 'selection:second', lines: { kind: 'wholeHunk' } })
-    expect(store.diffFiles).toHaveLength(1)
+    await vi.waitFor(() => expect(store.diffFiles).toHaveLength(1))
     expect(store.diffFiles[0]?.newPath).toBe('second')
     expect(store.diffFileSummaries).toHaveLength(2)
   })

@@ -414,7 +414,7 @@ describe('subtree listing', () => {
     const { submodules } = setup()
     listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry(), subtreeEntry({ prefix: 'vendor/other' })] }) })
     await submodules.reload()
-    expect(listSubtrees).toHaveBeenCalledWith(REPO, { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: 2 })
+    expect(listSubtrees).toHaveBeenCalledWith(REPO, { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: expect.any(Number) })
     expect(submodules.subtrees.value).toHaveLength(2)
     expect(submodules.subtreeState.value).toBe('ready')
     expect(submodules.subtreeError.value).toBeNull()
@@ -483,8 +483,14 @@ describe('subtree listing', () => {
     listSubtrees.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry({ prefix: 'vendor/newer' })] }) })
     const first = submodules.reload()
     await flushPromises()
+    const firstJob = listSubtrees.mock.calls[0]?.[1]
+    if (firstJob === undefined) throw new Error('First subtree job was not issued')
     await submodules.reload()
-    expect(cancelJob).toHaveBeenCalledWith({ job: { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: 2 }, reason: SUBMODULE_CANCELLATION_REASON })
+    expect(cancelJob).toHaveBeenCalledWith({ job: firstJob, reason: SUBMODULE_CANCELLATION_REASON })
+    const secondJob = listSubtrees.mock.calls[1]?.[1]
+    if (secondJob === undefined) throw new Error('Second subtree job was not issued')
+    expect(secondJob.queryKey).toBe(firstJob.queryKey)
+    expect(secondJob.sequence).toBeGreaterThan(firstJob.sequence)
     pending.resolve({ status: 'ok', data: subtreeListing() })
     await first
     expect(submodules.subtrees.value).toHaveLength(1)

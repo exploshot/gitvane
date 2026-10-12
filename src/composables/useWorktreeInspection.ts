@@ -229,6 +229,12 @@ export function useWorktreeInspection() {
   async function inspect(nextPath: string, restored?: Pick<WorktreeInspectionViewRecord, 'comparison' | 'selectedPath'>): Promise<void> {
     counts.stop()
     captureOwner()
+    const candidate = store.worktreeRows.find(item => item.worktree.path === nextPath)
+    if (candidate === undefined || candidate.error !== null || candidate.worktree.prunable
+      || candidate.worktree.unavailableReason != null) {
+      close()
+      return
+    }
     path.value = nextPath
     clearEntries()
     files.value = []

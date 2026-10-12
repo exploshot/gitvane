@@ -216,6 +216,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
+  function setJob(id: BackgroundTaskId, job: JobId): void {
+    const task = find(id)
+    if (task === undefined) return
+    task.job = job
+    watchJob(id, job)
+  }
+
   function release(id: BackgroundTaskId): BackgroundTask | undefined {
     const owner = owners.get(id)
     if (owner === undefined) return undefined
@@ -348,5 +355,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, queued, begin, setPhase, report, describe, settle, abandon, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, queued, begin, setPhase, setJob, report, describe, settle, abandon, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
 })

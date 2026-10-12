@@ -392,7 +392,7 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
     expect(wrapper.attributes('data-freshness'))
-      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget)
+      .toBe('budget')
     expect(mocks.watch).not.toHaveBeenCalled()
   })
 
@@ -582,7 +582,7 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
     expect(wrapper.attributes('data-freshness'))
-      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable)
+      .toBe('unavailable')
     const attemptsAfterRecovery = mocks.listen.mock.calls.length
     expect(attemptsAfterRecovery).toBeGreaterThan(1)
 
@@ -614,7 +614,7 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(wrapper.attributes('data-state')).toBe('available')
     expect(wrapper.text()).toContain('src/original.ts')
     expect(wrapper.attributes('data-freshness'))
-      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget)
+      .toBe('budget')
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
     send('history-index-progress', {
       repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, activityComplete: true, totalCount: 1,
@@ -622,7 +622,7 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
     expect(wrapper.attributes('data-freshness'))
-      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget)
+      .toBe('budget')
     expect(getOwnershipGaps).toHaveBeenCalledTimes(3)
   })
 
@@ -636,14 +636,14 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
     expect(wrapper.attributes('data-freshness'))
-      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable)
+      .toBe('unavailable')
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
     send('history-index-progress', {
       repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, activityComplete: true, totalCount: 1,
     })
     await flushPromises()
     expect(wrapper.attributes('data-freshness'))
-      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable)
+      .toBe('unavailable')
     expect(getOwnershipGaps).toHaveBeenCalledTimes(3)
   })
 

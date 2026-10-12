@@ -907,10 +907,13 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.refreshState = 'loading'
       tab.state.refreshError = null
       const tasks = useBackgroundTasksStore()
-      const job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
-      const task = tasks.begin({ kind: 'refresh', repoPath, job })
+      const jobPromise = ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+      const task = tasks.begin({ kind: 'refresh', repoPath })
       const promise = (async (): Promise<boolean> => {
         try {
+          const job = await jobPromise
+          if (current() === null) { tasks.abandon(task); return false }
+          tasks.setJob(task, job)
           const [branches, status, worktrees] = await Promise.all([
             fetchBranches(repoPath), fetchRepositoryStatus(repoPath, job, toRaw(this)), commands.listWorktrees(repoPath),
           ])

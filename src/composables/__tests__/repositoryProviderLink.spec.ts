@@ -58,16 +58,16 @@ describe('useRepositoryProviderAccount', () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: { code, message: 'Link failed' } })
     setup()
     await flushPromises()
-    expect(useMessagesStore().items).toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
-    if (code === 'provider') expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
   })
 
   it.each(['repository_not_in_session', 'provider'])('preserves thrown provider-link codes: %s', async code => {
     bindings.resolveRepositoryProviderLink.mockRejectedValue({ code, message: 'Link failed' })
     setup()
     await flushPromises()
-    expect(useMessagesStore().items).toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
-    if (code === 'provider') expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
   })
   it('resolves the account from the repository link without the pull request dashboard', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))

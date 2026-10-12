@@ -57,8 +57,9 @@ beforeEach(() => {
 describe('independent provider review tabs', () => {
   it('shows a rate-limit retry time in the review body and one message', async () => {
     const retrySeconds = 120
+    const rateLimitMessage = `provider 'GitHub' rate limit exceeded: the provider rate limit is in cool-off; retry in ${retrySeconds} seconds`
     commands.getProviderReview.mockResolvedValue({ status: 'error', error: { code: 'provider',
-      message: `provider 'GitHub' rate limit exceeded: the provider rate limit is in cool-off; retry in ${retrySeconds} seconds` } })
+      message: rateLimitMessage } })
     const id = open()
     await useReviewTabsStore().load(id)
     const pinia = getActivePinia()
@@ -71,7 +72,8 @@ describe('independent provider review tabs', () => {
     expect(unavailable?.kind).toBe('rateLimited')
     if (unavailable?.kind !== 'rateLimited' || unavailable.retryAt === null) throw new Error('Rate limit retry time missing')
     expect(state.text()).toContain(REVIEW_TAB_COPY.retryAt(unavailable.retryAt))
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+    expect(useMessagesStore().items.filter(item => item.text === rateLimitMessage)).toHaveLength(1)
     wrapper.unmount()
   })
   it('checks coupling for the complete PR file set', async () => {

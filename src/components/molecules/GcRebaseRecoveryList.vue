@@ -21,6 +21,7 @@ const emit = defineEmits<{ refresh: []; select: [path: string] }>()
         <div class="min-w-0 flex-1 text-gc-12 text-tx2">
           <p>{{ REBASE_RECOVERY_PHASES[recovery.phase] }}</p>
           <p class="break-all font-mono">{{ recovery.execution.pause!.sequencerPath }}</p>
+          <p v-if="recovery.detail">{{ recovery.detail }}</p>
         </div>
         <GcButton :disabled="busy || loading" :aria-pressed="selectedPath === recovery.execution.pause!.sequencerPath" @click="emit('select', recovery.execution.pause!.sequencerPath)">{{ REBASE_COPY.inspectRecovery }}</GcButton>
       </li>

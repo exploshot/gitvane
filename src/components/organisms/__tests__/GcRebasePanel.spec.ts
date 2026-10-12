@@ -287,7 +287,7 @@ describe('GcRebasePanel', () => {
     await wrapper.get('[role="status"] button').trigger('click')
     await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text.includes('Resolve retained conflicts'))).toBe(true))
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes('rebase'))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.failure?.code === 'rebase')).toBe(true)
     expect(commands.continueRebasePlan).toHaveBeenCalledWith(path, paused.pause)
     repository.repoPath = '/another'
     await nextTick()

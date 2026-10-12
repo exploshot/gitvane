@@ -62,6 +62,10 @@ watch([() => props.operation, () => props.consequence], () => {
     kind: 'component-progress', subject: title.value, identityKey: JSON.stringify([props.operation.kind, index]),
   }, blocker)
 }, { immediate: true })
+watch(() => props.error, error => {
+  if (error !== null) backgroundTasks.recordFailure({ kind: 'component-progress', subject: title.value,
+    identityKey: JSON.stringify([props.operation.kind, error.code]) }, error.message, null, true, error.code)
+}, { immediate: true })
 </script>
 
 <template>

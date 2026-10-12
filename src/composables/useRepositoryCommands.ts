@@ -10,6 +10,7 @@ import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/api/ipcCommands'
@@ -130,7 +131,10 @@ export function useRepositoryCommands() {
       }
       if (!validate(result.data)) {
         releaseLock()
-        if (epoch === requestEpoch) error.value = copy.invalid
+        if (epoch === requestEpoch) {
+          error.value = copy.invalid
+          useMessagesStore().add({ key: `repository-command:${path}:invalid`, severity: 'error', source: copy.error, text: copy.invalid })
+        }
         return false
       }
       if (epoch === requestEpoch) onValid?.(result.data)

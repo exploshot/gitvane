@@ -255,7 +255,7 @@ onBeforeUnmount(() => {
         <template #panel><GcButton unstyled v-for="kind in REPOSITORY_COMMAND_NETWORK_MENU_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`" :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</GcButton></template>
       </GcMenuButton>
     </div>
-    <GcPopover v-if="active" inline :id="panelId" :anchor="trigger" :label="copy[active]" :aria-label="copy[active]" class="command-panel" :style="panelStyle" @element="panel = $event" @close="close()">
+    <GcPopover v-if="active" inline :id="panelId" :anchor="trigger" :label="copy[active]" :aria-label="copy[active]" class="command-panel" :style="panelStyle" @element="panel = $event" @close="close(false)">
       <header><GcSectionHeader variant="panel" :title="copy[active]"><template #actions><GcButton size="control" variant="quiet" type="button" @click="close()">{{ copy.close }}</GcButton></template></GcSectionHeader></header>
 
       <GcCommitComposer v-if="active === 'commit'" />

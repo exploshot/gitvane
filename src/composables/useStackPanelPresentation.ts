@@ -7,6 +7,7 @@ import { relativeShort } from '@/composables/useRelativeTime';
 import { declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches } from '@/composables/useStackPlan';
 import { FOREIGN_STACK_TOOL_LABELS, STACK_ANCHOR_VERDICT_EXPLAINERS, STACK_COPY, STACK_OPERATION_STATE_LABELS } from '@/constants/stacks';
 import { useRepositoryStore } from '@/stores/repository';
+import { useMessagesStore } from '@/stores/messages';
 import { upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks';
 import type { IpcError, Stack, StackBranchSummary, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings';
 import type { ComputedRef, Ref } from 'vue';
@@ -70,7 +71,11 @@ export function useStackPanelPresentation(context: StackPanelPresentationContext
     if (props.repoPath === null || stack.value === null) return
     const displayName = titleDraft.value.trim()
     titleRequired.value = displayName.length === 0
-    if (titleRequired.value) return
+    if (titleRequired.value) {
+      useMessagesStore().add({ key: `stack-name:${props.repoPath}:${stack.value.id}`, severity: 'error',
+        source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
+      return
+    }
     renameAttempted.value = true
     if (await stacks.renameStack(props.repoPath, stack.value, displayName)) editingTitle.value = false
   }

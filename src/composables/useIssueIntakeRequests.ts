@@ -374,7 +374,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
       else if (failed) background.fail(taskId, copy.trackerFailed, {
         available: () => owner === generation.value && path === props.repoPath,
         run: () => { void loadTrackers(path, generation.value, more, true) },
-      })
+      }, false)
       else background.settle(taskId)
       if (owner === generation.value && requestId === trackerRequest.value) {
         trackerLoading.value = false

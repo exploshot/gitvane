@@ -33,6 +33,7 @@ useBackgroundStatusTask({
   kind: 'component-progress', active: () => session.value?.busy === true,
   repoPath: () => repoPath.value, subject: () => REBASE_COPY.busy,
   failure: () => isSchedulerSaturated(session.value?.error) ? null : session.value?.error?.message ?? null,
+  failureCode: () => session.value?.error?.code ?? null,
 })
 const sequencerPath = computed(() => session.value?.recovery?.phase === 'conflict' ? session.value.execution?.pause?.sequencerPath ?? null : null)
 const conflictPending = computed(() => sequencerPath.value !== null && (conflict.repoPath !== sequencerPath.value

@@ -400,7 +400,7 @@ async fn client_connect_maps_version_refusal_with_both_versions() -> TestResult 
         Err(Error::RemoteProtocolVersionMismatch { server_version, client_version })
             if server_version == LOWER_PROTOCOL_VERSION && client_version == REMOTE_PROTOCOL_VERSION
     ));
-    timeout(WAIT, task).await???;
+    timeout(WAIT, task).await??.map_err(|error| error as Box<dyn std::error::Error>)?;
     Ok(())
 }
 

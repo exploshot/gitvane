@@ -41,4 +41,6 @@ credentials. Agent keys, OAuth tokens and private key material do not belong in
 this file or repository requests.
 
 Automated fixture coverage does not replace a real authenticated remote-host
-fetch/pull/push acceptance run. The daemon and desktop must both use protocol 16.
+fetch/pull/push acceptance run. The daemon and desktop must both use protocol 17.
+From protocol 17, a server answers a mismatched hello with a typed refusal naming
+both versions; protocol 16 and older clients cannot decode it.

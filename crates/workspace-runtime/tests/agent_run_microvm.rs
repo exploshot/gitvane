@@ -21,7 +21,7 @@ use shared_errors::MicroVmSessionId;
 #[cfg(target_os = "linux")]
 use shared_types::microvm::GuestExit;
 #[cfg(target_os = "linux")]
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 #[cfg(target_os = "linux")]

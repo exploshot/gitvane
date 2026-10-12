@@ -291,9 +291,9 @@ const EMPTY_FRAME_FLOOD_COUNT: usize = 128;
 const RUNTIME: Duration = Duration::from_secs(60);
 #[cfg(target_os = "macos")]
 const WORKER_STOP_DEADLINE: Duration = Duration::from_secs(2);
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const WORKER_MANIFEST_BYTES: &[u8] = b"worker manifest";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const WORKER_KERNEL_BYTES: &[u8] = b"worker kernel";
 const REVISION: u64 = 1;
 const DOORBELL_REPLY: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";

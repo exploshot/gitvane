@@ -313,11 +313,12 @@ fn unsupported_host_executable_not_admitted() {
 #[test]
 fn missing_vm_bundle_refuses_launch() {
     let home = Home::new();
+    assert!(!include_str!("../../../workspace-runtime/src/guest_image_pins.txt").is_empty());
     assert!(matches!(
         MicroVmBundle::locate(&home.root, &home.home),
         Err(shared_errors::Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestImageNotPublished,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
         })
     ));
     let profiles = parse(&bytes(&catalog(vec![entry("codex", HELPER)]))).unwrap();

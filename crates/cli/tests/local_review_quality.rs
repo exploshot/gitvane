@@ -1014,8 +1014,9 @@ fn review_resources(root: &Path) -> std::path::PathBuf {
 }
 
 #[tokio::test]
-async fn local_review_agent_refuses_unpublished_guest_on_owned_host() {
+async fn local_review_agent_refuses_uninstalled_guest_on_owned_host() {
     let fixture = common::repository();
+    assert!(!include_str!("../../workspace-runtime/src/guest_image_pins.txt").is_empty());
     let data = fixture.temp.path().join("review-data");
     let resource = review_resources(fixture.temp.path());
     let (code, snapshot) = json_command(&fixture.path, &data, &["agent", "model", "snapshot"]);

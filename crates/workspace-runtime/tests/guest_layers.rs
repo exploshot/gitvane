@@ -4,12 +4,31 @@ use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
 use workspace_runtime::guest_layers::{
-    current_base_view, host_architecture, status, status_against_pin,
+    current_base_view, host_architecture, pinned_artifact, status, status_against_pin,
 };
 
 const KERNEL_BYTES: &[u8] = b"kernel fixture";
 const DISK_BYTES: &[u8] = b"base disk fixture";
 const LAYER_BYTES: &[u8] = b"cli layer fixture";
+
+#[test]
+fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
+    const ARCHITECTURES: [GuestArchitecture; 2] =
+        [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
+    const ARTIFACTS: [&str; 4] = ["base", "codex", "claude-code", "rust-toolchain"];
+    const EXPECTED_PINS: usize = ARCHITECTURES.len() * ARTIFACTS.len();
+    assert_eq!(include_str!("../src/guest_image_pins.txt").lines().count(), EXPECTED_PINS);
+    for architecture in ARCHITECTURES {
+        for artifact in ARTIFACTS {
+            let pin = pinned_artifact(architecture, artifact).expect("published pin");
+            assert!(pin.manifest_bytes() > 0);
+        }
+    }
+    let root = tempfile::tempdir().expect("root");
+    let statuses = status(root.path()).expect("uninstalled status");
+    assert_eq!(statuses.len(), ARTIFACTS.len());
+    assert!(statuses.iter().all(|entry| !entry.installed && !entry.corrupt));
+}
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -122,21 +141,19 @@ fn status_requires_current_usable_pinned_view() {
     let root = tempfile::tempdir().expect("root");
     let architecture = host_architecture().expect("architecture");
     let (cache, pin) = fixture_view(root.path(), architecture);
-    let current =
-        status_against_pin(root.path(), architecture, Some(&pin)).expect("current status");
+    let current = status_against_pin(root.path(), architecture, &pin).expect("current status");
     assert_eq!(current.len(), 4);
     assert!(current.iter().find(|entry| entry.name == "base").expect("base").installed);
     assert!(current.iter().find(|entry| entry.name == "codex").expect("codex").installed);
 
     let stale_pin = fixture_pin(b"next pinned manifest");
     let outdated =
-        status_against_pin(root.path(), architecture, Some(&stale_pin)).expect("outdated status");
+        status_against_pin(root.path(), architecture, &stale_pin).expect("outdated status");
     assert_eq!(outdated.len(), current.len());
     assert!(outdated.iter().all(|entry| !entry.installed && !entry.corrupt));
 
     fs::write(root.path().join("guest-image/kernel"), b"corrupt kernel").expect("corrupt kernel");
-    let corrupt =
-        status_against_pin(root.path(), architecture, Some(&pin)).expect("corrupt status");
+    let corrupt = status_against_pin(root.path(), architecture, &pin).expect("corrupt status");
     assert_eq!(corrupt.len(), current.len());
     let base = corrupt.iter().find(|entry| entry.name == "base").expect("base");
     assert!(!base.installed);
@@ -146,8 +163,7 @@ fn status_requires_current_usable_pinned_view() {
     fs::write(root.path().join("guest-image/kernel"), KERNEL_BYTES).expect("restore kernel");
     let object = cache.object_path(&digest(LAYER_BYTES)).expect("layer object");
     fs::write(object, b"corrupt layer bytes").expect("corrupt object");
-    let layer_corrupt =
-        status_against_pin(root.path(), architecture, Some(&pin)).expect("layer status");
+    let layer_corrupt = status_against_pin(root.path(), architecture, &pin).expect("layer status");
     assert_eq!(layer_corrupt.len(), current.len());
     let codex = layer_corrupt.iter().find(|entry| entry.name == "codex").expect("codex");
     assert!(!codex.installed);

@@ -1979,7 +1979,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_execution_changed", IpcErrorCode::FlowExecutionChanged),
         ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
         ("microvm_refused", IpcErrorCode::MicroVmRefused),
-        ("microvm_guest_image_not_published", IpcErrorCode::MicroVmGuestImageNotPublished),
+        ("microvm_guest_layer_unavailable", IpcErrorCode::MicroVmRefused),
         (
             "agent_environment_configuration_invalid",
             IpcErrorCode::AgentEnvironmentConfigurationInvalid,

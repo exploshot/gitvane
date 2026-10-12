@@ -25,7 +25,7 @@ export const IPC_ERROR_CODES = [
   'agent_tooling_model_rejected', 'agent_tooling_model_unavailable', 'agent_tooling_limit_exceeded', 'agent_tooling_protocol_rejected',
   'agent_tooling_stream_rejected', 'agent_tooling_server_activation_rejected',
   'agent_tooling_server_launch_rejected',
-  'microvm_refused', 'microvm_guest_image_not_published', 'microvm_failed', 'microvm_teardown',
+  'microvm_refused', 'microvm_failed', 'microvm_teardown',
   'repo', 'cli_output_closed', 'repository_not_found', 'git', 'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase',
   'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_range_contains_merge', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',

@@ -65,8 +65,13 @@ const STALLED_READ_DELAY: Duration = Duration::from_millis(10);
 const ACK_DEADLINE: Duration = Duration::from_millis(30);
 
 #[test]
-fn unpublished_guest_image_is_typed_unavailable() {
+fn uninstalled_published_guest_image_is_typed_unavailable() {
     let root = tempfile::tempdir().expect("root");
+    const EXPECTED_PUBLISHED_PINS: usize = 8;
+    assert_eq!(
+        include_str!("../src/guest_image_pins.txt").lines().count(),
+        EXPECTED_PUBLISHED_PINS
+    );
     let result = MicroVmBundle::locate_with_limits(
         root.path(),
         root.path(),
@@ -76,11 +81,11 @@ fn unpublished_guest_image_is_typed_unavailable() {
         &result,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestImageNotPublished,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
         })
     ));
-    let error = result.err().expect("unpublished image");
-    assert_eq!(error.code(), "microvm_guest_image_not_published");
+    let error = result.err().expect("uninstalled image");
+    assert_eq!(error.code(), "microvm_guest_layer_unavailable");
     assert_eq!(error.class(), shared_errors::ErrorClass::Unavailable);
 }
 

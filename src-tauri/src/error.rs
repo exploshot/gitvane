@@ -62,8 +62,6 @@ pub enum IpcErrorCode {
     AgentBusGuiOwnerBusy,
     #[serde(rename = "microvm_refused")]
     MicroVmRefused,
-    #[serde(rename = "microvm_guest_image_not_published")]
-    MicroVmGuestImageNotPublished,
     #[serde(rename = "microvm_failed")]
     MicroVmFailed,
     #[serde(rename = "microvm_teardown")]
@@ -320,10 +318,6 @@ define_ipc_error_codes! {
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::Checkpoint } => FlowCheckpoint,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged } => FlowExecutionChanged,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable } => FlowExecutionUnavailable,
-    shared_errors::Error::MicroVmRefused {
-        reason: shared_errors::MicroVmRefusal::GuestImageNotPublished,
-        ..
-    } => MicroVmGuestImageNotPublished,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,

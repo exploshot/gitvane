@@ -406,10 +406,6 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
 
-
-if __name__ == '__main__':
-    unittest.main()
-
     def test_ptrace_smoke_runs_only_on_native_builds(self):
         flake = FLAKE.read_text()
         definition = DEFINITION.read_text()
@@ -420,3 +416,6 @@ if __name__ == '__main__':
         self.assertIn('${lib.optionalString ptraceSmoke', definition)
         self.assertIn("GUEST_ARCHITECTURES[arch] === enginePlatform ? NATIVE_GUEST_IMAGE_PACKAGE : EMULATED_GUEST_IMAGE_PACKAGE", arch)
 
+
+if __name__ == '__main__':
+    unittest.main()

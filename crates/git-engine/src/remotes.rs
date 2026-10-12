@@ -1,4 +1,3 @@
-#[cfg(target_os = "macos")]
 use std::collections::BTreeSet;
 use std::os::unix::process::CommandExt;
 use std::{
@@ -55,15 +54,10 @@ const DELETE_NEGOTIATION_REFUSED: &str = "remote branch deletion negotiation ref
 
 const OP_REMOTES: &str = "remotes";
 const OP_FIND_REMOTE: &str = "find_remote";
-#[cfg(target_os = "macos")]
 const REMOTE_CONFIG_PREFIX: &str = "remote.";
-#[cfg(target_os = "macos")]
 const REMOTE_CONFIG_URL_SUFFIX: &str = ".url";
-#[cfg(target_os = "macos")]
 const REMOTE_CONFIG_PUSH_URL_SUFFIX: &str = ".pushurl";
-#[cfg(target_os = "macos")]
 const URL_CONFIG_PREFIX: &str = "url.";
-#[cfg(target_os = "macos")]
 const URL_CONFIG_INSTEAD_OF_SUFFIX: &str = ".insteadof";
 const OP_CONNECT_REMOTE: &str = "connect_remote";
 const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
@@ -526,7 +520,8 @@ fn requested_credential(
 
 pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
     let repo = open_repository(repo_path)?;
-    remotes_in_repository(&repo)
+    let config = repo.config().map_err(|error| git_err(OP_REMOTES, error))?;
+    remotes_in_config(&config)
 }
 
 pub fn list_remotes_pinned(directory: &std::fs::File) -> Result<Vec<RemoteEntry>, Error> {
@@ -535,13 +530,14 @@ pub fn list_remotes_pinned(directory: &std::fs::File) -> Result<Vec<RemoteEntry>
     #[cfg(not(target_os = "macos"))]
     {
         let repo = crate::repository::open_pinned_repository(directory)?;
-        remotes_in_repository(&repo)
+        let config = repo.config().map_err(|error| git_err(OP_REMOTES, error))?;
+        remotes_in_config(&config)
     }
 }
 
-#[cfg(target_os = "macos")]
 fn remotes_in_config(config: &git2::Config) -> Result<Vec<RemoteEntry>, Error> {
     let mut names = BTreeSet::new();
+    let mut rewrites = Vec::new();
     let mut entries = config.entries(None).map_err(|error| git_err(OP_REMOTES, error))?;
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(|error| git_err(OP_REMOTES, error))?;
@@ -557,6 +553,16 @@ fn remotes_in_config(config: &git2::Config) -> Result<Vec<RemoteEntry>, Error> {
             }
             names.insert(remote_name.to_owned());
         }
+        if let Some(base) = name
+            .strip_prefix(URL_CONFIG_PREFIX)
+            .and_then(|name| name.strip_suffix(URL_CONFIG_INSTEAD_OF_SUFFIX))
+        {
+            if !entry.has_value() {
+                return Err(Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() });
+            }
+            let prefix = entry.value().map_err(|error| git_err(OP_REMOTES, error))?;
+            rewrites.push((base.to_owned(), prefix.to_owned()));
+        }
     }
     let mut remotes = Vec::with_capacity(names.len());
     for name in names {
@@ -566,55 +572,26 @@ fn remotes_in_config(config: &git2::Config) -> Result<Vec<RemoteEntry>, Error> {
             Err(error) if error.code() == ErrorCode::NotFound => String::new(),
             Err(error) => return Err(git_err(OP_FIND_REMOTE, error)),
         };
-        let url = if url.is_empty() { url } else { rewrite_remote_url(config, &url)? };
+        let url = if url.is_empty() { url } else { rewrite_remote_url(&rewrites, &url) };
         remotes.push(RemoteEntry { name, sanitized_url: url_without_userinfo(&url) });
     }
     Ok(remotes)
 }
 
-#[cfg(target_os = "macos")]
-fn rewrite_remote_url(config: &git2::Config, url: &str) -> Result<String, Error> {
-    let mut best: Option<(String, String)> = None;
-    let mut entries = config.entries(None).map_err(|error| git_err(OP_REMOTES, error))?;
-    while let Some(entry) = entries.next() {
-        let entry = entry.map_err(|error| git_err(OP_REMOTES, error))?;
-        let name = entry.name().map_err(|error| git_err(OP_REMOTES, error))?;
-        let Some(base) = name
-            .strip_prefix(URL_CONFIG_PREFIX)
-            .and_then(|name| name.strip_suffix(URL_CONFIG_INSTEAD_OF_SUFFIX))
-        else {
-            continue;
-        };
-        if !entry.has_value() {
-            return Err(Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() });
-        }
-        let prefix = entry.value().map_err(|error| git_err(OP_REMOTES, error))?;
-        if url.starts_with(prefix)
-            && best.as_ref().is_none_or(|(_, previous)| prefix.len() > previous.len())
+fn rewrite_remote_url(rewrites: &[(String, String)], url: &str) -> String {
+    let best = rewrites.iter().fold(None, |best: Option<&(String, String)>, rewrite| {
+        if url.starts_with(&rewrite.1)
+            && best.is_none_or(|(_, prefix)| rewrite.1.len() > prefix.len())
         {
-            best = Some((base.to_owned(), prefix.to_owned()));
+            Some(rewrite)
+        } else {
+            best
         }
-    }
+    });
     match best {
-        Some((base, prefix)) => Ok(format!("{base}{}", &url[prefix.len()..])),
-        None => Ok(url.to_owned()),
+        Some((base, prefix)) => format!("{base}{}", &url[prefix.len()..]),
+        None => url.to_owned(),
     }
-}
-
-fn remotes_in_repository(repo: &Repository) -> Result<Vec<RemoteEntry>, Error> {
-    let names = repo.remotes().map_err(|err| git_err(OP_REMOTES, err))?;
-    let mut entries = Vec::with_capacity(names.len());
-    for name in names.iter() {
-        let name = name
-            .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_string() })?
-            .ok_or_else(|| Error::Validation { reason: INVALID_REMOTE_NAME.to_string() })?;
-        let remote = repo.find_remote(name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
-        entries.push(RemoteEntry {
-            name: name.to_string(),
-            sanitized_url: url_without_userinfo(fetch_url(&remote)?),
-        });
-    }
-    Ok(entries)
 }
 
 pub fn list_remote_push_urls(repo_path: &str) -> Result<Vec<RemotePushUrl>, Error> {

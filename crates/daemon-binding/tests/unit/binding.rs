@@ -820,8 +820,9 @@ async fn closed_session_cancels_host_grant_while_initial_admission_is_queued() {
     binding.session_opened(&welcome).unwrap();
     let mut held = Vec::new();
     let mut releases = Vec::new();
-    const READ_WORKERS: usize = 2;
-    for _ in 0..READ_WORKERS {
+    let read_workers = scheduler.interactive_read_capacity();
+    assert!(read_workers > 0);
+    for _ in 0..read_workers {
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel();
         let current = scheduler.clone();

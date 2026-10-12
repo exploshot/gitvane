@@ -1493,6 +1493,11 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
 fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
     match code {
         "scheduler_parallelism_unavailable" => Ok(IpcErrorCode::Ipc),
+        "feedback_attachment_invalid" => Ok(IpcErrorCode::FeedbackAttachmentInvalid),
+        "feedback_attachment_limit" => Ok(IpcErrorCode::FeedbackAttachmentLimit),
+        "feedback_unsupported" => Ok(IpcErrorCode::FeedbackUnsupported),
+        "feedback_log_unavailable" => Ok(IpcErrorCode::FeedbackLogUnavailable),
+        "feedback_snapshot_failed" => Ok(IpcErrorCode::FeedbackSnapshotFailed),
         "flow_version" => Ok(IpcErrorCode::FlowVersion),
         "flow_identity" => Ok(IpcErrorCode::FlowIdentity),
         "flow_limits" => Ok(IpcErrorCode::FlowLimits),

@@ -14,6 +14,7 @@ export * from '@/composables/submoduleValidation'
 
 export function useSubmodules() {
   const repository = useRepositoryStore()
+  const readOwner = {}
   const entries = shallowRef<SubmoduleEntry[]>([])
   const issues = shallowRef<SubmoduleIssue[]>([])
   const truncation = ref<SubmoduleTruncation | null>(null)
@@ -173,7 +174,7 @@ export function useSubmodules() {
       listState.value = 'loading'
     }
     try {
-      const result = await fetchSubmodules(path, job)
+      const result = await fetchSubmodules(path, job, readOwner)
       if (!current()) return
       if (isSuperseded(result)) { if (listState.value === 'loading') listState.value = 'idle'; return }
       if (result.status === 'error') {
@@ -251,7 +252,7 @@ export function useSubmodules() {
     inspectJob = job
     inspectState.value = 'loading'
     try {
-      const result = await fetchSubmoduleInspection(repoPath, path, job)
+      const result = await fetchSubmoduleInspection(repoPath, path, job, readOwner)
       if (!current()) return
       if (isSuperseded(result)) { inspectState.value = 'idle'; return }
       if (result.status === 'error') {
@@ -317,7 +318,7 @@ export function useSubmodules() {
       subtreeError.value = null
     }
     try {
-      const result = await fetchSubtrees(path, job)
+      const result = await fetchSubtrees(path, job, readOwner)
       if (!current()) return
       if (isSuperseded(result)) { if (subtreeState.value === 'loading') subtreeState.value = 'idle'; return }
       if (result.status === 'error') {

@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount, type DOMWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -203,7 +203,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
   it('uses eyebrow headers with shared count chips for reference groups', async () => {
     const { wrapper } = mountSidebar(true)
     await flushPromises()
-    const headers = wrapper.get(ui('explorer-tree')).findAllComponents(GcSectionHeader)
+    const headers: VueWrapper[] = wrapper.get(ui('explorer-tree')).findAllComponents(GcSectionHeader)
     expect(headers.length).toBeGreaterThan(0)
     expect(headers.every(header => (header.vm.$props as { variant: string }).variant === 'eyebrow')).toBe(true)
     expect(headers.every(header => header.find('[data-section-count]').exists())).toBe(true)

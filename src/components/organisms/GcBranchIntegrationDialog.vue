@@ -21,7 +21,7 @@ watch(() => integration.error, (error) => {
 watch(() => integration.outcome, (outcome) => {
   if (outcome?.kind === 'applied') {
     const message = copy.applied(outcome.operation, outcome.movedCommits, outcome.branchRef)
-    messages.add({ key: `branch-integration:${outcome.resultOid}`, severity: 'success', source: copy.resultTitle, text: message })
+    messages.add({ key: `branch-integration:${outcome.resultOid}`, severity: 'info', source: copy.resultTitle, text: message })
   } else if (outcome?.kind === 'conflicted') {
     messages.add({ key: `branch-integration-conflict:${outcome.worktreePath}`, severity: 'warning', source: copy.resultTitle, text: copy.conflicted })
   }

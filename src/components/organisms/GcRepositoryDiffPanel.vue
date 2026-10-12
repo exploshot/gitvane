@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
-import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
+import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -133,7 +133,7 @@ function onInput(event: Event): void {
       </span>
       </template>
       <template #end>
-      <GcDiffLayoutToggle />
+      <GcDiffLayoutSetting />
       </template>
     </GcToolbar>
     <GcToolbar class="comparison" :label="comparison" density="compact" bordered>

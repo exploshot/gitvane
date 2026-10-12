@@ -171,8 +171,8 @@ describe('GcVirtualDiff', () => {
       }
       const code = document.createElement('code')
       code.setAttribute('data-content', '')
-      code.className = 'min-w-0 flex-1 whitespace-pre-wrap break-words pr-gc-12'
-      code.setAttribute('style', 'overflow-wrap: anywhere;')
+      code.className = 'diff-code min-w-0 flex-1 whitespace-pre-wrap break-words pr-gc-12'
+      code.setAttribute('style', '--gc-diff-wrap-indent: 0ch;')
       code.textContent = line.content
       expected.append(code)
       expect(withoutVueScope(wrapper.element)).toBe(expected.outerHTML)

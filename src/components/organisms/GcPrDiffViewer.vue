@@ -18,7 +18,7 @@ import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffIns
 import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
-import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
+import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
@@ -179,15 +179,6 @@ const currentAnchor = computed(() => {
   if (anchor === null || anchor === undefined || anchor.baseOid !== props.baseOid || anchor.headOid !== props.headOid) return null
   return anchor
 })
-watch([currentAnchor, hunks], ([anchor]) => {
-  if (anchor === null) return
-  const index = hunks.value.findIndex((hunk) => hunk.lines.some((line) => {
-    const number = resolveLineNumber(line)
-    return number !== null && resolveDiffSide(line) === anchor.side && number >= anchor.lineStart && number <= anchor.lineEnd
-  }))
-  if (index >= 0) focusHunk(index)
-})
-
 const selectedFileHeaderTitle = computed(() => {
   const file = selectedFile.value
   if (file === null) return ''
@@ -255,6 +246,14 @@ function focusHunk(index: number): void {
   openHunks.value = next
   void nextTick(() => hunkSummaries.value[clamped]?.focus())
 }
+watch([currentAnchor, hunks], ([anchor]) => {
+  if (anchor === null) return
+  const index = hunks.value.findIndex((hunk) => hunk.lines.some((line) => {
+    const number = resolveLineNumber(line)
+    return number !== null && resolveDiffSide(line) === anchor.side && number >= anchor.lineStart && number <= anchor.lineEnd
+  }))
+  if (index >= 0) focusHunk(index)
+}, { immediate: true, flush: 'post' })
 function goToHunk(delta: number): void {
   focusHunk(activeHunkIndex.value + delta)
 }
@@ -279,7 +278,7 @@ function downloadPatch(): void {
   >
     <GcToolbar :label="DIFF_LAYOUT_COPY.label" density="compact" bordered>
       <template #start>
-      <GcDiffLayoutToggle />
+      <GcDiffLayoutSetting />
       <div class="flex items-center gap-gc-4" role="group" :aria-label="REVIEW_DIFF_COPY.files">
         <GcTooltip :text="REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousFile, REVIEW_DIFF_COPY.previousFileShortcut)">
           <template #default="{ describedBy }">

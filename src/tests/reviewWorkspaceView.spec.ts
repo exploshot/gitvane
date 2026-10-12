@@ -1011,6 +1011,7 @@ describe('GcReviewWorkspaceView', () => {
   })
 
   it('advances one card per ArrowDown, j, or n while the canvas controls stay fixed', async () => {
+    commands.getReviewDensity.mockResolvedValue({ status: 'ok', data: '10x' })
     const plan = analysis()
     const population = plan.files.flatMap(file => file.sectionTree?.sections ?? [])
     expect(population.length).toBeGreaterThan(2)

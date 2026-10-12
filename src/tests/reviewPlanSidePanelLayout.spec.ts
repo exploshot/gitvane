@@ -1,14 +1,37 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { parse as parseVue } from '@vue/compiler-sfc'
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { parse as parseCss } from 'postcss'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
+
+vi.mock('@/api/ownershipGaps', () => ({
+  getOwnershipGaps: vi.fn(async () => ({ state: 'unavailable', reason: 'unavailable' })),
+}))
+
+const plan = reviewAnalysis({
+  scope: { providerKind: 'gitHub', providerAccountId: 'account', providerRepositoryId: 'repository',
+    pullRequestId: 'request', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
+  intent: 'Review the file', summary: 'Review the file', confidence: null,
+  stacks: [{ id: 'stack', title: 'Stack', explanation: 'Review the file', fileIds: ['file'] }],
+  files: [{ id: 'file', path: 'src/file.ts', previousPath: null, reviewPriority: 'primary',
+    changeKind: 'runtime', explanation: 'Review the file', lineCoverage: { kind: 'complete' }, sectionTree: null }],
+  fileTree: [{ stackId: 'stack', tree: { branches: [] } }],
+})
+
+beforeEach(() => setActivePinia(createPinia()))
+
+function panel() {
+  return mount(GcReviewAnalysisPanel, { props: { analysis: plan, density: '1x', selectedStackId: 'stack' } })
+}
 
 function declarations(path: string, selector: string): Record<string, string> {
-  const { descriptor, errors } = parseVue(readFileSync(resolve(path), 'utf8'))
-  expect(errors).toHaveLength(0)
-  expect(descriptor.styles.length).toBeGreaterThan(0)
-  const stylesheet = parseCss(descriptor.styles.map(style => style.content).join('\n'))
+  const source = readFileSync(resolve(path), 'utf8')
+  const styles = /<style scoped>([\s\S]*?)<\/style>/.exec(source)?.[1]
+  if (styles === undefined) throw new Error(`Missing scoped styles in ${path}`)
+  const stylesheet = parseCss(styles)
   const matches: Record<string, string>[] = []
   stylesheet.walkRules(rule => {
     if (!rule.selector.split(',').some(part => part.trim() === selector) || rule.parent !== stylesheet) return
@@ -23,6 +46,9 @@ function declarations(path: string, selector: string): Record<string, string> {
 
 describe('review plan side panel layout', () => {
   it('bounds the panel to its workspace and scrolls the full route', () => {
+    const wrapper = panel()
+    expect(wrapper.get('.review-analysis-panel').get('.review-analysis-route').exists()).toBe(true)
+    expect(wrapper.get('.review-analysis-panel').get('.review-analysis-files').exists()).toBe(true)
     const panel = 'src/components/organisms/GcReviewAnalysisPanel.vue'
     const workspace = 'src/components/organisms/GcReviewWorkspaceContent.vue'
     expect(declarations(workspace, '.review-workspace-main')['min-height']).toBe('0')
@@ -36,6 +62,9 @@ describe('review plan side panel layout', () => {
   })
 
   it('leaves normal rail content in the panel body and bounds virtual lists', () => {
+    const wrapper = panel()
+    expect(wrapper.get('.review-analysis-panel').get('.review-stack-list').exists()).toBe(true)
+    expect(wrapper.get('.review-stack-files').get('.review-stack-file-directory').text()).toBe('src')
     const rail = 'src/components/organisms/GcReviewStackRail.vue'
     expect(declarations(rail, '.review-stack-list')['overflow-y']).toBeUndefined()
     expect(declarations(rail, '.review-stack-list--virtual')['overflow-y']).toBe('auto')
@@ -44,6 +73,8 @@ describe('review plan side panel layout', () => {
   })
 
   it('pads the unavailable hint with section spacing and muted body text', () => {
+    const wrapper = panel()
+    expect(wrapper.get('.review-analysis-panel').get('.review-analysis-inline-hint').attributes('role')).toBe('status')
     const hint = declarations('src/components/molecules/GcOwnershipGaps.vue', '.review-analysis-inline-hint')
     expect(hint.padding).toBe('var(--gc-size-10) var(--gc-size-12)')
     expect(hint.color).toBe('var(--gc-tx3)')
@@ -51,6 +82,9 @@ describe('review plan side panel layout', () => {
   })
 
   it('shrinks directory text before the basename', () => {
+    const wrapper = panel()
+    expect(wrapper.get('.review-stack-file-directory').text()).toBe('src')
+    expect(wrapper.get('.review-stack-file-basename').text()).toBe('file.ts')
     const rail = 'src/components/organisms/GcReviewStackRail.vue'
     const directory = declarations(rail, '.review-stack-file-directory')
     const basename = declarations(rail, '.review-stack-file-basename')

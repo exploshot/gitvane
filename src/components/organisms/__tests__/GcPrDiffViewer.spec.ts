@@ -181,7 +181,7 @@ describe('GcPrDiffViewer', () => {
   })
 
   it('reveals and marks an old-side renamed range without selecting an unrelated file', async () => {
-    useReviewDiffPreferencesStore().setMode('split')
+    await useSettingsStore().setDiffLayout('split')
     const anchor: ReviewAnchor = { filePath: 'src/old-name.ts', side: 'old', lineStart: 4, lineEnd: 5, baseOid: anchorBaseOid, headOid: anchorHeadOid, contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64) }
     const wrapper = mount(GcPrDiffViewer, { props: { files: renamedFile, selectedPath: anchor.filePath, selectedAnchor: anchor, baseOid: anchorBaseOid, headOid: anchorHeadOid } })
     await flushPromises()
@@ -382,8 +382,7 @@ describe('GcPrDiffViewer', () => {
   })
 
   it('renders added and deleted files as unified while split mode remains active', () => {
-    const preferences = useReviewDiffPreferencesStore()
-    preferences.setMode('split')
+    useSettingsStore().settings.diffLayout = 'split'
     const changed: ProviderChangedFile[] = [
       ...files,
       { path: 'src/removed.ts', previousPath: null, kind: 'deleted', additions: 0, deletions: 1, binary: false, patch: '@@ -1,1 +0,0 @@\n-old\n' },
@@ -625,7 +624,7 @@ describe('GcPrDiffViewer', () => {
 
   it('opens the split old-side gutter affordance with keyboard focus and preserves its anchor', async () => {
     seedDraftRecord('tab-1')
-    useReviewDiffPreferencesStore().setMode('split')
+    await useSettingsStore().setDiffLayout('split')
     const wrapper = mount(GcPrDiffViewer, {
       attachTo: document.body,
       props: { files, selectedPath: 'src/a.ts', reviewTabId: 'tab-1', baseOid: anchorBaseOid, headOid: anchorHeadOid },
@@ -995,7 +994,7 @@ describe('GcPrDiffViewer', () => {
 
   it('NGG-1667 gives split context lines one uniquely named comment button', async () => {
     seedDraftRecord('tab-1')
-    useReviewDiffPreferencesStore().setMode('split')
+    await useSettingsStore().setDiffLayout('split')
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: contextFile, selectedPath: 'src/context.ts', reviewTabId: 'tab-1', baseOid: anchorBaseOid, headOid: anchorHeadOid },
     })

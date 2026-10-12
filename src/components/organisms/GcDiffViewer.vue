@@ -13,7 +13,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
-import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
+import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
@@ -155,7 +155,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
               <option v-for="(file, index) in diffFileSummaries" :key="index" :value="diffFilePath(file) ?? ''">{{ diffFilePath(file) }}</option>
             </GcSelect>
             <span class="shrink-0 text-tx3">{{ diffFileSummaries.length }}</span>
-          </GcFormField></template><template #end><GcDiffLayoutToggle /></template></GcToolbar>
+          </GcFormField></template><template #end><GcDiffLayoutSetting /></template></GcToolbar>
           <article v-if="selectedFile" class="relative min-w-0 overflow-hidden rounded-gc-6 border border-bd">
             <GcDiffFileHeader :file="selectedFile" />
             <GcButton size="row" variant="ghost" v-if="hasExpanded" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</GcButton>

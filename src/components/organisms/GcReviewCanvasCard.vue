@@ -2,7 +2,7 @@
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computed } from 'vue'
 
-import GcDiffLayoutToggle from '@/components/molecules/GcDiffLayoutToggle.vue'
+import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
@@ -91,7 +91,7 @@ function openFullDetail(event: MouseEvent): void {
         <span class="review-canvas-explanation">{{ section.explanation }}</span>
       </GcButton>
       <div class="review-canvas-actions">
-        <GcDiffLayoutToggle />
+        <GcDiffLayoutSetting />
         <GcButton
           size="roundIcon" variant="roundSurface" type="button"
           class="review-canvas-reviewed"

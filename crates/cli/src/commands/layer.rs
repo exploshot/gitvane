@@ -82,7 +82,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
     match command {
         LayerCommand::Status => {
             let (result, warning) =
-                live_client::request(global, LiveOperation::LayerStatus).await?;
+                live_client::request_host_controller(global, LiveOperation::LayerStatus).await?;
             let LiveResult::LayerStatus(statuses) = result else {
                 return Err(result_mismatch(STATUS_COMMAND));
             };
@@ -111,7 +111,8 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
                 Some(name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?)
             };
             let (result, warning) =
-                live_client::request(global, LiveOperation::LayerFetch { name }).await?;
+                live_client::request_host_controller(global, LiveOperation::LayerFetch { name })
+                    .await?;
             let LiveResult::LayerFetched(statuses) = result else {
                 return Err(result_mismatch(FETCH_COMMAND));
             };
@@ -122,7 +123,8 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
             Ok(Output::new(FETCH_COMMAND, &statuses, text)?.with_warning(warning))
         }
         LayerCommand::Prune => {
-            let (result, warning) = live_client::request(global, LiveOperation::LayerPrune).await?;
+            let (result, warning) =
+                live_client::request_host_controller(global, LiveOperation::LayerPrune).await?;
             let LiveResult::LayerPruned(removed) = result else {
                 return Err(result_mismatch(PRUNE_COMMAND));
             };

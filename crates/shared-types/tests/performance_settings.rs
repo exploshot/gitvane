@@ -32,3 +32,15 @@ fn keyboard_settings_reject_unknown_ids_and_invalid_chords() {
     settings.bindings.insert("repo-pull".to_owned(), "Mod+Alt+KeyY".to_owned());
     assert!(settings.validate().is_err());
 }
+
+#[test]
+fn keyboard_settings_accept_rebound_zoom_shortcuts() {
+    let zoom_ids = ["workspace-zoom-in", "workspace-zoom-out", "workspace-zoom-reset"];
+    let chords = ["Mod+Shift+Equal", "Mod+Shift+Minus", "Mod+Shift+Digit0"];
+    let mut settings = KeyboardSettings::default();
+    for (id, chord) in zoom_ids.iter().zip(chords) {
+        settings.bindings.insert((*id).to_owned(), chord.to_owned());
+    }
+    assert_eq!(settings.bindings.len(), zoom_ids.len());
+    assert!(settings.validate().is_ok());
+}

@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import type { Ref } from 'vue'
 import { useCanvasViewport } from '@/composables/useCanvasViewport'
+import { canvasPixelRatio } from '@/composables/interfaceScale'
 import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewCanvasFileNodeId } from '@/composables/useReviewConstellationLayout'
 import type { ReviewCanvasCard, ReviewCanvasMinimapNode, ReviewCanvasNode, ReviewCanvasNodeSize } from '@/composables/useReviewConstellationLayout'
 import type { useReviewDensity } from '@/composables/useReviewDensity'
@@ -166,7 +167,7 @@ function toggleMinimap(): void {
 }
 
 const stageStyle = computed(() => {
-  const ratio = window.devicePixelRatio || 1
+  const ratio = canvasPixelRatio()
   const x = Math.round(viewport.offset.value.x * ratio) / ratio
   const y = Math.round(viewport.offset.value.y * ratio) / ratio
   return {

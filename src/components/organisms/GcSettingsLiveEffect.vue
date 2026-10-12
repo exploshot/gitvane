@@ -17,7 +17,7 @@ import { groupedNumericValue, numericDisplay } from '@/utils/settingsNumbers'
 import type { NumericSettingUnit } from '@/utils/settingsNumbers'
 
 defineProps<{ section: SettingsSection }>()
-const { density, theme, accent, fontSizePx, contentWidth, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
+const { density, theme, accent, fontSizePx, interfaceScalePercent, contentWidth, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
 const repository = useRepositoryStore()
 const signing = useSigningStore()
 const worktreeSettings = computed(() => useSettingsStore().settings.worktrees)
@@ -77,6 +77,8 @@ function formatted(value: number, unit: NumericSettingUnit): string {
         <p class="gc-settings-effect-value">{{ accentLabel }}</p>
         <h3>{{ SETTINGS_DETAIL_COPY.fontSize }}</h3>
         <p class="gc-settings-effect-value">{{ fontSizePx }} px</p>
+        <h3>{{ SETTINGS_DETAIL_COPY.interfaceScale }}</h3>
+        <p class="gc-settings-effect-value">{{ interfaceScalePercent }}%</p>
         <h3>{{ SETTINGS_DETAIL_COPY.contentWidth }}</h3>
         <p class="gc-settings-effect-value">{{ contentWidthLabel }}</p>
       </section>

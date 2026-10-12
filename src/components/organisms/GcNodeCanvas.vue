@@ -15,6 +15,7 @@ import GcCanvasEdgeLabel from '@/components/atoms/GcCanvasEdgeLabel.vue'
 import GcCanvasPort from '@/components/atoms/GcCanvasPort.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { calculateCanvasFit, canvasRectIntersects, useCanvasViewport } from '@/composables/useCanvasViewport'
+import { canvasPixelRatio, interfaceCoordinateScale } from '@/composables/interfaceScale'
 import type { CanvasFitInsets, CanvasRect } from '@/composables/useCanvasViewport'
 import { CANVAS_ARROW, CANVAS_KEYBOARD, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES } from '@/constants/flows'
@@ -112,8 +113,9 @@ function fitInsets(): CanvasFitInsets {
   const toolbarBounds = toolbar.getBoundingClientRect()
   if (toolbarBounds.width <= 0 || toolbarBounds.height <= 0) return insets
   const hostBounds = host.getBoundingClientRect()
-  const overlay: CanvasRect = { left: toolbarBounds.left - hostBounds.left,
-    top: toolbarBounds.top - hostBounds.top, width: toolbarBounds.width, height: toolbarBounds.height }
+  const scale = interfaceCoordinateScale()
+  const overlay: CanvasRect = { left: (toolbarBounds.left - hostBounds.left) / scale,
+    top: (toolbarBounds.top - hostBounds.top) / scale, width: toolbarBounds.width / scale, height: toolbarBounds.height / scale }
   const fit = calculateCanvasFit(fitBounds.value, canvasViewport.hostSize.value, insets)
   const obstructed = props.graph.nodes.some(node => canvasRectIntersects(overlay, {
     left: fit.offset.x + position(node).x * fit.zoom,
@@ -128,6 +130,13 @@ const canvasViewport = useCanvasViewport(() => ({ width: sceneWidth.value, heigh
   event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom, fitInsets,
   () => fitBounds.value, () => canvasViewport.interactionRevision.value === fittedRevision,
   () => { const entry = flowEntryNode(props.graph); return entry === undefined ? undefined : position(entry).x })
+const stageOffset = computed(() => {
+  const ratio = canvasPixelRatio()
+  return {
+    x: Math.round(canvasViewport.offset.value.x * ratio) / ratio,
+    y: Math.round(canvasViewport.offset.value.y * ratio) / ratio,
+  }
+})
 const minimapNodes = computed(() => props.graph.nodes.map(node => ({ id: node.id, ...position(node),
   width: FLOW_CANVAS.nodeWidth, height: flowNodeHeight(node), priority: 'primary' as const })))
 const graphSignature = computed(() => JSON.stringify({
@@ -176,8 +185,8 @@ function pointAt(clientX: number, clientY: number): { x: number; y: number } {
   const left = bounds?.left ?? 0
   const top = bounds?.top ?? 0
   return {
-    x: (clientX - left - canvasViewport.offset.value.x) / canvasViewport.zoom.value,
-    y: (clientY - top - canvasViewport.offset.value.y) / canvasViewport.zoom.value,
+    x: ((clientX - left) / interfaceCoordinateScale() - canvasViewport.offset.value.x) / canvasViewport.zoom.value,
+    y: ((clientY - top) / interfaceCoordinateScale() - canvasViewport.offset.value.y) / canvasViewport.zoom.value,
   }
 }
 
@@ -255,8 +264,8 @@ function movePointer(event: PointerEvent): void {
       height: Math.abs(end.y - start.y),
     }
   } else {
-    const dx = (event.clientX - gesture.x) / canvasViewport.zoom.value
-    const dy = (event.clientY - gesture.y) / canvasViewport.zoom.value
+    const dx = (event.clientX - gesture.x) / interfaceCoordinateScale() / canvasViewport.zoom.value
+    const dy = (event.clientY - gesture.y) / interfaceCoordinateScale() / canvasViewport.zoom.value
     previews.value = Object.fromEntries(gesture.ids.flatMap(id => {
       const original = gesture?.positions[id]
       return original === undefined ? [] : [[id, { x: snap(original.x + dx), y: snap(original.y + dy) }]]
@@ -335,8 +344,8 @@ function insert(type: string, x: number, y: number): void {
 
 function insertAtCenter(type: string): void {
   const bounds = canvasHost.value?.element?.getBoundingClientRect()
-  const x = ((bounds?.width ?? sceneWidth.value) / 2 - canvasViewport.offset.value.x) / canvasViewport.zoom.value
-  const y = ((bounds?.height ?? sceneHeight.value) / 2 - canvasViewport.offset.value.y) / canvasViewport.zoom.value
+  const x = ((bounds?.width ?? sceneWidth.value) / interfaceCoordinateScale() / 2 - canvasViewport.offset.value.x) / canvasViewport.zoom.value
+  const y = ((bounds?.height ?? sceneHeight.value) / interfaceCoordinateScale() / 2 - canvasViewport.offset.value.y) / canvasViewport.zoom.value
   insert(type, x, y)
 }
 
@@ -345,8 +354,8 @@ function dropType(event: DragEvent): void {
   const type = event.dataTransfer?.getData('text/plain')
   if (type === undefined || !FLOW_NODE_TYPES.some(entry => entry.type === type)) return
   const bounds = canvasHost.value?.element?.getBoundingClientRect()
-  const x = ((event.clientX - (bounds?.left ?? 0)) - canvasViewport.offset.value.x) / canvasViewport.zoom.value
-  const y = ((event.clientY - (bounds?.top ?? 0)) - canvasViewport.offset.value.y) / canvasViewport.zoom.value
+  const x = ((event.clientX - (bounds?.left ?? 0)) / interfaceCoordinateScale() - canvasViewport.offset.value.x) / canvasViewport.zoom.value
+  const y = ((event.clientY - (bounds?.top ?? 0)) / interfaceCoordinateScale() - canvasViewport.offset.value.y) / canvasViewport.zoom.value
   insert(type, x, y)
 }
 
@@ -441,7 +450,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
     @dragover.prevent
     @drop="dropType"
   >
-    <div class="node-canvas-stage" :style="{ transform: `translate(${canvasViewport.offset.value.x}px, ${canvasViewport.offset.value.y}px) scale(${canvasViewport.zoom.value})`, width: `${sceneWidth}px`, height: `${sceneHeight}px` }">
+    <div class="node-canvas-stage" :style="{ transform: `translate(${stageOffset.x}px, ${stageOffset.y}px) scale(${canvasViewport.zoom.value})`, width: `${sceneWidth}px`, height: `${sceneHeight}px` }">
       <svg class="node-canvas-wires" :width="sceneWidth" :height="sceneHeight" @pointerdown="startBackground">
         <defs><marker id="flow-canvas-arrow" :viewBox="CANVAS_ARROW.viewBox" :refX="CANVAS_ARROW.refX" :refY="CANVAS_ARROW.refY" :markerWidth="CANVAS_ARROW.size" :markerHeight="CANVAS_ARROW.size" orient="auto-start-reverse"><path :d="CANVAS_ARROW.path" class="node-canvas-arrow" /></marker></defs>
         <template v-for="edge in graph.edges" :key="edge.id">

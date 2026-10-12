@@ -28,7 +28,8 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
 import { flushWorktreeViewPatchesOnClose } from '@/composables/useWorktreeViewPersistence'
-import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT, VIEW_SHORTCUTS } from '@/constants/keyboardShortcuts'
+import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT, VIEW_SHORTCUTS, ZOOM_IN_SHORTCUT, ZOOM_OUT_SHORTCUT, ZOOM_RESET_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { DEFAULT_INTERFACE_SCALE_PERCENT, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MIN_INTERFACE_SCALE_PERCENT } from '@/constants/settings'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
@@ -73,6 +74,21 @@ let stopCloseRequest: (() => void) | null = null
 let mounted = false
 
 function onKeydown(event: KeyboardEvent): void {
+  if (matchesKeyboardShortcut(event, ZOOM_IN_SHORTCUT)) {
+    event.preventDefault()
+    if (settings.loaded) void settings.setInterfaceScalePercent(Math.min(MAX_INTERFACE_SCALE_PERCENT, settings.interfaceScalePercent + INTERFACE_SCALE_STEP_PERCENT))
+    return
+  }
+  if (matchesKeyboardShortcut(event, ZOOM_OUT_SHORTCUT)) {
+    event.preventDefault()
+    if (settings.loaded) void settings.setInterfaceScalePercent(Math.max(MIN_INTERFACE_SCALE_PERCENT, settings.interfaceScalePercent - INTERFACE_SCALE_STEP_PERCENT))
+    return
+  }
+  if (matchesKeyboardShortcut(event, ZOOM_RESET_SHORTCUT)) {
+    event.preventDefault()
+    if (settings.loaded) void settings.setInterfaceScalePercent(DEFAULT_INTERFACE_SCALE_PERCENT)
+    return
+  }
   if (matchesKeyboardShortcut(event, OPEN_SETTINGS_SHORTCUT)) {
     event.preventDefault()
     shell.openSettings()

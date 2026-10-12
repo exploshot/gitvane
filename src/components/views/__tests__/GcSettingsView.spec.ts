@@ -33,7 +33,7 @@ enableAutoUnmount(afterEach)
 const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGraphCacheRows: 23, worktreeViewStateRows: 4, appSettingsRows: 1, workspaceSessionRows: 2 }
 const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
-const appearance = { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' }
+const appearance = { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, scalePercent: 100, contentWidth: 'fluid' }
 const defaults = { general: { restoreSessionOnLaunch: false }, appearance, diffLayout: 'unified', dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} },
   agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
   sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU,
@@ -382,6 +382,23 @@ describe('GcSettingsView', () => {
     await flushPromises()
     expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { ...appearance, theme: 'light' } })
     expect(document.documentElement.dataset.gcTheme).toBe('light')
+  })
+
+  it('previews and persists the whole-interface scale', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="appearance"]').trigger('click')
+    const scale = wrapper.get('#gc-interface-scale')
+    const input = scale.element as HTMLInputElement
+    expect(input.min).toBe('80')
+    expect(input.max).toBe('200')
+    expect(input.step).toBe('10')
+    input.value = '150'
+    await scale.trigger('input')
+    expect(document.documentElement.style.zoom).toBe('150%')
+    expect(commands.saveAppSettings).not.toHaveBeenCalled()
+    await scale.trigger('change')
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { ...appearance, scalePercent: 150 } })
   })
 
   it('previews and persists accent, font size, spacious density and readable width', async () => {

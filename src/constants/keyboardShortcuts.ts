@@ -12,6 +12,7 @@ export interface KeyboardShortcut {
   readonly modifiers: readonly KeyboardShortcutModifier[]
   readonly keys: readonly string[]
   readonly code?: string
+  readonly shiftAgnostic?: boolean
 }
 
 export const OPEN_SETTINGS_SHORTCUT: KeyboardShortcut = {
@@ -22,6 +23,21 @@ export const OPEN_SETTINGS_SHORTCUT: KeyboardShortcut = {
 export const OPEN_SHORTCUTS_MODAL_SHORTCUT: KeyboardShortcut = {
   id: 'workspace-open-shortcuts', group: 'Workspace', label: 'Show keyboard shortcuts',
   modifiers: ['Mod'], keys: ['/'],
+}
+
+export const ZOOM_IN_SHORTCUT: KeyboardShortcut = {
+  id: 'workspace-zoom-in', group: 'Workspace', label: 'Zoom in',
+  modifiers: ['Mod'], keys: ['=', '+'], shiftAgnostic: true,
+}
+
+export const ZOOM_OUT_SHORTCUT: KeyboardShortcut = {
+  id: 'workspace-zoom-out', group: 'Workspace', label: 'Zoom out',
+  modifiers: ['Mod'], keys: ['-'],
+}
+
+export const ZOOM_RESET_SHORTCUT: KeyboardShortcut = {
+  id: 'workspace-zoom-reset', group: 'Workspace', label: 'Reset interface zoom',
+  modifiers: ['Mod'], keys: ['0'],
 }
 
 export const STAGE_SELECTED_FILE_SHORTCUT: KeyboardShortcut = {
@@ -177,6 +193,9 @@ export const ISSUE_OPEN_IN_PROVIDER_SHORTCUT: KeyboardShortcut = {
 export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
   OPEN_SETTINGS_SHORTCUT,
   OPEN_SHORTCUTS_MODAL_SHORTCUT,
+  ZOOM_IN_SHORTCUT,
+  ZOOM_OUT_SHORTCUT,
+  ZOOM_RESET_SHORTCUT,
   STAGE_SELECTED_FILE_SHORTCUT,
   UNSTAGE_SELECTED_FILE_SHORTCUT,
   COMMIT_SHORTCUT,
@@ -244,8 +263,10 @@ export function activeKeyboardBinding(id: string): string | undefined {
 
 export function mergeKeyboardBindings(bindings: Readonly<Record<string, string>>): Readonly<Record<string, KeyboardShortcut>> {
   const ids = new Set(KEYBOARD_SHORTCUTS.map(shortcut => shortcut.id))
-  if (Object.entries(bindings).some(([id, chord]) => !ids.has(id) || !validKeyboardChord(chord)
-    || keyboardBindingConflict(id, chord, bindings) !== null)) {
+  const savedChords = Object.entries(bindings)
+  if (savedChords.some(([id, chord]) => !ids.has(id) || !validKeyboardChord(chord)
+    || reservedKeyboardChordConflict(chord) !== null)
+    || new Set(savedChords.map(([, chord]) => chord)).size !== savedChords.length) {
     throw new Error(KEYBOARD_BINDING_COPY.unknown)
   }
   return Object.fromEntries(KEYBOARD_SHORTCUTS.map(shortcut => [shortcut.id, resolvedKeyboardShortcut(shortcut, bindings)]))
@@ -277,20 +298,39 @@ export function chordFromKeyboardEvent(event: KeyboardEvent, isMac = isMacOsPlat
 }
 
 export function keyboardBindingConflict(id: string, chord: string, bindings: Readonly<Record<string, string>>, isMac = isMacOsPlatform()): string | null {
-  const reserved = RESERVED_OS_CHORDS.find(entry => entry.chord === chord && (isMac ? entry.platform === 'mac' : entry.platform === 'other'))
-  if (reserved !== undefined) return KEYBOARD_BINDING_COPY.reserved(reserved.label)
-  const other = KEYBOARD_SHORTCUTS.find(shortcut => shortcut.id !== id && (bindings[shortcut.id] ?? defaultKeyboardChord(shortcut)) === chord)
+  const reserved = reservedKeyboardChordConflict(chord, isMac)
+  if (reserved !== null) return reserved
+  const other = KEYBOARD_SHORTCUTS.find(shortcut => shortcut.id !== id && keyboardChordsCollide(shortcut, bindings, chord))
   return other === undefined ? null : KEYBOARD_BINDING_COPY.conflict(other.label)
+}
+
+function keyboardChordsCollide(shortcut: KeyboardShortcut, bindings: Readonly<Record<string, string>>, chord: string): boolean {
+  const bound = bindings[shortcut.id] ?? defaultKeyboardChord(shortcut)
+  if (bound === chord) return true
+  if (shortcut.shiftAgnostic !== true || bindings[shortcut.id] !== undefined) return false
+  return withoutShift(bound) === withoutShift(chord)
+}
+
+function withoutShift(chord: string): string {
+  return chord.split('+').filter(part => part !== 'Shift').join('+')
+}
+
+function reservedKeyboardChordConflict(chord: string, isMac = isMacOsPlatform()): string | null {
+  const reserved = RESERVED_OS_CHORDS.find(entry => entry.chord === chord && (isMac ? entry.platform === 'mac' : entry.platform === 'other'))
+  return reserved === undefined ? null : KEYBOARD_BINDING_COPY.reserved(reserved.label)
 }
 
 export function resolvedKeyboardShortcut(shortcut: KeyboardShortcut, bindings: Readonly<Record<string, string>> = activeBindings): KeyboardShortcut {
   const chord = bindings[shortcut.id]
-  if (chord === undefined) return shortcut
+  if (chord === undefined) {
+    if (Object.values(bindings).some(saved => keyboardChordsCollide(shortcut, {}, saved))) return { ...shortcut, modifiers: [], keys: [], code: undefined }
+    return shortcut
+  }
   if (!validKeyboardChord(chord)) throw new Error(KEYBOARD_BINDING_COPY.unknown)
   const parts = chord.split('+')
   const key = parts.pop()
   if (key === undefined) return shortcut
-  return { ...shortcut, modifiers: parts as KeyboardShortcutModifier[], keys: [key], code: key }
+  return { ...shortcut, modifiers: parts as KeyboardShortcutModifier[], keys: [key], code: key, shiftAgnostic: undefined }
 }
 
 export interface ViewShortcut {
@@ -322,7 +362,7 @@ export function matchesKeyboardShortcut(event: KeyboardEvent, shortcut: Keyboard
     ? shortcut.keys.includes(event.key)
     : event.code === shortcut.code
   return hasMod === requiresMod && !hasOtherMod && event.altKey === requiresAlt
-    && event.shiftKey === requiresShift && matchesKey
+    && (shortcut.shiftAgnostic === true || event.shiftKey === requiresShift) && matchesKey
 }
 
 export function ignoresKeyboardShortcutTarget(target: EventTarget | null): boolean {

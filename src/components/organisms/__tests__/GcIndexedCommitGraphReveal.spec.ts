@@ -6,6 +6,7 @@ import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vu
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphCanvas from '@/components/molecules/GcCommitGraphCanvas.vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { applyInterfaceScale } from '@/composables/interfaceScale'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_HOVER, COMMIT_HOVER_KEYS } from '@/constants/commitHover'
@@ -19,7 +20,7 @@ const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitInd
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks() })
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { applyInterfaceScale(100); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const TOTAL = 1_000_000
 const OLD_POSITION = 500_000
 function commitAt(index: number): CommitNode {
@@ -222,6 +223,7 @@ it('does not repeat a clean worktree reveal after a status refresh', async () =>
 })
 
 it('keeps the indexed virtualizer and emits only a Ctrl drag drop on hydrated commits', async () => {
+  applyInterfaceScale(150)
   commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
   const commits = Array.from({ length: 3 }, (_, index) => commitAt(index))
   const wrapper = mount(GcIndexedCommitGraph, {
@@ -250,10 +252,11 @@ it('keeps the indexed virtualizer and emits only a Ctrl drag drop on hydrated co
   expect(fire(source, 'dragstart', { ctrlKey: false }).defaultPrevented).toBe(true)
   expect(wrapper.find('[data-reorder-status]').exists()).toBe(false)
   fire(source, 'dragstart', { ctrlKey: true })
-  fire(wrapper.get('[data-ui="indexed-history-scroll"]').element, 'dragover', { clientY: 2 * INDEX_ROW_HEIGHT + 1, ctrlKey: true })
+  const scaledClientY = Math.round((2 * INDEX_ROW_HEIGHT + 1) * 1.5)
+  fire(wrapper.get('[data-ui="indexed-history-scroll"]').element, 'dragover', { clientY: scaledClientY, ctrlKey: true })
   await nextTick()
   expect(wrapper.findAll('[data-reorder-indicator]')).toHaveLength(1)
-  fire(wrapper.get('[data-ui="indexed-history-scroll"]').element, 'drop', { clientY: 2 * INDEX_ROW_HEIGHT + 1, ctrlKey: true })
+  fire(wrapper.get('[data-ui="indexed-history-scroll"]').element, 'drop', { clientY: scaledClientY, ctrlKey: true })
   expect(wrapper.emitted('reorder')).toEqual([[{ sourceSha: commits[0]!.sha, targetSha: commits[2]!.sha, before: true }]])
 })
 

@@ -30,6 +30,7 @@ import type { HistoryReorderDrop } from '@/composables/historyReorder'
 import { useHistoryReorderModifier } from '@/composables/useHistoryReorderModifier'
 import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
+import { interfaceCoordinateScale } from '@/composables/interfaceScale'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -298,7 +299,7 @@ function onDragOver(event: DragEvent): void {
   if (dragSource.value === null || container.value === null) return
   event.preventDefault()
   dragControlHeld.value = event.ctrlKey
-  const y = event.clientY - container.value.getBoundingClientRect().top + logical.value
+  const y = (event.clientY - container.value.getBoundingClientRect().top) / interfaceCoordinateScale() + logical.value
   const index = Math.floor(y / INDEX_ROW_HEIGHT)
   const row = rows.value.find(candidate => candidate.index === index)
   const before = y / INDEX_ROW_HEIGHT - index < HISTORY_REORDER_TOP_HALF

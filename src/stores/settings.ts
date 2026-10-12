@@ -7,11 +7,13 @@ import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { KEYBOARD_BINDING_COPY, KEYBOARD_SHORTCUTS, keyboardBindingConflict, setActiveKeyboardBindings, validKeyboardChord } from '@/constants/keyboardShortcuts'
 import { DEFAULT_PERFORMANCE_SETTINGS, PERFORMANCE_COPY, PERFORMANCE_FIELDS } from '@/constants/performance'
 import type { PerformanceKey } from '@/constants/performance'
-import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, AGENT_SETTINGS_COPY, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
+import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, AGENT_SETTINGS_COPY, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MAX_UI_FONT_SIZE_PX, MIN_INTERFACE_SCALE_PERCENT, MIN_UI_FONT_SIZE_PX, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { AgentSettingsStatus, AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
 import { readStoredJson } from '@/utils/storedJson'
+import { applyInterfaceScale } from '@/composables/interfaceScale'
+import { useMessagesStore } from '@/stores/messages'
 
 export type ResolvedAppSettings = AppSettings & { diffLayout: DiffMode } & Required<Pick<AppSettings, 'performance' | 'keyboard' | 'agents' | 'sandboxing' | 'worktrees'>>
 
@@ -32,6 +34,7 @@ interface SettingsStoreState {
   sessionNoticeDismissed: boolean
   savedWorkspaceTabCount: number | null
   savedWorkspaceTabSequence: number
+  interfaceScaleTargetPercent: number
 }
 
 let persistChain: Promise<unknown> = Promise.resolve()
@@ -41,7 +44,7 @@ let systemThemeQuery: MediaQueryList | null = null
 function defaultSettings(): ResolvedAppSettings {
   return {
     general: { restoreSessionOnLaunch: false },
-    appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: DEFAULT_UI_FONT_SIZE_PX, contentWidth: 'fluid' },
+    appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: DEFAULT_UI_FONT_SIZE_PX, scalePercent: DEFAULT_INTERFACE_SCALE_PERCENT, contentWidth: 'fluid' },
     diffLayout: DEFAULT_DIFF_LAYOUT,
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
@@ -89,13 +92,14 @@ function applyTheme(theme: AppearanceTheme): void {
     : theme
 }
 
-function applyAppearance(appearance: AppSettings['appearance']): void {
+function applyAppearance(appearance: AppSettings['appearance'], scalePercent: number): void {
   applyDensity(appearance.density)
   applyTheme(appearance.theme)
   if (typeof document === 'undefined') return
   const root = document.documentElement
   root.dataset[ACCENT_DOCUMENT_ATTRIBUTE] = appearance.accent
   root.dataset[CONTENT_WIDTH_DOCUMENT_ATTRIBUTE] = appearance.contentWidth
+  applyInterfaceScale(scalePercent)
   const fontSizePx = appearance.fontSizePx ?? DEFAULT_UI_FONT_SIZE_PX
   root.style.setProperty(UI_FONT_SIZE_TOKEN, `${fontSizePx}px`)
   root.style.setProperty(UI_FONT_OFFSET_TOKEN, `${fontSizePx - DEFAULT_UI_FONT_SIZE_PX}px`)
@@ -119,6 +123,7 @@ export const useSettingsStore = defineStore('settings', {
     sessionNoticeDismissed: false,
     savedWorkspaceTabCount: null,
     savedWorkspaceTabSequence: FIRST_SESSION_COUNT_SEQUENCE,
+    interfaceScaleTargetPercent: DEFAULT_INTERFACE_SCALE_PERCENT,
   }),
   getters: {
     density(state): SurfaceDensity {
@@ -132,6 +137,9 @@ export const useSettingsStore = defineStore('settings', {
     },
     fontSizePx(state): number {
       return state.settings.appearance.fontSizePx ?? DEFAULT_UI_FONT_SIZE_PX
+    },
+    interfaceScalePercent(state): number {
+      return state.interfaceScaleTargetPercent
     },
     contentWidth(state): AppSettings['appearance']['contentWidth'] {
       return state.settings.appearance.contentWidth
@@ -190,7 +198,7 @@ export const useSettingsStore = defineStore('settings', {
       return this.persist(current => ({ ...current, sandboxing: { ...current.sandboxing, [key]: value } }))
     },
     initializeAppearance(): void {
-      applyAppearance(this.settings.appearance)
+      applyAppearance(this.settings.appearance, this.interfaceScaleTargetPercent)
     },
     load(): Promise<boolean> {
       const inFlight = settingsLoads.get(this)
@@ -208,10 +216,11 @@ export const useSettingsStore = defineStore('settings', {
           const resolved = resolveSettings(result.data)
           setActiveKeyboardBindings(resolved.keyboard.bindings)
           this.settings = resolved
+          this.interfaceScaleTargetPercent = resolved.appearance.scalePercent ?? DEFAULT_INTERFACE_SCALE_PERCENT
           this.loaded = true
           this.error = null
           toasts.remove(SETTINGS_TOAST_KEYS.load)
-          applyAppearance(this.settings.appearance)
+          applyAppearance(this.settings.appearance, this.interfaceScaleTargetPercent)
           await this.migrateReviewDiffLayout()
           return true
         } catch {
@@ -272,33 +281,38 @@ export const useSettingsStore = defineStore('settings', {
       const generation = ++this.persistGeneration
       this.settings = next
       setActiveKeyboardBindings(next.keyboard.bindings)
-      applyAppearance(next.appearance)
+      applyAppearance(next.appearance, this.interfaceScaleTargetPercent)
       this.saving = true
       const toasts = useToastStore()
       try {
         const result = await commands.saveAppSettings(next)
         if (result.status === 'error') {
-          this.rollback(generation, previous, SETTINGS_COPY.saveFailed)
-          toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: SETTINGS_COPY.saveFailed })
+          this.rollback(generation, previous, next, SETTINGS_COPY.saveFailed)
+          useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.save, severity: 'error', source: SETTINGS_COPY.title, text: SETTINGS_COPY.saveFailed })
           return false
         }
         this.error = null
         toasts.remove(SETTINGS_TOAST_KEYS.save)
         return true
       } catch {
-        this.rollback(generation, previous, SETTINGS_COPY.saveFailed)
-        toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: SETTINGS_COPY.saveFailed })
+        this.rollback(generation, previous, next, SETTINGS_COPY.saveFailed)
+        useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.save, severity: 'error', source: SETTINGS_COPY.title, text: SETTINGS_COPY.saveFailed })
         return false
       } finally {
         this.saving = false
       }
     },
-    rollback(generation: number, previous: ResolvedAppSettings, message: string): void {
+    rollback(generation: number, previous: ResolvedAppSettings, attempted: ResolvedAppSettings, message: string): void {
       this.error = message
       if (generation !== this.persistGeneration) return
       this.settings = previous
       setActiveKeyboardBindings(previous.keyboard.bindings)
-      applyAppearance(previous.appearance)
+      const attemptedScale = attempted.appearance.scalePercent ?? DEFAULT_INTERFACE_SCALE_PERCENT
+      const previousScale = previous.appearance.scalePercent ?? DEFAULT_INTERFACE_SCALE_PERCENT
+      if (attemptedScale !== previousScale && this.interfaceScaleTargetPercent === attemptedScale) {
+        this.interfaceScaleTargetPercent = previousScale
+      }
+      applyAppearance(previous.appearance, this.interfaceScaleTargetPercent)
     },
     persist(mutate: (current: ResolvedAppSettings) => ResolvedAppSettings): Promise<boolean> {
       const queued = persistChain.then(() => this.writeSettings(mutate(this.settings)))
@@ -352,6 +366,15 @@ export const useSettingsStore = defineStore('settings', {
     setFontSizePx(fontSizePx: number): Promise<boolean> {
       if (!Number.isInteger(fontSizePx) || fontSizePx < MIN_UI_FONT_SIZE_PX || fontSizePx > MAX_UI_FONT_SIZE_PX) return Promise.resolve(false)
       return this.persist(current => ({ ...current, appearance: { ...current.appearance, fontSizePx } }))
+    },
+    setInterfaceScalePercent(scalePercent: number): Promise<boolean> {
+      if (!this.loaded) return Promise.resolve(false)
+      if (!Number.isInteger(scalePercent) || scalePercent < MIN_INTERFACE_SCALE_PERCENT || scalePercent > MAX_INTERFACE_SCALE_PERCENT
+        || (scalePercent - MIN_INTERFACE_SCALE_PERCENT) % INTERFACE_SCALE_STEP_PERCENT !== 0) return Promise.resolve(false)
+      if (scalePercent === this.interfaceScaleTargetPercent) return Promise.resolve(true)
+      this.interfaceScaleTargetPercent = scalePercent
+      applyInterfaceScale(scalePercent)
+      return this.persist(current => ({ ...current, appearance: { ...current.appearance, scalePercent } }))
     },
     setContentWidth(contentWidth: AppSettings['appearance']['contentWidth']): Promise<boolean> {
       return this.persist(current => ({ ...current, appearance: { ...current.appearance, contentWidth } }))

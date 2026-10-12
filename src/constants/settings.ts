@@ -60,6 +60,11 @@ export const FIRST_SESSION_COUNT_SEQUENCE = 0
 export const MIN_UI_FONT_SIZE_PX = 12
 export const MAX_UI_FONT_SIZE_PX = 18
 export const DEFAULT_UI_FONT_SIZE_PX = 13
+export const MIN_INTERFACE_SCALE_PERCENT = 80
+export const MAX_INTERFACE_SCALE_PERCENT = 200
+export const DEFAULT_INTERFACE_SCALE_PERCENT = 100
+export const INTERFACE_SCALE_STEP_PERCENT = 10
+export const INTERFACE_SCALE_EVENT = 'gc-interface-scale'
 
 export const SETTINGS_COPY = {
   prAutoSyncLabel: PR_AUTO_SYNC_COPY.label,
@@ -84,6 +89,8 @@ export const SETTINGS_COPY = {
   accentHint: 'Colours used for selection, focus and actions.',
   fontSizeLabel: 'UI font size',
   fontSizeHint: `Adjust interface text from ${MIN_UI_FONT_SIZE_PX} to ${MAX_UI_FONT_SIZE_PX} pixels.`,
+  interfaceScaleLabel: 'Interface scale',
+  interfaceScaleHint: `Scale the entire interface from ${MIN_INTERFACE_SCALE_PERCENT}% to ${MAX_INTERFACE_SCALE_PERCENT}%.`,
   contentWidthLabel: 'Content width',
   contentWidthHint: 'Choose a full-width or narrower reading layout.',
   previewTitle: 'Appearance preview',
@@ -274,6 +281,7 @@ export const SETTINGS_DETAIL_COPY = {
   theme: 'Current theme', themeEffect: 'Applied across the entire interface.',
   accent: 'Current accent',
   fontSize: 'Current font size',
+  interfaceScale: 'Current interface scale',
   contentWidth: 'Current content width',
   shortcuts: 'Available shortcuts', keyboardEffect: 'Shortcuts can be changed in Settings.',
   performanceEffect: 'Current performance',

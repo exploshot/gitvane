@@ -68,6 +68,8 @@ mod graph;
 mod help;
 #[path = "../history.rs"]
 mod history;
+#[path = "../interface_scale_settings.rs"]
+mod interface_scale_settings;
 #[path = "../issue_browse.rs"]
 mod issue_browse;
 #[path = "../job.rs"]

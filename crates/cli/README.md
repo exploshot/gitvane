@@ -66,8 +66,10 @@ and the selected repository's settings under `repository`. Structural merge
 resolution is enabled when a repository has no saved settings row. Use
 `gv --repo PATH repo settings set repository.structuralMergeEnabled false` to
 disable it for that repository. Application keys use the `app.` prefix, such as
-`app.appearance.fontSizePx` and `app.branchIntegration.defaultOperation`.
-`set` accepts one typed key and value at a time.
+`app.appearance.fontSizePx`, `app.appearance.scalePercent`, and
+`app.branchIntegration.defaultOperation`. `gv settings get
+app.appearance.scalePercent` reads the shared appearance scale; `set` accepts
+one typed key and value at a time.
 
 Human `status` and `conflicts list` paths are relative to the invocation
 directory when `status.relativePaths` is true (the Git default). Setting it to

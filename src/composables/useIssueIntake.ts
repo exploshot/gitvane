@@ -178,8 +178,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   const nextSyncAt = ref(0)
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
     repoPath: () => props.repoPath, subject: () => copy.linkLoading,
-    failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
-    cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
+    cancelled: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization'
+      || state.value.kind === 'credentialStoreUnavailable' })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
     repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
     identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest.value]),

@@ -142,11 +142,12 @@ impl LiveJobController {
             }
             LiveOperation::LayerFetch { name } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
                 match name {
-                    Some(name) => workspace_runtime::guest_layers::fetch(data, &name)
+                    Some(name) => workspace_runtime::guest_layers::fetch(data, &name, &fetcher)
                         .await
                         .map(|status| LiveResult::LayerFetched(vec![status])),
-                    None => workspace_runtime::guest_layers::fetch_all(data)
+                    None => workspace_runtime::guest_layers::fetch_all(data, &fetcher)
                         .await
                         .map(LiveResult::LayerFetched),
                 }

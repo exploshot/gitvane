@@ -7798,7 +7798,6 @@ dependencies = [
  "glob",
  "libc",
  "notify",
- "providers",
  "rustix",
  "serde",
  "serde-saphyr",

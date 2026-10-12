@@ -58,12 +58,13 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
             Output::new(STATUS_COMMAND, &statuses, text)
         }
         LayerCommand::Fetch { name, all } => {
+            let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
             let statuses = if all {
-                guest_layers::fetch_all(&root).await?
+                guest_layers::fetch_all(&root, &fetcher).await?
             } else {
                 let name =
                     name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?;
-                vec![guest_layers::fetch(&root, &name).await?]
+                vec![guest_layers::fetch(&root, &name, &fetcher).await?]
             };
             let text = statuses
                 .iter()

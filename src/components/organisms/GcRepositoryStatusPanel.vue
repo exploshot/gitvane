@@ -65,7 +65,7 @@ watch(() => [store.error, stagingError.value] as const, ([repositoryFailure, sta
 
 watch(() => status.value !== null && !valid.value, invalid => {
   if (invalid) messages.add({ key: `status-panel:${repoPath.value}:${SHELL_COPY.invalidDto}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: SHELL_COPY.invalidDto })
-})
+}, { immediate: true })
 
 const stageableRows = () => filtered.value.filter(row => row.group !== 'staged')
 const unstageableRows = () => filtered.value.filter(row => row.group === 'staged')

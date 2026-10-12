@@ -76,6 +76,8 @@ const PNPM_CACHE_VOLUME = 'ngg-pnpm-store'
 const PNPM_STORE_SETTING = 'pnpm_config_store_dir'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
+const CARGO_NET_OFFLINE = 'CARGO_NET_OFFLINE'
+const CARGO_NET_OFFLINE_VALUE = 'true'
 const CARGO_DENY_HOME_PATH = '/opt/cargo-deny'
 const CARGO_DENY_HOME_VOLUME = 'ngg-cargo-deny-home'
 const CARGO_GIT_PATH = '/usr/local/cargo/git'
@@ -330,12 +332,6 @@ export class Ci {
     await fetch.sync()
   }
 
-  private registrySeed(): Directory {
-    return dag.container().from(RUST_IMAGE)
-      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME), { sharing: CacheSharingMode.Locked })
-      .directory(CARGO_REGISTRY_PATH)
-  }
-
   private muslPlatform(target: string): Platform {
     const platform = MUSL_PLATFORMS[target]
     if (platform === undefined) throw new Error(MUSL_TARGET_UNSUPPORTED)
@@ -362,7 +358,8 @@ export class Ci {
       .withEnvVariable(`CARGO_TARGET_${targetEnvironment}_LINKER`, 'gcc')
       .withEnvVariable('CC', 'gcc')
       .withEnvVariable('AR', 'ar')
-      .withDirectory(CARGO_REGISTRY_PATH, this.registrySeed())
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withDirectory('/src', source, { include: RUST_SOURCE })
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
@@ -492,7 +489,8 @@ export class Ci {
       .withEnvVariable('LIBZ_SYS_STATIC', '1')
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
-      .withDirectory(CARGO_REGISTRY_PATH, this.registrySeed())
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
@@ -640,7 +638,8 @@ export class Ci {
         'python3',
       ])
     const container = this.withInstalledToolchain(packaged, source)
-      .withDirectory(CARGO_REGISTRY_PATH, this.registrySeed())
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
@@ -787,6 +786,7 @@ export class Ci {
 
   private async cargoLockBody(source: Directory): Promise<File> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+      .withoutEnvVariable(CARGO_NET_OFFLINE)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME), { sharing: CacheSharingMode.Locked })
       .withExec(['cargo', 'generate-lockfile'])
       .withExec([
@@ -1238,7 +1238,8 @@ export class Ci {
         .withEnvVariable('LIBZ_SYS_STATIC', '1')
         .withMountedDirectory('/opt/macos-sdk', macosSdk)
         .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
-        .withDirectory(CARGO_REGISTRY_PATH, this.registrySeed())
+        .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+        .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
         .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
         .withWorkdir('/src')
         .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
@@ -1513,7 +1514,8 @@ export class Ci {
       .withEnvVariable('LIBZ_SYS_STATIC', '1')
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
-      .withDirectory(CARGO_REGISTRY_PATH, this.registrySeed())
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
@@ -1551,7 +1553,8 @@ export class Ci {
       .withEnvVariable('LIBZ_SYS_STATIC', '1')
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
-      .withDirectory(CARGO_REGISTRY_PATH, this.registrySeed())
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
@@ -1803,7 +1806,8 @@ export class Ci {
       .withEnvVariable('LIBZ_SYS_STATIC', '1')
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
-      .withDirectory(CARGO_REGISTRY_PATH, this.registrySeed())
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))

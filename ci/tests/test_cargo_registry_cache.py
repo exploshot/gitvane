@@ -8,10 +8,10 @@ SOURCE = ROOT / 'ci/src/index.ts'
 PUBLIC_ENTRY_FLOOR = 40
 REGISTRY_ENTRY_FLOOR = 40
 PRIVATE_BODY_FLOOR = 40
-LANE_SEED_FLOOR = 7
+LANE_MOUNT_FLOOR = 7
 CARGO_COMMAND_FLOOR = 9
 REGISTRY_MOUNT = '.withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME)'
-REGISTRY_SEED = '.withDirectory(CARGO_REGISTRY_PATH, this.registrySeed())'
+OFFLINE_ENV = '.withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)'
 METHOD_CALL = re.compile(r'this\.(\w+)\s*\(')
 CARGO_COMMAND = re.compile(r"cargo(?:',\s*'|\s+)(fetch|install|generate-lockfile|update|metadata)")
 
@@ -125,11 +125,15 @@ class CargoRegistryCache(unittest.TestCase):
         bodies = [name for name in methods if name.endswith('Body')]
         entries = [(name, registry_paths(name, methods)) for name in public]
         entries = [(name, paths) for name, paths in entries if paths and name != 'cargoLock']
-        seeds = [(name, body) for name, body in methods.items() if REGISTRY_SEED in body]
+        lane_mounts = [(name, body) for name, body in methods.items()
+                       if f'{REGISTRY_MOUNT})' in body]
         self.assertGreaterEqual(len(public), PUBLIC_ENTRY_FLOOR)
         self.assertGreaterEqual(len(bodies), PRIVATE_BODY_FLOOR)
         self.assertGreaterEqual(len(entries), REGISTRY_ENTRY_FLOOR)
-        self.assertGreaterEqual(len(seeds), LANE_SEED_FLOOR)
+        self.assertGreaterEqual(len(lane_mounts), LANE_MOUNT_FLOOR)
+        self.assertNotIn('registrySeed', source)
+        self.assertNotIn('.directory(CARGO_REGISTRY_PATH)', source)
+        self.assertNotIn('.withDirectory(CARGO_REGISTRY_PATH', source)
         for name, paths in entries:
             self.assertGreaterEqual(len(paths), 1, name)
             self.assertTrue(all(count == 1 for count in paths), (name, paths))
@@ -148,7 +152,7 @@ class CargoRegistryCache(unittest.TestCase):
         self.assertEqual(methods['cargoLock'].count('this.fetchCargoRegistry('), 0)
         self.assertIn('return this.cargoLockBody(source)', methods['cargoLock'])
 
-    def test_shared_registry_writes_are_locked(self):
+    def test_registry_mounts_are_offline_or_locked(self):
         source = SOURCE.read_text()
         _, methods = class_methods(source)
         commands = [(name, match.group(1), body[:match.start()], command_segment(body, match.start()))
@@ -159,33 +163,41 @@ class CargoRegistryCache(unittest.TestCase):
         locked_mount = f'{REGISTRY_MOUNT}, {{ sharing: CacheSharingMode.Locked }})'
         shared_mounts = [(name, body, match.start()) for name, body in methods.items()
                          for match in re.finditer(re.escape(REGISTRY_MOUNT), body)]
-        self.assertGreaterEqual(len(shared_mounts), 3)
+        self.assertGreaterEqual(len(shared_mounts), LANE_MOUNT_FLOOR + 2)
         for name, body, position in shared_mounts:
-            self.assertTrue(body.startswith(locked_mount, position), name)
+            if body.startswith(locked_mount, position):
+                self.assertIn(name, ('fetchCargoRegistry', 'cargoLockBody'))
+            else:
+                self.assertTrue(body.startswith(f'{REGISTRY_MOUNT})', position), name)
+                self.assertIn(OFFLINE_ENV, body, name)
         for name, body in methods.items():
-            if name.endswith('Body') and name != 'cargoLockBody':
+            if name.endswith('Body') and name != 'cargoLockBody' and OFFLINE_ENV not in body:
                 self.assertNotIn(REGISTRY_MOUNT, body, name)
         self.assertIn(locked_mount, methods['fetchCargoRegistry'])
-        self.assertIn(locked_mount, methods['registrySeed'])
         self.assertIn(locked_mount, methods['cargoLockBody'])
+        self.assertNotIn(OFFLINE_ENV, methods['fetchCargoRegistry'])
+        self.assertIn('.withoutEnvVariable(CARGO_NET_OFFLINE)', methods['cargoLockBody'])
+        self.assertLess(methods['cargoLockBody'].index('.withoutEnvVariable(CARGO_NET_OFFLINE)'),
+                        methods['cargoLockBody'].index(".withExec(['cargo', 'generate-lockfile'])"))
         self.assertIn(".withExec(['cargo', 'fetch', '--locked'])", methods['fetchCargoRegistry'])
         self.assertIn(".withExec(['cargo', 'fetch', '--locked', '--target', target])", methods['fetchCargoRegistry'])
         self.assertIn('for (const target of CARGO_FETCH_TARGETS)', methods['fetchCargoRegistry'])
         self.assertIn('MUSL_TARGET_AARCH64, MUSL_TARGET_X86_64, ...Object.keys(TAURI_MACOS_ARCHITECTURES)', source)
         for name, command, prefix, segment in commands:
-            body = methods[name]
-            if REGISTRY_MOUNT in body:
-                self.assertIn(locked_mount, prefix, name)
+            if REGISTRY_MOUNT in prefix:
+                self.assertTrue(locked_mount in prefix or OFFLINE_ENV in prefix, name)
             if command == 'fetch':
                 self.assertEqual(name, 'fetchCargoRegistry')
+            if command == 'install':
+                self.assertNotIn(OFFLINE_ENV, prefix, name)
             if command == 'install' and name == 'licenseAuditBody':
                 self.assertIn('CARGO_DENY_HOME_VOLUME', segment)
                 self.assertIn("sharing: CacheSharingMode.Locked", segment)
                 self.assertIn(".withEnvVariable('CARGO_HOME', CARGO_DENY_HOME_PATH)", segment)
-        self.assertIn(REGISTRY_SEED, methods['rustToolchainContainer'])
-        self.assertIn(REGISTRY_SEED, methods['muslContainer'])
-        self.assertNotIn(REGISTRY_MOUNT, methods['rustToolchainContainer'])
-        self.assertNotIn(REGISTRY_MOUNT, methods['muslContainer'])
+        self.assertIn(f'{REGISTRY_MOUNT})', methods['rustToolchainContainer'])
+        self.assertIn(f'{REGISTRY_MOUNT})', methods['muslContainer'])
+        self.assertIn(OFFLINE_ENV, methods['rustToolchainContainer'])
+        self.assertIn(OFFLINE_ENV, methods['muslContainer'])
         self.assertNotIn(".withExec(['cargo', 'fetch', '--locked', '--target', target])", methods['muslContainer'])
 
 

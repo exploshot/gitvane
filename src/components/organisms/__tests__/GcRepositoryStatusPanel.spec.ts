@@ -88,6 +88,11 @@ function mountPanel() {
   return { store, wrapper }
 }
 
+function expectStatusRead() {
+  expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
+  expect(fetchRepositoryStatus.mock.calls[0]?.[0]).toBe(REPO_PATH)
+}
+
 describe('GcRepositoryStatusPanel', () => {
   it('shows owner coverage gaps for the active repository and clears them when it disappears', async () => {
     vi.mocked(getOwnershipGaps).mockResolvedValueOnce({
@@ -175,8 +180,7 @@ describe('GcRepositoryStatusPanel', () => {
   it('shows a compact known-clean state without empty search and table controls', async () => {
     const { store, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
-    expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
-    expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
+    expectStatusRead()
     expect(wrapper.text()).toContain(REPOSITORY_STATUS_COPY.clean)
     expect(wrapper.get('[data-ui="working-tree-notice"]').attributes('role')).toBe('status')
     expect(wrapper.get('[data-ui="working-tree-notice"]').classes()).toContain('gc-empty-state--inline')
@@ -208,8 +212,7 @@ describe('GcRepositoryStatusPanel', () => {
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
     const { store, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
-    expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
-    expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
+    expectStatusRead()
     const rows = wrapper.findAllComponents(GcWorkingTreeRow)
     expect(rows).toHaveLength(EXPECTED_ROW_COUNT)
     expect(rows.map((row: VueWrapper<InstanceType<typeof GcWorkingTreeRow>>) => row.props('group')))
@@ -305,8 +308,7 @@ describe('GcRepositoryStatusPanel', () => {
     const error = { code: 'status', message: 'Status unavailable' }
     fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
     await store.loadRepository(REPO_PATH)
-    expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
-    expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
+    expectStatusRead()
     expect(useMessagesStore().items.at(-1)?.text).toContain(error.message)
     expect(wrapper.text()).not.toContain(error.message)
     expect(wrapper.findAll('li')).toHaveLength(0)
@@ -316,8 +318,7 @@ describe('GcRepositoryStatusPanel', () => {
     fetchRepositoryStatus.mockRejectedValue(new Error('Connection lost'))
     const { store, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
-    expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
-    expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
+    expectStatusRead()
     expect(useMessagesStore().items.at(-1)?.text).toContain('Connection lost')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Connection lost')
@@ -351,8 +352,7 @@ describe('GcRepositoryStatusPanel', () => {
       data: { ...emptyStatus, entries: [{ path: '<script>bad</script>', indexStatus: 'unknown' }] },
     })
     await store.loadRepository(REPO_PATH)
-    expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
-    expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
+    expectStatusRead()
     expect(useMessagesStore().items.at(-1)?.text).toContain(SHELL_COPY.invalidDto)
     expect(wrapper.findAll('li')).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)

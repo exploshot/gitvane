@@ -146,9 +146,7 @@ pub fn current_base_view(
     architecture: GuestArchitecture,
     pin: &GuestArtifactPin,
 ) -> Result<(Option<GuestManifest>, bool)> {
-    let bytes = match cache
-        .base_view_manifest(usize::try_from(pin.manifest_bytes()).map_err(|_| invalid())?)
-    {
+    let bytes = match cache.base_view_manifest(MAX_GUEST_MANIFEST_BYTES) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok((None, false)),
         Err(Error::MicroVmRefused {

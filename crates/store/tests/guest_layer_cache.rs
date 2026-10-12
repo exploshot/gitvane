@@ -526,6 +526,8 @@ fn staging_rejects_symlinks_at_every_level() {
         fs::create_dir_all(path.parent().expect("parent")).expect("parent directory");
         if path.is_dir() {
             fs::remove_dir_all(&path).expect("remove directory");
+        } else if path.exists() {
+            fs::remove_file(&path).expect("remove file");
         }
         let target = if case == "lock" {
             outside.path().join("sentinel")

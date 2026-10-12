@@ -379,7 +379,7 @@ lint-fe:
 	$(DAGGER_RUN) eslint --source=.
 
 gate-lock-acquire:
-	@command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }
+	@[ -n "$(DAGGER_ENGINE_OPTIONAL)" ] || command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }
 	@waited=0; absent_failures=0; max_absent_failures=2; \
 	while :; do \
 		mkdir_status=0; mkdir_error=$$(mkdir "$(GATE_LOCK)" 2>&1) || mkdir_status=$$?; \

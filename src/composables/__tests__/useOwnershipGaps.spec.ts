@@ -47,6 +47,7 @@ function render(path = ref<string | null>(REPO)) {
       return () => h('div', {
         'data-state': ownership.result.value?.state ?? 'loading',
         'data-repository-available': String(ownership.repositoryAvailable.value),
+        'data-freshness': ownership.freshness.value.kind === 'live' ? 'live' : ownership.freshness.value.reason,
       },
         h(GcOwnershipGaps, { result: ownership.result.value, freshness: ownership.freshness.value }))
     },
@@ -390,8 +391,8 @@ describe('linked review repository ownership without a repository tab', () => {
     store.watchStatus = { kind: 'polling', message: `${REPOSITORY_WATCH_COPY.polling} ${WATCH_BUDGET_ERROR}` }
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
-    expect(wrapper.get('.review-analysis-owners-not-live').text())
-      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget))
+    expect(wrapper.attributes('data-freshness'))
+      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget)
     expect(mocks.watch).not.toHaveBeenCalled()
   })
 
@@ -580,8 +581,8 @@ describe('linked review repository ownership without a repository tab', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
-    expect(wrapper.get('.review-analysis-owners-not-live').text())
-      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable))
+    expect(wrapper.attributes('data-freshness'))
+      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable)
     const attemptsAfterRecovery = mocks.listen.mock.calls.length
     expect(attemptsAfterRecovery).toBeGreaterThan(1)
 
@@ -612,16 +613,16 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
     expect(wrapper.text()).toContain('src/original.ts')
-    expect(wrapper.get('.review-analysis-owners-not-live').text())
-      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget))
+    expect(wrapper.attributes('data-freshness'))
+      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
     send('history-index-progress', {
       repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, activityComplete: true, totalCount: 1,
     })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
-    expect(wrapper.get('.review-analysis-owners-not-live').text())
-      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget))
+    expect(wrapper.attributes('data-freshness'))
+      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(3)
   })
 
@@ -634,15 +635,15 @@ describe('linked review repository ownership without a repository tab', () => {
     })
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
-    expect(wrapper.get('.review-analysis-owners-not-live').text())
-      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable))
+    expect(wrapper.attributes('data-freshness'))
+      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
     send('history-index-progress', {
       repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, activityComplete: true, totalCount: 1,
     })
     await flushPromises()
-    expect(wrapper.get('.review-analysis-owners-not-live').text())
-      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable))
+    expect(wrapper.attributes('data-freshness'))
+      .toBe(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable)
     expect(getOwnershipGaps).toHaveBeenCalledTimes(3)
   })
 

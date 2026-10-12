@@ -5,11 +5,13 @@ import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigat
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
+import { STACK_REVIEW_COPY } from '@/constants/stackReview'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useStackReviewStore } from '@/stores/stackReview'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { linearStackFixture, providerBinding, stackEdge, stackNode } from '@/tests/support/stackFixtures'
 import type { ProviderReviewDetail, StackNavigationView } from '@/types/generated/bindings'
@@ -87,7 +89,7 @@ describe('stack review navigation', () => {
     const wrapper = mount(GcReviewWorkspaceView)
     await flushPromises()
     expect(wrapper.getComponent(GcProviderReview).props('detail').files.items[0].path).toBe('1.ts')
-    await wrapper.get(`[aria-label="${REVIEW_DIFF_COPY.stackActions}"]`).trigger('click')
+    await wrapper.get(`[aria-label="${REVIEW_DIFF_COPY.actions}"]`).trigger('click')
     const target = wrapper.getComponent(GcStackReviewNavigation).findAll('button').find(button => button.text().includes('#2'))
     if (!target) throw new Error('Child navigation button missing')
     await target.trigger('click')
@@ -152,7 +154,8 @@ describe('stack review navigation', () => {
     await store.associate(id, stack().id)
     const wrapper = mount(GcStackReviewNavigation, { props: { id, disabled: false } })
     expect(wrapper.text()).toContain('Layer 1 of 3')
-    expect(wrapper.text()).toContain('Join secondary parents are not all merged')
+    expect(useMessagesStore().items.some(item => item.text === STACK_REVIEW_COPY.gateClosed)).toBe(true)
+    expect(wrapper.text()).not.toContain(STACK_REVIEW_COPY.gateClosed)
     const links = wrapper.findAll('button').filter(button => button.text().includes(' · '))
     expect(links.length).toBe(parents.length + secondaryParents.length)
     expect(links.length).toBeGreaterThan(1)

@@ -100,8 +100,9 @@ describe('useStashStore load', () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve }))
     const store = useStashStore()
     const first = store.load(REPO_PATH)
+    await vi.waitFor(() => expect(commands.listStashes).toHaveBeenCalledTimes(1))
     const second = store.load(REPO_PATH)
-    await flushPromises()
+    await vi.waitFor(() => expect(commands.listStashes).toHaveBeenCalledTimes(2))
     resolveSecond?.({ status: 'ok', data: listing([entry({ index: 1 })]) })
     await second
     resolveFirst?.({ status: 'ok', data: listing([entry({ index: 0 })]) })

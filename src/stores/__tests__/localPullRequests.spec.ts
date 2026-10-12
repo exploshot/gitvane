@@ -16,6 +16,7 @@ const commands = vi.hoisted(() => ({
   listLocalPullRequests: vi.fn(),
   readLocalPullRequestDiff: vi.fn(),
   listLocalReviewThreads: vi.fn(),
+  issueJobSequence: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async () => {
@@ -53,9 +54,13 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
+let jobSequence = 0
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  jobSequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   vi.stubGlobal('crypto', { randomUUID: () => '11111111-1111-4111-8111-111111111111' })
 })
 
@@ -381,6 +386,7 @@ describe('local pull requests', () => {
     const pending = deferred<unknown>()
     commands.openLocalPullRequest.mockReturnValueOnce(pending.promise)
     const opening = store.loadReview('pending-tab')
+    await vi.waitFor(() => expect(commands.openLocalPullRequest).toHaveBeenCalledOnce())
     expect(tasks.tasks).toHaveLength(1)
     store.closeReview('pending-tab')
     expect(tasks.tasks).toHaveLength(0)

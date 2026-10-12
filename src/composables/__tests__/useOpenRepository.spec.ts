@@ -43,7 +43,7 @@ describe('useOpenRepository', () => {
     await picker.openRepository()
 
     expect(load).toHaveBeenCalledOnce()
-    expect(load).toHaveBeenCalledWith(path, useWorkspaceStore().repositoryTabFor(path)?.id)
+    expect(load).toHaveBeenCalledWith(path, useWorkspaceStore().repositoryTabFor(path)?.id, true)
     expect(picker.openResult.value).toBe('opened')
   })
 
@@ -99,7 +99,7 @@ describe('useOpenRepository', () => {
     await picker.openRepository(expectedPath)
 
     expect(canonicalizeRepositoryPath).toHaveBeenCalledWith(expectedPath)
-    expect(load).toHaveBeenCalledWith(expectedPath, useWorkspaceStore().repositoryTabFor(expectedPath)?.id)
+    expect(load).toHaveBeenCalledWith(expectedPath, useWorkspaceStore().repositoryTabFor(expectedPath)?.id, true)
     expect(picker.error.value).toBeNull()
   })
 
@@ -135,7 +135,7 @@ describe('useOpenRepository', () => {
     expect(load).toHaveBeenCalledTimes(1)
     const tab = useWorkspaceStore().repositoryTabFor(path)
     expect(tab).not.toBeNull()
-    expect(load).toHaveBeenCalledWith(path, tab?.id)
+    expect(load).toHaveBeenCalledWith(path, tab?.id, true)
     expect(navigate).toHaveBeenCalledTimes(1)
     expect(navigate).toHaveBeenCalledWith({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE })
     expect(shell.activeView).toBe('repository')
@@ -191,9 +191,7 @@ describe('useOpenRepository', () => {
     const picker = useOpenRepository()
     const opening = picker.openRepository()
 
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(useShellStore().activeView).toBe('repository')
+    await vi.waitFor(() => expect(useShellStore().activeView).toBe('repository'))
     expect(picker.openResult.value).toBe('pending')
     expect(picker.opening.value).toBe(true)
     repository.loadState = 'ready'
@@ -225,9 +223,7 @@ describe('useOpenRepository', () => {
     const picker = useOpenRepository()
     const opening = picker.openRepository()
 
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(useShellStore().activeView).toBe('repository')
+    await vi.waitFor(() => expect(useShellStore().activeView).toBe('repository'))
     expect(repository.pendingRepositoryLoad(tabId)).not.toBeNull()
     repository.loadState = 'ready'
     await Promise.resolve()

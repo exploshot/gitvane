@@ -83,8 +83,8 @@ describe('NGG-943 constellation at PR scale', () => {
     for (const node of layout.nodes) {
       expect(Number.isFinite(node.x) && Number.isFinite(node.y)).toBe(true)
     }
-    const bottom = Math.max(...layout.nodes.map(node => node.y + node.height))
-    for (const root of roots) expect(root.y + root.height).toBe(bottom)
+    const top = Math.min(...layout.nodes.map(node => node.y))
+    for (const root of roots) expect(root.y).toBe(top)
 
     const observers = new Map<Element, ResizeObserverCallback>()
     vi.stubGlobal('ResizeObserver', class {

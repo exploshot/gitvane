@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, DEFAULT_UI_FONT_SIZE_PX, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
 
@@ -349,13 +350,13 @@ describe('settings store', () => {
     if (firstSaveToast === undefined) throw new Error('Missing save failure toast')
     toasts.dismiss(firstSaveToast.id)
     expect(await settings.setDensity('comfortable')).toBe(false)
-    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(SETTINGS_COPY.saveFailed)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(`${SETTINGS_COPY.saveFailed} (${MESSAGE_COPY.repeated(2)})`)
     settings.reportSessionError()
     const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
     if (firstSessionToast === undefined) throw new Error('Missing session failure toast')
     toasts.dismiss(firstSessionToast.id)
     settings.reportSessionError()
-    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(`${SETTINGS_COPY.sessionPersistenceFailed} (${MESSAGE_COPY.repeated(2)})`)
   })
 
   it('surfaces a rejected save promise and restores the previous value', async () => {

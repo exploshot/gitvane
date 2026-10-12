@@ -269,9 +269,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           return false
         }
         if (result.status === 'error') {
-          record.error = record.detail === null ? result.error.message : null
-          record.unavailable = unavailableState(result.error.message)
-          tasks.fail(taskId, result.error.message, { available: () => retryAvailable(record), run: () => { void this.load(id) } })
+          reportCachedLoadFailure(record, result.error.message, () => this.load(id))
+          tasks.fail(taskId, result.error.message, { available: () => retryAvailable(record), run: () => { void this.load(id) } }, record.detail === null)
           return false
         }
         if (record.detail !== null && mergeBaseKey(record.detail) !== mergeBaseKey(result.data)) {
@@ -320,9 +319,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       } catch (error) {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
-          record.error = record.detail === null ? message : null
-          record.unavailable = unavailableState(message)
-          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } })
+          reportCachedLoadFailure(record, message, () => this.load(id))
+          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } }, record.detail === null)
         }
         return false
       }

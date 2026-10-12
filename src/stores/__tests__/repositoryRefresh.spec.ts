@@ -21,6 +21,7 @@ import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/gener
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), cancelJob: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
+  issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -38,11 +39,15 @@ function deferred<T>() {
 
 const TEST_TAB_ID = 'repository-test-tab'
 
+let jobSequence = 0
+
 beforeEach(() => {
   clearGraphPins()
   setActivePinia(createPinia())
   useRepositoryStore().registerTab(TEST_TAB_ID)
   vi.resetAllMocks()
+  jobSequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
@@ -187,10 +192,10 @@ describe('repository refresh reconciliation', () => {
     const first = graphData([childCommit, rootCommit])
     const second = graphData([olderCommit])
     commands.getCommitGraphPage.mockResolvedValueOnce({ status: 'ok', data: {
-      snapshotId, nodes: first.nodes, layout: first.layout, openingRails: [],
+      snapshotId, nodes: first.nodes, layout: first.layout, refs: [], openingRails: [],
       nextCursor: { snapshotId, position }, hasMore: true, truncation: null,
     } }).mockResolvedValueOnce({ status: 'ok', data: {
-      snapshotId, nodes: second.nodes, layout: second.layout, openingRails: [],
+      snapshotId, nodes: second.nodes, layout: second.layout, refs: [], openingRails: [],
       nextCursor: null, hasMore: false, truncation: null,
     } })
     const scope = effectScope()
@@ -513,7 +518,7 @@ describe('repository refresh reconciliation', () => {
     expect(store.worktreeRows).toHaveLength(2)
     const failedRows = store.worktreeRows.filter(row => row.worktree.path !== repoPath)
     expect(failedRows.length).toBeGreaterThan(0)
-    expect(failedRows.every(row => row.state === null && row.error?.code === 'worktree'
+    expect(failedRows.every(row => row.state === null && row.error?.code === (reason === 'missing' ? 'worktree_not_a_working_tree' : 'worktree')
       && row.error?.message === WORKTREE_UNAVAILABLE_REASON_COPY[reason])).toBe(true)
     expect(store.worktreeRows.find(row => row.worktree.path === repoPath)?.state?.status).toEqual(clean)
   })
@@ -544,7 +549,7 @@ describe('repository refresh background task', () => {
     const status = deferred<Result<RepositoryStatus, IpcError>>()
     commands.getRepositoryStatus.mockReturnValueOnce(status.promise)
     const refresh = store.refreshRepository()
-    expect(tasks.tasks.map(task => [task.kind, task.repoPath])).toEqual([['refresh', repoPath]])
+    await vi.waitFor(() => expect(tasks.tasks.map(task => [task.kind, task.repoPath])).toEqual([['refresh', repoPath]]))
     status.resolve({ status: 'ok', data: clean })
     expect(await refresh).toBe(true)
     await Promise.resolve()
@@ -576,7 +581,7 @@ describe('repository refresh background task', () => {
     const status = deferred<Result<RepositoryStatus, IpcError>>()
     commands.getRepositoryStatus.mockReturnValueOnce(status.promise)
     const refresh = store.refreshRepository()
-    expect(tasks.tasks).toHaveLength(1)
+    await vi.waitFor(() => expect(tasks.tasks).toHaveLength(1))
     store.cancelRepositoryRefresh()
     expect(tasks.tasks).toHaveLength(0)
     expect(store.refreshState).toBe('idle')

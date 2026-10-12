@@ -977,7 +977,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
           }
           this.updateFailureToast({ kind: 'failure', review, headOid: manifest.scope.headOid })
-          tasks.fail(taskId, reportedMessage, recovery === 'retry' ? {
+          tasks.fail(taskId, record.pageErrors[ordinal], recovery === 'retry' ? {
             available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
               && record.manifest?.generation === manifest.generation,
             run: () => { void this.requestPage(ordinal, true) },

@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isStackScopeExclusion, skippedStackBranches } from '@/composables/useStackPlan'
 import { useStacksStore } from '@/stores/stacks'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { diamondStackFixture, providerBinding, stackNodePreview, stackOperationFixture, stackPreviewFixture } from '@/tests/support/stackFixtures'
 import type { StackSubmissionPreview } from '@/types/generated/bindings'
 
@@ -92,7 +93,7 @@ describe('subtree stack actions', () => {
     preview.observedRemoteTips = preview.observedRemoteTips.map((entry) => entry.branchName === sibling
       ? { branchName: sibling, tip: { kind: 'atOid', oid: 'sibling-only-tip' } } : entry)
     const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
-    expect(wrapper.get('[data-stack-unprojected-edges]').findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.find('[data-stack-unprojected-edges]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-native-chains]').findAll('p')).toHaveLength(1)
     expect(wrapper.get('[data-stack-base-chains]').findAll('p')).toHaveLength(1)
     expect(wrapper.get('[data-stack-submission-provider-actions]').findAll('li')).toHaveLength(1)
@@ -102,10 +103,18 @@ describe('subtree stack actions', () => {
     expect(wrapper.text()).not.toContain('feature/a')
     expect(wrapper.text()).not.toContain('sibling-only-tip')
     await wrapper.setProps({ preview: { ...preview, rootBranch: null } })
-    expect(wrapper.get('[data-stack-unprojected-edges]').findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.find('[data-stack-unprojected-edges]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-submission-provider-actions]').findAll('li')).toHaveLength(4)
     expect(wrapper.text()).toContain(sibling)
     wrapper.unmount()
+    const store = setup()
+    mocks.previewStackSubmission.mockResolvedValueOnce({ status: 'ok', data: preview })
+    expect(await store.previewSubmission(repoPath, stack, rootBranch)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.detail?.includes(rootBranch))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.detail?.includes(sibling))).toBe(false)
+    mocks.previewStackSubmission.mockResolvedValueOnce({ status: 'ok', data: { ...preview, rootBranch: null } })
+    expect(await store.previewSubmission(repoPath, stack)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.detail?.includes(sibling))).toBe(true)
   })
 
   it('keeps a planned lease fence distinct from the observed tip', () => {
@@ -212,14 +221,16 @@ describe('subtree stack actions', () => {
       { forkBranch: 'feature/c', nativeChildBranch: 'feature/outside', reason: 'childUnbound' },
       { forkBranch: rootBranch, nativeChildBranch: 'feature/join', reason: 'childIsJoin' },
     ]
-    const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
-    const notices = wrapper.get('[data-stack-rejected-overrides]')
-    expect(notices.findAll('p')).toHaveLength(1)
-    expect(notices.text()).toContain(rootBranch)
-    expect(notices.text()).not.toContain('feature/c')
-    await wrapper.setProps({ preview: { ...preview, rootBranch: null } })
-    expect(wrapper.get('[data-stack-rejected-overrides]').findAll('p')).toHaveLength(2)
-    wrapper.unmount()
+    const store = setup()
+    mocks.previewStackSubmission.mockResolvedValueOnce({ status: 'ok', data: preview })
+    expect(await store.previewSubmission(repoPath, stack, rootBranch)).toBe(true)
+    const messages = useMessagesStore()
+    expect(messages.items.filter(item => item.detail?.includes(rootBranch))).toHaveLength(1)
+    expect(messages.items.some(item => item.detail?.includes('feature/c'))).toBe(false)
+    const wholePreview = { ...preview, rootBranch: null }
+    mocks.previewStackSubmission.mockResolvedValueOnce({ status: 'ok', data: wholePreview })
+    expect(await store.previewSubmission(repoPath, stack)).toBe(true)
+    expect(messages.items.some(item => item.detail?.includes('feature/c'))).toBe(true)
   })
 
   it('shows a typed unavailable ancestor base refusal for subtree submission', async () => {
@@ -235,7 +246,8 @@ describe('subtree stack actions', () => {
     } })
     expect(await store.previewSubmission(repoPath, stack, rootBranch)).toBe(false)
     await flushPromises()
-    expect(wrapper.get('[data-stack-submission-preview-error]').text()).toContain(STACK_REFUSAL_COPY.stackSubmissionBaseUnavailable)
+    expect(useMessagesStore().items.some(item => item.text === STACK_REFUSAL_COPY.stackSubmissionBaseUnavailable)).toBe(true)
+    expect(wrapper.find('[data-stack-submission-preview-error]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('private backend detail')
     wrapper.unmount()
   })

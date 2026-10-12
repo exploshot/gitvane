@@ -6,6 +6,7 @@ import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 import type { IpcError, Stack, StackNavigationLink, StackNavigationView, StackNode, WorkspaceReview } from '@/types/generated/bindings'
@@ -107,6 +108,8 @@ export const useStackReviewStore = defineStore('stackReview', {
           || currentNode(stack, id) === null) throw new Error(copy.invalid)
         state.stack = stack
         state.navigation = result.data
+        if (result.data.join?.gateOpen === false) useBackgroundTasksStore().warn({ kind: 'component-progress',
+          subject: copy.title, identityKey: id }, copy.gateClosed)
         state.repositoryUnavailable = false
         state.error = null
       } catch (error) { if (this.records[id]?.generation === generation) unexpectedAssociationFailure(state, error) }

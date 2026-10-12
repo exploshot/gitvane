@@ -78,7 +78,7 @@ export function deriveAgentMap(
       y: AGENT_MAP_LAYOUT.rootY + index * AGENT_MAP_LAYOUT.rowGap,
       state: canvasState(run.state), input: true, outputs: [], problems: [] })
     edges.push({ id: `${from}:${id}`, from, port: AGENT_MAP_LAYOUT.outputPort,
-      to: id, label: run.ticketRef ?? '', taken: true })
+      to: id, label: run.ticketRef ?? AGENT_MAP_COPY.ticketUnavailable, taken: true })
   }
   for (const [index, ownership] of owners.entries()) {
     const id = `${AGENT_MAP_LAYOUT.worktreePrefix}${ownership.worktree.path}`

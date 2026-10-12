@@ -5,6 +5,7 @@ import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { useStacksStore } from '@/stores/stacks'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { diamondStackFixture } from '@/tests/support/stackFixtures'
 import type { StackProviderProjection } from '@/types/generated/bindings'
 
@@ -76,6 +77,7 @@ describe('stack graph provider projection', () => {
     store.repoState(repoPath).stacks = [structuredClone(stack)]
     await flushPromises()
     expect(graph.props('nativeChildByBranch')).toEqual({})
-    expect(wrapper.text()).toContain('Projection unavailable')
+    expect(useMessagesStore().items.some(item => item.text === 'Projection unavailable')).toBe(true)
+    expect(wrapper.text()).not.toContain('Projection unavailable')
   })
 })

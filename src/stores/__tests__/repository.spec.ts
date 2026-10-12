@@ -6,6 +6,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BranchRef, CommitNode, RepositoryStatus } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
+const issueJobSequence = vi.hoisted(() => vi.fn())
+vi.mock('@/types/generated/bindings', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/types/generated/bindings')>()
+  return { ...original, commands: { ...original.commands, issueJobSequence } }
+})
+
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
   fetchBranches: vi.fn(),
@@ -42,8 +48,11 @@ const emptyStatus: RepositoryStatus = { head: 'main', headSha: null, detached: f
 const TOKEN = 'a'.repeat(40)
 
 const TEST_TAB_ID = 'repository-test-tab'
+let jobSequence = 0
 
 beforeEach(() => {
+  jobSequence = 0
+  issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   clearGraphPins()
   setActivePinia(createPinia())
   useRepositoryStore().registerTab(TEST_TAB_ID)
@@ -166,10 +175,8 @@ describe('useRepositoryStore', () => {
 
     const store = useRepositoryStore()
     const loadA = store.loadRepository('/repo-a')
-    await Promise.resolve()
-
-    expect(fetchRepositoryChangeTokenSeed).toHaveBeenCalledWith('/repo-a')
-    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a', null)
+    await vi.waitFor(() => expect(fetchRepositoryChangeTokenSeed).toHaveBeenCalledWith('/repo-a'))
+    await vi.waitFor(() => expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a', null))
 
     const loadB = store.loadRepository('/repo-b')
     await loadB

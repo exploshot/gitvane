@@ -24,6 +24,7 @@ import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { MESSAGE_COPY } from '@/constants/messages'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -184,7 +185,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('keeps a missing review account explanation on its recovery card without publishing a message', async () => {
+it('publishes a missing review account explanation to the message centre', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const workspace = useWorkspaceStore()
@@ -196,7 +197,7 @@ it('keeps a missing review account explanation on its recovery card without publ
   const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
   await flushPromises()
   expect(wrapper.find('.recovery[role="alert"]').exists()).toBe(false)
-  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(1)
   wrapper.unmount()
 })
 
@@ -373,12 +374,12 @@ describe('review analysis store', () => {
     await store.ensureFileDiff('a')
     await store.ensureFileDiff('b')
     expect(store.active.errorDetails).toBe('Second diff failed')
-    expect(useToastStore().items[0]?.details).toBeUndefined()
+    expect(useToastStore().items[0]?.details).toBe('Second diff failed')
 
     await store.ensureFileDiff('b', true)
     expect(useToastStore().items).toHaveLength(1)
     expect(store.active.errorDetails).toBe('First diff failed')
-    expect(useToastStore().items[0]?.details).toBeUndefined()
+    expect(useToastStore().items[0]?.details).toBe('First diff failed')
     await store.ensureFileDiff('a', true)
     expect(useToastStore().items).toHaveLength(0)
   })
@@ -586,7 +587,7 @@ describe('review analysis store', () => {
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
-    expect(useToastStore().items[0]?.details).toBeUndefined()
+    expect(useToastStore().items[0]?.details).toBe('authoritative diff failed')
     expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
   })
 
@@ -971,8 +972,8 @@ describe('review analysis store', () => {
     await store.selectAnchor(anchor(), 'runtime')
     expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(2)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
-    expect(useToastStore().items).toMatchObject([{ message: REVIEW_ANALYSIS_COPY.anchorTargetMismatch, id: 2 }])
-    expect(useToastStore().sequence).toBe(2)
+    expect(useToastStore().items).toMatchObject([{ message: REVIEW_ANALYSIS_COPY.anchorTargetMismatch, id: 1 }])
+    expect(useToastStore().sequence).toBe(1)
   })
 
   it('clears the anchor failure once a matching diff arrives', async () => {
@@ -1034,7 +1035,7 @@ describe('review analysis store', () => {
     await store.analyze(review, headOid)
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
     expect(useToastStore().items).toHaveLength(1)
-    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.storageFailed,
+    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: `${REVIEW_ANALYSIS_COPY.storageFailed} (${MESSAGE_COPY.repeated(2)})`,
       action: { label: REVIEW_ANALYSIS_COPY.retry } })
     mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis())))
     await useToastStore().items[0]?.action?.run()
@@ -1431,8 +1432,8 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   expect(store.active.repositoryUnavailable).toBe(true)
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
-  expect(panel.get('.review-analysis-empty').text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
-  expect(constellation.get('.review-constellation-empty').text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+  expect(panel.get('.review-analysis-empty button').text()).toContain('Link a local repository')
+  expect(constellation.get('.review-constellation-empty button').text()).toContain('Link a local repository')
   await panel.get('.review-analysis-empty button').trigger('click')
   await constellation.get('.review-constellation-empty button').trigger('click')
   expect(panel.emitted('linkRepository')).toHaveLength(1)
@@ -1473,8 +1474,8 @@ it('hides retained cards and offers repository linking when a page load loses th
   expect(store.active.pageErrors[1]).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
-  expect(panel.get('.review-analysis-empty').text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
-  expect(constellation.get('.review-constellation-empty').text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+  expect(panel.get('.review-analysis-empty button').text()).toContain('Link a local repository')
+  expect(constellation.get('.review-constellation-empty button').text()).toContain('Link a local repository')
   expect(wrapper.find('.review-rail').exists()).toBe(false)
   mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'transport', message: 'Later diff failed' }))
   await store.ensureFileDiff('a')
@@ -1653,7 +1654,7 @@ it('reports an uncached stack page in the footer until it succeeds or fails', as
   mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
   await store.requestPage(0, true)
   const failure = tasks.failures.find(candidate => candidate.kind === 'review-analysis-page')
-  expect(failure?.message).toBe('Page unavailable')
+  expect(failure?.message).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
   expect(failure?.detail).toContain('Stack 1 of 1')
   expect(failure?.retry?.available()).toBe(true)
 })
@@ -1842,6 +1843,7 @@ it('requires re-analysis when a stored stack page fails validation', async () =>
     status: 'error', error: { code: 'validation', message: 'review analysis stack page is missing' },
   })
   const store = useReviewAnalysisStore()
+  store.updateFailureToast({ kind: 'mount' })
   await store.load(review, headOid)
   expect(store.active.pageRecoveries[0]).toBe('reanalyze')
   expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)

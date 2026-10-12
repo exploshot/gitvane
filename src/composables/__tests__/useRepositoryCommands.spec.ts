@@ -204,7 +204,7 @@ describe('repository commands', () => {
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] } })
     expect(await actions.push('upstream')).toBe(true)
     expect(mocks.pushBranch).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', branchName: 'main', force: false },
-      expect.objectContaining({ queryKey: expect.stringMatching(/^push:/), sequence: 1 }))
+      expect.objectContaining({ queryKey: expect.stringMatching(/^\["push:",/), sequence: 1 }))
     expect(await actions.deleteBranch('main')).toBe(false)
     expect(mocks.deleteBranch).not.toHaveBeenCalled()
   })
@@ -345,7 +345,7 @@ it('fetches explicit branch tracking refspecs instead of submitting an invalid e
   mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', updates: [] } })
   expect(await actions.fetch('upstream', false, true)).toBe(true)
   expect(mocks.fetchRemote).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', refspecs: ['+refs/heads/*:refs/remotes/upstream/*'], prune: false, downloadTags: true },
-    expect.objectContaining({ queryKey: expect.stringMatching(/^fetch:/), sequence: 1 }))
+    expect.objectContaining({ queryKey: expect.stringMatching(/^\["fetch:",/), sequence: 1 }))
 })
 
 it('requests one repository PR sync after a successful fetch or push to its provider remote', async () => {
@@ -396,7 +396,7 @@ it('surfaces a push IPC refusal and preserves the remote result state', async ()
   mocks.pushBranch.mockResolvedValueOnce({ status: 'error', error: refusal })
   expect(await actions.push('upstream')).toBe(false)
   expect(mocks.pushBranch).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', branchName: 'main', force: false },
-    expect.objectContaining({ queryKey: expect.stringMatching(/^push:/), sequence: 1 }))
+    expect.objectContaining({ queryKey: expect.stringMatching(/^\["push:",/), sequence: 1 }))
   expect(actions.error.value).toBe(refusal.message)
   expect(actions.pushOutcome.value).toBeNull()
   expect(actions.pushWarnings.value).toEqual([])

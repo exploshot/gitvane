@@ -178,7 +178,7 @@ describe('omitted diff context', () => {
     getDiffContext.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'ok', data: lines(11, 11, 20) })
     const { state } = setup()
     const first = state.expand(1, 'down')
-    expect(state.gaps.value[1]!.loading).toBe(true)
+    await vi.waitFor(() => expect(state.gaps.value[1]!.loading).toBe(true))
     await state.expand(1, 'up')
     await state.expand(0, 'up')
     expect(getDiffContext).toHaveBeenCalledTimes(2)
@@ -196,6 +196,7 @@ describe('omitted diff context', () => {
     const pending = deferred()
     getDiffContext.mockReturnValueOnce(pending.promise)
     const request = state.expand(1, 'up')
+    await vi.waitFor(() => expect(state.gaps.value[1]!.loading).toBe(true))
     file.value = { ...file.value, context: { ...context },
       hunks: file.value.hunks.map(hunk => ({ ...hunk, selection: { id: 'fresh-selection', lines: { kind: 'wholeHunk' as const } } })) }
     expect(state.gaps.value[1]!.head).toBe(loaded)
@@ -231,6 +232,7 @@ describe('omitted diff context', () => {
     getDiffContext.mockReturnValueOnce(pending.promise)
     const { state } = setup()
     const cancelledRequest = state.expand(1, 'down')
+    await vi.waitFor(() => expect(getDiffContext).toHaveBeenCalledTimes(1))
     state.showLess(1)
     expect(state.gaps.value[1]!.loading).toBe(false)
     respond()

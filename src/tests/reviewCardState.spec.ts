@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
-import { REVIEW_CANVAS_NODE_COPY } from '@/constants/reviewAnalysis'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewFileDraft } from '@/tests/support/reviewAnalysisFixtures'
 
@@ -70,6 +69,7 @@ describe('NGG-939 per-card request state', () => {
       },
       global: {
         stubs: {
+          GcCanvasHost: false,
           GcReviewCanvasCard: { template: '<article><slot name="expanded" /></article>' },
         },
       },
@@ -79,10 +79,12 @@ describe('NGG-939 per-card request state', () => {
     expect(cards).toHaveLength(2)
     const first = wrapper.get('[data-review-canvas-node="section:first:first"]')
     const second = wrapper.get('[data-review-canvas-node="section:second:second"]')
-    expect(first.get('[role="status"]').text()).toBe(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
+    expect(first.get('[data-review-canvas-diff]').attributes('aria-busy')).toBe('false')
+    expect(first.find('[role="status"]').exists()).toBe(false)
     expect(first.text()).not.toContain('First file failed')
     expect(second.find('[role="alert"]').exists()).toBe(false)
-    expect(second.find('[role="status"]').exists()).toBe(false)
+    expect(second.get('[data-review-canvas-diff]').attributes('aria-busy')).toBe('true')
+    expect(second.find('.review-canvas-expanded-pending').exists()).toBe(true)
     expect(second.text()).not.toMatch(/Loading/i)
   })
 })

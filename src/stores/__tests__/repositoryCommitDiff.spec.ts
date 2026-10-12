@@ -12,6 +12,7 @@ import type { DiffFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), cancelJob: vi.fn(),
+  issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -35,9 +36,13 @@ function openStore() {
   return store
 }
 
+let jobSequence = 0
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  jobSequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
@@ -109,7 +114,7 @@ describe('repository store commit selection', () => {
     commands.listDiffFiles.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
 
     const retry = store.retryCommitDiff()
-    expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+    await vi.waitFor(() => expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(1))
     complete({ status: 'ok', data: [diffFile, secondFile] })
     await retry
 
@@ -150,7 +155,7 @@ describe('repository store commit selection', () => {
     })
     const retry = store.retryCommitDiff()
     expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(commands.getDiffFile).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(commands.getDiffFile).toHaveBeenCalledTimes(2))
     store.selectUncommitted()
     release()
     await retry

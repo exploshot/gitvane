@@ -1,6 +1,9 @@
 import hashlib
 import importlib.util
 import json
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,7 +16,11 @@ assert SPEC is not None
 assert SPEC.loader is not None
 installer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(installer)
-EXPECTED_FILES = 4
+PINS_PRODUCER = MODULE_PATH.with_name('guest_image_pins.py')
+IMAGE = b'hsqsimage'
+KERNEL = b'kernel'
+DIGEST = 'a' * installer.SHA256_HEX_LENGTH
+REFERENCE = f'{installer.OCI_REPOSITORY}@sha256:{DIGEST}'
 
 
 def digest(contents):
@@ -25,65 +32,130 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
+        self.base = self.directory / 'base'
+        self.base.mkdir()
         self.architecture = 'x86_64-linux'
-        kernel = b'kernel'
-        rootfs = b'rootfs'
-        manifest = json.dumps({'arch': self.architecture,
-                               'kernelSha256': digest(kernel),
-                               'rootfsSha256': digest(rootfs)}).encode()
-        report = json.dumps({'arch': self.architecture}).encode()
-        for name, contents in (('kernel', kernel), ('rootfs.img.gz', rootfs),
-                               ('manifest.json', manifest), ('size-report.json', report)):
-            (self.directory / name).write_bytes(contents)
-        self.oci_manifest = {
-            'artifactType': installer.ARTIFACT_TYPE,
-            'layers': [
-                {'annotations': {'org.opencontainers.image.title': name},
-                 'mediaType': media_type,
-                 'digest': f'sha256:{installer.sha256(self.directory / name)}',
-                 'size': (self.directory / name).stat().st_size}
-                for name, media_type in installer.LAYER_TYPES.items()
-            ],
-        }
+        self.oci_manifests = {}
+        self.manifest_digests = {}
+        layers = []
+        for artifact in installer.ARTIFACTS[1:]:
+            directory = self.directory / 'layers' / artifact
+            directory.mkdir(parents=True)
+            layer = {'name': artifact, 'sha256': digest(IMAGE), 'shippedBytes': len(IMAGE),
+                     'packages': ['/nix/store/fixture']}
+            layers.append({key: value for key, value in layer.items() if key != 'packages'})
+            (directory / 'layer.squashfs').write_bytes(IMAGE)
+            (directory / 'manifest.json').write_text(json.dumps(layer))
+            (directory / 'size-report.json').write_text('{}')
+            self.oci_manifests[artifact] = self.oci(directory, installer.LAYER_TYPES)
+            self.manifest_digests[artifact] = installer.sha256(directory / 'manifest.json')
+        (self.base / 'kernel').write_bytes(KERNEL)
+        (self.base / 'rootfs.squashfs').write_bytes(IMAGE)
+        self.base_manifest = {'arch': self.architecture, 'format': 'squashfs',
+                              'kernelSha256': digest(KERNEL), 'rootfsSha256': digest(IMAGE),
+                              'rootfsShippedBytes': len(IMAGE), 'layers': layers}
+        (self.base / 'manifest.json').write_text(json.dumps(self.base_manifest))
+        (self.base / 'size-report.json').write_text('{}')
+        self.refresh_base()
+
+    def oci(self, directory, types):
+        return {'artifactType': installer.ARTIFACT_TYPE,
+                'layers': [{'annotations': {'org.opencontainers.image.title': name},
+                            'mediaType': media_type,
+                            'digest': f'sha256:{installer.sha256(directory / name)}',
+                            'size': (directory / name).stat().st_size}
+                           for name, media_type in types.items()]}
+
+    def refresh_base(self):
+        self.oci_manifests['base'] = self.oci(self.base, installer.BASE_TYPES)
+        self.manifest_digests['base'] = installer.sha256(self.base / 'manifest.json')
 
     def validate(self):
         with mock.patch.object(installer.platform, 'machine', return_value='x86_64'):
-            installer.validate_files(self.directory, self.oci_manifest)
+            manifest = installer.validate_single(
+                'base', self.base, self.oci_manifests['base'],
+                self.manifest_digests['base'], self.architecture)
+            for artifact in installer.ARTIFACTS[1:]:
+                installer.validate_single(
+                    artifact, self.directory / 'layers' / artifact,
+                    self.oci_manifests[artifact], self.manifest_digests[artifact],
+                    self.architecture, manifest)
 
     def test_accepts_exact_signed_artifact_shape(self):
-        self.assertEqual(len(installer.LAYER_TYPES), EXPECTED_FILES)
-        self.assertEqual(len(self.oci_manifest['layers']), EXPECTED_FILES)
+        self.assertGreater(len(installer.ARTIFACTS), 1)
+        self.assertEqual(set(self.oci_manifests), set(installer.ARTIFACTS))
         self.validate()
 
+    def test_accepts_one_on_demand_layer_against_the_installed_base(self):
+        base = self.directory / 'base-stage'
+        base.mkdir()
+        for name in installer.BASE_TYPES:
+            shutil.copyfile(self.base / name, base / name)
+        artifact = 'codex'
+        layer = self.directory / 'layers' / artifact
+        with mock.patch.object(installer.platform, 'machine', return_value='x86_64'):
+            manifest = installer.validate_single(
+                'base', base, self.oci(base, installer.BASE_TYPES),
+                installer.sha256(base / 'manifest.json'), self.architecture)
+            installer.validate_single(
+                artifact, layer, self.oci_manifests[artifact],
+                self.manifest_digests[artifact], self.architecture, manifest)
+
     def test_refuses_layer_digest_mismatch(self):
-        (self.directory / 'size-report.json').write_bytes(b'altered')
+        (self.directory / 'layers' / 'codex' / 'size-report.json').write_bytes(b'altered')
         with self.assertRaisesRegex(ValueError, 'OCI digest mismatch'):
             self.validate()
 
     def test_refuses_guest_manifest_digest_mismatch(self):
-        manifest = json.loads((self.directory / 'manifest.json').read_text())
-        manifest['kernelSha256'] = digest(b'other')
-        (self.directory / 'manifest.json').write_text(json.dumps(manifest))
-        self.oci_manifest['layers'][2]['digest'] = f'sha256:{installer.sha256(self.directory / "manifest.json")}'
-        self.oci_manifest['layers'][2]['size'] = (self.directory / 'manifest.json').stat().st_size
-        with self.assertRaisesRegex(ValueError, 'manifest digest mismatch'):
+        self.base_manifest['kernelSha256'] = digest(b'other')
+        (self.base / 'manifest.json').write_text(json.dumps(self.base_manifest))
+        self.refresh_base()
+        with self.assertRaisesRegex(ValueError, 'kernel manifest digest mismatch'):
             self.validate()
 
     def test_refuses_extra_file(self):
-        (self.directory / 'extra').write_bytes(b'extra')
-        with self.assertRaisesRegex(ValueError, 'unexpected guest image files'):
+        (self.base / 'extra').write_bytes(b'extra')
+        with self.assertRaisesRegex(ValueError, 'base files mismatch'):
             self.validate()
 
     def test_refuses_symlink(self):
-        (self.directory / 'kernel').unlink()
-        (self.directory / 'kernel').symlink_to(self.directory / 'rootfs.img.gz')
+        (self.base / 'kernel').unlink()
+        (self.base / 'kernel').symlink_to(self.base / 'rootfs.squashfs')
         with self.assertRaisesRegex(ValueError, 'regular file'):
+            self.validate()
+
+    def test_refuses_missing_layer(self):
+        (self.directory / 'layers' / 'codex' / 'layer.squashfs').unlink()
+        with self.assertRaisesRegex(ValueError, 'files mismatch'):
             self.validate()
 
     def test_refuses_wrong_architecture(self):
         with mock.patch.object(installer.platform, 'machine', return_value='aarch64'):
             with self.assertRaisesRegex(ValueError, 'architecture'):
-                installer.validate_files(self.directory, self.oci_manifest)
+                installer.validate_single('base', self.base, self.oci_manifests['base'],
+                                          self.manifest_digests['base'], 'aarch64-linux')
+
+    def test_pins_require_complete_layer_set(self):
+        valid = ''.join(f'{arch} {artifact} {REFERENCE} {DIGEST}\n'
+                        for arch in installer.ARCHITECTURES for artifact in installer.ARTIFACTS)
+        self.assertEqual(len(installer.read_pins(valid, self.architecture)), len(installer.ARTIFACTS))
+        with self.assertRaisesRegex(ValueError, 'missing pins artifact'):
+            installer.read_pins(''.join(valid.splitlines(keepends=True)[1:]), self.architecture)
+
+    def test_published_pin_records_round_trip_through_installer(self):
+        expected = len(installer.ARCHITECTURES) * len(installer.ARTIFACTS)
+        self.assertGreater(expected, 0)
+        records = []
+        for arch in installer.ARCHITECTURES:
+            for artifact in installer.ARTIFACTS:
+                output = subprocess.run(
+                    [sys.executable, str(PINS_PRODUCER), 'emit', arch, artifact, REFERENCE, DIGEST],
+                    check=True, capture_output=True, text=True).stdout
+                records.append(output)
+        self.assertEqual(len(records), expected)
+        parsed = installer.read_pins(''.join(records), self.architecture)
+        self.assertEqual(len(parsed), len(installer.ARTIFACTS))
+        self.assertEqual(parsed, {artifact: (REFERENCE, DIGEST) for artifact in installer.ARTIFACTS})
 
 
 if __name__ == '__main__':

@@ -1,4 +1,3 @@
-use flate2::read::GzDecoder;
 use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError;
@@ -15,7 +14,7 @@ const GUEST_DIRECTORY: &str = "guest-image";
 const SIDECAR_DIRECTORY: &str = "sidecars";
 const MANIFEST: &str = "manifest.json";
 const KERNEL: &str = "kernel";
-const ROOTFS: &str = "rootfs.img.gz";
+const ROOTFS: &str = "rootfs.squashfs";
 const CLOUD_HYPERVISOR: &str = "cloud-hypervisor";
 const VIRTIOFSD: &str = "virtiofsd";
 const MAX_MANIFEST: u64 = 1024 * 1024;
@@ -53,14 +52,12 @@ impl VerifiedResourceBundle {
             return Err(unavailable());
         }
         let kernel = verified_file(&guest, KERNEL, "guest-image/kernel", MAX_KERNEL)?;
-        let rootfs = verified_file(&guest, ROOTFS, "guest-image/rootfs.img.gz", MAX_ROOTFS)?;
+        let rootfs = verified_file(&guest, ROOTFS, "guest-image/rootfs.squashfs", MAX_ROOTFS)?;
         ensure_digest(manifest.kernel_sha256(), &kernel)?;
         ensure_digest(manifest.rootfs_sha256(), &rootfs)?;
-        verify_uncompressed(
-            &rootfs,
-            manifest.rootfs_uncompressed_sha256(),
-            manifest.rootfs_uncompressed_bytes(),
-        )?;
+        if rootfs.length != manifest.rootfs_shipped_bytes() {
+            return Err(unavailable());
+        }
         let mut files = vec![kernel, rootfs, guest_manifest];
         if target.os() == "linux" {
             let sidecars = child_directory(&root, SIDECAR_DIRECTORY)?;
@@ -192,31 +189,6 @@ fn manifest_bytes(file: &VerifiedResourceFile) -> Result<Vec<u8>, RemoteConnectE
 
 fn ensure_digest(expected: &str, file: &VerifiedResourceFile) -> Result<(), RemoteConnectError> {
     if expected != file.digest {
-        return Err(unavailable());
-    }
-    Ok(())
-}
-
-fn verify_uncompressed(
-    rootfs: &VerifiedResourceFile,
-    expected_digest: &str,
-    expected_bytes: u64,
-) -> Result<(), RemoteConnectError> {
-    let file = rootfs.file.try_clone().map_err(|_| unavailable())?;
-    let mut decoder = GzDecoder::new(file).take(expected_bytes + 1);
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; READ_CHUNK];
-    let mut length = 0_u64;
-    loop {
-        let count = decoder.read(&mut buffer).map_err(|_| unavailable())?;
-        if count == 0 {
-            break;
-        }
-        length += count as u64;
-        hasher.update(&buffer[..count]);
-    }
-    std::io::Seek::rewind(decoder.get_mut().get_mut()).map_err(|_| unavailable())?;
-    if length != expected_bytes || format!("{:x}", hasher.finalize()) != expected_digest {
         return Err(unavailable());
     }
     Ok(())

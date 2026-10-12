@@ -6,16 +6,17 @@ use agents::microvm::session::{
     NativeSessionBackend, ResourceLimits, SessionArtifacts, SessionGateway, SessionServices,
     SqlSessionRecords, SystemSessionClock,
 };
-use flate2::read::GzDecoder;
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::GuestArchitecture;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(target_os = "macos")]
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
@@ -50,7 +51,7 @@ const GUEST_DIRECTORY: &str = "guest-image";
 const SIDECAR_DIRECTORY: &str = "sidecars";
 const MANIFEST_FILE: &str = "manifest.json";
 const KERNEL_FILE: &str = "kernel";
-const BASE_DISK_FILE: &str = "rootfs.img.gz";
+const BASE_DISK_FILE: &str = "rootfs.squashfs";
 #[cfg(not(target_os = "macos"))]
 const SCRATCH_DIRECTORY: &str = "microvm-scratch";
 const SCRATCH_ROOT_ENVIRONMENT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
@@ -85,9 +86,8 @@ const PLUTIL_JSON_FORMAT: &str = "json";
 const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-const MAX_COMPRESSED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_BASE_DISK_BYTES: u64 = 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
-const READ_ONLY_DISK_MODE: u32 = 0o400;
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const SECURE_DIRECTORY_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
@@ -95,6 +95,7 @@ const SINGLE_LINK: u64 = 1;
 const SHA256_BYTES: usize = 32;
 const SHA256_HEX_BYTES: usize = SHA256_BYTES * 2;
 const GUEST_IMAGE_PINS: &str = include_str!("guest_image_pins.txt");
+const EXPECTED_GUEST_PIN_COUNT: usize = 2 * 4;
 const AARCH64_GUEST_ARCHITECTURE: &str = "aarch64-linux";
 const X86_64_GUEST_ARCHITECTURE: &str = "x86_64-linux";
 const EGRESS_REVISION: u64 = 1;
@@ -425,7 +426,6 @@ impl MicroVmBundle {
         }
         let kernel_digest = manifest.kernel_digest();
         let base_digest = manifest.rootfs_digest();
-        let raw_digest = manifest.rootfs_uncompressed_digest();
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
         let trusted_manifest_digest = match trusted_manifest_digest {
             Some(digest) => digest,
@@ -454,20 +454,18 @@ impl MicroVmBundle {
             open(&kernel, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
                 .map_err(artifact_open_error)?,
         );
-        let base_disk = unpack_disk(
-            &guest_dir.join(BASE_DISK_FILE),
-            base_digest,
-            raw_digest,
-            manifest.rootfs_uncompressed_sha256(),
-            manifest.rootfs_uncompressed_bytes(),
-            &runtime_directory,
-        )?;
+        let base_disk = guest_dir.join(BASE_DISK_FILE);
+        if verify_disk(&base_disk, base_digest, MAX_BASE_DISK_BYTES, false)?
+            != manifest.rootfs_shipped_bytes()
+        {
+            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+        }
         let artifacts = SessionArtifacts::new(
             manifest_path,
             kernel,
             kernel_digest,
             base_disk,
-            raw_digest,
+            base_digest,
             sidecar,
             runtime_directory,
         )?;
@@ -593,48 +591,6 @@ fn verify_disk(
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     Ok(metadata.len())
-}
-
-fn unpack_disk(
-    shipped: &Path,
-    shipped_digest: [u8; SHA256_BYTES],
-    raw_digest: [u8; SHA256_BYTES],
-    raw_hex: &str,
-    raw_bytes: u64,
-    runtime_directory: &Path,
-) -> Result<PathBuf> {
-    verify_disk(shipped, shipped_digest, MAX_COMPRESSED_DISK_BYTES, false)?;
-    let destination = runtime_directory.join(format!("rootfs-{raw_hex}.img"));
-    if destination.exists() {
-        if verify_disk(&destination, raw_digest, raw_bytes, true)? == raw_bytes {
-            return Ok(destination);
-        }
-        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-    }
-    let compressed = File::from(
-        open(shipped, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?,
-    );
-    let mut temporary = tempfile::NamedTempFile::new_in(runtime_directory)
-        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    let mut decoder = GzDecoder::new(compressed).take(raw_bytes + 1);
-    let written = std::io::copy(&mut decoder, temporary.as_file_mut())
-        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    if written != raw_bytes {
-        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-    }
-    temporary.flush().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    temporary
-        .as_file_mut()
-        .set_permissions(fs::Permissions::from_mode(READ_ONLY_DISK_MODE))
-        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    verify_disk(temporary.path(), raw_digest, raw_bytes, true)?;
-    if temporary.persist_noclobber(&destination).is_err()
-        && verify_disk(&destination, raw_digest, raw_bytes, true)? != raw_bytes
-    {
-        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-    }
-    Ok(destination)
 }
 
 fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
@@ -881,19 +837,28 @@ fn pinned_guest_manifest(architecture: GuestArchitecture) -> Result<&'static str
         GuestArchitecture::X86_64 => X86_64_GUEST_ARCHITECTURE,
     };
     let mut selected = None;
+    let mut seen = std::collections::HashSet::new();
     for line in GUEST_IMAGE_PINS.lines() {
         let (name, digest) = line
             .split_once('=')
             .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-        if !matches!(name, AARCH64_GUEST_ARCHITECTURE | X86_64_GUEST_ARCHITECTURE)
+        let (arch, artifact) = name
+            .split_once('/')
+            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+        if !matches!(arch, AARCH64_GUEST_ARCHITECTURE | X86_64_GUEST_ARCHITECTURE)
+            || !matches!(artifact, "base" | "codex" | "claude-code" | "rust-toolchain")
+            || !seen.insert(name)
             || digest.len() != SHA256_HEX_BYTES
             || !digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
-        if name == wanted && selected.replace(digest).is_some() {
-            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+        if arch == wanted && artifact == "base" {
+            selected = Some(digest);
         }
+    }
+    if !seen.is_empty() && seen.len() != EXPECTED_GUEST_PIN_COUNT {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     selected.ok_or_else(|| artifact_error(MicroVmRefusal::GuestImageNotPublished))
 }

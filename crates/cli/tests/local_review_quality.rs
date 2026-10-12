@@ -3,14 +3,11 @@ use crate::common;
 use diesel::deserialize::QueryableByName;
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::future::Future;
-use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -974,17 +971,20 @@ fn review_resources(root: &Path) -> std::path::PathBuf {
     let guest = resource.join("guest-image");
     std::fs::create_dir_all(&guest).expect("guest directory");
     std::fs::write(guest.join("kernel"), GUEST_KERNEL).expect("kernel");
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(GUEST_DISK).expect("compress disk");
-    let compressed = encoder.finish().expect("compressed disk");
-    std::fs::write(guest.join("rootfs.img.gz"), &compressed).expect("disk");
+    std::fs::write(guest.join("rootfs.squashfs"), GUEST_DISK).expect("disk");
     let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
     let manifest = json!({
         "arch":arch,
         "kernelSha256":digest(GUEST_KERNEL),
-        "rootfsSha256":digest(&compressed),
-        "rootfsUncompressedSha256":digest(GUEST_DISK),
-        "rootfsUncompressedBytes":GUEST_DISK.len(),
+        "rootfsSha256":digest(GUEST_DISK),
+                "rootfsUncompressedBytes":GUEST_DISK.len(),
+        "rootfsShippedBytes":GUEST_DISK.len(),
+        "format":"squashfs",
+        "layers":[
+            {"name":"codex","version":"1","sha256":digest(GUEST_DISK),"uncompressedBytes":GUEST_DISK.len(),"shippedBytes":GUEST_DISK.len(),"mountPoint":"/run/gitvane/layers/codex","device":"/dev/vdc","format":"squashfs"},
+            {"name":"claude-code","version":"1","sha256":digest(GUEST_DISK),"uncompressedBytes":GUEST_DISK.len(),"shippedBytes":GUEST_DISK.len(),"mountPoint":"/run/gitvane/layers/claude-code","device":"/dev/vdd","format":"squashfs"},
+            {"name":"rust-toolchain","version":"1","sha256":digest(GUEST_DISK),"uncompressedBytes":GUEST_DISK.len(),"shippedBytes":GUEST_DISK.len(),"mountPoint":"/run/gitvane/layers/rust-toolchain","device":"/dev/vde","format":"squashfs"}
+        ],
     });
     std::fs::write(guest.join("manifest.json"), request(manifest)).expect("manifest");
     #[cfg(target_os = "linux")]

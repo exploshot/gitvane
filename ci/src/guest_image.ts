@@ -1,25 +1,29 @@
 import { Directory, type Platform, dag } from '@dagger.io/dagger'
-import { GUEST_ARCHITECTURES, selectGuestArchitecture } from './guest_arch.js'
+import { GUEST_ARCHITECTURES, guestImagePackage, selectGuestArchitecture } from './guest_arch.js'
 
 const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee02ce5eda118f3067547b3054894'
 const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
-const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\naccept-flake-config = true'
+const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\nfilter-syscalls = false\naccept-flake-config = true'
 const CLOSURE_TOP_COUNT = 20
-const EXPECTED_GUEST_PACKAGES = 12
+const EXPECTED_BASE_PACKAGES = 9
+const EXPECTED_LAYERS = 3
 
 export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
-  const arch = selectGuestArchitecture(requestedArch, await dag.defaultPlatform())
+  const enginePlatform = await dag.defaultPlatform()
+  const arch = selectGuestArchitecture(requestedArch, enginePlatform)
+  const imagePackage = guestImagePackage(arch, enginePlatform)
   return dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })
     .from(NIX_IMAGE)
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
-    .withExec(['sh', '-ec', `image=$(nix build --no-link --print-out-paths .#packages.${arch}.agent-guest-image)
-      nix build --rebuild --no-link .#packages.${arch}.agent-guest-image
-      python=$(nix build --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
+    .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.${imagePackage})
+      nix build -L --rebuild --no-link .#packages.${arch}.${imagePackage}
+      python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
       mkdir -p /guest-image
-      cp "$image/kernel" "$image/rootfs.img.gz" "$image/manifest.json" /guest-image/
-      "$python/bin/python3" - "$image" '${CLOSURE_TOP_COUNT}' '${EXPECTED_GUEST_PACKAGES}' <<'PY' > /guest-image/size-report.json
+      cp -R "$image"/. /guest-image/
+      chmod -R u+w /guest-image
+      "$python/bin/python3" - /guest-image '${CLOSURE_TOP_COUNT}' '${EXPECTED_BASE_PACKAGES}' '${EXPECTED_LAYERS}' <<'PY'
 import json
 import pathlib
 import subprocess
@@ -27,21 +31,30 @@ import sys
 
 image = pathlib.Path(sys.argv[1])
 limit = int(sys.argv[2])
-expected_packages = int(sys.argv[3])
-manifest = json.loads((image / 'manifest.json').read_text())
-roots = [package['storePath'] for package in manifest['packages']]
-if len(roots) != expected_packages:
-    raise SystemExit(f'expected {expected_packages} guest packages, found {len(roots)}')
-result = subprocess.run(['nix', 'path-info', '-rS', '--json', *roots], check=True, capture_output=True, text=True)
-members = [{'storePath': path, 'narBytes': details['narSize'], 'closureBytes': details['closureSize']}
-           for path, details in json.loads(result.stdout).items()]
-if not members:
-    raise SystemExit('empty guest closure')
-report = json.loads((image / 'size-report.json').read_text())
-report['arch'] = manifest['arch']
-report['topContributors'] = sorted(members, key=lambda member: member['narBytes'], reverse=True)[:limit]
-print(json.dumps(report, sort_keys=True, indent=2))
-PY
-      cat /guest-image/size-report.json`])
+expected_base = int(sys.argv[3])
+expected_layers = int(sys.argv[4])
+base = image / 'base'
+manifest = json.loads((base / 'manifest.json').read_text())
+layers = sorted((image / 'layers').iterdir())
+if len(manifest['packages']) != expected_base or len(layers) != expected_layers:
+    raise SystemExit('guest package or layer population mismatch')
+if {layer.name for layer in layers} != {entry['name'] for entry in manifest['layers']}:
+    raise SystemExit('guest layer manifest mismatch')
+for directory in [base, *layers]:
+    entry = json.loads((directory / 'manifest.json').read_text())
+    roots = [package['storePath'] for package in entry['packages']] if directory == base else entry['packages']
+    if not roots:
+        raise SystemExit('empty guest package roots')
+    result = subprocess.run(['nix', 'path-info', '-rS', '--json', *roots], check=True, capture_output=True, text=True)
+    members = [{'storePath': path, 'narBytes': details['narSize'], 'closureBytes': details['closureSize']}
+               for path, details in json.loads(result.stdout).items()]
+    if not members:
+        raise SystemExit('empty guest closure')
+    report = json.loads((directory / 'size-report.json').read_text()) if directory == base else {
+        'uncompressedBytes': entry['uncompressedBytes'], 'shippedBytes': entry['shippedBytes']}
+    report['arch'] = manifest['arch']
+    report['topContributors'] = sorted(members, key=lambda member: member['narBytes'], reverse=True)[:limit]
+    (directory / 'size-report.json').write_text(json.dumps(report, sort_keys=True, indent=2) + '\\n')
+PY`])
     .directory('/guest-image')
 }

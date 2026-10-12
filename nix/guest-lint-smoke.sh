@@ -1,8 +1,6 @@
 set -eu
 
-image="$1"
-mkdir -p smoke-root smoke-worktree/src smoke-worktree/node_modules/fixture-helper
-debugfs -R "rdump / smoke-root" "$image"
+mkdir -p smoke-worktree/src smoke-worktree/node_modules/fixture-helper
 test -L smoke-root/bin/cargo
 test -L smoke-root/bin/cargo-clippy
 test -L smoke-root/bin/cc
@@ -41,6 +39,9 @@ cat > smoke-worktree/node_modules/fixture-helper/index.js <<'EOF'
 exports.answer = 42
 EOF
 env -i PROOT_NO_SECCOMP=1 PROOT_TMP_DIR="${TMPDIR:-/tmp}" "$(command -v proot)" -R smoke-root -b "$PWD/smoke-worktree:/worktree" \
+  -b "$PWD/layers/codex/root:/run/gitvane/layers/codex" \
+  -b "$PWD/layers/claude-code/root:/run/gitvane/layers/claude-code" \
+  -b "$PWD/layers/rust-toolchain/root:/run/gitvane/layers/rust-toolchain" \
   /bin/sh -ec 'export HOME=/run/gitvane PATH=/bin; cd "$1"; cargo clippy --locked --offline -- -D warnings; npm ls --offline --all; npm run lint' sh /worktree
 test -d smoke-worktree/target/debug/deps
 test "$(cat smoke-worktree/npm-lint-ran)" = ok

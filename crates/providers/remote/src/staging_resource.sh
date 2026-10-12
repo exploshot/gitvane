@@ -7,7 +7,7 @@ private_executable_mode=448
 [ "${#5}" = "$digest_hex_bytes" ] || fail
 case "$5" in *[!0-9a-f]*|'') fail ;; esac
 case "$6" in
-    guest-image/kernel|guest-image/rootfs.img.gz|guest-image/manifest.json|sidecars/cloud-hypervisor|sidecars/virtiofsd|sidecars/manifest.json) ;;
+    guest-image/kernel|guest-image/rootfs.squashfs|guest-image/manifest.json|sidecars/cloud-hypervisor|sidecars/virtiofsd|sidecars/manifest.json) ;;
     *) fail ;;
 esac
 case "$7" in ''|*[!0-9]*) fail ;; esac

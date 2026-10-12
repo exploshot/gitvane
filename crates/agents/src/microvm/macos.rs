@@ -33,7 +33,7 @@ use super::backend::{
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
-const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
+const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda rootfstype=squashfs ro";
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(10);

@@ -95,9 +95,28 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: gitvane-agent-guest-${{ matrix.arch }}
-          path: dist/guest-images/${{ matrix.arch }}
+          name: gitvane-agent-guest-${{ matrix.arch }}-base
+          path: dist/guest-images/${{ matrix.arch }}/base
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gitvane-agent-guest-${{ matrix.arch }}-codex
+          path: dist/guest-images/${{ matrix.arch }}/layers/codex
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gitvane-agent-guest-${{ matrix.arch }}-claude-code
+          path: dist/guest-images/${{ matrix.arch }}/layers/claude-code
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gitvane-agent-guest-${{ matrix.arch }}-rust-toolchain
+          path: dist/guest-images/${{ matrix.arch }}/layers/rust-toolchain
+          if-no-files-found: error
+
 
   publish:
     needs: guest-image
@@ -113,9 +132,10 @@ jobs:
       COSIGN_VERSION: 2.6.2
       COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
       SHORT_SHA_LENGTH: 12
-      GUEST_ARTIFACT_TYPE: application/vnd.gitvane.agent-guest.v1
+      GUEST_ARTIFACT_TYPE: application/vnd.gitvane.agent-guest.v2
       GUEST_KERNEL_MEDIA_TYPE: application/vnd.gitvane.agent-guest.kernel.v1
-      GUEST_ROOTFS_MEDIA_TYPE: application/vnd.gitvane.agent-guest.rootfs-gzip.v1
+      GUEST_ROOTFS_MEDIA_TYPE: application/vnd.gitvane.agent-guest.squashfs.v1
+      GUEST_LAYER_MEDIA_TYPE: application/vnd.gitvane.agent-guest.layer-squashfs.v1
       GUEST_MANIFEST_MEDIA_TYPE: application/vnd.gitvane.agent-guest.manifest.v1+json
       GUEST_REPORT_MEDIA_TYPE: application/vnd.gitvane.agent-guest.size-report.v1+json
     steps:
@@ -123,13 +143,43 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: gitvane-agent-guest-x86_64-linux
-          path: dist/guest-images/x86_64-linux
+          name: gitvane-agent-guest-x86_64-linux-base
+          path: dist/guest-images/x86_64-linux/base
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: gitvane-agent-guest-aarch64-linux
-          path: dist/guest-images/aarch64-linux
+          name: gitvane-agent-guest-x86_64-linux-codex
+          path: dist/guest-images/x86_64-linux/layers/codex
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-x86_64-linux-claude-code
+          path: dist/guest-images/x86_64-linux/layers/claude-code
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-x86_64-linux-rust-toolchain
+          path: dist/guest-images/x86_64-linux/layers/rust-toolchain
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-base
+          path: dist/guest-images/aarch64-linux/base
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-codex
+          path: dist/guest-images/aarch64-linux/layers/codex
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-claude-code
+          path: dist/guest-images/aarch64-linux/layers/claude-code
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-rust-toolchain
+          path: dist/guest-images/aarch64-linux/layers/rust-toolchain
 
       - name: Install publishing tools
         run: |
@@ -153,25 +203,40 @@ jobs:
           pins="$RUNNER_TEMP/guest-image-pins.txt"
           : > "$pins"
           for arch in x86_64-linux aarch64-linux; do
-            image="dist/guest-images/$arch"
             GUEST_IMAGE_ARCH="$arch" python3 tools/ci/validate_guest_image.py
-            tag="$short_sha-$arch"
-            (
-              cd "$image"
-              "$RUNNER_TEMP/oras" push --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" --format json \
-                "$repository:$tag" \
-                "kernel:$GUEST_KERNEL_MEDIA_TYPE" \
-                "rootfs.img.gz:$GUEST_ROOTFS_MEDIA_TYPE" \
-                "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
-                "size-report.json:$GUEST_REPORT_MEDIA_TYPE" > "$RUNNER_TEMP/push-$arch.json"
-            )
-            reference="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["reference"])' "$RUNNER_TEMP/push-$arch.json")"
-            case "$reference" in
-              "$repository"@sha256:*) ;;
-              *) exit 1 ;;
-            esac
-            "$RUNNER_TEMP/cosign" sign --yes "$reference"
-            printf '%s %s %s\n' "$arch" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" >> "$pins"
+            for artifact in base codex claude-code rust-toolchain; do
+              if [ "$artifact" = base ]; then
+                image="dist/guest-images/$arch/base"
+                disk="rootfs.squashfs"
+                media="$GUEST_ROOTFS_MEDIA_TYPE"
+              else
+                image="dist/guest-images/$arch/layers/$artifact"
+                disk="layer.squashfs"
+                media="$GUEST_LAYER_MEDIA_TYPE"
+              fi
+              tag="$short_sha-$arch-$artifact"
+              (
+                cd "$image"
+                if [ "$artifact" = base ]; then
+                  "$RUNNER_TEMP/oras" push --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" --format json \
+                    "$repository:$tag" "kernel:$GUEST_KERNEL_MEDIA_TYPE" \
+                    "$disk:$media" "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
+                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE" > "$RUNNER_TEMP/push-$arch-$artifact.json"
+                else
+                  "$RUNNER_TEMP/oras" push --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" --format json \
+                    "$repository:$tag" "$disk:$media" \
+                    "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
+                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE" > "$RUNNER_TEMP/push-$arch-$artifact.json"
+                fi
+              )
+              reference="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["reference"])' "$RUNNER_TEMP/push-$arch-$artifact.json")"
+              case "$reference" in
+                "$repository"@sha256:*) ;;
+                *) exit 1 ;;
+              esac
+              "$RUNNER_TEMP/cosign" sign --yes "$reference"
+              python3 tools/ci/guest_image_pins.py emit "$arch" "$artifact" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" >> "$pins"
+            done
           done
           python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
           cat "$pins" >> "$GITHUB_STEP_SUMMARY"
@@ -180,4 +245,10 @@ jobs:
         with:
           name: guest-image-pins
           path: ${{ runner.temp }}/guest-image-pins.txt
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: guest-image-digest-pins
+          path: ${{ runner.temp }}/guest_image_pins.txt
           if-no-files-found: error

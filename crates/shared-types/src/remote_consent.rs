@@ -11,7 +11,7 @@ pub const REMOTE_CONSENT_SCHEMA_VERSION: u16 = 1;
 pub const MAX_REMOTE_CONSENT_ARTIFACTS: usize = 3;
 pub const REMOTE_CONSENT_RESOURCE_PATHS: [&str; 6] = [
     "guest-image/kernel",
-    "guest-image/rootfs.img.gz",
+    "guest-image/rootfs.squashfs",
     "guest-image/manifest.json",
     "sidecars/cloud-hypervisor",
     "sidecars/virtiofsd",

@@ -4,12 +4,27 @@ from pathlib import Path
 
 
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
+ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain')
 OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 SHA256_HEX = rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}'
 REFERENCE_PATTERN = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:{SHA256_HEX}')
 DIGEST_PATTERN = re.compile(SHA256_HEX)
-FIELDS_PER_LINE = 3
+FIELDS_PER_LINE = 4
+CLI_ARGUMENT_COUNT = 3
+EMIT_ARGUMENT_COUNT = 6
+
+
+def format_record(architecture, artifact, reference, manifest_digest):
+    if architecture not in ARCHITECTURES:
+        raise ValueError(f'unsupported architecture: {architecture}')
+    if artifact not in ARTIFACTS:
+        raise ValueError(f'unsupported artifact: {artifact}')
+    if REFERENCE_PATTERN.fullmatch(reference) is None:
+        raise ValueError(f'malformed OCI reference: {reference}')
+    if DIGEST_PATTERN.fullmatch(manifest_digest) is None:
+        raise ValueError(f'malformed manifest digest: {manifest_digest}')
+    return f'{architecture} {artifact} {reference} {manifest_digest}\n'
 
 
 def convert(source):
@@ -21,23 +36,27 @@ def convert(source):
         fields = line.split()
         if len(fields) != FIELDS_PER_LINE or ' '.join(fields) != line:
             raise ValueError('malformed pins artifact line')
-        architecture, reference, manifest_digest = fields
-        if architecture not in ARCHITECTURES:
-            raise ValueError(f'unsupported architecture: {architecture}')
-        if architecture in pins:
-            raise ValueError(f'duplicate architecture: {architecture}')
-        if REFERENCE_PATTERN.fullmatch(reference) is None:
-            raise ValueError(f'malformed OCI reference: {reference}')
-        if DIGEST_PATTERN.fullmatch(manifest_digest) is None:
-            raise ValueError(f'malformed manifest digest: {manifest_digest}')
-        pins[architecture] = manifest_digest
-    if set(pins) != set(ARCHITECTURES):
-        raise ValueError('missing architecture')
-    return ''.join(f'{architecture}={pins[architecture]}\n' for architecture in ARCHITECTURES)
+        architecture, artifact, reference, manifest_digest = fields
+        format_record(architecture, artifact, reference, manifest_digest)
+        key = (architecture, artifact)
+        if key in pins:
+            raise ValueError(f'duplicate artifact: {architecture}/{artifact}')
+        pins[key] = manifest_digest
+    expected = {(architecture, artifact) for architecture in ARCHITECTURES for artifact in ARTIFACTS}
+    if not expected or set(pins) != expected:
+        raise ValueError('missing architecture or artifact')
+    return ''.join(f'{architecture}/{artifact}={pins[architecture, artifact]}\n'
+                   for architecture in ARCHITECTURES for artifact in ARTIFACTS)
 
 
 def main():
-    if len(sys.argv) != FIELDS_PER_LINE:
+    if len(sys.argv) == EMIT_ARGUMENT_COUNT and sys.argv[1] == 'emit':
+        try:
+            sys.stdout.write(format_record(*sys.argv[2:]))
+        except ValueError as error:
+            raise SystemExit(f'guest image pins: {error}') from error
+        return
+    if len(sys.argv) != CLI_ARGUMENT_COUNT:
         raise SystemExit('usage: guest_image_pins.py PINS_ARTIFACT OUTPUT')
     try:
         converted = convert(Path(sys.argv[1]).read_text())

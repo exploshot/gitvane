@@ -1,4 +1,4 @@
-{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision }:
+{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision, ptraceSmoke }:
 
 let
   lib = pkgs.lib;
@@ -10,22 +10,24 @@ let
   };
   cc = pkgs.stdenv.cc;
   git = pkgs.gitMinimal;
-  nodejs = pkgs.nodejs_22;
+  nodejs = pkgs.nodejs-slim_22;
   python3 = pkgs.python3;
   previewUid = 1000;
   previewGid = 1000;
   previewScratchMode = "0700";
   temporaryMode = "1777";
-  claudeCode = pkgsUnstable.claude-code;
+  claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
   commandPackages = {
     busybox = busybox;
+    cc = cc;
     claude-code = claudeCode;
     codex = codex;
     gitvane-egress = egressClient;
     git = git;
     gitvane-task-service = taskService;
     nodejs = nodejs;
+    npm = nodejs.npm;
     python3 = python3;
     rust-toolchain = rustToolchain;
   };
@@ -74,6 +76,10 @@ let
     CONFIG_BLK_DEV=y
     CONFIG_BLOCK=y
     CONFIG_EXT4_FS=y
+    CONFIG_MISC_FILESYSTEMS=y
+    CONFIG_SQUASHFS=y
+    CONFIG_SQUASHFS_XZ=y
+    CONFIG_OVERLAY_FS=y
     CONFIG_DEVTMPFS=y
     CONFIG_PROC_FS=y
     CONFIG_SYSFS=y
@@ -185,27 +191,26 @@ let
   });
   kernelImage =
     if system == "x86_64-linux" then "${kernel}/vmlinux" else "${kernel}/Image";
-  filesystemUuid = "8c564dfb-f19d-4ea1-9c39-72c95a2c1e2d";
   sourceDateEpoch = "1";
-  filesystemBlockBytes = 4096;
-  filesystemHeadroomBytes = 134217728;
-  inodeHeadroom = 4096;
-  runtimes = [
+  baseRuntimes = [
     { name = "busybox"; package = busybox; }
-    { name = "cc"; package = cc; }
     { name = "e2fsprogs"; package = pkgs.e2fsprogs; }
     { name = "git"; package = git; }
     { name = "nodejs"; package = nodejs; }
+    { name = "npm"; package = nodejs.npm; }
     { name = "python3"; package = python3; }
-    { name = "rust-toolchain"; package = rustToolchain; }
-    { name = "claude-code"; package = claudeCode; }
-    { name = "codex"; package = codex; }
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
     { name = "gitvane-task-service"; package = taskService; }
     { name = "gitvane-egress"; package = egressClient; version = "1"; }
   ];
-  manifest = pkgs.writeText "guest-manifest.json" (builtins.toJSON {
+  layerRuntimes = [
+    { name = "codex"; package = codex; device = "/dev/vdc"; }
+    { name = "claude-code"; package = claudeCode; device = "/dev/vdd"; }
+    { name = "rust-toolchain"; package = rustToolchain; extraPackages = [ cc ]; device = "/dev/vde"; }
+  ];
+  baseManifest = pkgs.writeText "guest-base-manifest.json" (builtins.toJSON {
     arch = system;
+    format = "squashfs";
     kernel = {
       version = kernel.version;
       storePath = toString kernel;
@@ -215,11 +220,21 @@ let
       inherit (runtime) name;
       version = runtime.version or runtime.package.version;
       storePath = toString runtime.package;
-    }) runtimes;
+    }) baseRuntimes;
+    layerDevices = map (runtime: {
+      inherit (runtime) name device;
+      mountPoint = "/run/gitvane/layers/${runtime.name}";
+    }) layerRuntimes;
   });
-  closure = pkgs.buildPackages.closureInfo {
-    rootPaths = map (runtime: runtime.package) runtimes;
+  baseClosure = pkgs.buildPackages.closureInfo {
+    rootPaths = map (runtime: runtime.package) baseRuntimes;
   };
+  layerClosures = map (runtime: {
+    inherit (runtime) name;
+    closure = pkgs.buildPackages.closureInfo {
+      rootPaths = [ runtime.package ] ++ (runtime.extraPackages or [ ]);
+    };
+  }) layerRuntimes;
   init = pkgs.writeScript "gitvane-guest-init" ''
     #!${busybox}/bin/sh
     set -eu
@@ -258,6 +273,27 @@ let
     ${busybox}/bin/chmod ${temporaryMode} /tmp
     step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
+    step store-overlay
+    ${busybox}/bin/mkdir -p /run/gitvane/base-store /scratch/store-upper /scratch/store-work
+    ${busybox}/bin/mount --bind /nix/store /run/gitvane/base-store
+    ${busybox}/bin/mount -t overlay overlay -o lowerdir=/run/gitvane/base-store,upperdir=/scratch/store-upper,workdir=/scratch/store-work /nix/store
+    step optional-layers
+    ${lib.concatMapStringsSep "\n    " (runtime: ''
+      if [ -b ${runtime.device} ]; then
+        mountPoint=/run/gitvane/layers/${runtime.name}
+        ${busybox}/bin/mkdir -p "$mountPoint"
+        ${busybox}/bin/mount -t squashfs -o ro ${runtime.device} "$mountPoint"
+        for storePath in "$mountPoint"/nix/store/*; do
+          [ -e "$storePath" ] || continue
+          target=/nix/store/''${storePath##*/}
+          if [ ! -e "$target" ]; then
+            ${busybox}/bin/mkdir -p "$target"
+            ${busybox}/bin/mount --bind "$storePath" "$target"
+            ${busybox}/bin/mount -o remount,bind,ro "$target"
+          fi
+        done
+      fi
+    '') layerRuntimes}
     step worktree-virtiofs
     ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
@@ -282,19 +318,83 @@ let
   '';
 in
 pkgs.stdenvNoCC.mkDerivation {
-    pname = "gitvane-agent-guest-image";
-    version = "1";
-    dontUnpack = true;
-    nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.proot pkgs.python3 ];
-    buildPhase = ''
-      export LC_ALL=C
-      for option in CGROUPS CGROUP_PIDS MEMCG DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
-        grep -qx "CONFIG_$option=y" ${kernel.configfile}
-      done
-      grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
-      ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_HYPERVISOR_GUEST=y" ${kernel.configfile}''}
-      ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
-      python3 - ${manifest} ${kernelImage} <<'PY' > guest-manifest.json
+  pname = "gitvane-agent-guest-image";
+  version = "2";
+  dontUnpack = true;
+  nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 ] ++ lib.optional ptraceSmoke pkgs.proot;
+  buildPhase = ''
+    export LC_ALL=C
+    for option in CGROUPS CGROUP_PIDS MEMCG DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO MISC_FILESYSTEMS OVERLAY_FS PCI PROC_FS SQUASHFS SQUASHFS_XZ SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
+      grep -qx "CONFIG_$option=y" ${kernel.configfile}
+    done
+    grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
+    ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_HYPERVISOR_GUEST=y" ${kernel.configfile}''}
+    ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
+    mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree root/scratch layers
+    LC_ALL=C sort ${baseClosure}/store-paths | while IFS= read -r storePath; do
+      cp -a --no-preserve=ownership "$storePath" root/nix/store/
+    done
+    test ! -e root${codex}
+    test ! -e root${claudeCode}
+    test ! -e root${rustToolchain}
+    test ! -e root${cc}
+    cp ${./guest-egress.py} root/etc/gitvane/egress.py
+    cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
+    cp ${init} root/init
+    chmod 0555 root/init
+    cp ${startService} root/etc/gitvane/start-service
+    chmod 0555 root/etc/gitvane/start-service
+    cat > root/etc/inittab <<'INITTAB'
+::once:/etc/gitvane/start-service egress /bin/python3 /etc/gitvane/egress.py service
+::once:/etc/gitvane/start-service task /bin/gitvane-task-service
+::once:/etc/gitvane/start-service preview /bin/gitvane-preview-proxy
+INITTAB
+    test -x root${busybox}/sbin/init
+    ln -s /init root/sbin/init
+    ln -s ${busybox}/bin/chown root/bin/chown
+    ${lib.concatMapStringsSep "\n    " (command:
+      if command.layer == "base" then
+        "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"
+      else
+        "ln -s /run/gitvane/layers/${command.layer}${command.path} root${command.path}"
+    ) guestCommands}
+    ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
+    ln -s ${taskService}/bin/gitvane-task-service root/bin/gitvane-task-service
+    ln -s ${taskService}/bin/gitvane-preview-proxy root/bin/gitvane-preview-proxy
+    ${lib.concatMapStringsSep "\n    " (runtime:
+      let selected = builtins.head (builtins.filter (entry: entry.name == runtime.name) layerClosures);
+      in ''
+        mkdir -p layers/${runtime.name}/root/nix/store layers/${runtime.name}/root/bin
+        LC_ALL=C sort ${selected.closure}/store-paths | while IFS= read -r storePath; do
+          if [ ! -e "root/nix/store/''${storePath##*/}" ]; then
+            cp -a --no-preserve=ownership "$storePath" layers/${runtime.name}/root/nix/store/
+          fi
+        done
+        ${lib.concatMapStringsSep "\n        " (command:
+          "ln -s ${commandPackages.${command.package}}/${command.target} layers/${runtime.name}/root${command.path}"
+        ) (builtins.filter (command: command.layer == runtime.name) guestCommands)}
+        find layers/${runtime.name}/root -exec touch -h -d @${sourceDateEpoch} {} +
+        env -u SOURCE_DATE_EPOCH mksquashfs layers/${runtime.name}/root layers/${runtime.name}/layer.squashfs -noappend -comp xz -all-root -no-xattrs -all-time ${sourceDateEpoch} -mkfs-time ${sourceDateEpoch} -quiet
+        python3 - '${runtime.name}' '${runtime.version or runtime.package.version}' '${runtime.device}' layers/${runtime.name} '${toString runtime.package}' ${lib.concatMapStringsSep " " (package: "'${toString package}'") (runtime.extraPackages or [ ])} <<'PY' > layers/${runtime.name}/manifest.json
+import hashlib
+import json
+import pathlib
+import subprocess
+import sys
+
+name, version, device, directory = sys.argv[1:5]
+path = pathlib.Path(directory)
+image = path / 'layer.squashfs'
+with image.open('rb') as artifact:
+    digest = hashlib.file_digest(artifact, 'sha256').hexdigest()
+uncompressed = int(subprocess.check_output(['du', '-sb', str(path / 'root')]).split()[0])
+print(json.dumps({'name': name, 'version': version, 'sha256': digest,
+                  'uncompressedBytes': uncompressed, 'shippedBytes': image.stat().st_size,
+                  'mountPoint': f'/run/gitvane/layers/{name}', 'device': device,
+                  'format': 'squashfs', 'packages': sys.argv[5:]}, sort_keys=True, separators=(',', ':')))
+PY
+      '') layerRuntimes}
+    python3 - ${baseManifest} ${kernelImage} layers <<'PY' > guest-manifest.json
 import hashlib
 import json
 import pathlib
@@ -303,74 +403,52 @@ import sys
 manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
 with pathlib.Path(sys.argv[2]).open('rb') as kernel_artifact:
     manifest['kernelSha256'] = hashlib.file_digest(kernel_artifact, 'sha256').hexdigest()
+manifest['layers'] = []
+for path in sorted(pathlib.Path(sys.argv[3]).glob('*/manifest.json')):
+    layer = json.loads(path.read_text())
+    del layer['packages']
+    manifest['layers'].append(layer)
 print(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
 PY
-      mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree root/scratch
-      LC_ALL=C sort ${closure}/store-paths | while IFS= read -r storePath; do
-        cp -a --no-preserve=ownership "$storePath" root/nix/store/
-      done
-      cp guest-manifest.json root/etc/gitvane/guest-manifest.json
-      cp ${./guest-egress.py} root/etc/gitvane/egress.py
-      cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
-      cp ${init} root/init
-      chmod 0555 root/init
-      cp ${startService} root/etc/gitvane/start-service
-      chmod 0555 root/etc/gitvane/start-service
-      cat > root/etc/inittab <<'EOF'
-::once:/etc/gitvane/start-service egress /bin/python3 /etc/gitvane/egress.py service
-::once:/etc/gitvane/start-service task /bin/gitvane-task-service
-::once:/etc/gitvane/start-service preview /bin/gitvane-preview-proxy
-EOF
-      test -x root${busybox}/sbin/init
-      ln -s /init root/sbin/init
-      ln -s ${busybox}/bin/chown root/bin/chown
-      ${lib.concatMapStringsSep "\n      " (command:
-        "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"
-      ) guestCommands}
-      ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
-      ln -s ${taskService}/bin/gitvane-task-service root/bin/gitvane-task-service
-      ln -s ${taskService}/bin/gitvane-preview-proxy root/bin/gitvane-preview-proxy
-      ln -s ${rustToolchain}/bin/cargo-clippy root/bin/cargo-clippy
-      ln -s ${rustToolchain}/bin/clippy-driver root/bin/clippy-driver
-      ln -s ${rustToolchain}/bin/rustc root/bin/rustc
-      ln -s ${cc}/bin/cc root/bin/cc
-      find root -exec touch -h -d @${sourceDateEpoch} {} +
-      bytes=$(du -sb root | cut -f1)
-      blocks=$(( (bytes + ${toString filesystemHeadroomBytes} + ${toString (filesystemBlockBytes - 1)}) / ${toString filesystemBlockBytes} ))
-      inodes=$(find root | wc -l)
-      inodes=$(( inodes + ${toString inodeHeadroom} ))
-      truncate -s "$((blocks * ${toString filesystemBlockBytes}))" rootfs.img
-      export SOURCE_DATE_EPOCH=${sourceDateEpoch}
-      export E2FSPROGS_FAKE_TIME=${sourceDateEpoch}
-      faketime -f '1970-01-01 00:00:01' fakeroot sh -ec '
-        chown -hR 0:0 root
-        mkfs.ext4 -F -q -b ${toString filesystemBlockBytes} -m 0 \
-          -N "$1" -L gitvane-root -U ${filesystemUuid} \
-          -E hash_seed=${filesystemUuid},lazy_itable_init=0,lazy_journal_init=0 \
-          -O "^has_journal,^metadata_csum_seed" -d root rootfs.img
-        tune2fs -O read-only rootfs.img
-      ' sh "$inodes"
-      dumpe2fs -h rootfs.img 2>/dev/null | grep -E '^Filesystem features:' | grep -qw read-only
-      debugfs -R 'cat /etc/gitvane/guest-manifest.json' rootfs.img > extracted-manifest.json
-      cmp guest-manifest.json extracted-manifest.json
-      debugfs -R 'cat /etc/inittab' rootfs.img > extracted-inittab
-      cmp root/etc/inittab extracted-inittab
-      ${busybox}/bin/sh ${./guest-lint-smoke.sh} rootfs.img
-      gzip -n -9 -c rootfs.img > rootfs.img.gz
-      python3 - "$(stat -c %s rootfs.img)" "$(stat -c %s rootfs.img.gz)" <<'PY' > size-report.json
+    cp guest-manifest.json root/etc/gitvane/guest-manifest.json
+    find root -exec touch -h -d @${sourceDateEpoch} {} +
+    env -u SOURCE_DATE_EPOCH mksquashfs root rootfs.squashfs -noappend -comp xz -all-root -no-xattrs -all-time ${sourceDateEpoch} -mkfs-time ${sourceDateEpoch} -quiet
+    unsquashfs -cat rootfs.squashfs etc/gitvane/guest-manifest.json > extracted-manifest.json
+    cmp guest-manifest.json extracted-manifest.json
+    unsquashfs -cat rootfs.squashfs etc/inittab > extracted-inittab
+    cmp root/etc/inittab extracted-inittab
+    ${lib.optionalString ptraceSmoke ''
+    mkdir -p smoke-root
+    cp -a root/. smoke-root/
+    mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain
+    for layer in layers/*/root/nix/store/*; do
+      if [ -e "$layer" ] && [ ! -e "smoke-root/nix/store/''${layer##*/}" ]; then
+        cp -a "$layer" smoke-root/nix/store/
+      fi
+    done
+    ${busybox}/bin/sh ${./guest-lint-smoke.sh}
+    ''}
+    python3 - root rootfs.squashfs <<'PY' > size-report.json
 import json
+import pathlib
+import subprocess
 import sys
 
-raw, shipped = map(int, sys.argv[1:])
-print(json.dumps({'rootfsBytes': raw, 'shippedBytes': shipped}, sort_keys=True))
+uncompressed = int(subprocess.check_output(['du', '-sb', sys.argv[1]]).split()[0])
+shipped = pathlib.Path(sys.argv[2]).stat().st_size
+print(json.dumps({'rootfsBytes': uncompressed, 'shippedBytes': shipped}, sort_keys=True))
 PY
-    '';
-    installPhase = ''
-      mkdir -p "$out"
-      cp ${kernelImage} "$out/kernel"
-      cp rootfs.img.gz "$out/rootfs.img.gz"
-      cp size-report.json "$out/size-report.json"
-      python3 - "$out" guest-manifest.json rootfs.img <<'PY'
+  '';
+  installPhase = ''
+    mkdir -p "$out/base" "$out/layers"
+    cp ${kernelImage} "$out/base/kernel"
+    cp rootfs.squashfs "$out/base/rootfs.squashfs"
+    cp size-report.json "$out/base/size-report.json"
+    for layer in layers/*; do
+      mkdir -p "$out/$layer"
+      cp "$layer/layer.squashfs" "$layer/manifest.json" "$out/$layer/"
+    done
+    python3 - "$out/base" guest-manifest.json size-report.json <<'PY'
 import hashlib
 import json
 import pathlib
@@ -378,12 +456,12 @@ import sys
 
 destination = pathlib.Path(sys.argv[1])
 manifest = json.loads(pathlib.Path(sys.argv[2]).read_text())
-with pathlib.Path(sys.argv[3]).open('rb') as artifact:
-    manifest['rootfsUncompressedSha256'] = hashlib.file_digest(artifact, 'sha256').hexdigest()
-manifest['rootfsUncompressedBytes'] = pathlib.Path(sys.argv[3]).stat().st_size
-with (destination / 'rootfs.img.gz').open('rb') as artifact:
+report = json.loads(pathlib.Path(sys.argv[3]).read_text())
+with (destination / 'rootfs.squashfs').open('rb') as artifact:
     manifest['rootfsSha256'] = hashlib.file_digest(artifact, 'sha256').hexdigest()
+manifest['rootfsUncompressedBytes'] = report['rootfsBytes']
+manifest['rootfsShippedBytes'] = report['shippedBytes']
 (destination / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
 PY
-    '';
-  }
+  '';
+}

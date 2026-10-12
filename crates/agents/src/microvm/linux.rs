@@ -56,7 +56,7 @@ const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 const PROC_START_FIELD_INDEX: usize = 19;
 const MIN_SIGNALABLE_PID: i32 = 2;
 const PIDFD_FLAGS: libc::c_uint = 0;
-const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
+const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda rootfstype=squashfs ro";
 const RNG_SOURCE: &str = "src=/dev/urandom";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";

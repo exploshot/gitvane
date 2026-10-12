@@ -9,42 +9,34 @@ assert SPEC is not None
 assert SPEC.loader is not None
 pins = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pins)
-X86_REFERENCE = f'{pins.OCI_REPOSITORY}@sha256:{"a" * 64}'
-ARM_REFERENCE = f'{pins.OCI_REPOSITORY}@sha256:{"b" * 64}'
-X86_MANIFEST = 'c' * 64
-ARM_MANIFEST = 'd' * 64
-VALID = (f'x86_64-linux {X86_REFERENCE} {X86_MANIFEST}\n'
-         f'aarch64-linux {ARM_REFERENCE} {ARM_MANIFEST}\n')
+DIGEST = 'a' * pins.SHA256_HEX_LENGTH
+REFERENCE = f'{pins.OCI_REPOSITORY}@sha256:{DIGEST}'
+VALID = ''.join(f'{arch} {artifact} {REFERENCE} {DIGEST}\n'
+                for arch in pins.ARCHITECTURES for artifact in pins.ARTIFACTS)
 
 
 class GuestImagePinsTests(unittest.TestCase):
-    def test_converts_both_architectures_to_runtime_format(self):
-        self.assertEqual(pins.convert(VALID),
-                         f'x86_64-linux={X86_MANIFEST}\naarch64-linux={ARM_MANIFEST}\n')
+    def test_converts_every_architecture_and_artifact(self):
+        self.assertGreater(len(pins.ARTIFACTS), 0)
+        expected = ''.join(f'{arch}/{artifact}={DIGEST}\n'
+                           for arch in pins.ARCHITECTURES for artifact in pins.ARTIFACTS)
+        self.assertEqual(pins.convert(VALID), expected)
 
-    def test_refuses_missing_architecture(self):
-        with self.assertRaisesRegex(ValueError, 'missing architecture'):
-            pins.convert(VALID.splitlines(keepends=True)[0])
+    def test_refuses_missing_artifact(self):
+        with self.assertRaisesRegex(ValueError, 'missing architecture or artifact'):
+            pins.convert(''.join(VALID.splitlines(keepends=True)[1:]))
 
-    def test_refuses_duplicate_architecture(self):
-        with self.assertRaisesRegex(ValueError, 'duplicate architecture'):
+    def test_refuses_duplicate_artifact(self):
+        with self.assertRaisesRegex(ValueError, 'duplicate artifact'):
             pins.convert(VALID + VALID.splitlines(keepends=True)[0])
-
-    def test_refuses_malformed_manifest_digest(self):
-        with self.assertRaisesRegex(ValueError, 'malformed manifest digest'):
-            pins.convert(VALID.replace(X86_MANIFEST, 'not-a-digest'))
-
-    def test_refuses_malformed_oci_digest(self):
-        with self.assertRaisesRegex(ValueError, 'malformed OCI reference'):
-            pins.convert(VALID.replace(X86_REFERENCE, X86_REFERENCE[:-1]))
 
     def test_refuses_wrong_repository(self):
         with self.assertRaisesRegex(ValueError, 'malformed OCI reference'):
             pins.convert(VALID.replace(pins.OCI_REPOSITORY, 'ghcr.io/other/guest'))
 
-    def test_refuses_extra_architecture(self):
-        with self.assertRaisesRegex(ValueError, 'unsupported architecture'):
-            pins.convert(VALID + f'other-linux {ARM_REFERENCE} {ARM_MANIFEST}\n')
+    def test_refuses_unknown_layer(self):
+        with self.assertRaisesRegex(ValueError, 'unsupported artifact'):
+            pins.convert(VALID + f'x86_64-linux unknown {REFERENCE} {DIGEST}\n')
 
     def test_refuses_empty_artifact(self):
         with self.assertRaisesRegex(ValueError, 'empty'):

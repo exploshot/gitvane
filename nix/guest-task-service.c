@@ -54,6 +54,8 @@
 #define EXIT_FRAME_BYTES 6
 #define ACK_FRAME "ACK1"
 #define ACK_FRAME_BYTES (sizeof(ACK_FRAME) - 1)
+#define UNAVAILABLE_FRAME "UNA1"
+#define UNAVAILABLE_FRAME_BYTES (sizeof(UNAVAILABLE_FRAME) - 1)
 #define CANCEL_FRAME "\0\0\0\004CAN1"
 #define CANCEL_FRAME_BYTES (sizeof(CANCEL_FRAME) - 1)
 #define TASK_STREAM_COUNT 5
@@ -1238,7 +1240,15 @@ static int serve_task(int listener, int channel, int input_channel, uint8_t *byt
     struct task *task)
 {
     close(listener);
-    int result = execute(channel, task, input_channel);
+    int result;
+    if (access(task->program, X_OK) != 0 && errno == ENOENT) {
+        uint64_t started_ms;
+        result = monotonic_ms(&started_ms) == 0
+            ? send_frame(channel, UNAVAILABLE_FRAME, UNAVAILABLE_FRAME_BYTES,
+                started_ms + task->runtime_ms) : -1;
+    } else {
+        result = execute(channel, task, input_channel);
+    }
     if (result != 0) { report_step("exchange failed"); }
     close(input_channel);
     char cgroup[TASK_CGROUP_PATH_BYTES];

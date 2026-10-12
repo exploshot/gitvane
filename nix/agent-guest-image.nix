@@ -374,7 +374,7 @@ INITTAB
           "ln -s ${commandPackages.${command.package}}/${command.target} layers/${runtime.name}/root${command.path}"
         ) (builtins.filter (command: command.layer == runtime.name) guestCommands)}
         find layers/${runtime.name}/root -exec touch -h -d @${sourceDateEpoch} {} +
-        mksquashfs layers/${runtime.name}/root layers/${runtime.name}/layer.squashfs -noappend -comp xz -all-root -no-xattrs -all-time ${sourceDateEpoch} -mkfs-time ${sourceDateEpoch} -quiet
+        env -u SOURCE_DATE_EPOCH mksquashfs layers/${runtime.name}/root layers/${runtime.name}/layer.squashfs -noappend -comp xz -all-root -no-xattrs -all-time ${sourceDateEpoch} -mkfs-time ${sourceDateEpoch} -quiet
         python3 - '${runtime.name}' '${runtime.version or runtime.package.version}' '${runtime.device}' layers/${runtime.name} '${toString runtime.package}' ${lib.concatMapStringsSep " " (package: "'${toString package}'") (runtime.extraPackages or [ ])} <<'PY' > layers/${runtime.name}/manifest.json
 import hashlib
 import json
@@ -412,7 +412,7 @@ print(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
 PY
     cp guest-manifest.json root/etc/gitvane/guest-manifest.json
     find root -exec touch -h -d @${sourceDateEpoch} {} +
-    mksquashfs root rootfs.squashfs -noappend -comp xz -all-root -no-xattrs -all-time ${sourceDateEpoch} -mkfs-time ${sourceDateEpoch} -quiet
+    env -u SOURCE_DATE_EPOCH mksquashfs root rootfs.squashfs -noappend -comp xz -all-root -no-xattrs -all-time ${sourceDateEpoch} -mkfs-time ${sourceDateEpoch} -quiet
     unsquashfs -cat rootfs.squashfs etc/gitvane/guest-manifest.json > extracted-manifest.json
     cmp guest-manifest.json extracted-manifest.json
     unsquashfs -cat rootfs.squashfs etc/inittab > extracted-inittab

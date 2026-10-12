@@ -89,6 +89,14 @@ const routed = computed(() => routeFlow({ nodes: props.graph.nodes.map(node => (
 const routes = computed(() => new Map(routed.value.routes.map(route => [route.id, route])))
 const sceneWidth = computed(() => routed.value.width)
 const sceneHeight = computed(() => routed.value.height)
+const fitBounds = computed(() => {
+  if (props.graph.nodes.length === 0) return routed.value.bounds
+  const left = Math.min(...props.graph.nodes.map(node => position(node).x))
+  const top = Math.min(...props.graph.nodes.map(node => position(node).y))
+  const right = Math.max(...props.graph.nodes.map(node => position(node).x + FLOW_CANVAS.nodeWidth))
+  const bottom = Math.max(...props.graph.nodes.map(node => position(node).y + flowNodeHeight(node)))
+  return { left, top, width: right - left, height: bottom - top }
+})
 function fitInsets(): CanvasFitInsets {
   const padding = FLOW_CANVAS.fitPadding
   const minimap = minimapOpen.value ? CANVAS_OVERLAY_INSET : 0
@@ -105,7 +113,7 @@ function fitInsets(): CanvasFitInsets {
   const hostBounds = host.getBoundingClientRect()
   const overlay: CanvasRect = { left: toolbarBounds.left - hostBounds.left,
     top: toolbarBounds.top - hostBounds.top, width: toolbarBounds.width, height: toolbarBounds.height }
-  const fit = calculateCanvasFit(routed.value.bounds, canvasViewport.hostSize.value, insets)
+  const fit = calculateCanvasFit(fitBounds.value, canvasViewport.hostSize.value, insets)
   const obstructed = props.graph.nodes.some(node => canvasRectIntersects(overlay, {
     left: fit.offset.x + position(node).x * fit.zoom,
     top: fit.offset.y + position(node).y * fit.zoom,
@@ -117,7 +125,7 @@ function fitInsets(): CanvasFitInsets {
 }
 const canvasViewport = useCanvasViewport(() => ({ width: sceneWidth.value, height: sceneHeight.value }),
   event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom, fitInsets,
-  () => routed.value.bounds, () => canvasViewport.interactionRevision.value === fittedRevision,
+  () => fitBounds.value, () => canvasViewport.interactionRevision.value === fittedRevision,
   () => { const entry = flowEntryNode(props.graph); return entry === undefined ? undefined : position(entry).x })
 const minimapNodes = computed(() => props.graph.nodes.map(node => ({ id: node.id, ...position(node),
   width: FLOW_CANVAS.nodeWidth, height: flowNodeHeight(node), priority: 'primary' as const })))
@@ -395,7 +403,7 @@ function keydown(event: KeyboardEvent): void {
 function fit(): void {
   const host = canvasViewport.hostSize.value
   if (host.width <= 0 || host.height <= 0) return
-  const naturalZoom = calculateCanvasFit(routed.value.bounds, host, fitInsets()).zoom
+  const naturalZoom = calculateCanvasFit(fitBounds.value, host, fitInsets()).zoom
   if (naturalZoom < FLOW_CANVAS.minZoom && props.inspectorOpen) {
     emit('collapseInspector')
     return

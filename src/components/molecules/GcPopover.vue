@@ -42,7 +42,7 @@ function dismiss(restore: boolean): void {
 }
 function onPointerDown(event: PointerEvent): void {
   if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
-  dismiss(true)
+  dismiss(!(event.target instanceof Element && event.target.closest('button, a[href], input, select, textarea, [tabindex]')))
 }
 function onFocusIn(event: FocusEvent): void {
   if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return

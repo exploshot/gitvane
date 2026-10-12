@@ -291,10 +291,12 @@ describe('GcDiffViewer', () => {
   it('opens the explicit comparison tool and restores repository status on return', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
+    useRepositoryStore(pinia).$patch({ repoPath: '/repo', loadState: 'ready' })
     const wrapper = mount(GcRepositoryView, {
       global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcRepositoryStatusPanel: true } },
     })
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
     expect(wrapper.find('gc-repository-status-panel-stub').exists()).toBe(true)
     expect(wrapper.find('[data-repository-surface="compare"]').exists()).toBe(false)
     useShellStore().navigate({ view: 'repository', surface: 'compare' })

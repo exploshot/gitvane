@@ -47,7 +47,7 @@ pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
 fn validate_appearance(settings: &AppSettings) -> Result<()> {
     let scale = settings.appearance.scale_percent;
     if !(MIN_INTERFACE_SCALE_PERCENT..=MAX_INTERFACE_SCALE_PERCENT).contains(&scale)
-        || (scale - MIN_INTERFACE_SCALE_PERCENT) % INTERFACE_SCALE_STEP_PERCENT != 0
+        || !(scale - MIN_INTERFACE_SCALE_PERCENT).is_multiple_of(INTERFACE_SCALE_STEP_PERCENT)
     {
         return Err(Error::Validation {
             reason: format!(

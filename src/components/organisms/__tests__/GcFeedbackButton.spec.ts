@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import GcFeedbackButton from '@/components/organisms/GcFeedbackButton.vue'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 
 const { getFeedbackKinds, submitFeedback } = vi.hoisted(() => ({ getFeedbackKinds: vi.fn(), submitFeedback: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getFeedbackKinds, submitFeedback } }))
@@ -35,8 +36,10 @@ describe('native feedback form', () => {
       description: 'Steps entered by the user.',
       kindId: 'kind-1',
     })
-    expect(useMessagesStore().items.at(-1)?.text).toContain('QA-1')
-    expect(wrapper.find('form').exists()).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Thanks, feedback received')
+    expect(useToastStore().items.at(-1)?.message).toBe('Thanks, feedback received')
+    expect(useToastStore().items.at(-1)?.message).not.toContain('QA-1')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -65,6 +68,7 @@ describe('native feedback form', () => {
       description: 'Steps entered by the user.',
       kindId: 'kind-1',
     })
+    expect(useToastStore().items.at(-1)?.message).toBe('Thanks, feedback received: QA-2')
     wrapper.unmount()
   })
 
@@ -95,7 +99,7 @@ describe('native feedback form', () => {
     wrapper.unmount()
   })
 
-  it('starts a new feedback entry after a successful submission', async () => {
+  it('submits another report after reopening with a cleared form', async () => {
     const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
     await wrapper.get('[data-ui="feedback.open"]').trigger('click')
     await flushPromises()
@@ -103,11 +107,19 @@ describe('native feedback form', () => {
     submitFeedback.mockResolvedValue({ status: 'ok', data: { issueId: 'QA-3' } })
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    await wrapper.get('[data-modal-close]').trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     await wrapper.get('[data-ui="feedback.open"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('form').exists()).toBe(true)
-    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="feedback.summary"]').element.value).toBe('')
+    await wrapper.get('[data-ui="feedback.summary"]').setValue('Second report')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(submitFeedback).toHaveBeenCalledTimes(2)
+    expect(submitFeedback).toHaveBeenLastCalledWith({
+      reporter: { kind: 'anonymous' }, summary: 'Second report', description: '', kindId: 'kind-1',
+    })
+    expect(useMessagesStore().items.at(-1)).toMatchObject({ text: 'Thanks, feedback received', count: 1 })
     wrapper.unmount()
   })
 

@@ -56,9 +56,17 @@ pub enum DiffLayout {
 pub const MIN_UI_FONT_SIZE_PX: u8 = 12;
 pub const MAX_UI_FONT_SIZE_PX: u8 = 18;
 pub const DEFAULT_UI_FONT_SIZE_PX: u8 = 13;
+pub const MIN_INTERFACE_SCALE_PERCENT: u16 = 80;
+pub const MAX_INTERFACE_SCALE_PERCENT: u16 = 200;
+pub const DEFAULT_INTERFACE_SCALE_PERCENT: u16 = 100;
+pub const INTERFACE_SCALE_STEP_PERCENT: u16 = 10;
 
 const fn default_ui_font_size_px() -> u8 {
     DEFAULT_UI_FONT_SIZE_PX
+}
+
+const fn default_interface_scale_percent() -> u16 {
+    DEFAULT_INTERFACE_SCALE_PERCENT
 }
 
 #[derive(
@@ -77,6 +85,8 @@ pub struct AppearanceSettings {
     pub accent: AppearanceAccent,
     #[serde(default = "default_ui_font_size_px")]
     pub font_size_px: u8,
+    #[serde(default = "default_interface_scale_percent")]
+    pub scale_percent: u16,
     pub content_width: ContentWidth,
 }
 
@@ -87,6 +97,7 @@ impl Default for AppearanceSettings {
             theme: AppearanceTheme::default(),
             accent: AppearanceAccent::default(),
             font_size_px: DEFAULT_UI_FONT_SIZE_PX,
+            scale_percent: DEFAULT_INTERFACE_SCALE_PERCENT,
             content_width: ContentWidth::default(),
         }
     }
@@ -184,6 +195,9 @@ pub struct KeyboardSettings {
 const KEYBOARD_SHORTCUT_IDS: &[&str] = &[
     "workspace-open-settings",
     "workspace-open-shortcuts",
+    "workspace-zoom-in",
+    "workspace-zoom-out",
+    "workspace-zoom-reset",
     "repo-stage-selected",
     "repo-unstage-selected",
     "repo-commit",

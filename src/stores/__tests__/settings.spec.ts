@@ -1,10 +1,12 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, DEFAULT_UI_FONT_SIZE_PX, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MIN_INTERFACE_SCALE_PERCENT, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { interfaceScalePercent } from '@/composables/interfaceScale'
 import { LEGACY_REVIEW_DIFF_PREFERENCES_KEY } from '@/constants/diffLayout'
 
 const commands = vi.hoisted(() => ({
@@ -135,6 +137,75 @@ describe('settings store', () => {
     expect(await settings.load()).toBe(true)
     expect(settings.fontSizePx).toBe(DEFAULT_UI_FONT_SIZE_PX)
     expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe(`${DEFAULT_UI_FONT_SIZE_PX}px`)
+  })
+
+  it('persists interface scale, restores it on load, and rejects invalid values', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.load()).toBe(true)
+    expect(settings.interfaceScalePercent).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+    expect(await settings.setInterfaceScalePercent(150)).toBe(true)
+    expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      appearance: expect.objectContaining({ scalePercent: 150 }),
+    }))
+    expect(document.documentElement.dataset.gcInterfaceScale).toBe('150')
+    expect(document.documentElement.style.zoom).toBe('150%')
+    for (const value of [MIN_INTERFACE_SCALE_PERCENT - 10, MIN_INTERFACE_SCALE_PERCENT + 5, MAX_INTERFACE_SCALE_PERCENT + 10]) {
+      expect(await settings.setInterfaceScalePercent(value)).toBe(false)
+    }
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
+    const persisted = JSON.parse(JSON.stringify(settings.settings))
+    commands.getAppSettings.mockResolvedValueOnce({ status: 'ok', data: persisted })
+    const restored = useSettingsStore(createPinia())
+    expect(await restored.load()).toBe(true)
+    expect(restored.interfaceScalePercent).toBe(150)
+  })
+
+  it('persists the latest requested scale after a pending settings save', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    let finishFirstSave!: (result: { status: 'ok'; data: null }) => void
+    commands.saveAppSettings.mockImplementationOnce(() => new Promise(resolve => {
+      finishFirstSave = resolve
+    }))
+
+    const pendingSave = settings.setTheme('light')
+    await vi.waitFor(() => expect(commands.saveAppSettings).toHaveBeenCalledTimes(1))
+    const zoomIn = settings.setInterfaceScalePercent(DEFAULT_INTERFACE_SCALE_PERCENT + INTERFACE_SCALE_STEP_PERCENT)
+    const resetZoom = settings.setInterfaceScalePercent(DEFAULT_INTERFACE_SCALE_PERCENT)
+
+    expect(settings.interfaceScalePercent).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+    finishFirstSave({ status: 'ok', data: null })
+    expect(await Promise.all([pendingSave, zoomIn, resetZoom])).toEqual([true, true, true])
+    const savedScales = commands.saveAppSettings.mock.calls.map(([value]) => value.appearance.scalePercent)
+
+    expect(savedScales.slice(1)).toEqual([
+      DEFAULT_INTERFACE_SCALE_PERCENT + INTERFACE_SCALE_STEP_PERCENT,
+      DEFAULT_INTERFACE_SCALE_PERCENT,
+    ])
+    expect(settings.settings.appearance.scalePercent).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+  })
+
+  it('rolls back a failed scale save before a later unrelated save', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.load()).toBe(true)
+    commands.saveAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'disk full' } })
+
+    expect(await settings.setInterfaceScalePercent(150)).toBe(false)
+    expect(settings.settings.appearance.scalePercent ?? DEFAULT_INTERFACE_SCALE_PERCENT).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+    expect(settings.interfaceScalePercent).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+    expect(interfaceScalePercent()).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+    expect(document.documentElement.dataset.gcInterfaceScale).toBe(String(DEFAULT_INTERFACE_SCALE_PERCENT))
+    expect(document.documentElement.style.zoom).toBe(`${DEFAULT_INTERFACE_SCALE_PERCENT}%`)
+    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ severity: 'error', text: SETTINGS_COPY.saveFailed }))
+    expect(useToastStore().items.length).toBeGreaterThan(0)
+    expect(useToastStore().items).toContainEqual(expect.objectContaining({ kind: 'error', message: SETTINGS_COPY.saveFailed }))
+
+    expect(await settings.setTheme('dark')).toBe(true)
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
+    const saved = commands.saveAppSettings.mock.calls[1][0]
+    expect(saved.appearance.theme).toBe('dark')
+    expect(saved.appearance.scalePercent ?? DEFAULT_INTERFACE_SCALE_PERCENT).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
   })
 
   it('loads persisted settings and applies the density to the document', async () => {

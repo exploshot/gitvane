@@ -23,6 +23,7 @@ import { useHistoryReorderModifier } from '@/composables/useHistoryReorderModifi
 import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
+import { interfaceCoordinateScale } from '@/composables/interfaceScale'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_WORKSPACE_COPY, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
@@ -163,7 +164,7 @@ function onDragOver(event: DragEvent): void {
   if (dragSource.value === null || containerRef.value === null) return
   event.preventDefault()
   dragControlHeld.value = event.ctrlKey
-  const y = event.clientY - containerRef.value.getBoundingClientRect().top + scrollTop.value
+  const y = (event.clientY - containerRef.value.getBoundingClientRect().top) / interfaceCoordinateScale() + scrollTop.value
   const index = Math.floor(y / COMMIT_ROW_HEIGHT_PX)
   const row = displayRows.value[index]
   dragTarget.value = row?.kind === 'commit' ? { sha: row.commit.sha, index, before: y / COMMIT_ROW_HEIGHT_PX - index < HISTORY_REORDER_TOP_HALF } : null

@@ -3,6 +3,7 @@ import type { ComputedRef, Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { CANVAS_KEYBOARD } from '@/constants/canvas'
+import { interfaceCoordinateScale } from '@/composables/interfaceScale'
 import {
   REVIEW_CANVAS_CARD_SELECTOR,
   REVIEW_CANVAS_CENTER_MOTION_MS,
@@ -211,8 +212,8 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
   function zoomAt(factor: number, clientX: number, clientY: number): void {
     markInteraction()
     const rect = attachedElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
-    const screenX = clientX - rect.left
-    const screenY = clientY - rect.top
+    const screenX = (clientX - rect.left) / interfaceCoordinateScale()
+    const screenY = (clientY - rect.top) / interfaceCoordinateScale()
     const currentZoom = zoom.value
     const requestedZoom = currentZoom * factor
     const crossesNativeZoom = (currentZoom < 1 && requestedZoom > 1) || (currentZoom > 1 && requestedZoom < 1)
@@ -303,8 +304,8 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
 
   function onPointerMove(event: PointerEvent): void {
     if (activePointerId === null || event.pointerId !== activePointerId || dragOrigin === null || dragStartOffset === null) return
-    const dx = event.clientX - dragOrigin.x
-    const dy = event.clientY - dragOrigin.y
+    const dx = (event.clientX - dragOrigin.x) / interfaceCoordinateScale()
+    const dy = (event.clientY - dragOrigin.y) / interfaceCoordinateScale()
     if (!isPanning.value && Math.hypot(dx, dy) < REVIEW_CANVAS_DRAG_THRESHOLD_PX) return
     isPanning.value = true
     markInteraction()
@@ -361,8 +362,8 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
     detach()
     attachedElement = element
     const bounds = element.getBoundingClientRect()
-    elementWidth.value = bounds.width
-    elementHeight.value = bounds.height
+    elementWidth.value = bounds.width / interfaceCoordinateScale()
+    elementHeight.value = bounds.height / interfaceCoordinateScale()
     if (typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0]

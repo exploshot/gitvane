@@ -5,6 +5,7 @@ import { GRAPH_HOVER_DIM_OPACITY, GRAPH_HOVER_TRANSITION_MS, GRAPH_WIP_DASH } fr
 import GcCommitGraphCanvas from '@/components/molecules/GcCommitGraphCanvas.vue'
 import { countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, COMMIT_GRAPH_LANE_COLORS } from '@/constants/graph'
+import { applyInterfaceScale } from '@/composables/interfaceScale'
 
 enableAutoUnmount(afterEach)
 
@@ -42,9 +43,11 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id) })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
   vi.stubGlobal('devicePixelRatio', PIXEL_RATIO)
+  applyInterfaceScale(100)
 })
 
 afterEach(() => {
+  applyInterfaceScale(100)
   context.fill.mockReset()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -61,6 +64,15 @@ function mountCanvas(rows: CommitGraphRow[], edgeRows = rows, rowOffset = 0, lan
 }
 
 describe('GcCommitGraphCanvas', () => {
+  it('redraws a crisp backing store when interface scale changes', () => {
+    const wrapper = mountCanvas([{ sha: 'head', row: 0, lane: 0, edges: [] }])
+    applyInterfaceScale(150)
+    flushFrames()
+    const ratio = PIXEL_RATIO * 1.5
+    expect(wrapper.get('canvas').element.width).toBe(COMMIT_GRAPH_LANE_WIDTH_PX * ratio)
+    expect(wrapper.get('canvas').element.height).toBe(COMMIT_ROW_HEIGHT_PX * ratio)
+    expect(context.setTransform).toHaveBeenLastCalledWith(ratio, 0, 0, ratio, 0, 0)
+  })
   it('gives every adjacent visible lane a distinct colour', () => {
     expect(COMMIT_GRAPH_LANE_COLORS.length).toBeGreaterThanOrEqual(COMMIT_GRAPH_VISIBLE_LANE_LIMIT)
     for (let lane = 1; lane < COMMIT_GRAPH_VISIBLE_LANE_LIMIT; lane += 1) {

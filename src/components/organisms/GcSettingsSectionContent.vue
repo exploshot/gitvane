@@ -20,23 +20,27 @@ import GcToggle from '@/components/atoms/GcToggle.vue'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
 import { DIFF_LAYOUT_COPY } from '@/constants/diffLayout'
-import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DEFAULT_UI_FONT_SIZE_PX, DENSITY_OPTIONS, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS, THEME_OPTIONS, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
+import { ACCENT_OPTIONS, CONTENT_WIDTH_OPTIONS, DEFAULT_UI_FONT_SIZE_PX, DENSITY_OPTIONS, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MAX_UI_FONT_SIZE_PX, MIN_INTERFACE_SCALE_PERCENT, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS, THEME_OPTIONS, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { SettingsSection } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { applyInterfaceScale } from '@/composables/interfaceScale'
 
 defineProps<{ section: SettingsSection }>()
 const settings = useSettingsStore()
 const pullRequests = usePullRequestDashboardStore()
-const { store, application, busy, loaded, density, theme, accent, fontSizePx, contentWidth, restoreSessionOnLaunch } = storeToRefs(settings)
+const { store, application, busy, loaded, density, theme, accent, fontSizePx, interfaceScalePercent, contentWidth, restoreSessionOnLaunch } = storeToRefs(settings)
 const previewFontSizePx = ref(fontSizePx.value)
+const previewScalePercent = ref(interfaceScalePercent.value)
 
 watch(fontSizePx, value => { previewFontSizePx.value = value })
+watch(interfaceScalePercent, value => { previewScalePercent.value = value })
 
 onBeforeUnmount(() => {
   if (typeof document === 'undefined') return
   document.documentElement.style.setProperty(UI_FONT_SIZE_TOKEN, `${fontSizePx.value}px`)
   document.documentElement.style.setProperty(UI_FONT_OFFSET_TOKEN, `${fontSizePx.value - DEFAULT_UI_FONT_SIZE_PX}px`)
+  applyInterfaceScale(interfaceScalePercent.value)
 })
 
 function updateFontSize(event: Event): void {
@@ -52,6 +56,17 @@ function updateFontSize(event: Event): void {
 
 function saveFontSize(): void {
   void settings.setFontSizePx(previewFontSizePx.value)
+}
+
+function updateInterfaceScale(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  previewScalePercent.value = Number(target.value)
+  applyInterfaceScale(previewScalePercent.value)
+}
+
+function saveInterfaceScale(): void {
+  void settings.setInterfaceScalePercent(previewScalePercent.value)
 }
 </script>
 
@@ -82,6 +97,10 @@ function saveFontSize(): void {
     <GcSettingsRow :label="SETTINGS_COPY.fontSizeLabel" :description="SETTINGS_COPY.fontSizeHint" control-id="gc-ui-font-size">
       <GcTextInput id="gc-ui-font-size" class="gc-settings-font-size" type="range" :min="MIN_UI_FONT_SIZE_PX" :max="MAX_UI_FONT_SIZE_PX" :value="previewFontSizePx" :disabled="busy || !loaded" :aria-valuetext="`${previewFontSizePx} px`" @input="updateFontSize" @change="saveFontSize" />
       <span class="gc-settings-value">{{ previewFontSizePx }} px</span>
+    </GcSettingsRow>
+    <GcSettingsRow :label="SETTINGS_COPY.interfaceScaleLabel" :description="SETTINGS_COPY.interfaceScaleHint" control-id="gc-interface-scale">
+      <GcTextInput id="gc-interface-scale" class="gc-settings-font-size" type="range" :min="MIN_INTERFACE_SCALE_PERCENT" :max="MAX_INTERFACE_SCALE_PERCENT" :step="INTERFACE_SCALE_STEP_PERCENT" :value="previewScalePercent" :disabled="busy || !loaded" :aria-valuetext="`${previewScalePercent}%`" @input="updateInterfaceScale" @change="saveInterfaceScale" />
+      <span class="gc-settings-value">{{ previewScalePercent }}%</span>
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.contentWidthLabel" :description="SETTINGS_COPY.contentWidthHint">
       <GcSegmentedControl :model-value="contentWidth" :label="SETTINGS_COPY.contentWidthLabel" :options="CONTENT_WIDTH_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setContentWidth($event)" />

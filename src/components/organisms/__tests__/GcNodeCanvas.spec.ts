@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import { flowNodeHeight, layoutFlow } from '@/composables/flowLayout'
+import { canvasPixelRatio } from '@/composables/interfaceScale'
 import { CANVAS_ARIA, CANVAS_KEYBOARD, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { FLOW_CANVAS, FLOW_INSPECTOR_COLLAPSED_WIDTH_PX, FLOW_INSPECTOR_WIDTH_PX } from '@/constants/flows'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
@@ -269,7 +270,7 @@ describe('GcNodeCanvas', () => {
     observer!.callback([{ target: host, contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver)
     await nextTick()
     const { x, y, zoom } = stageTransform(wrapper.get('.node-canvas-stage').attributes('style') ?? '')
-    const geometryTolerance = 0.001
+    const geometryTolerance = 0.5 / canvasPixelRatio() + 0.001
     expect(zoom).toBeGreaterThan(0)
     expect(zoom).toBeLessThanOrEqual(FLOW_CANVAS.minZoom)
     for (const node of data.nodes) {

@@ -14,6 +14,10 @@ fn existing_settings_decode_with_choice_menu_on() {
     assert_eq!(settings.appearance.theme, AppearanceTheme::System);
     assert_eq!(settings.appearance.accent, AppearanceAccent::Violet);
     assert_eq!(settings.appearance.font_size_px, 13);
+    assert_eq!(
+        settings.appearance.scale_percent,
+        shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT
+    );
     assert_eq!(settings.appearance.content_width, ContentWidth::Fluid);
     assert_eq!(
         settings.branch_integration.default_operation,

@@ -5,6 +5,8 @@ import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, renderedGraphLaneCount, projectedGraphLane } from '@/constants/graph'
 
 import { GRAPH_HOVER_DIM_OPACITY, GRAPH_HOVER_TRANSITION_MS, GRAPH_WIP_DASH } from '@/constants/graphWorkspace'
+import { INTERFACE_SCALE_EVENT } from '@/constants/settings'
+import { canvasPixelRatio } from '@/composables/interfaceScale'
 
 const MINIMUM_CANVAS_DIMENSION_PX = 1
 const COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX = 2
@@ -65,7 +67,7 @@ function draw(): void {
 
   const width = Math.max(MINIMUM_CANVAS_DIMENSION_PX, renderedGraphLaneCount(props.laneCount)) * COMMIT_GRAPH_LANE_WIDTH_PX
   const height = Math.max(MINIMUM_CANVAS_DIMENSION_PX, props.rowCount ?? props.rows.length) * props.rowHeight
-  const pixelRatio = window.devicePixelRatio || 1
+  const pixelRatio = canvasPixelRatio()
   const backingWidth = Math.round(width * pixelRatio)
   const backingHeight = Math.round(height * pixelRatio)
   if (canvas.width !== backingWidth) canvas.width = backingWidth
@@ -134,9 +136,9 @@ watch(() => [props.ancestry, props.dimUnrelated, props.dimmedShas], () => {
   dimOpacity = fadePending ? 1 : GRAPH_HOVER_DIM_OPACITY
   scheduleDraw()
 }, { flush: 'sync' })
-onMounted(draw)
+onMounted(() => { draw(); window.addEventListener(INTERFACE_SCALE_EVENT, scheduleDraw) })
 watch(() => [props.rows, props.edgeRows, props.rowOffset, props.rowHeight, props.laneCount, props.ancestry, props.rowCount, props.dimUnrelated], scheduleDraw)
-onBeforeUnmount(() => { if (frame !== null) cancelAnimationFrame(frame) })
+onBeforeUnmount(() => { if (frame !== null) cancelAnimationFrame(frame); window.removeEventListener(INTERFACE_SCALE_EVENT, scheduleDraw) })
 </script>
 
 <template>

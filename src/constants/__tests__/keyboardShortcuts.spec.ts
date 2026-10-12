@@ -10,6 +10,9 @@ import {
   ignoresKeyboardShortcutTarget,
   matchesKeyboardShortcut,
   PUSH_SHORTCUT,
+  ZOOM_IN_SHORTCUT,
+  ZOOM_OUT_SHORTCUT,
+  ZOOM_RESET_SHORTCUT,
   VIEW_SHORTCUTS,
 } from '@/constants/keyboardShortcuts'
 import type { KeyboardShortcut, KeyboardShortcutGroup } from '@/constants/keyboardShortcuts'
@@ -36,6 +39,12 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     expect(() => mergeKeyboardBindings({ unknown: 'Mod+KeyY' })).toThrow()
     expect(keyboardBindingConflict('repo-fetch', 'Mod+KeyQ', {}, true)).toContain('Reserved')
     expect(keyboardBindingConflict('repo-pull', 'Mod+Alt+KeyY', bindings, true)).toContain('Already assigned')
+  })
+  it('keeps saved bindings that collide with new zoom defaults and unbinds the zoom default', () => {
+    const bindings = { 'repo-stage-selected': 'Mod+Equal' }
+    const merged = mergeKeyboardBindings(bindings)
+    expect(merged['repo-stage-selected']?.keys).toEqual(['Equal'])
+    expect(merged['workspace-zoom-in']?.keys).toEqual([])
   })
   it('has at least the currently known population of real shortcuts', () => {
     expect(KEYBOARD_SHORTCUTS.length).toBeGreaterThanOrEqual(MINIMUM_SHORTCUT_POPULATION)
@@ -85,6 +94,51 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(true)
     expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(false)
     expect(matchesKeyboardShortcut(keydown({ key: '/' }), shortcut!)).toBe(false)
+  })
+
+  it('lists zoom chords and matches Cmd or Ctrl equals, minus, and zero', () => {
+    for (const shortcut of [ZOOM_IN_SHORTCUT, ZOOM_OUT_SHORTCUT, ZOOM_RESET_SHORTCUT]) {
+      expect(KEYBOARD_SHORTCUTS).toContain(shortcut)
+      expect(shortcut.group).toBe('Workspace')
+    }
+    for (const [platform, modifier] of [['darwin', 'metaKey'], ['linux', 'ctrlKey']] as const) {
+      vi.stubEnv('TAURI_ENV_PLATFORM', platform)
+      for (const [shortcut, key] of [[ZOOM_IN_SHORTCUT, '='], [ZOOM_OUT_SHORTCUT, '-'], [ZOOM_RESET_SHORTCUT, '0']] as const) {
+        expect(matchesKeyboardShortcut(keydown({ key, [modifier]: true }), shortcut, true)).toBe(true)
+        expect(matchesKeyboardShortcut(keydown({ key }), shortcut, true)).toBe(false)
+      }
+    }
+  })
+
+  it('matches zoom in when the layout needs Shift for equals or plus', () => {
+    const layouts = [{ key: '=', shiftKey: true }, { key: '+', shiftKey: true }, { key: '+', shiftKey: false }] as const
+    let cases = 0
+    for (const [platform, modifier] of [['darwin', 'metaKey'], ['linux', 'ctrlKey']] as const) {
+      vi.stubEnv('TAURI_ENV_PLATFORM', platform)
+      for (const layout of layouts) {
+        expect(matchesKeyboardShortcut(keydown({ ...layout, [modifier]: true }), ZOOM_IN_SHORTCUT, true)).toBe(true)
+        cases += 1
+      }
+      expect(matchesKeyboardShortcut(keydown({ key: '-', shiftKey: true, [modifier]: true }), ZOOM_OUT_SHORTCUT, true)).toBe(false)
+    }
+    expect(cases).toBe(layouts.length * 2)
+  })
+
+  it('refuses a Shift chord that the Shift-agnostic zoom in default already answers', () => {
+    expect(keyboardBindingConflict('repo-stage-selected', 'Mod+Shift+Equal', {}, true)).toContain(ZOOM_IN_SHORTCUT.label)
+    expect(keyboardBindingConflict('repo-stage-selected', 'Mod+Shift+Equal', { 'workspace-zoom-in': 'Mod+Alt+Equal' }, true)).toBeNull()
+  })
+
+  it('unbinds the Shift-agnostic zoom in default when a saved binding claims its Shift chord', () => {
+    const merged = mergeKeyboardBindings({ 'repo-stage-selected': 'Mod+Shift+Equal' })
+    expect(merged['workspace-zoom-in']?.keys).toEqual([])
+    expect(merged['repo-stage-selected']?.modifiers).toEqual(['Mod', 'Shift'])
+  })
+
+  it('requires the exact Shift state once zoom in is rebound', () => {
+    const rebound = resolvedKeyboardShortcut(ZOOM_IN_SHORTCUT, { 'workspace-zoom-in': 'Mod+Shift+Equal' })
+    expect(rebound.shiftAgnostic).toBeUndefined()
+    expect(rebound.modifiers).toEqual(['Mod', 'Shift'])
   })
 
   it('ignores shortcut events from editors and menu controls', () => {

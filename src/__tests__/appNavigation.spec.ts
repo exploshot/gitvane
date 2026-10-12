@@ -17,6 +17,9 @@ vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { c
 
 import App from '@/App.vue'
 import { VIEW_SHORTCUTS } from '@/constants/keyboardShortcuts'
+import { DEFAULT_INTERFACE_SCALE_PERCENT, INTERFACE_SCALE_STEP_PERCENT } from '@/constants/settings'
+import { isMacOsPlatform } from '@/composables/usePlatform'
+import { useSettingsStore } from '@/stores/settings'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
@@ -90,6 +93,70 @@ it('switches views with the registered view shortcuts and refuses the repository
   await nextTick()
   expect(shell.activeView).toBe('home')
   wrapper.unmount()
+})
+
+it('changes interface scale with the registered zoom shortcuts', async () => {
+  const pinia = createPinia()
+  const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
+  await flushPromises()
+  const settings = useSettingsStore(pinia)
+  const modifier = isMacOsPlatform() ? { metaKey: true } : { ctrlKey: true }
+  for (const key of ['=', '=', '='] as const) {
+    const event = new KeyboardEvent('keydown', { key, ...modifier, cancelable: true })
+    window.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+  }
+  await flushPromises()
+  expect(settings.interfaceScalePercent).toBe(DEFAULT_INTERFACE_SCALE_PERCENT + 3 * INTERFACE_SCALE_STEP_PERCENT)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '0', ...modifier, cancelable: true }))
+  await flushPromises()
+  expect(settings.interfaceScalePercent).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+  const input = document.createElement('input')
+  document.body.append(input)
+  const editableEvent = new KeyboardEvent('keydown', { key: '=', ...modifier, bubbles: true, cancelable: true })
+  input.dispatchEvent(editableEvent)
+  await flushPromises()
+  expect(editableEvent.defaultPrevented).toBe(false)
+  expect(settings.interfaceScalePercent).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+  input.remove()
+  expect(commands.saveAppSettings).toHaveBeenCalledTimes(4)
+  wrapper.unmount()
+})
+
+it('does not save zoom shortcuts before persisted settings load', async () => {
+  let resolveSettings: (result: unknown) => void = () => undefined
+  commands.getAppSettings.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+  const pinia = createPinia()
+  const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
+  const settings = useSettingsStore(pinia)
+  const modifier = isMacOsPlatform() ? { metaKey: true } : { ctrlKey: true }
+
+  try {
+    await vi.waitFor(() => expect(commands.getAppSettings).toHaveBeenCalledTimes(1))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ...modifier, cancelable: true }))
+    await flushPromises()
+    expect(commands.saveAppSettings).not.toHaveBeenCalled()
+    expect(settings.interfaceScalePercent).toBe(DEFAULT_INTERFACE_SCALE_PERCENT)
+
+    resolveSettings({ status: 'ok', data: {
+      general: { restoreSessionOnLaunch: true },
+      appearance: { density: 'compact', theme: 'light', accent: 'teal', fontSizePx: 18, scalePercent: 150, contentWidth: 'readable' },
+      performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 },
+      keyboard: { bindings: {} },
+    } })
+    await flushPromises()
+    expect(settings.interfaceScalePercent).toBe(150)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ...modifier, cancelable: true }))
+    await flushPromises()
+
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
+    expect(commands.saveAppSettings).toHaveBeenCalledWith(expect.objectContaining({
+      general: { restoreSessionOnLaunch: true },
+      appearance: expect.objectContaining({ density: 'compact', theme: 'light', accent: 'teal', fontSizePx: 18, scalePercent: 160, contentWidth: 'readable' }),
+    }))
+  } finally {
+    wrapper.unmount()
+  }
 })
 
 it('applies the default appearance before persisted settings finish loading', async () => {

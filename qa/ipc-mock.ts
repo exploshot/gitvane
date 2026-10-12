@@ -6,7 +6,7 @@ import {
   defaultDependencyInsightSettings,
 } from '@/constants/dependencyInsights'
 import { QA_COMMAND_UNAVAILABLE } from '@/constants/qa'
-import { DEFAULT_UI_FONT_SIZE_PX } from '@/constants/settings'
+import { DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX } from '@/constants/settings'
 import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { REMOTE_CONNECT_FAILURE_SCHEMA_VERSION } from '@/constants/remoteConnect'
 import { STACK_CONFLICT_AGENT_COPY } from '@/constants/stackConflictAgent'
@@ -1330,7 +1330,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_worktree_view_state: (): WorktreeViewRead => ({ state: null, recovery: null }),
   patch_worktree_view_state: (): null => null,
   get_app_settings: (): AppSettings => ({
-    general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: DEFAULT_UI_FONT_SIZE_PX, contentWidth: 'fluid' },
+    general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: DEFAULT_UI_FONT_SIZE_PX, scalePercent: DEFAULT_INTERFACE_SCALE_PERCENT, contentWidth: 'fluid' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },

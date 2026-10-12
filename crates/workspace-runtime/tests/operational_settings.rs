@@ -38,6 +38,22 @@ fn invalid_font_size_does_not_overwrite_saved_appearance() {
 }
 
 #[test]
+fn interface_scale_round_trips_and_rejects_bounds_and_step() {
+    let root = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    let mut settings = AppSettings::default();
+    settings.appearance.scale_percent = 150;
+    save_app_settings(&store, &settings).expect("save scale");
+    assert_eq!(app_settings(&store).expect("read scale").appearance.scale_percent, 150);
+    for scale in [70, 85, 210] {
+        let mut invalid = settings.clone();
+        invalid.appearance.scale_percent = scale;
+        assert!(save_app_settings(&store, &invalid).is_err());
+    }
+    assert_eq!(app_settings(&store).expect("unchanged").appearance.scale_percent, 150);
+}
+
+#[test]
 fn invalid_saved_font_size_is_an_unavailable_settings_error() {
     let root = tempfile::tempdir().expect("data directory");
     let store = store::open_app_sql_store(root.path()).expect("store");

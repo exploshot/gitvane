@@ -6,6 +6,7 @@ use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
+use shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT;
 use shared_types::{
     AppSettings, CommitIdentity, DiffLayout, RepositoryEndpoint, RepositorySettings,
     RepositoryUnavailableReason,
@@ -183,15 +184,21 @@ struct SettingsScopes {
     repository: RepositorySettings,
 }
 
-fn diff_layout_output(key: &str, settings: &AppSettings) -> Result<Output, Failure> {
-    if !matches!(SettingsKey::parse(key)?, SettingsKey::DiffLayout) {
-        return Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }.into());
+fn app_setting_output(key: &str, settings: &AppSettings) -> Result<Output, Failure> {
+    match SettingsKey::parse(key)? {
+        SettingsKey::DiffLayout => {
+            let text = match settings.diff_layout {
+                DiffLayout::Unified => SETTINGS_DIFF_LAYOUT_UNIFIED,
+                DiffLayout::Split => SETTINGS_DIFF_LAYOUT_SPLIT,
+            };
+            Output::new(SETTINGS_GET_COMMAND, &settings.diff_layout, text.to_owned())
+        }
+        SettingsKey::AppearanceScalePercent => {
+            let scale = settings.appearance.scale_percent;
+            Output::new(SETTINGS_GET_COMMAND, &scale, format!("{scale}\n"))
+        }
+        _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }.into()),
     }
-    let text = match settings.diff_layout {
-        DiffLayout::Unified => SETTINGS_DIFF_LAYOUT_UNIFIED,
-        DiffLayout::Split => SETTINGS_DIFF_LAYOUT_SPLIT,
-    };
-    Output::new(SETTINGS_GET_COMMAND, &settings.diff_layout, text.to_owned())
 }
 
 pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -207,7 +214,7 @@ pub fn run_app_settings(command: SettingsCommand, global: &GlobalArgs) -> Result
     };
     let command_name = match command {
         SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
-        SettingsCommand::Get { key } => return diff_layout_output(&key, &settings.app),
+        SettingsCommand::Get { key } => return app_setting_output(&key, &settings.app),
         SettingsCommand::Set { key, value } => {
             let key = SettingsKey::parse(&key)?;
             if matches!(
@@ -241,6 +248,7 @@ enum SettingsKey {
     AppearanceTheme,
     AppearanceAccent,
     AppearanceFontSizePx,
+    AppearanceScalePercent,
     AppearanceContentWidth,
     DiffLayout,
     ReviewOrder,
@@ -288,6 +296,7 @@ impl SettingsKey {
             "app.appearance.theme" => Ok(Self::AppearanceTheme),
             "app.appearance.accent" => Ok(Self::AppearanceAccent),
             "app.appearance.fontSizePx" => Ok(Self::AppearanceFontSizePx),
+            "app.appearance.scalePercent" => Ok(Self::AppearanceScalePercent),
             "app.appearance.contentWidth" => Ok(Self::AppearanceContentWidth),
             "diffLayout" | "app.diffLayout" => Ok(Self::DiffLayout),
             "app.reviewOrder" => Ok(Self::ReviewOrder),
@@ -411,6 +420,13 @@ impl SettingsKey {
             }
             Self::AppearanceFontSizePx => {
                 settings.app.appearance.font_size_px = value.parse().map_err(|_| invalid())?
+            }
+            Self::AppearanceScalePercent => {
+                settings.app.appearance.scale_percent = if value == SETTINGS_DEFAULT_VALUE {
+                    DEFAULT_INTERFACE_SCALE_PERCENT
+                } else {
+                    value.parse().map_err(|_| invalid())?
+                }
             }
             Self::AppearanceContentWidth => {
                 settings.app.appearance.content_width =
@@ -717,7 +733,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
-                SettingsCommand::Get { key } => return diff_layout_output(&key, &settings.app),
+                SettingsCommand::Get { key } => return app_setting_output(&key, &settings.app),
                 SettingsCommand::Set { key, value } => {
                     let key = SettingsKey::parse(&key)?;
                     key.apply(&mut settings, &value)?;

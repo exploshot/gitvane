@@ -124,17 +124,22 @@ afterEach(() => {
 })
 
 describe('GcPrDiffViewer', () => {
-  it('keeps file actions out of the labeled file and hunk arrow groups', () => {
+  it('keeps file actions out of the labeled file and hunk arrow groups', async () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
     const toolbar = wrapper.get('[role="toolbar"]')
     expect(toolbar.attributes('role')).toBe('toolbar')
     expect(toolbar.attributes('aria-label')).toBe(REVIEW_DIFF_COPY.viewMode)
     const fileGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.files}"]`)
     const hunkGroup = toolbar.get(`[role="group"][aria-label="${REVIEW_DIFF_COPY.hunks}"]`)
-    expect(fileGroup.get(`[aria-label="${REVIEW_DIFF_COPY.previousFile}"]`).attributes('aria-describedby')).toBeDefined()
-    expect(fileGroup.get(`[aria-label="${REVIEW_DIFF_COPY.nextFile}"]`).attributes('aria-describedby')).toBeDefined()
-    expect(hunkGroup.get(`[aria-label="${REVIEW_DIFF_COPY.previousHunk}"]`).attributes('aria-describedby')).toBeDefined()
-    expect(hunkGroup.get(`[aria-label="${REVIEW_DIFF_COPY.nextHunk}"]`).attributes('aria-describedby')).toBeDefined()
+    for (const [group, label] of [
+      [fileGroup, REVIEW_DIFF_COPY.previousFile], [fileGroup, REVIEW_DIFF_COPY.nextFile],
+      [hunkGroup, REVIEW_DIFF_COPY.previousHunk], [hunkGroup, REVIEW_DIFF_COPY.nextHunk],
+    ] as const) {
+      const control = group.get(`[aria-label="${label}"]`)
+      await control.trigger('focusin')
+      expect(control.attributes('aria-describedby')).toBeDefined()
+      await control.trigger('focusout')
+    }
     expect(fileGroup.find(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(false)
     expect(toolbar.find(`[aria-label="${REVIEW_DIFF_COPY.fileActions}"]`).exists()).toBe(true)
     expect(toolbar.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
@@ -162,7 +167,7 @@ describe('GcPrDiffViewer', () => {
     finish({ status: 'error', error: { code: 'store', message: 'Draft storage is full' } })
     await saving
     await flushPromises()
-    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null)
+    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null, true, undefined)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'Draft storage is full')).toBe(true)
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: drafts.records['tab-1']!.draft })

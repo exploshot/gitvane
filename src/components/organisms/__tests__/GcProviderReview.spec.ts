@@ -193,7 +193,7 @@ describe('GcProviderReview finish review wiring', () => {
     const modal = wrapper.get('[data-ui="pr-finish-review-modal"]')
     expect(modal.text()).toContain(draftCopy.pendingComments(1))
 
-    const submitButton = modal.findAll('button').find(button => button.text() === draftCopy.submit)!
+    const submitButton = wrapper.findAll('[role="dialog"] .gc-modal-actions button').find(button => button.text() === draftCopy.submit)!
     await submitButton.trigger('click')
     await flushPromises()
 

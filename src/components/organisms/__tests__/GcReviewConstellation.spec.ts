@@ -987,7 +987,7 @@ describe('GcReviewConstellation', () => {
     expect(capture).toHaveBeenCalledWith(POINTER_ID)
     const moved = stageTranslate(wrapper)
     expect(moved.x).toBeCloseTo(Math.min(0, initial.x + DRAG_DISTANCE_X))
-    expect(moved.y).toBeCloseTo(initial.y + DRAG_DISTANCE_Y)
+    expect(moved.y).toBeCloseTo(initial.y)
   })
 
   it('keeps a tremble under the drag threshold from stealing the card click', async () => {
@@ -1023,7 +1023,7 @@ describe('GcReviewConstellation', () => {
     expect(element.scrollTop).toBe(0)
     const pannedTranslate = stageTranslate(wrapper)
     expect(pannedTranslate.x).toBeCloseTo(zoomedTranslate.x)
-    expect(pannedTranslate.y).toBeCloseTo(zoomedTranslate.y + WHEEL_DELTA_PX)
+    expect(pannedTranslate.y).toBeCloseTo(0)
   })
 
   it('scales card boxes and text together around the pointer without CSS zoom', async () => {

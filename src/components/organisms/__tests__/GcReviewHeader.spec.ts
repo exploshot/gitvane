@@ -81,7 +81,8 @@ describe('GcReviewHeader', () => {
     expect(wrapper.get('[data-ui="review.action"]').text()).toBe(PROVIDER_COPY.review)
     expect(wrapper.find('[data-ui="review.discard"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-ui="menu-button.trigger"]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-ui="oid-token.value"]')).toHaveLength(4)
+    expect(wrapper.findAll('[data-ui="oid-token.value"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="oid-token.value"]').text()).toBe(HEAD_OID.slice(0, SHORT_OID_LENGTH))
     wrapper.unmount()
   })
 

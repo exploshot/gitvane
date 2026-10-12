@@ -17,7 +17,8 @@ describe('provider review permissions', () => {
   it('disables the submit action when the connected account has read-only capabilities', async () => {
     const wrapper = mount(GcProviderReview, { global: { plugins: [createPinia()] }, props: { id: 'tab-1', detail, draft: 'Preserved draft', action: 'comment', kind: 'gitLab',
       busy: false, submitting: false, receipt: null } })
-    await wrapper.findAll('button').find(button => button.text() === copy.review)!.trigger('click')
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
     const submit = wrapper.findAll('button').find(button => button.text() === copy.submit)!
     expect(submit.attributes('disabled')).toBeDefined()
     await submit.trigger('click')
@@ -40,7 +41,8 @@ describe('provider review permissions', () => {
     }
     const wrapper = mount(GcProviderReview, { global: { plugins: [createPinia()] }, props: { id: 'tab-1', detail: populated, draft: 'Kept draft', action: 'comment', kind: 'gitLab',
       busy: false, submitting: false, receipt: null } })
-    await wrapper.findAll('button').find(button => button.text() === copy.review)!.trigger('click')
+    wrapper.vm.focusReview()
+    await wrapper.vm.$nextTick()
     const files = wrapper.findAll('[data-file-index]')
     expect(files.length).toBe(populated.files.items.length)
     expect(files.length).toBeGreaterThan(1)

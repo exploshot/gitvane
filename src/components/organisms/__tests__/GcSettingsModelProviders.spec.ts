@@ -147,6 +147,7 @@ describe('GcSettingsModelProviders', () => {
     const second = { ...account, id: 'account-2', label: 'Second' }
     const both = { ...snapshot, accounts: [account, second] }
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: both })
+    commands.setModelProviderAccountConcurrency.mockResolvedValueOnce({ status: 'ok', data: both })
     const wrapper = panel()
     await flushPromises()
     await openMenu(wrapper)

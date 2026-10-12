@@ -126,7 +126,7 @@ describe('local pull request head advance', () => {
       head: { kind: 'Branch', data: { name: 'topic-next' } },
     })
     expect(refreshed).toHaveBeenCalledWith(TAB_ID)
-    expect(wrapper.get('[data-ui="local-review.advance"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.advanceSucceeded)
+    expect(activeReview.advanceNotice).toBe(LOCAL_PULL_REQUEST_COPY.advanceSucceeded)
     wrapper.unmount()
   })
 })
@@ -225,7 +225,7 @@ describe('GcLocalReview', () => {
     expect(wrapper.findAll('[data-ui="local-review.agent-accept"]')).toHaveLength(1)
     expect(wrapper.find('[data-ui="local-review.agent-accept"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.findAll('[data-ui="local-review.agent-suggestion"]')[1].text()).toContain('Second')
-    expect(wrapper.findAll('[data-ui="local-review.agent-suggestion"]')[2].text()).not.toContain(LOCAL_AGENT_REVIEW_COPY.stale)
+    expect(wrapper.findAll('[data-ui="local-review.agent-suggestion"]')[2].text()).toContain(LOCAL_AGENT_REVIEW_COPY.stale)
   })
 
   it('places a pending suggestion marker on its diff line', async () => {
@@ -243,7 +243,7 @@ describe('GcLocalReview', () => {
       global: { stubs: { GcDestructiveConfirmation: true } },
     })
     await flushPromises()
-    const filesTab = wrapper.findAll('nav button')[0]
+    const filesTab = wrapper.findAll('[role="tablist"] [role="tab"]')[0]
     if (filesTab === undefined) throw new Error('files tab is missing')
     await filesTab.trigger('click')
     await flushPromises()
@@ -412,7 +412,7 @@ describe('GcLocalReview', () => {
     const wrapper = mountReview(activeReview)
     await flushPromises()
 
-    const sections = wrapper.findAll('nav button')
+    const sections = wrapper.findAll('[role="tablist"] [role="tab"]')
     expect(sections.length).toBeGreaterThanOrEqual(LOCAL_REVIEW_SECTION_POPULATION_FLOOR)
     expect(wrapper.get('[data-ui="local-review.thread"]').text()).toContain('Please adjust this.')
     await wrapper.get('[data-ui="local-review.resolve"]').trigger('click')

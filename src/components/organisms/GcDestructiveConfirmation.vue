@@ -20,6 +20,7 @@ import {
 import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { IpcError, OperationConsequence } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const props = defineProps<{
   operation: ConfirmationOperation
@@ -30,6 +31,7 @@ const props = defineProps<{
   pending: boolean
 }>()
 const backgroundTasks = useBackgroundTasksStore()
+const messages = useMessagesStore()
 const emit = defineEmits<{ cancel: []; 'update:selectedMainlineIndex': [index: number]; confirm: [] }>()
 
 const mainlineName = `gc-destructive-mainline-${useId()}`
@@ -62,9 +64,9 @@ watch([() => props.operation, () => props.consequence], () => {
     kind: 'component-progress', subject: title.value, identityKey: JSON.stringify([props.operation.kind, index]),
   }, blocker)
 }, { immediate: true })
-watch(() => props.error, error => {
-  if (error !== null) backgroundTasks.recordFailure({ kind: 'component-progress', subject: title.value,
-    identityKey: JSON.stringify([props.operation.kind, error.code]) }, error.message, null, true, error.code)
+watch(() => props.error, failure => {
+  if (failure !== null) messages.add({ key: `destructive-confirmation:${props.operation.kind}:${failure.code}`,
+    severity: 'error', source: title.value, text: failure.message })
 }, { immediate: true })
 </script>
 

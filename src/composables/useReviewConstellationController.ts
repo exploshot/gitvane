@@ -145,12 +145,14 @@ function focusNode(id: string, force = true, defer = true): void {
 }
 
 function firstStepForStack(stack: ReviewStack | null): string | null {
-  return steps.value.find((id) => {
+  const inStack = (id: string): boolean => {
     const card = constellation.value.cards.get(id)
     if (card === undefined || card.kind === 'fold') return false
     const fileId = card.kind === 'section' ? card.fileId : card.file.id
     return stack === null || stack.fileIds.includes(fileId)
-  }) ?? null
+  }
+  return steps.value.find(id => inStack(id) && constellation.value.cards.get(id)?.kind === 'section')
+    ?? steps.value.find(inStack) ?? null
 }
 
 function focusStack(stack: ReviewStack | null): void {
@@ -381,7 +383,6 @@ function chooseStack(stack: ReviewStack | null): void {
   emit('selectStack', stack)
   void nextTick(() => {
     if (!pendingStackFocus.value) return
-    if (!measured.value) return
     pendingStackFocus.value = false
     focusStack(stack)
   })

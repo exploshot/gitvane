@@ -175,8 +175,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
 
   function worktreeRows(key: string, tree: ExplorerWorktree): ExplorerTreeRow[] {
     const row: ExplorerTreeRow = { kind: 'worktree', key: `worktree:${tree.row.worktree.path}`, parentKey: key, depth: 0, tree }
-    const error = inlineError(tree.row.error)
-    return error === null ? [row] : [row, note(key, `worktree-error:${tree.row.worktree.path}`, 'failure', error.message)]
+    return [row]
   }
 
   function worktreesSection(): ExplorerTreeSection {
@@ -265,6 +264,10 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
       ...(stashError === null ? [] : [message('explorer-stashes.error', 'alert', stashError.message)]),
       ...(stashActionError === null ? [] : [message('explorer-stashes.action-error', 'alert', stashActionError.message)]),
       ...(listError === null || sources.worktreeLoadState() === 'loading' ? [] : [message('explorer-worktrees.error', 'alert', listError.message)]),
+      ...trees.value.flatMap(tree => {
+        const error = inlineError(tree.row.error)
+        return error === null ? [] : [message(`explorer-worktree-error:${tree.row.worktree.path}`, 'alert', error.message)]
+      }),
       ...(openFailure === null ? [] : [message('explorer-worktree-open-error', 'alert', openFailure)]),
       ...(actionError === null ? [] : [message('explorer-worktree-action.error', 'alert', actionError.message, { detail: actionError.code })]),
       ...(partial === null ? [] : [message('explorer-worktree-action.partial', 'warning', WORKTREE_COPY.branchSurvives(partial.worktreePath, partial.branchName),

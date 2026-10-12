@@ -376,7 +376,8 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       <GcButton v-if="canLinkRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
     <template v-if="analysis !== null && !needsRepository">
-      <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
+      <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value"
+        :show-unavailable="repositoryPath === null || ownership.repositoryAvailable.value" />
       <GcReviewAnalysisIntent :summary="analysis.summary" :confidence="confidence" />
       <section class="review-analysis-route" :aria-label="copy.stacks">
         <GcSectionHeader variant="eyebrow" as="h3" :title="copy.stacks" class="review-analysis-route-header">

@@ -66,9 +66,7 @@ watch(returnUnavailable, unavailable => {
   if (unavailable) backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
     subject: AGENT_WORKSPACE_COPY.title, identityKey: 'return' }, AGENT_WORKSPACE_COPY.repositoryUnavailable)
 }, { immediate: true })
-watch(() => [agentRuns.phase, agentRuns.error] as const, ([phase, failure]) => {
-  if (phase === 'error' && failure !== null) backgroundTasks.recordFailure({ kind: 'agentRuns',
-    repoPath: repository.repoPath, subject: AGENT_RUN_COPY.title, identityKey: 'load' }, failure, null)
+watch(() => agentRuns.phase, phase => {
   if (phase === 'repositoryUnavailable') backgroundTasks.warn({ kind: 'agentRuns',
     repoPath: repository.repoPath, subject: AGENT_RUN_COPY.title, identityKey: 'load' }, AGENT_RUN_COPY.unavailable)
   if (phase === 'authorization') backgroundTasks.warn({ kind: 'agentRuns',

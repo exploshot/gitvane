@@ -294,7 +294,13 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
   watch(comparisonError, failure => {
     if (failure) messageStore.add({ key: `${repoPath.value}:${comparisonPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure })
   })
-  const transientMessages = computed(() => messages.value.filter(entry => entry.tone === 'alert' || entry.tone === 'warning'))
+  const transientMessages = computed(() => [
+    ...messages.value.filter(entry => entry.tone === 'alert' || entry.tone === 'warning'),
+    ...(props.submoduleTruncation === null || props.submoduleTruncation === undefined ? [] : [{
+      key: 'explorer-submodules-truncated', tone: 'warning' as const,
+      text: SUBMODULE_TRUNCATION_LABELS[props.submoduleTruncation], detail: null, action: null,
+    }]),
+  ])
   let seenMessages = new Set<string>()
   watch(() => JSON.stringify(transientMessages.value.map(entry => [entry.key, entry.text, entry.detail, repoPath.value])), () => {
     const current = new Set<string>()

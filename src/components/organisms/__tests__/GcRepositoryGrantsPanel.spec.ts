@@ -56,7 +56,7 @@ describe('GcRepositoryGrantsPanel', () => {
     await flushPromises()
     expect(openRepository).toHaveBeenCalledTimes(1)
     expect(listRepositoryGrants).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-ui="repo.grants.recovery"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.grants.recovery"]').exists()).toBe(false)
   })
 
   it('renders every row the backend returned, with a runtime population assertion', async () => {

@@ -4,7 +4,7 @@ import type { OwnershipFreshness } from '@/composables/useOwnershipGaps'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { REVIEW_ANALYSIS_COPY as copy } from '@/constants/reviewAnalysis'
 
-defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness }>()
+defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness; showUnavailable?: boolean }>()
 </script>
 
 <template>
@@ -21,4 +21,5 @@ defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness }>()
       </li>
     </ul>
   </section>
+  <p v-else-if="showUnavailable && result?.state !== 'available'" class="review-analysis-owners-unavailable" role="status">{{ copy.ownersUnavailable }}</p>
 </template>

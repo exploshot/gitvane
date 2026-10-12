@@ -495,7 +495,8 @@ async function openSubmodule(workdirPath: string): Promise<void> {
   if (parentTabId === null || submodulePath.value === null || !submodules.openable.value
     || submodules.checkout.value?.workdirPath !== workdirPath || repoPath.value === null) return
   const failure = await navigation.openSubmodule(repoPath.value, workdirPath, parentTabId)
-  if (failure !== null) toasts.show({ key: `submodule-open:${repoPath.value}`, kind: 'error', message: failure.message })
+  if (failure !== null) messageStore.add({ key: `submodule-open:${repoPath.value}`,
+    severity: 'error', source: SUBMODULE_COPY.inspector, text: failure.message })
 }
 async function openInspectedWorktree(): Promise<void> {
   const worktreePath = inspectionPath.value

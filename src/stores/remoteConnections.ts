@@ -6,6 +6,7 @@ import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, SSH_CONFIG_PORT,
+  remoteConnectFailureDetails,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
@@ -221,7 +222,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (result.status === 'error') {
           this.connectFailure = result.error.remoteConnect ?? null
           this.connectError = result.error.message
-          publishConnectFailure(draft, result.error.message)
+          publishConnectFailure(draft, this.connectFailure === null
+            ? result.error.message : remoteConnectFailureDetails(this.connectFailure))
           return null
         }
         for (const repository of result.data.repositories) {

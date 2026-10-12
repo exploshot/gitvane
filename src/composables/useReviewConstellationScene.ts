@@ -98,9 +98,9 @@ const measurementInteractionRevision = ref(viewport.interactionRevision.value)
 const nodeRect = reviewNodeRect
 const nodeStyle = reviewNodeStyle
 const relationEdgeStyle = reviewRelationEdgeStyle
-const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => visibleReviewNodes(
-  layout.value.nodes, viewport.visibleRect.value, currentStepId.value, windowed.value,
-))
+const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => props.density === '0.1x'
+  ? layout.value.nodes
+  : visibleReviewNodes(layout.value.nodes, viewport.visibleRect.value, currentStepId.value, windowed.value))
 const placedCards = computed<readonly PlacedCard[]>(() => {
   const placed: PlacedCard[] = []
   for (const node of visibleNodes.value) {

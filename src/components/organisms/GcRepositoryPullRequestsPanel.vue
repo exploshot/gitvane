@@ -165,11 +165,11 @@ async function load(repoPath: string | null): Promise<void> {
   }
   const value = await revalidateProviderMapping(repoPath, identity, key, link.connectionId, link.repository, link.linkedRemoteId, signature)
   if (owner !== generation || repositoryIdentity(repoPath) !== identity) return
-  revalidating.value = false
   if (cachedProviderMapping(repoPath, identity, key, signature) !== null) {
     showMapping(repoPath, value)
     scheduleExpiry(repoPath, identity, key, signature)
   }
+  revalidating.value = false
 }
 
 useCredentialStoreFocusRetry(() => state.value.kind === 'credentialStoreUnavailable', () => load(props.repoPath))
@@ -197,6 +197,7 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
         @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await load(repoPath) })"
         @open-settings="shell.openSettings('accounts')" />
     </GcIsland>
+    <GcEmptyState v-else-if="state.kind === 'unavailable' && repoPath === null" icon="pullRequests" :line="COPY.noRepository" />
     <div v-else-if="state.kind === 'unavailable' || state.kind === 'authorization' || state.kind === 'error'" />
   </div>
 </template>

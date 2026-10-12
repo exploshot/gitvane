@@ -1,5 +1,5 @@
 import { useMessagesStore } from '@/stores/messages'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,6 +110,7 @@ beforeEach(() => {
   mocks.listRecentBusInbox.mockResolvedValue({ rows: [], nextSeq: 0, hasMore: false })
 })
 afterEach(() => { vi.unstubAllGlobals() })
+enableAutoUnmount(afterEach)
 
 describe('GcFlowsView', () => {
   it('keeps version and node counts in details instead of the Overview toolbar', async () => {

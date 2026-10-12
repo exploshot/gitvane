@@ -1,5 +1,5 @@
 use rustix::fs::{
-    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, mkdirat, open,
+    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, fstat, mkdirat, open,
     openat, renameat_with, statat, unlinkat,
 };
 use serde::{Deserialize, Serialize};
@@ -22,8 +22,8 @@ const STAGING_DIRECTORY: &str = ".partial";
 const STAGING_LOCK_DIRECTORY: &str = ".locks";
 const INDEX_FILE: &str = "installed-v1.json";
 const LOCK_FILE: &str = ".guest-layers.lock";
-const PRIVATE_FILE_MODE: u32 = 0o600;
-const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
+const PRIVATE_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
+const PRIVATE_DIRECTORY_MODE: Mode = Mode::RWXU;
 const CACHE_VERSION: u32 = 1;
 const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
@@ -97,8 +97,7 @@ impl CacheRoot {
             ) {
                 Ok(next) => File::from(next),
                 Err(rustix::io::Errno::NOENT) if create => {
-                    mkdirat(&directory, name, Mode::from_bits_truncate(PRIVATE_DIRECTORY_MODE))
-                        .map_err(|_| unavailable())?;
+                    mkdirat(&directory, name, PRIVATE_DIRECTORY_MODE).map_err(|_| unavailable())?;
                     File::from(
                         openat(
                             &directory,
@@ -131,8 +130,7 @@ impl CacheRoot {
             ) {
                 Ok(next) => File::from(next),
                 Err(rustix::io::Errno::NOENT) if create => {
-                    mkdirat(&directory, name, Mode::from_bits_truncate(PRIVATE_DIRECTORY_MODE))
-                        .map_err(|_| unavailable())?;
+                    mkdirat(&directory, name, PRIVATE_DIRECTORY_MODE).map_err(|_| unavailable())?;
                     File::from(
                         openat(
                             &directory,
@@ -232,7 +230,7 @@ impl CacheRoot {
 
     fn temporary_directory(&self) -> Result<PathBuf> {
         let name = self.temporary_name()?;
-        mkdirat(&self.directory, name.as_str(), Mode::from_bits_truncate(PRIVATE_DIRECTORY_MODE))
+        mkdirat(&self.directory, name.as_str(), PRIVATE_DIRECTORY_MODE)
             .map_err(|_| unavailable())?;
         Ok(PathBuf::from(name))
     }
@@ -298,17 +296,13 @@ fn normalize_cache_path(path: &Path) -> Result<PathBuf> {
 }
 
 fn open_regular(directory: &File, name: &OsStr, flags: OFlags) -> Result<File> {
-    let file = File::from(
-        openat(
-            directory,
-            name,
-            flags | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_bits_truncate(PRIVATE_FILE_MODE),
-        )
-        .map_err(|error| {
-            if error == rustix::io::Errno::NOENT { unavailable() } else { invalid() }
-        })?,
-    );
+    let file =
+        File::from(
+            openat(directory, name, flags | OFlags::NOFOLLOW | OFlags::CLOEXEC, PRIVATE_FILE_MODE)
+                .map_err(|error| {
+                    if error == rustix::io::Errno::NOENT { unavailable() } else { invalid() }
+                })?,
+        );
     if !file.metadata().map_err(|_| unavailable())?.is_file() {
         return Err(invalid());
     }
@@ -317,10 +311,10 @@ fn open_regular(directory: &File, name: &OsStr, flags: OFlags) -> Result<File> {
 
 fn same_file(directory: &File, name: &OsStr, file: &File) -> Result<bool> {
     let stat = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| unavailable())?;
-    let opened = file.metadata().map_err(|_| unavailable())?;
+    let opened = fstat(file).map_err(|_| unavailable())?;
     Ok(FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
-        && stat.st_dev as u64 == opened.dev()
-        && stat.st_ino as u64 == opened.ino())
+        && stat.st_dev == opened.st_dev
+        && stat.st_ino == opened.st_ino)
 }
 
 pub struct GuestLayerLease {
@@ -369,7 +363,7 @@ impl GuestLayerStaging {
         let partial = partial.file_name().ok_or_else(invalid)?;
         let offset = match statat(&self.directory, partial, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
-                let length = stat.st_size as u64;
+                let length = u64::try_from(stat.st_size).map_err(|_| invalid())?;
                 if length > size {
                     unlinkat(&self.directory, partial, AtFlags::empty())
                         .map_err(|_| unavailable())?;
@@ -793,7 +787,7 @@ impl GuestLayerCache {
         for entry in entries {
             let entry = entry.map_err(|_| unavailable())?;
             let name = entry.file_name();
-            let name = name.to_str().ok_or_else(invalid)?;
+            let name = name.to_str().map_err(|_| invalid())?;
             if !valid_digest(name) || referenced.contains(name) {
                 continue;
             }

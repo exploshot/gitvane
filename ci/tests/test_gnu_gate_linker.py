@@ -1,6 +1,8 @@
 from pathlib import Path
 import unittest
 
+import ts_source
+
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src/index.ts'
 EXPECTED_GNU_TARGETS = ('X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU')
@@ -21,9 +23,9 @@ class GnuGateLinkerTests(unittest.TestCase):
         self.assertIn(".withEnvVariable(`CARGO_TARGET_${target}_RUSTFLAGS`, '-C link-arg=-fuse-ld=mold')", gate_linker)
         self.assertIn('for (const target of GNU_RUST_TARGETS)', gate_linker)
 
-        for signature in ('async clippy(', 'async test(', 'async verify(', 'async gitCredentialAttributes(', 'async repositoryLeaseTests('):
-            with self.subTest(signature=signature):
-                body = source.split(signature, 1)[1].split('\n  }', 1)[0]
+        for name in ('clippy', 'test', 'verify', 'gitCredentialAttributes', 'repositoryLeaseTests'):
+            with self.subTest(name=name):
+                body = ts_source.method_body(source, name)
                 self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(', body)
 
         targets = source.split('const GNU_RUST_TARGETS = [', 1)[1].split(']', 1)[0]
@@ -35,7 +37,7 @@ class GnuGateLinkerTests(unittest.TestCase):
         source = SOURCE.read_text()
         toolchain = source.split('  private rustToolchainContainer(', 1)[1].split('\n  }', 1)[0]
         release = source.split('  private linuxTauriBuilder(', 1)[1].split('\n  }', 1)[0]
-        cli = source.split('  async cliBuildLinux(', 1)[1].split('\n  }', 1)[0]
+        cli = ts_source.method_body(source, 'cliBuildLinux')
 
         self.assertNotIn('CARGO_TARGET_${target}_LINKER', toolchain)
         self.assertNotIn('fuse-ld=mold', toolchain)

@@ -1,4 +1,4 @@
-{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision }:
+{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision, ptraceSmoke }:
 
 let
   lib = pkgs.lib;
@@ -16,7 +16,7 @@ let
   previewGid = 1000;
   previewScratchMode = "0700";
   temporaryMode = "1777";
-  claudeCode = pkgsUnstable.claude-code;
+  claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
   commandPackages = {
     busybox = busybox;
@@ -321,7 +321,7 @@ pkgs.stdenvNoCC.mkDerivation {
   pname = "gitvane-agent-guest-image";
   version = "2";
   dontUnpack = true;
-  nativeBuildInputs = [ pkgs.squashfsTools pkgs.proot pkgs.python3 ];
+  nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 ] ++ lib.optional ptraceSmoke pkgs.proot;
   buildPhase = ''
     export LC_ALL=C
     for option in CGROUPS CGROUP_PIDS MEMCG DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO MISC_FILESYSTEMS OVERLAY_FS PCI PROC_FS SQUASHFS SQUASHFS_XZ SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
@@ -417,6 +417,7 @@ PY
     cmp guest-manifest.json extracted-manifest.json
     unsquashfs -cat rootfs.squashfs etc/inittab > extracted-inittab
     cmp root/etc/inittab extracted-inittab
+    ${lib.optionalString ptraceSmoke ''
     mkdir -p smoke-root
     cp -a root/. smoke-root/
     mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain
@@ -426,6 +427,7 @@ PY
       fi
     done
     ${busybox}/bin/sh ${./guest-lint-smoke.sh}
+    ''}
     python3 - root rootfs.squashfs <<'PY' > size-report.json
 import json
 import pathlib

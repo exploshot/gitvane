@@ -1,5 +1,5 @@
 import { Directory, type Platform, dag } from '@dagger.io/dagger'
-import { GUEST_ARCHITECTURES, selectGuestArchitecture } from './guest_arch.js'
+import { GUEST_ARCHITECTURES, guestImagePackage, selectGuestArchitecture } from './guest_arch.js'
 
 const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee02ce5eda118f3067547b3054894'
 const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
@@ -9,14 +9,16 @@ const EXPECTED_BASE_PACKAGES = 9
 const EXPECTED_LAYERS = 3
 
 export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
-  const arch = selectGuestArchitecture(requestedArch, await dag.defaultPlatform())
+  const enginePlatform = await dag.defaultPlatform()
+  const arch = selectGuestArchitecture(requestedArch, enginePlatform)
+  const imagePackage = guestImagePackage(arch, enginePlatform)
   return dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })
     .from(NIX_IMAGE)
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
-    .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.agent-guest-image)
-      nix build -L --rebuild --no-link .#packages.${arch}.agent-guest-image
+    .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.${imagePackage})
+      nix build -L --rebuild --no-link .#packages.${arch}.${imagePackage}
       python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
       mkdir -p /guest-image
       cp -R "$image"/. /guest-image/

@@ -385,7 +385,10 @@ class GuestImageDefinitionTests(unittest.TestCase):
     def test_dagger_build_uses_native_engine_architecture(self):
         source = DAGGER.read_text()
         self.assertNotIn("withExec(['uname', '-m'])", source)
-        self.assertIn('selectGuestArchitecture(requestedArch, await dag.defaultPlatform())', source)
+        self.assertIn('selectGuestArchitecture(requestedArch, enginePlatform)', source)
+        self.assertIn('guestImagePackage(arch, enginePlatform)', source)
+        self.assertIn('.#packages.${arch}.${imagePackage}', source)
+
         self.assertIn('dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })', source)
         self.assertIn('nix build -L --no-link --print-out-paths', source)
         self.assertIn('nix build -L --rebuild --no-link', source)
@@ -406,3 +409,14 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_ptrace_smoke_runs_only_on_native_builds(self):
+        flake = FLAKE.read_text()
+        definition = DEFINITION.read_text()
+        arch = (DAGGER.parent / 'guest_arch.ts').read_text()
+        self.assertIn('ptraceSmoke = true;', flake)
+        self.assertIn('ptraceSmoke = false;', flake)
+        self.assertIn('lib.optional ptraceSmoke pkgs.proot', definition)
+        self.assertIn('${lib.optionalString ptraceSmoke', definition)
+        self.assertIn("GUEST_ARCHITECTURES[arch] === enginePlatform ? NATIVE_GUEST_IMAGE_PACKAGE : EMULATED_GUEST_IMAGE_PACKAGE", arch)
+

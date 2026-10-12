@@ -34,7 +34,7 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 29),
     'shared-types': ('shared_types_integration', 431),
     'workspace-runtime': ('workspace_runtime_integration', 1107),
-    'gitvane-cli': ('gitvane_cli_integration', 1255),
+    'gitvane-cli': ('gitvane_cli_integration', 1258),
 }
 MACOS_CONSOLIDATED_TESTS = {'ngg': 611, 'workspace-runtime': 1109}
 ADDITIONAL_TESTS = (
@@ -45,7 +45,7 @@ ADDITIONAL_TESTS = (
     ('agents', 'run_output', 13),
     ('agents', 'run_lifecycle', 25),
     ('daemon-binding', 'worker_binding', 50),
-    ('daemon-binding', 'binding_unit', 58),
+    ('daemon-binding', 'binding_unit', 59),
     ('gitvane-daemon', 'daemon_unit', 31),
     ('gitvane-daemon', 'owned_process', 19),
     ('gitvane-core', 'review_analysis', 15),
@@ -85,7 +85,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents/run_output': '727298134f42555c1495ec54c89aa8db5a22052ae8760766f81a52b753140cf5',
     'agents/run_lifecycle': '45a05ff5b1f8f8ff2d8b14e5b2b13598d7b024ec3a0245ad0b51c436d125b15c',
     'daemon-binding/worker_binding': '6ca968f0d5e48b6de5db2c8d049fa9079b2f5603e72193d258863f38801f6c65',
-    'daemon-binding/binding_unit': '8b544095657fe6c91dc9b6d8e30f9782ac966bd7db04f150c5fd3e891aa9c124',
+    'daemon-binding/binding_unit': 'd66a479bb15f0bea244376adac9cc3caa1b131dccf7d2752dfcf507ebd06e6c5',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '485cf936df71bdffb8741307dcc0e57dafafc119d6ef31bb9f07b0914e6ec393',
     'store': 'f6625fac1ec3ab3f3fbb5bb12e3e36c14fb8249bd9686a3107e92d8c409c7256',
@@ -94,7 +94,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': 'c4734c072acb1c542a5821e2f735fab51c7c0beae5fae0659ec369fc23ccbe55',
     'workspace-runtime': '48cbb117f9a13fc6a3e9a5661453f052248ee43fc4465a27890098d8a23ae41b',
     'workspace-runtime+lease-test-support': '69772402d2fdc874b4882dab06696bc9115a110edba97842cc68f7ec95b67ab7',
-    'gitvane-cli': '8f5580745ee6ad2afdfc8e4640f7e09cfd3ab69a0be56bb292e6623737a6b02f',
+    'gitvane-cli': '591987a6df4bb2d50385c2b6a1f4bad5824a2124f88d4e67149171257fad1b2d',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {'ngg': 'd7f9dcec673b04ba241c33ce13542f81d8eb45619f81b2336108c7783b53d4f3', 'workspace-runtime': 'edc87ad8eb4c5659f2128777693f47dac7458886f607ef0f596021dc94ca32b8'}

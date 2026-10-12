@@ -15,7 +15,10 @@ use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, Rem
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
 };
-use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress};
+use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::{
+    AgentWorktreeLease, JobCancelRequest, JobId, JobPhase, JobProgress, RepositorySettings,
+};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
@@ -64,6 +67,7 @@ const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
 const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
+const SETTINGS_COMMAND: &str = "repo.settings";
 const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
 const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
@@ -421,6 +425,40 @@ impl Target {
                     _ => Err(result_mismatch(READ_COMMAND)),
                 }
             }
+        }
+    }
+
+    pub async fn repository_settings(
+        &self,
+        operation: RepositorySettingsOperation,
+    ) -> Result<RepositorySettings, Failure> {
+        match self {
+            Self::Local(local) => {
+                let remote =
+                    Remote::discover_for_repository_at(&local.path, local.owner_runtime.as_deref())
+                        .await?
+                        .ok_or(Error::RemoteSessionUnavailable)?;
+                let output = remote.request(RepositoryOperation::Settings(operation)).await;
+                let closed = remote.client.shutdown().await;
+                let result = Failure::settle(output, closed)?;
+                match result {
+                    RepositoryResult::Settings(settings) => Ok(settings),
+                    _ => Err(result_mismatch(SETTINGS_COMMAND)),
+                }
+            }
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::Settings(operation)).await? {
+                    RepositoryResult::Settings(settings) => Ok(settings),
+                    _ => Err(result_mismatch(SETTINGS_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub fn remote_settings_target(&self) -> bool {
+        match self {
+            Self::Local(local) => local.owner_runtime.is_some(),
+            Self::Remote(_) => true,
         }
     }
 

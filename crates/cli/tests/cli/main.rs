@@ -106,6 +106,8 @@ mod rebase;
 mod reflog_differential;
 #[path = "../remote.rs"]
 mod remote;
+#[path = "../remote_repository_settings.rs"]
+mod remote_repository_settings;
 #[path = "../remote_workflows.rs"]
 mod remote_workflows;
 #[path = "../repository_control.rs"]

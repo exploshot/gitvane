@@ -77,9 +77,8 @@ const PNPM_STORE_SETTING = 'pnpm_config_store_dir'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
 const CARGO_FETCH_SESSION_VARIABLE = 'NGG_CARGO_FETCH_SESSION'
-const CARGO_AUTO_CLEAN_VARIABLE = 'CARGO_CACHE_AUTO_CLEAN_FREQUENCY'
-const CARGO_AUTO_CLEAN_NEVER = 'never'
 const CARGO_FETCH_SESSION = `${process.pid}-${Date.now()}`
+const CARGO_REGISTRY_FETCHES = new Map<string, Promise<void>>()
 const CARGO_NET_OFFLINE = 'CARGO_NET_OFFLINE'
 const CARGO_NET_OFFLINE_VALUE = 'true'
 const CARGO_DENY_HOME_PATH = '/opt/cargo-deny'
@@ -325,18 +324,24 @@ export class Ci {
   }
 
   private async fetchCargoRegistry(source: Directory): Promise<void> {
+    const rustSource = dag.directory().withDirectory('/', source, { include: RUST_SOURCE })
+    const digest = await rustSource.digest()
+    const pending = CARGO_REGISTRY_FETCHES.get(digest)
+    if (pending !== undefined) {
+      return pending
+    }
     let fetch = dag.container().from(RUST_IMAGE)
-      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME), { sharing: CacheSharingMode.Locked })
-      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
-      .withDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withDirectory('/src', rustSource)
       .withWorkdir('/src')
       .withEnvVariable(CARGO_FETCH_SESSION_VARIABLE, CARGO_FETCH_SESSION)
       .withExec(['cargo', 'fetch', '--locked'])
     for (const target of CARGO_FETCH_TARGETS) {
       fetch = fetch.withExec(['cargo', 'fetch', '--locked', '--target', target])
     }
-    fetch = fetch.withExec(['sh', '-c', "for d in /usr/local/cargo/registry/cache/*; do echo \"$d $(ls \"$d\" | wc -l)\"; ls \"$d\" | grep -E '^(axum|tauri-plugin-wdio)' || true; done; for d in /usr/local/cargo/registry/index/*; do echo \"index $d\"; done; cargo --version; echo $CARGO_HOME; ls /usr/local/cargo/registry/cache/*/axum-0.8.9.crate"])
-    await fetch.sync()
+    const fetched = fetch.sync().then(() => undefined)
+    CARGO_REGISTRY_FETCHES.set(digest, fetched)
+    return fetched
   }
 
   private muslPlatform(target: string): Platform {
@@ -366,7 +371,6 @@ export class Ci {
       .withEnvVariable('CC', 'gcc')
       .withEnvVariable('AR', 'ar')
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withDirectory('/src', source, { include: RUST_SOURCE })
@@ -498,7 +502,6 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -648,7 +651,6 @@ export class Ci {
       ])
     const container = this.withInstalledToolchain(packaged, source)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -797,8 +799,6 @@ export class Ci {
   private async cargoLockBody(source: Directory): Promise<File> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withoutEnvVariable(CARGO_NET_OFFLINE)
-      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME), { sharing: CacheSharingMode.Locked })
-      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withExec(['cargo', 'generate-lockfile'])
       .withExec([
         'sh',
@@ -1250,7 +1250,6 @@ export class Ci {
         .withMountedDirectory('/opt/macos-sdk', macosSdk)
         .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
         .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-        .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
         .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
         .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
         .withWorkdir('/src')
@@ -1527,7 +1526,6 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -1567,7 +1565,6 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
@@ -1751,7 +1748,6 @@ export class Ci {
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
-      .withExec(['sh', '-c', "for d in /usr/local/cargo/registry/cache/*; do echo \"$d $(ls \"$d\" | wc -l)\"; ls \"$d\" | grep -E '^(axum|tauri-plugin-wdio)' || true; done; for d in /usr/local/cargo/registry/index/*; do echo \"index $d\"; done; cargo --version; echo $CARGO_HOME; ls /usr/local/cargo/registry/cache/*/axum-0.8.9.crate"])
       .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
       .withExec(['chmod', '+x', '/src/tools/ci/tauri-cargo.sh'])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(profile === 'release' ? ['--release'] : [])])
@@ -1822,7 +1818,6 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withEnvVariable(CARGO_AUTO_CLEAN_VARIABLE, CARGO_AUTO_CLEAN_NEVER)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')

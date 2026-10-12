@@ -30,11 +30,11 @@ CONSOLIDATED_TESTS = {
     'gitvane-core': ('issue_tracker_origin', 29),
     'store': ('store_integration', 973),
     'ngg': ('ngg_integration', 613),
-    'providers': ('providers_integration', 871),
+    'providers': ('providers_integration', 877),
     'shared-errors': ('shared_errors_integration', 29),
-    'shared-types': ('shared_types_integration', 428),
+    'shared-types': ('shared_types_integration', 429),
     'workspace-runtime': ('workspace_runtime_integration', 1102),
-    'gitvane-cli': ('gitvane_cli_integration', 1249),
+    'gitvane-cli': ('gitvane_cli_integration', 1250),
 }
 MACOS_CONSOLIDATED_TESTS = {'ngg': 611, 'workspace-runtime': 1105}
 ADDITIONAL_TESTS = (
@@ -89,12 +89,12 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '485cf936df71bdffb8741307dcc0e57dafafc119d6ef31bb9f07b0914e6ec393',
     'store': 'b1efce5bf666e87bf2228f5fe5bd39d7bd56b124e56f26ca6a8bb6900d966937',
-    'providers': '20d2872a40670e673ca1cbb573c20ee17380dfbb5450e94a07ada7b36100ec75',
+    'providers': '597488d1e9d5dbe6e9ae7049d2365291d6fd662e5b38c5d782240fc4cd481df0',
     'shared-errors': 'b1c86137d20aa24921b6ead30757a6c7f13774913075242ffeba105f50c4529c',
-    'shared-types': '73a90294a8001e3b3a686e7722c5ad8dcc05514ec346cb36e23352ab05fb8c77',
+    'shared-types': '652a2298e8826e5a0296c0ebdd5d5294d021dc9196033d017a4727ca7c7a468b',
     'workspace-runtime': '1ae98672be9db720618b5bf01e1c5dbe7e2c205e6c62b5c6e56bc6b7a12cb786',
     'workspace-runtime+lease-test-support': 'c4c8ca87158322b1bf132c3e8df4ced18cda34175e79553bf7fac2537945891f',
-    'gitvane-cli': '1bfb433c239bfc9b939fdf6d049d6f309821340baf0c8e54bb8afddec14f4ceb',
+    'gitvane-cli': 'e3d6b446a38e709085810c1680f32faa46343a0405ec246ea95c84ad578f2a32',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {'ngg': 'd7f9dcec673b04ba241c33ce13542f81d8eb45619f81b2336108c7783b53d4f3', 'workspace-runtime': '8ba4f02da56a21a23f40be240d30a04408d131f0e219360baea9f28171f463c5'}

@@ -1444,6 +1444,14 @@ fn feedback_rejects_invalid_draft_before_network_or_repository_access() {
 }
 
 #[test]
+fn feedback_screenshot_is_gui_only() {
+    let output = common::gv(["feedback", "submit", "--draft", "{}", "--screenshot", "--json"]);
+    assert_eq!(output.status.code(), Some(9));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_failure(&reply, "feedback_unsupported", "unavailable");
+}
+
+#[test]
 fn feedback_submit_reports_a_fake_tracker_write_failure() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -1463,7 +1471,8 @@ fn feedback_submit_reports_a_fake_tracker_write_failure() {
                         "$type": "EnumProjectCustomField", "id": "field-1", "field": {
                             "name": "Type", "fieldType": {"isMultiValue": false, "valueType": "enum"}
                         }
-                    }}
+                    }},
+                    {"$type": "AttachmentsFeedbackBlock", "id": "attachments-1"}
                 ]
             }
         }).to_string();
@@ -1538,7 +1547,8 @@ fn feedback_kinds_and_submission_succeed_against_a_local_tracker() {
                         "$type": "EnumProjectCustomField", "id": "field-1", "field": {
                             "name": "Type", "fieldType": {"isMultiValue": false, "valueType": "enum"}
                         }
-                    }}
+                    }},
+                    {"$type": "AttachmentsFeedbackBlock", "id": "attachments-1"}
                 ]
             }
         })

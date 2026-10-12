@@ -11,7 +11,7 @@ export const FEEDBACK_COPY = {
   send: 'Send feedback',
   sending: 'Sending…',
   close: 'Close',
-  privacy: 'Only the fields you enter are sent to YouTrack. Repository paths, logs and diagnostics are not included.',
+  privacy: 'Only the fields and attachments you choose are sent to YouTrack. Logs are redacted and previewed before sending; repository paths and names may appear.',
   failed: 'Could not reach the feedback service. Your draft is retained.',
   uncertain: 'Submission could not be confirmed. It may have reached YouTrack. Check your email before submitting again.',
   invalidEmail: 'Enter a valid email address, or send anonymously.',

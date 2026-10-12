@@ -2173,6 +2173,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "tokio",
+ "tracing",
  "url",
  "workspace-runtime",
 ]
@@ -3446,7 +3447,9 @@ name = "ngg"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "base64 0.22.1",
  "block2 0.6.2",
+ "cairo-rs",
  "dependency-insights",
  "diesel",
  "getrandom 0.3.4",
@@ -3458,6 +3461,7 @@ dependencies = [
  "libc",
  "notify",
  "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-web-kit 0.3.2",
  "proc-macro2",
@@ -3488,6 +3492,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "tracing",
  "webkit2gtk",
  "workspace-runtime",
 ]
@@ -4574,6 +4579,8 @@ name = "providers"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "base64 0.22.1",
+ "futures-util",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
@@ -4582,6 +4589,7 @@ dependencies = [
  "keyring",
  "node-semver",
  "openssl",
+ "regex",
  "reqwest",
  "rustix",
  "semver",

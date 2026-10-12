@@ -499,6 +499,21 @@ pub enum Error {
     #[error("credential file refused: {reason}")]
     CredentialFile { reason: &'static str },
 
+    #[error("feedback attachment is invalid: {reason}")]
+    FeedbackAttachmentInvalid { reason: &'static str },
+
+    #[error("feedback attachment limit exceeded: {reason}")]
+    FeedbackAttachmentLimit { reason: &'static str },
+
+    #[error("feedback feature is unsupported: {feature}")]
+    FeedbackUnsupported { feature: &'static str },
+
+    #[error("feedback log is unavailable: {reason}")]
+    FeedbackLogUnavailable { reason: &'static str },
+
+    #[error("feedback view capture failed: {reason}")]
+    FeedbackSnapshotFailed { reason: &'static str },
+
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 

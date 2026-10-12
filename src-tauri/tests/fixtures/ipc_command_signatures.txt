@@ -188,6 +188,9 @@ async cancelProviderSignIn(attemptId: string) : Promise<Result<ProviderSignInSta
 async openProviderSignInVerification(attemptId: string) : Promise<Result<null, IpcError>> {
 async getFeedbackKinds() : Promise<Result<FeedbackKind[], IpcError>> {
 async submitFeedback(draft: FeedbackDraft) : Promise<Result<FeedbackReceipt, IpcError>> {
+async captureFeedbackView() : Promise<Result<FeedbackAttachment, IpcError>> {
+async getFeedbackLogPreview() : Promise<Result<FeedbackLogPreview, IpcError>> {
+async validateFeedbackImage(fileName: string, dataBase64: string) : Promise<Result<FeedbackAttachment, IpcError>> {
 async getCommitGraph(repoPath: string, request: CommitGraphReadRequest) : Promise<Result<CommitGraph, IpcError>> {
 async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null, retryFailed: boolean) : Promise<Result<HistoryIndexStatus, IpcError>> {
 async getMessageInsights(repoPath: string, message: string | null) : Promise<Result<MessageInsights, IpcError>> {

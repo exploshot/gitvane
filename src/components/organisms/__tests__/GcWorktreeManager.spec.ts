@@ -33,7 +33,8 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers() })
 
 const current: Worktree = { path: '/repo', branchName: 'main', headOid: null, locked: false, lockReason: null, prunable: false }
-const linked: Worktree = { ...current, path: '/repo/linked', branchName: 'feature' }
+const linkedBranch = 'feature'
+const linked: Worktree = { ...current, path: '/repo/linked', branchName: linkedBranch }
 const locked: Worktree = { ...linked, path: '/repo/locked', locked: true }
 const prunable: Worktree = { ...linked, path: '/repo/prunable', prunable: true }
 const detached: Worktree = { ...linked, path: '/repo/detached', branchName: null }
@@ -702,7 +703,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(linked.path, linked.branchName))
+    const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(linked.path, linkedBranch))
     expect(partial?.text).toContain(linked.path)
     expect(partial?.detail).toContain(branchSurvivesFailure.message)
     expect(wrapper.find('[data-ui="worktree-action.error"]').exists()).toBe(false)

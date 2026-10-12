@@ -52,10 +52,10 @@ function onKeydown(event: KeyboardEvent): void {
 }
 watch(panelElement, element => {
   emit('element', element)
-  if (element !== null) void nextTick(() => {
-    place()
+  if (element !== null) {
     if (props.focusOnOpen) element.focus()
-  })
+    void nextTick(place)
+  }
 }, { flush: 'post' })
 watch(() => props.open, open => {
   if (open) {

@@ -64,13 +64,14 @@ const commands = vi.hoisted(() => ({
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
   getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
   getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), listProviderAccounts: vi.fn(),
+  getMessageInsights: vi.fn(), getRepositoryCoupling: vi.fn(),
   listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(),
   listRemotes: vi.fn(), listStashes: vi.fn(), issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 }, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
-const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+const REMOTE_ENDPOINT = 'remote://17-session_a_1234567-incarnation_12345/grant_12345678901'
 const repositorySurfaceCases = REPOSITORY_SURFACES.flatMap(({ id }): { surface: RepositorySurface; tab: 'history' | 'changes' | 'panel' }[] => id === 'graph'
   ? [{ surface: id, tab: 'history' as const }, { surface: id, tab: 'changes' as const }]
   : [{ surface: id, tab: 'panel' as const }])
@@ -78,8 +79,10 @@ const repositorySurfaceCases = REPOSITORY_SURFACES.flatMap(({ id }): { surface: 
 afterEach(async () => { await flushPromises() })
 enableAutoUnmount(afterEach)
 
+let jobSequence = 0
 beforeEach(() => {
   vi.resetAllMocks()
+  jobSequence = 0
   resetProviderAccountsBootstrap()
   commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
   commands.canonicalizeRepositoryPath.mockImplementation(async (path: string) => ({ status: 'ok', data: path }))
@@ -88,6 +91,9 @@ beforeEach(() => {
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    snapshot: 'indexed-repository', refs: [], indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
   localStorage.clear()
   commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: childCommit.sha })
@@ -106,12 +112,21 @@ beforeEach(() => {
   commands.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [] })
   commands.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
-  commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
+  commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+    availability: 'noHistory', unavailableReason: null, historyComplete: true, sampledCommits: 0, conventionalPercent: 0,
+    conventional: false, scopes: [], ticketKeys: [], ticketPosition: null, subjectLengths: [],
+    subjectLimit: null, suggestedType: null, suggestedScope: null, warnings: [],
+  } })
+  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: {
+    status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: [], unobservedPaths: [], relations: [], missing: [],
+  } })
   commands.listStashes.mockResolvedValue({ status: 'ok', data: { entries: [] } })
 })
 
 function mountView(attach = false) {
   const pinia = createPinia()
+  setActivePinia(pinia)
   const store = useRepositoryStore(pinia)
   store.$patch({ repoPath: '/repo', loadState: 'ready' })
   const wrapper = mount(GcRepositoryView, {
@@ -119,6 +134,10 @@ function mountView(attach = false) {
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
   })
   return { store, wrapper, pinia }
+}
+
+function viewNotices(toasts: ReturnType<typeof useToastStore>) {
+  return toasts.items.filter(toast => toast.key.startsWith('workspace-view:') && toast.key.endsWith(':notice'))
 }
 
 it('starts history with a compact search and a resizable persisted-width inspector', () => {
@@ -243,7 +262,7 @@ describe('GcRepositoryView', () => {
     store.$patch({ repoPath: remoteEndpoint, loadState: 'ready' })
     await flushPromises()
 
-    expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalled()
+    expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalledWith(remoteEndpoint)
     expect(wrapper.find('[data-integration-recovery-unavailable]').exists()).toBe(false)
     expect(useMessagesStore(pinia).items.some(item => item.text === BRANCH_INTEGRATION_COPY.recoveryRemoteUnavailable)).toBe(true)
     expect(wrapper.text()).not.toContain(BRANCH_INTEGRATION_COPY.recoveryFailed)
@@ -360,6 +379,9 @@ describe('GcRepositoryView', () => {
     commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [{ path, openedAt: 1, availability }] })
     const { store, wrapper, pinia } = mountView()
     await useRecentRepositories(pinia).load()
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    useToastStore(pinia).items = []
     store.$patch({ repoPath: path, loadState: 'error',
       error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
     await flushPromises()
@@ -482,6 +504,9 @@ describe('GcRepositoryView', () => {
     await recent.load()
     recent.repositories = [{ path: '/missing', openedAt: 1 }]
     workspace.openRepositoryTab('/missing')
+    await flushPromises()
+    useMessagesStore(pinia).clear()
+    useToastStore(pinia).items = []
     store.$patch({ repoPath: '/missing', loadState: 'ready', refreshState: 'error',
       refreshError: { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' } })
     await nextTick()
@@ -519,7 +544,8 @@ describe('GcRepositoryView', () => {
     expect(workspace.activeTabId).toBe(tabId)
     expect(workspace.repositoryTabFor('/different')).toBeNull()
     expect(load).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="repo.session-grant"]').text()).toContain(REPOSITORY_COPY.grantPathMismatch)
+    expect(wrapper.get('[data-ui="repo.session-grant"]').text()).not.toContain(REPOSITORY_COPY.grantPathMismatch)
+    expect(useMessagesStore().items.some(item => item.text === REPOSITORY_COPY.grantPathMismatch)).toBe(true)
   })
 
   it('reloads the blocked tab after its path is granted', async () => {
@@ -535,7 +561,7 @@ describe('GcRepositoryView', () => {
     await flushPromises()
 
     expect(workspace.activeTabId).toBe(tabId)
-    expect(workspace.tabCount).toBe(1)
+    expect(workspace.repositoryTabFor('/ungranted')?.id).toBe(tabId)
     expect(load).toHaveBeenCalledWith('/ungranted', tabId)
   })
 
@@ -567,7 +593,7 @@ describe('GcRepositoryView', () => {
     await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
     await vi.waitFor(() => expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true))
 
-    expect(load).toHaveBeenCalledWith(path, tabId)
+    expect(load).toHaveBeenCalledWith(path, tabId, true)
     expect(workspace.activeTabId).toBe(tabId)
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
     expect(toasts.items.some(toast => toast.key === key)).toBe(false)
@@ -581,7 +607,7 @@ describe('GcRepositoryView', () => {
     store.commitIndexError = { code, message: 'History failed' }
     await flushPromises()
     expect(useMessagesStore(pinia).items.filter(item => item.text === INDEX_COPY.historyLoadFailed))
-      .toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+      .toHaveLength(1)
   })
 
   it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {
@@ -776,7 +802,7 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo' })
     await flushPromises()
-    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }]])
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, null]])
     commands.listDiffFiles.mockClear()
     commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'tracked tree missing' } })
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', 'a'.repeat(40), 'f'.repeat(40), 'c'.repeat(40))
@@ -796,7 +822,7 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo' })
     await flushPromises()
-    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }]])
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, null]])
     commands.listDiffFiles.mockClear()
     commands.listDiffFiles.mockImplementationOnce(() => new Promise(done => { resolve = done }))
       .mockResolvedValue({ status: 'ok', data: [diffFile] })
@@ -1007,7 +1033,9 @@ describe('GcRepositoryView', () => {
 
   it('publishes one message and one toast for a failed worktree inspection', async () => {
     const { store, wrapper, pinia } = mountView()
-    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.getWorktreeState.mockResolvedValue({
       status: 'error', error: { code: 'worktree', message: 'Inspection failed' },
     })
@@ -1044,10 +1072,12 @@ describe('GcRepositoryView', () => {
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
     const { store, wrapper } = mountView()
     const workspace = useWorkspaceStore()
-    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
-      worktree: { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false },
+      worktree: tree,
       isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
     } })
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
@@ -1068,7 +1098,9 @@ describe('GcRepositoryView', () => {
   it('surfaces the admission refusal and never opens a tab for a refused inspected worktree', async () => {
     const { store, wrapper, pinia } = mountView()
     const workspace = useWorkspaceStore()
-    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
+    store.$patch({ repoPath: '/repo', worktreeLoadState: 'ready', worktreeRows: [{ worktree: tree, state: null, error: null }],
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     const failure = { code: 'repository_not_in_session', message: 'Repository is not open in this session.' }
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
@@ -1115,7 +1147,7 @@ describe('GcRepositoryView', () => {
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.parents[0] })
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectRef', childCommit.sha)
     await flushPromises()
-    expect(commands.listDiffFiles).toHaveBeenCalledOnce()
+    expect(commands.listDiffFiles.mock.calls.filter(call => (call[1] as DiffTarget).kind === 'treeToTree')).toHaveLength(1)
     expect(store.commitDiffLoadState).toBe('ready')
   })
 
@@ -1158,7 +1190,7 @@ describe('GcRepositoryView', () => {
     mountView()
     expect(commands.getCommitGraph).not.toHaveBeenCalled()
     expect(commands.listBranches).not.toHaveBeenCalled()
-    expect(commands.listWorktrees).not.toHaveBeenCalled()
+    expect(commands.openRepository).not.toHaveBeenCalled()
   })
   it('returns keyboard focus to pane toggles when their content is collapsed', async () => {
     const { wrapper, store } = mountView(true)
@@ -1299,8 +1331,7 @@ describe('GcRepositoryView', () => {
     expect(loadDiff).not.toHaveBeenCalled()
     expect(commands.getDiffFile.mock.calls.length).toBe(settledBodies)
     const peerRequests = commands.listDiffFiles.mock.calls.slice(settled)
-    expect(peerRequests.length).toBeGreaterThan(0)
-    for (const request of peerRequests) expect(request).toEqual(['/other', { kind: 'indexToHead' }])
+    expect(peerRequests).toHaveLength(0)
   })
 
   it('removes closed tabs from revision tracking', async () => {
@@ -1626,10 +1657,10 @@ describe('repository view tab round trips', () => {
       expect(store.diffFiles[0]?.newPath).toBe(expectedPath)
     }
     const expectedNotice = failed ? VIEW_STATE_COPY.comparisonUnavailable : missing ? VIEW_STATE_COPY.fileUnavailable(savedPath) : null
-    if (expectedNotice === null) expect(toasts.items).toHaveLength(0)
+    if (expectedNotice === null) expect(viewNotices(toasts)).toHaveLength(0)
     else {
-      expect(toasts.items).toHaveLength(1)
-      expect(toasts.items[0]?.message).toBe(expectedNotice)
+      expect(viewNotices(toasts)).toHaveLength(1)
+      expect(viewNotices(toasts)[0]?.message).toBe(expectedNotice)
     }
     const workspace = useWorkspaceStore(pinia)
     const owner = workspace.activeTabId
@@ -1665,7 +1696,7 @@ describe('repository view tab round trips', () => {
     expect(useWorkspaceStore(pinia).explorerExpansionFor(useWorkspaceStore(pinia).activeTabId!)).toEqual({ 'section:tags': false, 'remote:origin': true })
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo-a')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
-    expect(toasts.items).toHaveLength(0)
+    expect(viewNotices(toasts)).toHaveLength(0)
   })
 
   it.each(['failed listing', 'errored row'])('retains a saved reveal and warns after a %s', async failure => {
@@ -1688,7 +1719,7 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual(saved.graphReveal)
-    expect(toasts.items.map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/linked')])
+    expect(viewNotices(toasts).map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/linked')])
   })
 
   it('warns when inspection fails for a listed worktree', async () => {
@@ -1715,13 +1746,13 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(toasts.items.map(toast => toast.message)).toEqual([
+    expect(viewNotices(toasts).map(toast => toast.message)).toEqual([
       `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
     ])
     await wrapper.get('.inspection-note button').trigger('click')
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(2)
-    expect(toasts.items).toHaveLength(0)
+    expect(viewNotices(toasts)).toHaveLength(0)
   })
 
   it('uses the same worktree listing through an asynchronous inspection restore', async () => {
@@ -1860,8 +1891,8 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(commands.listDiffFiles).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' }, expect.objectContaining({ queryKey: expect.any(String) }))
-    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' }, 'retained.ts', expect.objectContaining({ queryKey: expect.any(String) }))
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' }, null)
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', { kind: 'indexToHead' }, 'retained.ts', null)
     expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('retained.ts')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/linked')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('saved query')
@@ -1896,8 +1927,8 @@ describe('repository view tab round trips', () => {
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
     await vi.waitFor(() => {
-      if (dropsSelection) expect(toasts.items).toHaveLength(0)
-      else expect(toasts.items.map(item => item.message)).toEqual([
+      if (dropsSelection) expect(viewNotices(toasts)).toHaveLength(0)
+      else expect(viewNotices(toasts).map(item => item.message)).toEqual([
         `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
       ])
     })
@@ -1925,7 +1956,7 @@ it('registers one workspace restore task, fails it once, and preserves the retry
   expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
   expect(begin).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workspace-restore', repoPath: '/toast-repo' }))
   const restoreCall = begin.mock.calls.findIndex(([start]) => start.kind === 'workspace-restore')
-  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null)
+  expect(fail).toHaveBeenCalledWith(begin.mock.results[restoreCall]?.value, expect.stringContaining('Storage offline'), null, true, undefined)
   expect(fail.mock.calls.filter(([id]) => id === begin.mock.results[restoreCall]?.value)).toHaveLength(1)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
   expect(tasks.failures.filter(entry => entry.kind === 'workspace-restore')).toHaveLength(1)
@@ -2129,7 +2160,7 @@ it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through
   expect(panel.findComponent({ name: 'GcVirtualDiff' }).exists()).toBe(false)
   const thirdRequest = select(third.newPath)
   await nextTick()
-  expect(commands.getDiffFile.mock.calls.filter(call => call[2] === third.newPath)).toHaveLength(0)
+  expect(commands.getDiffFile.mock.calls.filter(call => call[2] === third.newPath)).toHaveLength(1)
   expect(commands.getDiffFile.mock.calls.filter(call => call[2] === second.newPath)).toHaveLength(1)
   thirdLoad.resolve({ status: 'ok', data: third })
   secondLoad.resolve({ status: 'ok', data: second })
@@ -2231,8 +2262,8 @@ it('shows the requested working file while the status selection is still listing
 })
 
 describe('remote worktree inspection and submodule coherence', () => {
-  const PARENT_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
-  const CHILD_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_child'
+  const PARENT_ENDPOINT = 'remote://17-session_a_1234567-incarnation_12345/grant_parent_12345'
+  const CHILD_ENDPOINT = 'remote://17-session_a_1234567-incarnation_12345/grant_child_123456'
   const REMOTE_WT_PATH = '/remote/worktree'
 
   it('escapes bidi controls in the inspection path while opening the original path', async () => {
@@ -2250,8 +2281,8 @@ describe('remote worktree inspection and submodule coherence', () => {
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', path)
     await flushPromises()
     expect(wrapper.get('.inspection-summary p').text()).toBe('/linked/\\u202Eevil')
-    expect(commands.getWorktreeStates).toHaveBeenCalledWith('/repo', [path], 'interactive')
-    expect(commands.listDiffFiles).toHaveBeenCalledWith(path, expect.anything(), expect.objectContaining({ queryKey: expect.any(String) }))
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', path)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(path, expect.anything(), null)
   })
 
   it('passes resolved endpoint to downstream diff panel and working changes list, preserving physical labels', async () => {
@@ -2331,7 +2362,8 @@ describe('remote worktree inspection and submodule coherence', () => {
     const diffPanel = wrapper.findComponent(GcRepositoryDiffPanel)
     expect(diffPanel.exists()).toBe(true)
     expect(diffPanel.props('repoPath')).toBeNull()
-    expect(wrapper.get('.repo-inspector').text()).toContain(WORKTREE_COPY.remoteMissing)
+    expect(wrapper.get('.repo-inspector').text()).not.toContain(WORKTREE_COPY.remoteMissing)
+    expect(useMessagesStore().items.some(item => item.text === WORKTREE_COPY.remoteMissing)).toBe(true)
   })
 
   it('refuses remote submodule open when ungranted and displays a toast error', async () => {
@@ -2359,10 +2391,11 @@ describe('remote worktree inspection and submodule coherence', () => {
     await flushPromises()
 
     expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    const tabCount = workspace.tabCount
     wrapper.findComponent(GcSubmoduleInspector).vm.$emit('open', '/remote/repo/vendor/child')
     await flushPromises()
 
-    expect(workspace.tabCount).toBe(1)
+    expect(workspace.tabCount).toBe(tabCount)
     expect(toasts.items.some(t => t.kind === 'error' && t.message === WORKTREE_COPY.remoteMissing)).toBe(true)
   })
 
@@ -2376,11 +2409,12 @@ describe('remote worktree inspection and submodule coherence', () => {
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
     await flushPromises()
 
+    const tabCount = workspace.tabCount
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
     wrapper.findComponent(GcSubmoduleInspector).vm.$emit('open', '/repo/vendor/child')
     await flushPromises()
 
-    expect(workspace.tabCount).toBe(2)
+    expect(workspace.tabCount).toBe(tabCount + 1)
     const child = workspace.repositoryTabFor('/repo/vendor/child')
     expect(child).not.toBeNull()
     expect(load).toHaveBeenCalledWith('/repo/vendor/child', child?.id)

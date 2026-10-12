@@ -338,7 +338,7 @@ describe('foreign stack import offer priority', () => {
     const confirm = vi.spyOn(store, 'confirmImport').mockResolvedValue(true)
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
     await wrapper.get('[data-stack-open-import-preview]').trigger('click')
-    await wrapper.get('[data-stack-import-membership-option="feature/a:existing"]').setValue(true)
+    await wrapper.get('[data-stack-import-membership-option="feature/a:existing"]').trigger('click')
     await wrapper.get('[data-stack-confirm-import]').trigger('click')
     await flushPromises()
 

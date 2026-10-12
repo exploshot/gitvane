@@ -7,7 +7,7 @@ import { ref } from 'vue'
 const commands = vi.hoisted(() => ({
   checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn(), inspectContextTarget: vi.fn(), getRebaseAvailability: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'

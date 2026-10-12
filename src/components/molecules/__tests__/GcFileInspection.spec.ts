@@ -30,7 +30,7 @@ describe('GcFileInspection', () => {
     expect(commands.getFileHistory).toHaveBeenCalledWith('/repo', 'new.txt', 'revision')
     await wrapper.findAll('button').find(button => button.text() === 'created')?.trigger('click')
     await flushPromises()
-    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'emptyTreeToTree', newSha: '1234567890' }, 'old.txt')
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'emptyTreeToTree', newSha: '1234567890' }, 'old.txt', null)
   })
 
   it('opens blame at a line parent and navigates to its commit', async () => {

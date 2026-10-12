@@ -96,6 +96,7 @@ describe('GcStackNodeRow join gate', () => {
       const row = mount(GcStackNodeRow, { props: { branchName: BRANCH_NAME, verdict: null, outcome } })
       const state = row.get('[data-stack-current-state]')
       expect(state.text()).toBe(STACK_OUTCOME_LABELS[outcome])
+      expect(state.attributes('data-stack-outcome')).toBe(outcome)
       expect(state.attributes('style')).toContain('color:')
       return state.text()
     })

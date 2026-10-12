@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
+import { MESSAGE_COPY } from '@/constants/messages'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { AGENT_SETTINGS_DEFAULT_CONCURRENCY, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_SECTION_ICONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import type { SettingsSectionId } from '@/constants/settings'
@@ -417,13 +418,13 @@ describe('GcSettingsView', () => {
     toasts.dismiss(firstSaveToast.id)
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
-    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(SETTINGS_COPY.saveFailed)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(`${SETTINGS_COPY.saveFailed} (${MESSAGE_COPY.repeated(2)})`)
     settings.reportSessionError()
     const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
     if (firstSessionToast === undefined) throw new Error('Missing session toast')
     toasts.dismiss(firstSessionToast.id)
     settings.reportSessionError()
-    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(`${SETTINGS_COPY.sessionPersistenceFailed} (${MESSAGE_COPY.repeated(2)})`)
   })
 
   it('shows a configured destination and icon for every section', async () => {

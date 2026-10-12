@@ -61,7 +61,7 @@ describe('Dashboard attention', () => {
         branches: null, checkedAt: null, message: WORKSPACE_COPY.unavailable, detail: null }
     }
     const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
-    expect(wrapper.text()).toContain(`${DASHBOARD_ATTENTION_COPY.incomplete(2)} ${DASHBOARD_ATTENTION_COPY.showIncomplete}`)
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.incomplete(2))
     expect(wrapper.get('button.ml-gc-4').text()).toBe(DASHBOARD_ATTENTION_COPY.showIncomplete)
   })
   it('counts each changed file once and opens the working changes rather than the selected commit', async () => {

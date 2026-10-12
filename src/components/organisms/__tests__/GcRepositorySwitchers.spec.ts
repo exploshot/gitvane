@@ -91,7 +91,7 @@ describe('GcRepositorySwitchers', () => {
     store.repoPath = path
     await flushPromises()
     expect(wrapper.get('[data-ui="repo.switch"]').text()).toContain(`${escaped}evil`)
-    wrapper.get('[data-ui="repo.switch"]').element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await wrapper.get('[data-ui="repo.switch"]').trigger('focusin')
     await flushPromises()
     const triggerTooltip = wrapper.get('[data-ui="repo.switch"]').attributes('aria-describedby')
     expect(document.getElementById(triggerTooltip ?? '')?.textContent).toContain(`/qa/${escaped}evil`)
@@ -103,7 +103,7 @@ describe('GcRepositorySwitchers', () => {
     if (option === undefined) throw new Error('Expected bidi repository option')
     expect(option.querySelector('b')?.textContent).toBe(`${escaped}evil`)
     expect(option.querySelector('small')?.textContent).toBe(`/qa/${escaped}evil`)
-    option.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    option.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     await flushPromises()
     const tooltip = document.getElementById(option.getAttribute('aria-describedby') ?? '')
     expect(tooltip?.textContent).toBe(`/qa/${escaped}evil`)
@@ -288,7 +288,9 @@ describe('GcRepositorySwitchers', () => {
   it('retains a refused checkout error and does not announce a switch', async () => {
     const { wrapper, store, pinia } = mountSwitchers()
     vi.spyOn(store, 'checkoutBranch').mockImplementation(async () => {
+      store.branchCheckoutPending = true
       store.branchCheckoutError = { code: 'git', message: 'Local changes would be overwritten' }
+      store.branchCheckoutPending = false
       return false
     })
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
@@ -306,8 +308,8 @@ describe('GcRepositorySwitchers', () => {
     vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise<boolean>(resolve => {
       store.branchCheckoutPending = true
       finish = () => {
-        store.branchCheckoutPending = false
         store.branchCheckoutError = { code: 'git', message: 'Checkout refused' }
+        store.branchCheckoutPending = false
         resolve(false)
       }
     }))

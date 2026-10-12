@@ -251,7 +251,8 @@ describe('merged repository header', () => {
     })
     await flushPromises()
     expect(commands.buildRebasePlan).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="repo.mode.replace-prompt"]').text()).toBe(REPOSITORY_HEADER_COPY.replaceDraft(rootCommit.sha.slice(0, SHORT_OID_LENGTH)))
+    expect(rebase.sessionFor('/repo').replacement).toEqual({ upstreamOid: rootCommit.sha, headOid: HEAD_SHA })
+    expect(wrapper.get('[data-ui="repo.mode.keep-draft"]').text()).toBe(REPOSITORY_HEADER_COPY.keepDraft)
     expect(wrapper.find('[data-ui="repo.mode.apply"]').exists()).toBe(false)
     wrapper.get<HTMLButtonElement>('[data-ui="repo.mode.replace-draft"]').element.focus()
     await wrapper.get('[data-ui="repo.mode.replace-draft"]').trigger('click')
@@ -259,7 +260,7 @@ describe('merged repository header', () => {
     expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.mode"]').element)
     expect(commands.buildRebasePlan).toHaveBeenCalledWith('/repo', rootCommit.sha, HEAD_SHA)
     expect(rebase.sessionFor('/repo').plan).toEqual(replacement)
-    expect(wrapper.find('[data-ui="repo.mode.replace-prompt"]').exists()).toBe(false)
+    expect(rebase.sessionFor('/repo').replacement).toBeNull()
   })
 
   it('keeps the draft and focus in the mode bar when the user keeps it', async () => {

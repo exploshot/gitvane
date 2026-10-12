@@ -236,7 +236,8 @@ describe('useRepositoryNavigation', () => {
     await vi.waitFor(() => expect(getDiffFile).toHaveBeenCalledTimes(1))
     expect(repository.commitDiffFiles).toEqual([alternateFile])
     expect(getDiffFile).toHaveBeenCalledWith(SLOW_REPO,
-      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, ALTERNATE_FILE_PATH, null)
+      { kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha }, ALTERNATE_FILE_PATH,
+      expect.objectContaining({ queryKey: expect.stringContaining('repository-diff:'), sequence: expect.any(Number) }))
   })
 
   it.each([
@@ -259,7 +260,9 @@ describe('useRepositoryNavigation', () => {
 
     expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
 
-    await vi.waitFor(() => expect(listDiffFiles).toHaveBeenCalledWith(SLOW_REPO, repository.resolveTab(tabId)?.state.diffTarget, null))
+    await vi.waitFor(() => expect(listDiffFiles).toHaveBeenCalledWith(SLOW_REPO,
+      repository.resolveTab(tabId)?.state.diffTarget,
+      expect.objectContaining({ queryKey: expect.stringContaining('repository-diff:'), sequence: expect.any(Number) })))
     await vi.waitFor(() => expect(repository.diffLoadState).toBe('ready'))
     expect(repository.diffFileSummaries.map(file => file.newPath)).toEqual(renewedFiles)
     expect(repository.workingDiffPath).toBe(expectedPath)

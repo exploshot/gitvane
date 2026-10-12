@@ -178,7 +178,7 @@ describe('GcRecentRepositories', () => {
     expect(card.emitted('open')).toHaveLength(1)
     repository.$patch({ loadState: 'ready' })
     await wrapper.vm.$nextTick()
-    await card.get('.repo-metric').trigger('click')
+    await card.trigger('click')
     expect(card.emitted('open')).toHaveLength(2)
   })
 

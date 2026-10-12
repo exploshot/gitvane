@@ -111,11 +111,13 @@ describe('GcNavigationRail', () => {
       const view = RAIL_DESTINATIONS[index]!.view
       expect(destination.get('button').element.disabled).toBe(view !== 'home' && view !== 'pullRequests')
       expect(destination.get('button').attributes('aria-label')).toBe(destination.props('label'))
-      expect(destination.get('button').text()).toBe('')
+      expect(destination.get('button').text()).toBe(destination.props('label'))
       expect(destination.get('button').attributes('aria-current')).toBe(view === shell.activeView ? 'page' : undefined)
     }
 
     repository.repoPath = '/repository'
+    repository.loadState = 'ready'
+    useWorkspaceStore(pinia).openRepositoryTab('/repository')
     await nextTick()
     for (const [index, destination] of destinations.entries()) {
       const view = RAIL_DESTINATIONS[index]!.view
@@ -249,7 +251,7 @@ describe('GcNavigationRail', () => {
     })
     const buttons = wrapper.getComponent(GcTopBar).findAll('button')
     expect(buttons.length).toBeGreaterThan(0)
-    const openButton = buttons.find((button) => button.text().includes(SHELL_COPY.open))
+    const openButton = buttons.find((button) => button.attributes('data-ui') === 'repo-source.open')
     expect(openButton).toBeDefined()
     await openButton!.trigger('click')
     await flushPromises()

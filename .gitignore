@@ -10,6 +10,8 @@ src/types/generated
 .gate.log
 .vf.log
 .gate.sha
+.gate.fast.log
+.gate.fast.sha
 .gate.yt-poll/
 dist
 .direnv

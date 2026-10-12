@@ -674,7 +674,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).toContain(EXPLORER_COPY.repositoryUnavailable)
     expect(wrapper.text()).not.toContain('Session lost')
     expect(useMessagesStore(pinia).items.some(item => item.detail === 'Session lost')).toBe(true)
-    expect(wrapper.find('[data-ui="explorer-head"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="explorer-head"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(EXPLORER_COPY.remotesLoading)
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.detachedHead)
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noRemotes)

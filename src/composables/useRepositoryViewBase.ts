@@ -67,7 +67,8 @@ watch(() => [repoPath.value, repository.refreshError?.code, repository.refreshEr
 watch(() => [repoPath.value, repository.error?.code, repository.error?.message, repository.graphLoadError?.code, repository.graphLoadError?.message] as const,
   ([path, code, loadFailure, graphCode, graphFailure]) => {
     if (path === null) return
-    for (const failure of new Set([code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code) ? undefined : loadFailure,
+    for (const failure of new Set([(code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code))
+      || (repository.branchLoadError !== null && loadFailure === repository.branchLoadError.message) ? undefined : loadFailure,
       graphCode !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(graphCode) ? undefined : graphFailure])) {
       if (failure) messageStore.add({ key: `${path}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
     }

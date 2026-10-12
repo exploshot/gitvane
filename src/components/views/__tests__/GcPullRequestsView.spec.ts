@@ -181,10 +181,9 @@ describe('GcPullRequestsView', () => {
     const selects = wrapper.findAll('select')
     expect(selects.length).toBeGreaterThanOrEqual(1)
     expect(selects.at(0)?.attributes('data-ui')).toBe('pr-inbox.saved-filters')
-    const inputs = wrapper.findAll('input')
-    expect(inputs.length).toBeGreaterThanOrEqual(4)
+    expect(wrapper.find('[data-ui="pr-inbox.filters-toggle"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Repository path')
-    expect(inputs.filter((input) => input.attributes('placeholder') !== undefined)).toHaveLength(0)
+    expect(wrapper.find('[data-ui="pr-inbox.filter-repository"]').exists()).toBe(false)
   })
 
   it('opens an inbox row in the review workspace', async () => {

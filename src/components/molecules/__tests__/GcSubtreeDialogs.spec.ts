@@ -6,6 +6,7 @@ import { nextTick } from 'vue'
 import GcSubtreeDialogs from '@/components/organisms/GcSubtreeDialogs.vue'
 import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
+import { useMessagesStore } from '@/stores/messages'
 import type { SubtreeEntry } from '@/types/generated/bindings'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 
@@ -123,7 +124,8 @@ describe('GcSubtreeDialogs', () => {
     const action = new DOMWrapper(teleportedNode('pull-form.subtree-pull-action'))
     await action.trigger('click')
     expect(wrapper.emitted('pull')).toBeUndefined()
-    expect(teleportedNode('pull-form.subtree-pull-validation-error').textContent).toBe(SUBMODULE_COPY.addSubtreeUrlRequired)
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.pull-form.subtree-pull-validation-error"]`)).toBeNull()
+    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_COPY.addSubtreeUrlRequired)).toBe(true)
     await new DOMWrapper(teleportedNode('pull-form.subtree-pull-remote')).setValue('https://example.test/lib.git')
     await action.trigger('click')
     expect(wrapper.emitted('pull')).toEqual([['vendor/lib', 'https://example.test/lib.git', SUBTREE_DEFAULT_REF, false]])

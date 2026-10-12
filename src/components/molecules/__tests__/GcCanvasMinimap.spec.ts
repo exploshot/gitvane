@@ -107,10 +107,10 @@ describe('GcCanvasMinimap', () => {
       zoomPercent: 100, addNode: true, addNodeLabel: FLOW_COPY.creator,
       autoLayout: true, autoLayoutLabel: FLOW_COPY.autoLayout,
     } })
-    const buttons = wrapper.findAll('.canvas-control')
+    const buttons = wrapper.findAll('.canvas-controls button')
     expect(buttons).toHaveLength(5)
     for (const button of buttons) {
-      expect(button.classes()).toContain('h-gc-28')
+      expect(button.classes()).toContain('h-gc-32')
       expect(button.attributes('title')).toBe(button.attributes('aria-label'))
       expect(button.find('svg').exists()).toBe(true)
     }

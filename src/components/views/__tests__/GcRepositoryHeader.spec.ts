@@ -27,6 +27,7 @@ import { commitRange, type CommitRangeResult } from '@/utils/commitSelection'
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(), listBranchIntegrationSessions: vi.fn(),
   listSubmodules: vi.fn(), cancelJob: vi.fn(), listAgentWorktreeLeases: vi.fn(), listDiffFiles: vi.fn(), buildRebasePlan: vi.fn(),
+  issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', async (importOriginal) => ({ ...await importOriginal<typeof import('@/types/generated/bindings')>(), commands }))
 
@@ -65,8 +66,11 @@ function resizeWorkspace(width: number): void {
 
 enableAutoUnmount(afterEach)
 
+let jobSequence = 0
 beforeEach(() => {
   vi.resetAllMocks()
+  jobSequence = 0
+  commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   observed.length = 0
   indexedRangeResult = null
   vi.stubGlobal('ResizeObserver', RecordingResizeObserver)

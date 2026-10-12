@@ -94,7 +94,7 @@ describe('GcReviewCanvasCard typography', () => {
     const pathRule = ruleBody(sourceOf(CARD_SOURCE), '.review-canvas-directory')
     expect(pathRule.length).toBeGreaterThan(0)
     expect(pathRule).toContain('text-overflow: ellipsis')
-    expect(pathRule).toContain('white-space: nowrap')
+    expect(pathRule).toContain('direction: rtl')
   })
 
   it('keeps the explanation accessible and reads the long-diff action from the copy constants', () => {

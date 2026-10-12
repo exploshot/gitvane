@@ -36,6 +36,7 @@ const binary = computed(() => 'hunks' in props.file ? props.file.binary : props.
     <span v-if="counts && !binary" data-diff-additions class="shrink-0 text-gc-11 text-green">{{ REPOSITORY_COPY.additions(counts.additions) }}</span>
     <span v-if="counts && !binary" data-diff-deletions class="shrink-0 text-gc-11 text-red">{{ REPOSITORY_COPY.deletions(counts.deletions) }}</span>
     <span v-if="binary" class="shrink-0 text-gc-11 text-tx3">{{ DIFF_FILE_STATS.binary }}</span>
+    <span v-else-if="stats?.kind === 'unavailable'" class="shrink-0 text-gc-11 text-tx3" :title="stats.reason" :aria-label="stats.reason">{{ DIFF_FILE_STATS.unavailable }}</span>
     <span v-else-if="!counts" class="shrink-0 text-gc-11 text-tx3" :title="DIFF_FILE_STATS.pending" :aria-label="DIFF_FILE_STATS.pending">{{ DIFF_FILE_STATS.unknown }}</span>
     </template>
   </GcListRow>

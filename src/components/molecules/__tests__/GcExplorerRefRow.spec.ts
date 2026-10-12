@@ -413,7 +413,7 @@ describe('GcExplorerRefRow', () => {
   })
 
   it('compares the explorer ref target against the working directory through the existing viewer', async () => {
-    const { wrapper, items } = await openMenu(localBranch)
+    const { items } = await openMenu(localBranch)
     const store = useRepositoryStore()
     const select = vi.spyOn(store, 'selectUncommitted')
     const target = vi.spyOn(store, 'setDiffTarget')
@@ -452,7 +452,7 @@ describe('GcExplorerRefRow', () => {
     { label: labels.mergeIntoCurrent, source: localBranch, target: headBranch, operation: 'merge' },
     { label: labels.rebaseCurrentOnto, source: headBranch, target: localBranch, operation: 'rebase' },
   ])('opens the integration choice for $label from the keyboard menu', async ({ label, source, target, operation }) => {
-    const { wrapper, items } = await openMenu(localBranch)
+    const { items } = await openMenu(localBranch)
     const action = itemFor(items, label)
     expect(action.attributes('aria-disabled')).toBeUndefined()
     await action.trigger('click')
@@ -500,7 +500,7 @@ describe('GcExplorerRefRow', () => {
   })
 
   it('copies the branch name', async () => {
-    const { wrapper, items } = await openMenu(localBranch)
+    const { items } = await openMenu(localBranch)
     const copy = itemFor(items, labels.copyBranchName)
     await copy.trigger('click')
     expect(writeText).toHaveBeenCalledTimes(1)
@@ -514,7 +514,7 @@ describe('GcExplorerRefRow', () => {
   })
 
   it('enables every backed mutation and leaves the unbacked entries disabled', async () => {
-    const { wrapper, items } = await openMenu(localBranch)
+    const { items } = await openMenu(localBranch)
     const enabled = items.filter((item) => item.attributes('aria-disabled') === undefined).map((item) => item.text())
     const disabled = items.filter((item) => item.attributes('aria-disabled') !== undefined).map((item) => item.text())
     expect(items.length).toBe(enabled.length + disabled.length)

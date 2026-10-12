@@ -17,6 +17,7 @@ import {
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { PreviewAdapterSnapshot, PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
 const props = withDefaults(defineProps<{
   tabId: string
@@ -45,6 +46,10 @@ const session = computed(() => {
 })
 const repositoryUnavailable = computed(() => state.value?.status.kind === 'unavailable'
   && state.value.status.reason === 'repository')
+watch(repositoryUnavailable, unavailable => {
+  if (unavailable) useMessagesStore().add({ key: `preview:repository:${props.tabId}`,
+    severity: 'error', source: copy.title, text: copy.unavailableReason('repository') })
+})
 const editor = computed({
   get: () => state.value?.draftText ?? '',
   set: (value: string) => { store.editDraft(props.tabId, value) },
@@ -105,8 +110,10 @@ const selectedSourceAbsentPath = computed(() => props.selectedSourceAbsent === t
 const status = computed(() => {
   const current = state.value
   if (current === null || current.status.kind === 'loading') return ''
+  if (repositoryUnavailable.value) return ''
+  if (current.status.kind === 'unavailable') return copy.unavailableReason(current.status.reason)
   if (current.status.kind === 'conflict' || current.status.kind === 'authorization'
-    || current.status.kind === 'unavailable' || current.status.kind === 'rejected' || current.error != null) return ''
+    || current.status.kind === 'rejected' || current.error != null) return ''
   if (current.status.kind === 'none') return copy.noConfiguration
   if (session.value?.phase === 'failed') return ''
   if (session.value?.phase === 'stopped') return copy.stopped
@@ -114,7 +121,7 @@ const status = computed(() => {
   if (active.value) return ''
   if (current.settings === null) return copy.noConfiguration
   if (current.settings.localAuthorization === null) return copy.authorization
-  if (!current.settings.proposal.capabilities.browser) return ''
+  if (!current.settings.proposal.capabilities.browser) return copy.unsupported
   return copy.noSession
 })
 let poll: ReturnType<typeof setInterval> | undefined

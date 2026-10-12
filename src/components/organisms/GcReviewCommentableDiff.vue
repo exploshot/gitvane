@@ -203,6 +203,8 @@ function publishedResolved(line: DiffLine): boolean {
             type="button"
             class="line-comment-affordance"
             :aria-disabled="commentActionsDisabled ? 'true' : undefined"
+            :title="commentActionsDisabled ? draftCopy.localAnalysisTitle : undefined"
+            :aria-description="commentActionsDisabled ? draftCopy.localAnalysisTitle : undefined"
             :aria-label="commentAffordanceLabel(path, line)"
             @click="onAffordanceClick(line, $event)"
           >

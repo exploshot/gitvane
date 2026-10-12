@@ -13,15 +13,21 @@ import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { isSchedulerSaturated } from '@/utils/ipcError'
+import { useMessagesStore } from '@/stores/messages'
 
 const {
-  grants, listing, listError, list, revokingKey, staleKey, revoke,
+  grants, unreadableCount, listing, listError, list, revokingKey, staleKey, revoke,
 } = useRemoteDeploymentConsent()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => listing.value,
   subject: () => copy.loading, failure: () => isSchedulerSaturated(listError.value) ? null : listError.value?.message ?? null })
 const pendingRevoke = ref<RemoteDeploymentConsentGrant | null>(null)
 const revocationPending = ref(false)
 const backgroundTasks = useBackgroundTasksStore()
+const messages = useMessagesStore()
+watch(unreadableCount, count => {
+  if (count > 0) messages.add({ key: `remote-consent-grants:unreadable:${count}`,
+    severity: 'warning', source: copy.loading, text: copy.unreadable(count) })
+})
 watch(staleKey, key => {
   if (key !== null) backgroundTasks.warn({ kind: 'component-progress', subject: copy.loading,
     identityKey: key }, copy.staleNotice)

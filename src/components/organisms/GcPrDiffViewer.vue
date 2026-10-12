@@ -431,6 +431,8 @@ function downloadPatch(): void {
                         type="button"
                         class="line-comment-affordance"
                         :aria-disabled="commentActionsDisabled ? 'true' : undefined"
+                        :title="commentActionsDisabled ? draftCopy.localAnalysisTitle : undefined"
+                        :aria-description="commentActionsDisabled ? draftCopy.localAnalysisTitle : undefined"
                         :aria-label="commentAffordanceLabel(selectedFile.path, line)"
                         @click="openComposer(line, $event)"
                       >

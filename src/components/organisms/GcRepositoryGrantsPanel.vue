@@ -12,12 +12,18 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { RepositoryGrantView } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { isSchedulerSaturated } from '@/utils/ipcError'
+import { useMessagesStore } from '@/stores/messages'
 
-const { grants, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
+const { grants, unreadableCount, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
   subject: () => copy.loading, failure: () => isSchedulerSaturated(error.value) ? null : error.value?.message ?? null })
 const pendingRevoke = ref<RepositoryGrantView | null>(null)
 const backgroundTasks = useBackgroundTasksStore()
+const messages = useMessagesStore()
+watch(unreadableCount, count => {
+  if (count > 0) messages.add({ key: `repository-grants:unreadable:${count}`,
+    severity: 'warning', source: copy.loading, text: copy.unreadable(count) })
+})
 watch(staleIdentity, identity => {
   if (identity !== null) backgroundTasks.warn({ kind: 'component-progress', subject: copy.loading,
     identityKey: identity }, copy.staleNotice)
@@ -39,6 +45,8 @@ async function confirmRevoke(): Promise<void> {
   if (grant === null || revokingIdentity.value !== null) return
   const revoked = await revoke(grant.identity)
   if (revoked) pendingRevoke.value = null
+  else if (error.value !== null) messages.add({ key: `repository-grants:revoke:${grant.identity}`,
+    severity: 'error', source: copy.revoke, text: error.value.message })
 }
 </script>
 

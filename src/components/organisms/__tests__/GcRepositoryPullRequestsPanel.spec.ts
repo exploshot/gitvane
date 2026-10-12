@@ -436,7 +436,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
     expect(wrapper.attributes('data-pr-panel-state')).toBe('unavailable')
     expect(wrapper.findComponent(GcPullRequestDashboard).exists()).toBe(false)
-    expect(wrapper.text()).toContain('Repository not found (404)')
+    expect(useMessagesStore(pinia).items.some(item => item.text === 'Repository not found (404)')).toBe(true)
   })
 
   it('starts exactly one background revalidation after the mapping TTL expires', async () => {
@@ -490,7 +490,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(second.attributes('data-pr-panel-state')).toBe('resolved')
     await vi.waitFor(() => expect(second.attributes('data-pr-panel-state')).toBe('unavailable'))
     expect(second.text()).not.toContain(COPY.unavailableHeading)
-    expect(second.text()).toContain('Repository not found (404)')
+    expect(useMessagesStore(pinia).items.some(item => item.text === 'Repository not found (404)')).toBe(true)
   })
 
   it('invalidates a warm mapping when the resolved remote URL changes', async () => {

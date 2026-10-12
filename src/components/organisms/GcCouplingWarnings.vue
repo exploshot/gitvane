@@ -25,8 +25,8 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
     const result = await commands.getRepositoryCoupling(repoPath, props.paths)
     if (request !== generation) return
     if (result.status === 'error') {
-      state.value = 'error'
       failure.value = result.error.message
+      state.value = 'error'
       return
     }
     const report = result.data
@@ -46,7 +46,7 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
       COUPLING_COPY.unobservedPaths(report.unobservedPaths.length))
     state.value = 'ready'
   } catch (reason: unknown) {
-    if (request === generation) { state.value = 'error'; failure.value = errorMessage(reason, COUPLING_COPY.unavailable) }
+    if (request === generation) { failure.value = errorMessage(reason, COUPLING_COPY.unavailable); state.value = 'error' }
   }
 }, { immediate: true })
 </script>

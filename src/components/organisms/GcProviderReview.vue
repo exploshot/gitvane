@@ -102,9 +102,12 @@ function openFinishReview(): void {
   const draft = drafts.ensureDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
   if (draft === null) {
     const record = drafts.records[props.id]
-    finishReviewUnavailable.value = record === undefined || record.localRepositoryId === null
+    const refusal = record === undefined || record.localRepositoryId === null
       ? draftCopy.unavailable
       : draftCopy.pullRequestUnavailable
+    finishReviewUnavailable.value = refusal
+    messages.add({ key: `review:finish-unavailable:${props.id}`, severity: 'error',
+      source: copy.title, text: refusal })
     return
   }
   finishReviewUnavailable.value = null
@@ -120,7 +123,9 @@ async function submitFinishReview(verdict: SelectableVerdict, summary: string): 
 const isUnconfirmed = computed(() => drafts.records[props.id]?.draft?.state === 'unconfirmed')
 const isSubmittingDraft = computed(() => drafts.records[props.id]?.draft?.state === 'submitting')
 const isDraftUnavailable = computed(() => ['unavailable', 'authorization'].includes(drafts.records[props.id]?.syncState ?? ''))
-const isInterrupted = computed(() => isSubmittingDraft.value && !isDraftUnavailable.value && !drafts.records[props.id]?.submitting && !props.submitting)
+const recoveryDismissed = ref(false)
+const isInterrupted = computed(() => isSubmittingDraft.value && !isDraftUnavailable.value && !recoveryDismissed.value
+  && !drafts.records[props.id]?.submitting && !props.submitting)
 const unconfirmedBusy = ref(false)
 async function confirmDraftSubmitted(): Promise<void> {
   unconfirmedBusy.value = true
@@ -136,8 +141,9 @@ async function reopenDraftSubmission(): Promise<void> {
 }
 const confirmingDiscardReview = ref(false)
 watch(isDraftUnavailable, unavailable => {
-  if (unavailable) confirmingDiscardReview.value = false
+  if (unavailable) { confirmingDiscardReview.value = false; recoveryDismissed.value = true }
 }, { flush: 'sync' })
+watch(() => drafts.records[props.id]?.draft?.id, () => { recoveryDismissed.value = false })
 function requestDiscardReview(): void {
   if (!isDraftUnavailable.value) confirmingDiscardReview.value = true
 }

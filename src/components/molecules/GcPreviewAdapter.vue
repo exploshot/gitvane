@@ -23,13 +23,14 @@ const emit = defineEmits<{ focus: [instanceId: string] }>()
       <GcSectionHeader variant="panel" as="h3" :title="copy.adapter" />
       <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
       <p>{{ adapterMessage }}</p>
+      <p v-if="visibleAdapter?.status === 'unsupported'">{{ copy.adapterUnsupported }}</p>
       <p v-if="visibleAdapter?.adapterName && visibleAdapter.adapterVersion && visibleAdapter.status !== 'available'">{{ copy.adapterReady(visibleAdapter.adapterName, visibleAdapter.adapterVersion) }}</p>
       <p v-if="visibleAdapter?.buildMode === 'developmentSsrHydrated'">{{ copy.adapterSsr }}</p>
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
         <GcEmptyState v-if="!visibleAdapter.capabilities.includes('focus')" icon="file" :line="copy.adapterNoFocus" />
-        <GcEmptyState v-else-if="mappedInstances.length === 0" data-state="unsupported" icon="file" :line="visibleAdapter.adapterName === 'svelte' && visibleAdapter.instances.length > 0 ? copy.adapterNoChangedInstances : visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty" />
-        <ul v-else>
+        <GcEmptyState v-else-if="mappedInstances.length === 0 && changedMappingStatus !== 'unavailable'" data-state="unsupported" icon="file" :line="visibleAdapter.adapterName === 'svelte' && visibleAdapter.instances.length > 0 ? copy.adapterNoChangedInstances : visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty" />
+        <ul v-else-if="mappedInstances.length > 0">
           <li v-for="instance in mappedInstances" :key="instance.instanceId">
             <code>{{ visibleAdapter.adapterName === 'vue' && instance.source.evidence === 'runtimeComponent' ? instance.source.path : copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
             <span>{{ instance.instanceId }}</span>

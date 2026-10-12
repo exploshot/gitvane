@@ -17,12 +17,14 @@ import type { WorktreeInspectionViewRecord } from '@/stores/workspace'
 import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bindings'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
+import { useMessagesStore } from '@/stores/messages'
 
 export function useWorktreeInspection() {
   const readCommands = commandsForOwner({})
   const store = useRepositoryStore()
   const workspace = useWorkspaceStore()
   const connections = useRemoteConnectionsStore()
+  const messages = useMessagesStore()
   const path = ref<string | null>(null)
   const owner = shallowRef<{ repository: string | null; epoch: number; generation: number } | null>(null)
   const ownsInspection = () => owner.value !== null && owner.value.repository === store.repoPath
@@ -56,6 +58,12 @@ export function useWorktreeInspection() {
   const fileLoading = ref(false)
   const loading = computed(() => listLoading.value || fileLoading.value)
   const error = ref<IpcError | null>(null)
+  watch(error, failure => {
+    if (failure === null || path.value === null || WORKTREE_MISSING_ERROR_CODES.has(failure.code)) return
+    messages.add({ key: `worktree-inspection:${store.repoPath}:${path.value}:${failure.code}`,
+      identity: { kind: 'worktree-inspection', subject: JSON.stringify([store.repoPath, path.value, failure.code]) },
+      severity: 'error', source: WORKTREE_COPY.heading, text: failure.message })
+  })
   const counts = useDiffFileStats()
   let generation = 0
   let fileGeneration = 0

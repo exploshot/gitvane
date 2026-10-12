@@ -127,6 +127,7 @@ function toggle(nodeId: ReviewNodeId): void {
         <GcStatusPill :tone="REVIEW_PRIORITY_TONES[file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[file.reviewPriority]" :data-review-priority="file.reviewPriority" />
       </div>
     </header>
+    <p v-if="unavailable" class="review-analysis-unavailable" role="status">{{ unavailable }}</p>
     <div v-if="showSections && expanded && !unavailable" class="review-analysis-sections">
       <p class="review-analysis-file-explanation">{{ file.explanation }}</p>
       <ol v-if="orderedSections.length" class="review-analysis-section-list">

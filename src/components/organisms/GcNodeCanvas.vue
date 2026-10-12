@@ -400,7 +400,8 @@ function fit(): void {
     emit('collapseInspector')
     return
   }
-  canvasViewport.fitToView(Math.min(FLOW_CANVAS.minZoom, naturalZoom))
+  canvasViewport.fitToView(host.width >= FLOW_CANVAS.referenceWidth
+    ? FLOW_CANVAS.minZoom : Math.min(FLOW_CANVAS.minZoom, naturalZoom))
   fittedRevision = canvasViewport.interactionRevision.value
 }
 function toggleMinimap(): void {

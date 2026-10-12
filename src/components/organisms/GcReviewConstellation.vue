@@ -412,7 +412,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   stroke: var(--gc-review-edge);
   stroke-width: var(--gc-size-1);
   stroke-linecap: round;
-  opacity: var(--gc-review-relation-edge-opacity);
   transition: opacity var(--gc-review-motion) ease-out, stroke var(--gc-review-motion) ease-out;
 }
 .review-constellation-relation-edge.active {

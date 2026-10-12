@@ -166,7 +166,7 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-card {
   position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: var(--gc-review-card-header-height) minmax(0, 1fr);
   gap: 0;
   align-content: start;
   width: 100%;
@@ -177,7 +177,7 @@ function openFullDetail(event: MouseEvent): void {
   box-shadow: var(--gc-review-node-shadow);
   transition: border-color var(--gc-review-motion) ease, background var(--gc-review-motion) ease;
 }
-.review-canvas-card.expanded { grid-template-rows: auto minmax(0, 1fr); }
+.review-canvas-card.expanded { grid-template-rows: var(--gc-review-card-header-height) minmax(0, 1fr); }
 .review-canvas-card.active { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='reviewed'] { border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='olderHead'] { border-color: var(--gc-amber); }

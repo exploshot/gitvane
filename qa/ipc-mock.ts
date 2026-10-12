@@ -1119,6 +1119,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   open_provider_sign_in_verification: (): null => null,
   get_feedback_kinds: (): FeedbackKind[] => [],
   submit_feedback: (): FeedbackReceipt => ({ issueId: '' }),
+  capture_feedback_view: unavailableQaCommand,
+  get_feedback_log_preview: unavailableQaCommand,
+  validate_feedback_image: unavailableQaCommand,
   get_commit_graph: (): CommitGraph => ({ nodes: commits, layout: graphLayout }),
   get_message_insights: () => ({
     availability: 'unavailable', unavailableReason: 'repository', historyComplete: false,

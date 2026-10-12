@@ -155,18 +155,7 @@ function firstStepForStack(stack: ReviewStack | null): string | null {
     ?? steps.value.find(inStack) ?? null
 }
 
-function focusStack(stack: ReviewStack | null): void {
-  const id = firstStepForStack(stack)
-  if (id === null) {
-    const fileId = stack?.fileIds[0]
-    if (fileId !== undefined) selectNode({ kind: 'file', fileId })
-    return
-  }
-  viewport.setZoom(1)
-  goToStep(steps.value.indexOf(id))
-}
-
-function goToStep(index: number): void {
+function goToStep(index: number, focus = true): void {
   if (stepTotal.value === 0) return
   const clamped = Math.min(Math.max(index, 0), stepTotal.value - 1)
   selectedId.value = steps.value[clamped] ?? null
@@ -182,9 +171,11 @@ function goToStep(index: number): void {
   const stack = stackForStep(id)
   if (props.selectedStackId !== null && stack !== null && props.selectedStackId !== stack.id) emit('selectStack', stack)
   announcement.value = copy.movedTo(card.kind === 'section' ? card.section.title : card.file.path, clamped + 1, stepTotal.value)
-  const restoreDetail = simplified.value && props.density !== '0.1x'
-  if (restoreDetail) viewport.setZoom(1)
-  focusNode(id, true)
+  if (focus) {
+    const restoreDetail = simplified.value && props.density !== '0.1x'
+    if (restoreDetail) viewport.setZoom(1)
+    focusNode(id, true)
+  }
 }
 
 function stackForStep(id: string): ReviewStack | null {
@@ -380,8 +371,13 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 
 function chooseStack(stack: ReviewStack | null): void {
   emit('selectStack', stack)
-  if (measured.value) focusStack(stack)
-  else pendingStackFocus.value = true
+  const id = firstStepForStack(stack)
+  if (id !== null) {
+    if (stack === null) selectedId.value = id
+    else goToStep(steps.value.indexOf(id), false)
+  }
+  pendingStackFocus.value = !measured.value
+  if (measured.value) void nextTick(viewport.fitToView)
 }
 
 function moveStack(direction: number): void {
@@ -403,14 +399,10 @@ function toggleExpandCurrent(): void {
 
 function focusMeasuredCanvas(stackFocus: boolean): void {
   if (!measured.value) return
-  if (props.density === '0.1x') { viewport.fitToView(); return }
   const stack = stacks.value.find((entry) => entry.id === props.selectedStackId) ?? null
   const id = stackFocus && stack !== null ? firstStepForStack(stack) : selectedId.value ?? firstStepForStack(stack)
-  if (id === null) { viewport.fitToView(); return }
-  viewport.setZoom(1)
-  selectedId.value = id
-  const node = layout.value.nodes.find((candidate) => candidate.id === id)
-  if (node !== undefined) viewport.centerOn(nodeRect(node), false, true)
+  if (id !== null) selectedId.value = id
+  viewport.fitToView()
 }
 
 watch(() => props.analysis?.scope, () => {
@@ -432,21 +424,17 @@ watch(steps, () => {
   if (id !== null) selectedId.value = id
   else selectedId.value = null
 }, { immediate: true })
-watch(() => props.selectedStackId, (stackId) => {
-  const id = selectedId.value
-  if (id === null) return
-  const currentStack = stackForStep(id)
-  if (stackId !== null && currentStack?.id !== stackId) focusStack(stacks.value.find(stack => stack.id === stackId) ?? null)
-})
 watch(() => props.analysis, () => {
   void nextTick(() => focusMeasuredCanvas(false))
 }, { flush: 'post' })
 watch(() => props.selectedStackId, () => {
+  const stack = stacks.value.find(entry => entry.id === props.selectedStackId) ?? null
+  const id = firstStepForStack(stack)
+  if (id !== null) goToStep(steps.value.indexOf(id), false)
   void nextTick(() => focusMeasuredCanvas(true))
 }, { flush: 'post' })
 watch([layoutMode, () => props.density], () => {
-  if (props.density === '0.1x') { void nextTick(viewport.fitToView); return }
-  if (selectedId.value !== null) focusNode(selectedId.value, true)
+  void nextTick(() => focusMeasuredCanvas(false))
 })
 
 watch(measured, (isMeasured, wasMeasured) => {
@@ -460,7 +448,10 @@ watch(measured, (isMeasured, wasMeasured) => {
 
 onMounted(() => {
   const element = canvasRef.value?.element
-  if (element) viewport.attach(element)
+  if (element) {
+    viewport.attach(element)
+    if (measured.value) focusMeasuredCanvas(false)
+  }
 })
 return { ...scene, props, emit, view, canvasRef, layoutMode, setLayoutMode, announcement, steps, stepIndex, stepTotal, stepNumber,
   stepCounter, busy, progressDetail, progressPercent, stackNumber, positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail,

@@ -342,8 +342,9 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
   function attach(element: HTMLElement): void {
     detach()
     attachedElement = element
-    elementWidth.value = 0
-    elementHeight.value = 0
+    const bounds = element.getBoundingClientRect()
+    elementWidth.value = bounds.width
+    elementHeight.value = bounds.height
     if (typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0]

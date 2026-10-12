@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_PATH_SEPARATOR, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
@@ -115,7 +115,30 @@ it('keeps long file paths in fixed-height rows with the full path in the title',
   expect(row.attributes('style')).toContain(`height: ${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px`)
   expect(row.attributes('title')).toBe(path)
   expect(row.get('.review-stack-file-basename').text()).toBe('entry.ts')
-  expect(row.get('.review-stack-file-directory').text()).toBe(path.slice(0, -'entry.ts'.length))
+  expect(row.get('.review-stack-file-directory').text()).toBe(path.slice(0, -'entry.ts'.length - 1))
+  expect(row.get('.review-stack-file-separator').text()).toBe(REVIEW_STACK_PATH_SEPARATOR)
+  expect(row.get('.review-stack-file-path').text()).toBe(path)
+})
+
+it('keeps one visible separator between a truncated directory and basename', () => {
+  const fixture = analysis(1)
+  const paths = ['/crates/providers/src/github.rs', '/crates/cli/tests/stack.rs']
+  fixture.files = paths.map((path, index) => ({ ...file(`file-${index}`), path }))
+  fixture.stacks[0]!.fileIds = fixture.files.map(entry => entry.id)
+  expect(fixture.files.length).toBeGreaterThan(0)
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0' } })
+  const rows = wrapper.findAll('[data-review-file]')
+  expect(rows.length).toBeGreaterThan(0)
+  expect(rows).toHaveLength(paths.length)
+  rows.forEach((row, index) => {
+    const path = paths[index]
+    if (path === undefined) throw new Error('Missing file path')
+    const separator = path.lastIndexOf(REVIEW_STACK_PATH_SEPARATOR)
+    expect(row.get('.review-stack-file-directory').text()).toBe(path.slice(0, separator))
+    expect(row.findAll('.review-stack-file-separator')).toHaveLength(1)
+    expect(row.get('.review-stack-file-separator').text()).toBe(REVIEW_STACK_PATH_SEPARATOR)
+    expect(row.get('.review-stack-file-path').text()).toBe(path)
+  })
 })
 
 it('lists every file in a ten-file stack with path space ahead of metadata', () => {

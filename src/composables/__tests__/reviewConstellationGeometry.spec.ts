@@ -12,7 +12,7 @@ import {
 } from '@/composables/reviewConstellationGeometry'
 import type { ReviewCanvasLayout, ReviewCanvasNode } from '@/composables/useReviewConstellationLayout'
 import { REVIEW_CANVAS_MAX_RENDERED_NODES } from '@/constants/reviewCanvas'
-import { reviewStack } from '@/tests/support/reviewAnalysisFixtures'
+import { reviewFile } from '@/tests/support/reviewAnalysisFixtures'
 
 const VISIBLE_RECT = { left: 0, top: 0, width: 400, height: 300 }
 const OFFSCREEN_X = 2000
@@ -48,25 +48,35 @@ describe('review constellation geometry', () => {
       ...layout([near, child, far, farChild]),
       edges: [
         { id: 'near-child', parentId: 'near', childId: 'child', path: '', straightPath: '', explanation: null, labelX: 80, labelY: 50 },
+        { id: 'near-far', parentId: 'near', childId: 'far', path: '', straightPath: '', explanation: null, labelX: 800, labelY: 50 },
         { id: 'far-child', parentId: 'far', childId: 'far-child', path: '', straightPath: '', explanation: null, labelX: OFFSCREEN_X, labelY: 50 },
       ],
-      relationEdges: [{ id: 'relation', fromId: 'near', toId: 'child', kind: 'moduleImport', path: '' }],
+      relationEdges: [
+        { id: 'relation', fromId: 'near', toId: 'child', kind: 'moduleImport', path: '' },
+        { id: 'offscreen-relation', fromId: 'near', toId: 'far', kind: 'moduleImport', path: '' },
+      ],
     }
     expect(scene.nodes.length).toBe(4)
     expect(visibleReviewNodes(scene.nodes, VISIBLE_RECT, null, true).map((entry) => entry.id)).toEqual(['near', 'child'])
     expect(visibleReviewEdges(scene, VISIBLE_RECT).map((edge) => edge.id)).toEqual(['near-child'])
-    expect(visibleReviewRelationEdges(scene, VISIBLE_RECT, 'near', new Set(['relation'])).map((edge) => edge.id)).toEqual(['relation'])
+    expect(scene.relationEdges.length).toBeGreaterThan(0)
+    expect(visibleReviewRelationEdges(scene, VISIBLE_RECT, 'near', new Set(['relation', 'offscreen-relation'])).map((edge) => edge.id)).toEqual(['relation'])
     expect(visibleReviewRelationEdges(scene, VISIBLE_RECT, null, new Set(['relation']))).toEqual([])
   })
 
   it('derives labels, overview paths, and node geometry from placed nodes', () => {
     const placed = node('section', 10, 20)
     const scene = layout([placed])
-    const stacks = [reviewStack({ id: 'stack', title: 'Review stack', explanation: '', fileIds: [] })]
+    const file = reviewFile({ id: 'file', path: 'src/file.ts', previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null })
+    const cards = new Map([['section', { kind: 'file' as const, id: 'section', file }]])
     expect(scene.nodes.length).toBe(1)
     expect(reviewNodeRect(placed)).toEqual({ left: 10, top: 20, width: 40, height: 20 })
     expect(reviewNodeStyle(placed)).toEqual({ left: '10px', top: '20px', width: '40px', height: '20px' })
-    expect(reviewGroupLabels(scene, new Map(), false, new Map(), stacks)[0]?.title).toBe('Review stack')
+    const labels = reviewGroupLabels(scene, cards, new Map([['file', file.path]]))
+    expect(labels.length).toBeGreaterThan(0)
+    expect(labels[0]?.title).toBe(file.path)
     expect(reviewOverviewPaths(scene.nodes, new Map([['section', 'primary']]))[0]?.path).toContain('M 10 20')
     expect(reviewRelationEdgeStyle({ id: 'relation', fromId: 'section', toId: 'other', kind: 'moduleImport', path: '' })).toHaveProperty('strokeDasharray')
   })

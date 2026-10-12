@@ -131,6 +131,21 @@ describe('useCanvasViewport', () => {
     expect(viewport.visibleRect.value.height).toBe(0)
   })
 
+  it('measures the host immediately so an opening canvas can fit before resize delivery', () => {
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const element = makeCanvasElement()
+    Object.defineProperty(element, 'getBoundingClientRect', { value: () => ({
+      left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0,
+      toJSON: () => undefined,
+    }) })
+    viewport.attach(element)
+    expect(viewport.hostSize.value).toEqual({ width: 800, height: 600 })
+    viewport.fitToView()
+    expect(viewport.zoom.value).toBeLessThan(1)
+    expect(viewport.offset.value.x).toBeGreaterThan(0)
+    expect(viewport.offset.value.y).toBeGreaterThan(0)
+  })
+
   it('anchors zoom at the pointer so the layout point under the cursor does not move', () => {
     const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()

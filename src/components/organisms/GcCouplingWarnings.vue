@@ -19,7 +19,7 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
   const request = ++generation
   if (repoPath === null) { state.value = 'unavailable'; return }
   if (previous?.[0] !== repoPath) { state.value = 'idle'; failure.value = null }
-  if (props.paths.length === 0) return
+  if (props.paths.length === 0) { state.value = 'idle'; failure.value = null; return }
   if (state.value !== 'unavailable' && state.value !== 'error') state.value = 'loading'
   try {
     const result = await commands.getRepositoryCoupling(repoPath, props.paths)

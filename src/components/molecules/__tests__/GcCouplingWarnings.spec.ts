@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({ getRepositoryCoupling: vi.fn() }))
@@ -87,5 +88,20 @@ describe('GcCouplingWarnings', () => {
     await flushPromises()
     expect(wrapper.text()).toBe('')
     expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true)
+  })
+
+  it('settles a superseded coupling job when the reviewed file set becomes empty', async () => {
+    let complete: ((value: ReturnType<typeof ready>) => void) | undefined
+    commands.getRepositoryCoupling.mockReturnValue(new Promise<ReturnType<typeof ready>>(resolve => { complete = resolve }))
+    const wrapper = mountWarnings()
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.length).toBeGreaterThan(0)
+    await wrapper.setProps({ paths: [] })
+    expect(tasks.tasks).toHaveLength(0)
+    if (complete === undefined) throw new Error('Missing coupling request')
+    complete(ready())
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 })

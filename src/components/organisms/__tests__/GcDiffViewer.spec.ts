@@ -137,7 +137,8 @@ describe('GcDiffViewer', () => {
     await flushPromises()
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(listDiffFiles).toHaveBeenCalledWith('/repo', kind === 'treeToTree'
-      ? { kind, oldSha: 'old-sha', newSha: 'new-sha' } : { kind }, null)
+      ? { kind, oldSha: 'old-sha', newSha: 'new-sha' } : { kind },
+    expect.objectContaining({ queryKey: expect.stringContaining('repository-diff:'), sequence: 1 }))
     const hunks = wrapper.findAllComponents(GcVirtualDiff)
     expect(hunks.length).toBeGreaterThan(0)
     expect(hunks).toHaveLength(1)
@@ -303,6 +304,7 @@ describe('GcDiffViewer', () => {
     expect(wrapper.find('gc-repository-status-panel-stub').exists()).toBe(false)
     await wrapper.get('[data-repository-surface="graph"]').trigger('click')
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
     expect(wrapper.find('gc-repository-status-panel-stub').exists()).toBe(true)
   })
 })

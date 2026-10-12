@@ -379,13 +379,9 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 }
 
 function chooseStack(stack: ReviewStack | null): void {
-  pendingStackFocus.value = true
   emit('selectStack', stack)
-  void nextTick(() => {
-    if (!pendingStackFocus.value) return
-    pendingStackFocus.value = false
-    focusStack(stack)
-  })
+  if (measured.value) focusStack(stack)
+  else pendingStackFocus.value = true
 }
 
 function moveStack(direction: number): void {

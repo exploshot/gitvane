@@ -55,7 +55,7 @@ describe('constellation card density', () => {
     expect(wrapper.find('.review-canvas-preview-pending').exists()).toBe(true)
     await wrapper.setProps({ diffLoading: false, diff })
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
-    expect(wrapper.findAll('.diff-line-body')).toHaveLength(REVIEW_CANVAS_CARD_PREVIEW_LINES)
+    expect(wrapper.findAll('.diff-line-body')).toHaveLength(lineCount)
     expect(wrapper.attributes()).toEqual(allocatedBox)
     expect(wrapper.get('.review-canvas-step-number').text()).toBe('4')
     await wrapper.setProps({ diff: null, diffError: 'Diff request failed' })

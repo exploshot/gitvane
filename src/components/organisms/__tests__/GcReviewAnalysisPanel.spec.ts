@@ -191,7 +191,7 @@ describe('GcReviewAnalysisPanel', () => {
     } })
     await flushPromises()
     expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
   })
 
   it('keeps a typed unavailable hotspot visible while a changed analysis loads', async () => {
@@ -203,9 +203,9 @@ describe('GcReviewAnalysisPanel', () => {
       analysis: current, density: '10x', repositoryPath: '/repo',
     } })
     await flushPromises()
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(true)
     await wrapper.setProps({ analysis: { ...current, scope: { ...current.scope, headOid: '3'.repeat(40) } } })
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(true)
   })
 
   it('shows a typed hotspot scope refusal as an error', async () => {
@@ -306,7 +306,7 @@ describe('GcReviewAnalysisPanel', () => {
     await nextTick()
 
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
     expect(request).toHaveBeenCalledTimes(1)
   })
 
@@ -332,7 +332,7 @@ describe('GcReviewAnalysisPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
     expect(request).toHaveBeenCalledTimes(1)
   })
 
@@ -404,7 +404,7 @@ describe('GcReviewAnalysisPanel', () => {
       analysis: analysis(), density: '10x', repositoryPath: null,
     } })
     await flushPromises()
-    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
   })
 
@@ -462,7 +462,7 @@ describe('GcReviewAnalysisPanel', () => {
         expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
         expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
       } else {
-        expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(false)
+        expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
         expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
       }
       await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)

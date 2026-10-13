@@ -117,7 +117,7 @@ const stashTabs = computed(() => [
     </div>
   </div>
   <GcEmptyState v-else-if="repository.loadState === 'loading' || repository.loadState === 'idle'" icon="repository" :line="REPOSITORY_COPY.loading" />
-  <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" :data-staging-state="Object.values(stagingPending).some(Boolean) ? 'pending' : 'idle'" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
+  <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-load-generation="repository.loadGeneration" :data-refresh-state="repository.refreshState" :data-refresh-revision="repository.refreshRevision" :data-staging-state="Object.values(stagingPending).some(Boolean) ? 'pending' : 'idle'" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcToolbar class="repo-toolbar" :label="REPOSITORY_HEADER_COPY.views" surface data-ui="workspace.toolbar">
       <template #start>
       <GcButton unstyled v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></GcButton>

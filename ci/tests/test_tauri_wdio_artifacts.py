@@ -8,6 +8,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class TauriWdioArtifactTests(unittest.TestCase):
+    def test_make_target_runs_the_lane_with_a_released_gate_lock(self):
+        makefile = (ROOT / 'Makefile').read_text()
+        self.assertIn('.PHONY: test-tauri-wdio\n', makefile)
+        target = makefile.split('test-tauri-wdio: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
+        self.assertIn('gate-lock-release', target)
+        self.assertIn('$(DAGGER_RUN) tauri-wdio --source=. --run-id="$(LANE_RUN_ID)"', target)
+
     def test_optional_webdriver_dependency_is_locked(self):
         workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())
         app = tomllib.loads((ROOT / 'src-tauri/Cargo.toml').read_text())

@@ -7,6 +7,9 @@ const ELEMENT_WAIT_MS = 15000
 const CONNECTION_WAIT_MS = 90000
 const FLOW_TIMEOUT_MS = 120000
 const MAIN_WINDOW_LABEL = 'main'
+const DIAGNOSTIC_UI_LIMIT = 80
+const DIAGNOSTIC_MESSAGE_LIMIT = 20
+const DIAGNOSTIC_TEXT_LIMIT = 240
 
 const tauriServiceOptions = {
   appBinaryPath: binary,
@@ -31,4 +34,23 @@ export const config = {
   waitforTimeout: ELEMENT_WAIT_MS,
   connectionRetryTimeout: CONNECTION_WAIT_MS,
   mochaOpts: { ui: 'bdd', timeout: FLOW_TIMEOUT_MS },
+  async afterTest(test, _context, { passed }) {
+    if (passed) return
+    try {
+      const state = await browser.execute((uiLimit, messageLimit, textLimit) => {
+        const visible = element => element.getClientRects().length > 0
+          && getComputedStyle(element).visibility !== 'hidden'
+        const workspace = document.querySelector('[data-ui="repo.workspace"]')
+        const ui = workspace === null ? [] : [...workspace.querySelectorAll('[data-ui]')]
+          .filter(visible).slice(0, uiLimit).map(element => element.getAttribute('data-ui')?.slice(0, textLimit))
+        const messages = [...document.querySelectorAll('[role="alert"], [role="status"]')]
+          .filter(visible).slice(0, messageLimit)
+          .map(element => element.textContent?.replace(/\s+/g, ' ').trim().slice(0, textLimit))
+        return { workspaceVisible: workspace !== null && visible(workspace), ui, messages }
+      }, DIAGNOSTIC_UI_LIMIT, DIAGNOSTIC_MESSAGE_LIMIT, DIAGNOSTIC_TEXT_LIMIT)
+      console.error(`WDIO UI state ${test.title}: ${JSON.stringify(state)}`)
+    } catch (error) {
+      console.error(`WDIO UI state ${test.title}: ${String(error).slice(0, DIAGNOSTIC_TEXT_LIMIT)}`)
+    }
+  },
 }

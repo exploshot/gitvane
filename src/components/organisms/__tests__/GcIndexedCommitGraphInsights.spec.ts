@@ -15,6 +15,7 @@ import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } f
 import { graphDateBounds } from '@/composables/graphInsights'
 import { IpcApiError } from '@/api/ipcResult'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { useRepositoryStore } from '@/stores/repository'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
 const insights = vi.hoisted(() => ({ dateMap: vi.fn(), dateSelection: vi.fn(), heatRange: vi.fn() }))
@@ -38,6 +39,7 @@ const layout = commits.map((commit, row) => ({ sha: commit.sha, row, lane: 0, ed
 const SCALE_COMMITS = 100_001
 const SCALE_DEEP_POSITION = 100_000
 const TEST_VIEWPORT_HEIGHT = 560
+const HISTORY_SETTLE_MS = 50
 
 function dateMapFixture(timestamps: number[]) {
   if (timestamps.length === 0) throw new Error('date fixture is empty')
@@ -100,9 +102,9 @@ const GraphWithInsightsHeader = defineComponent({
   },
 })
 
-function graph() {
+function graph(pinia = createPinia()) {
   return mount(GraphWithInsightsHeader, {
-    global: { plugins: [createPinia()], stubs: {
+    global: { plugins: [pinia], stubs: {
       GcCommitGraphCanvas: true,
       GcCommitGraphRow: { props: ['commit'], template: '<div v-bind="$attrs" :data-commit-sha="commit.sha" />' },
     } },
@@ -164,6 +166,17 @@ it('shows an unavailable state when the history index service cannot load', asyn
   await vi.advanceTimersByTimeAsync(50)
   expect(wrapper.get('[data-ui="indexed-history.unavailable"]').text()).toContain(INDEX_COPY.indexUnavailable)
   expect(wrapper.find('[data-ui="indexed-history-scroll"]').exists()).toBe(false)
+})
+
+it('shows reindexed history after an earlier startup index request fails', async () => {
+  readyHistory()
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  store.commitIndexError = { code: 'git', message: 'Previous snapshot stopped' }
+  const wrapper = graph(pinia)
+  await vi.advanceTimersByTimeAsync(HISTORY_SETTLE_MS)
+  expect(wrapper.find('[data-ui="indexed-history.unavailable"]').exists()).toBe(false)
+  expect(wrapper.get('[data-ui="indexed-history-scroll"]').exists()).toBe(true)
 })
 
 it('loads optional heat only for visible indexed rows and brushes dates without a history rewalk', async () => {

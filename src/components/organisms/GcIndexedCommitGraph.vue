@@ -96,7 +96,8 @@ const toasts = useToastStore()
 const repositoryStore = useRepositoryStore()
 const snapshotRefsBySha = computed(() => graphPageRefsBySha(history.refs.value, repositoryStore.branches))
 const { commitIndexError } = storeToRefs(repositoryStore)
-watch([() => props.repositoryKey, history.error, commitIndexError], ([repositoryKey, historyError, indexError], previous) => {
+const activeIndexError = computed(() => history.snapshot.value === null ? commitIndexError.value : null)
+watch([() => props.repositoryKey, history.error, activeIndexError], ([repositoryKey, historyError, indexError], previous) => {
   if (previous !== undefined && previous[0] !== repositoryKey) toasts.remove(`history-index:${previous[0]}`)
   const key = `history-index:${repositoryKey}`
   const error = indexError?.message ?? historyError
@@ -511,7 +512,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
       :index-complete="indexComplete" :history-error="history.error.value" :history-ipc-error="history.ipcError.value"
       :visible-start="commitIndexForDisplayRow(first)" :visible-count="visibleCount"
       @selection="onInsightSelection" @reset-rows="resetInsightRows" @heat-state="onHeatState" />
-    <div v-if="history.error.value !== null || commitIndexError !== null" class="flex min-h-0 flex-1 flex-col items-center justify-center gap-gc-8" role="status" data-ui="indexed-history.unavailable">
+    <div v-if="history.error.value !== null || activeIndexError !== null" class="flex min-h-0 flex-1 flex-col items-center justify-center gap-gc-8" role="status" data-ui="indexed-history.unavailable">
       <GcEmptyState icon="repository" :line="INDEX_COPY.indexUnavailable" :detail="INDEX_COPY.historyLoadFailed" />
       <GcButton size="text" variant="link"  @click="history.retry()">{{ INDEX_COPY.retry }}</GcButton>
     </div>

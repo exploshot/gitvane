@@ -66,8 +66,11 @@ async function gitAt(path, ...args) {
 async function git(...args) { return gitAt(repo, ...args) }
 async function oid(path, ref = 'HEAD') { return (await gitAt(path, 'rev-parse', ref)).trim() }
 async function refresh() {
+  const workspace = await browser.$('[data-ui="repo.workspace"]')
+  const previousRevision = await workspace.getAttribute('data-refresh-revision')
   await browser.$('[data-ui="repo.refresh"]').click()
-  await browser.waitUntil(async () => await browser.$('[data-ui="repo.workspace"]').getAttribute('data-refresh-state') === 'ready')
+  await browser.waitUntil(async () => await workspace.getAttribute('data-refresh-state') === 'ready'
+    && await workspace.getAttribute('data-refresh-revision') !== previousRevision)
 }
 async function refreshUntilHead(expected) {
   await refresh()
@@ -79,9 +82,14 @@ async function refreshUntilHead(expected) {
 }
 async function openFixtureRepository() {
   const open = await browser.$('[data-ui="repo-source.open"]')
+  const previousWorkspace = await browser.$('[data-ui="repo.workspace"]')
+  const previousGeneration = await previousWorkspace.isExisting()
+    ? await previousWorkspace.getAttribute('data-load-generation') : null
   await open.click()
   await browser.waitUntil(async () => await open.getAttribute('data-open-result') === 'opened')
-  await browser.$('[data-ui="repo.workspace"]').waitForDisplayed()
+  const workspace = await browser.$('[data-ui="repo.workspace"]')
+  await workspace.waitForDisplayed()
+  await browser.waitUntil(async () => await workspace.getAttribute('data-load-generation') !== previousGeneration)
   const graph = await browser.$('[data-repository-surface="graph"]')
   await graph.waitForDisplayed()
   if (await graph.getAttribute('aria-selected') !== 'true') await graph.click()
@@ -955,6 +963,7 @@ describe('real binary repository workflow', () => {
 
   it('pushes and pulls against a bare remote, refusing non-fast-forward and divergent updates', async () => {
     assert.equal((await git('symbolic-ref', 'HEAD')).trim(), MAIN_REF)
+    await refresh()
     const localBeforePush = await oid(repo)
     const remoteBeforePush = await oid(remote, MAIN_REF)
     assert.notEqual(localBeforePush, remoteBeforePush)

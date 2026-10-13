@@ -74,6 +74,8 @@ mod interface_scale_settings;
 mod issue_browse;
 #[path = "../jira_commands.rs"]
 mod jira_commands;
+#[path = "../parity_1859.rs"]
+mod parity_1859;
 #[path = "../job.rs"]
 mod job;
 #[path = "../job_remote.rs"]

@@ -10,6 +10,14 @@ pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
 const MACOS_INTERACTION_NOT_ALLOWED_STATUS: &str = "-25308";
 const MACOS_USER_CANCELED_STATUS: &str = "-128";
+#[cfg(feature = "test-support")]
+const TEST_STORE_MODE: &str = "GITVANE_TEST_CREDENTIAL_STORE";
+#[cfg(feature = "test-support")]
+const TEST_STORE_UNAVAILABLE: &str = "unavailable";
+#[cfg(feature = "test-support")]
+const TEST_STORE_AVAILABLE: &str = "available";
+#[cfg(feature = "test-support")]
+const TEST_STORE_CREDENTIAL: &[u8] = b"test@example.com\ntest-token";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AccessKind {
@@ -81,6 +89,16 @@ pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
     let service_for_call = service.clone();
     let account_for_call = account.clone();
     read_with(&service, &account, move || {
+        #[cfg(feature = "test-support")]
+        match std::env::var(TEST_STORE_MODE) {
+            Ok(mode) if mode == TEST_STORE_UNAVAILABLE => return Err(keyring::Error::NoEntry),
+            Ok(mode) if mode == TEST_STORE_AVAILABLE => {
+                return Ok(Some(TEST_STORE_CREDENTIAL.to_vec()));
+            }
+            Ok(_) => return Err(keyring::Error::NoEntry),
+            Err(std::env::VarError::NotPresent) => {}
+            Err(_) => return Err(keyring::Error::NoEntry),
+        }
         let entry = keyring::Entry::new(&service_for_call, &account_for_call)?;
         match entry.get_secret() {
             Ok(bytes) => Ok(Some(bytes)),

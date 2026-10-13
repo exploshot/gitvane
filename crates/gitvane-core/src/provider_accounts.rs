@@ -47,6 +47,10 @@ const CREDENTIAL_TASK_FAILED: &str =
     "Provider credential task failed; reconnect to inspect saved state";
 const PROVIDER_PROJECT_ACCESS_DENIED_STATUS: u16 = 403;
 
+pub fn retry_credential_store() -> Result<()> {
+    providers::credential_store::retry_all()
+}
+
 pub fn refuse_oauth_replacement(
     database: &store::SqlStore,
     profile: &ProviderProfile,

@@ -36,6 +36,8 @@ const FLOW_SAVE_VERSION: &str = "flow.save-version";
 const FLOW_PARSE: &str = "flow.parse";
 const FLOW_RENDER: &str = "flow.render";
 const FLOW_RUN_START: &str = "flow.run.start";
+const FLOW_RUN_LIST: &str = "flow.run.list";
+const FLOW_RUN_FOR_RUN: &str = "flow.run.for-run";
 const FLOW_RUN_STATUS: &str = "flow.run.status";
 const FLOW_RUN_APPROVE: &str = "flow.run.approve";
 const FLOW_RUN_REJECT: &str = "flow.run.reject";
@@ -131,6 +133,16 @@ pub enum FlowCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FlowRunCommand {
+    #[command(about = "List executions for a flow")]
+    List {
+        #[arg(help = "Flow identifier")]
+        flow_id: String,
+    },
+    #[command(about = "Find the flow execution for an agent run")]
+    ForRun {
+        #[arg(help = "Agent run identifier")]
+        run_id: String,
+    },
     #[command(about = "Start a flow execution")]
     Start {
         #[arg(help = "Flow identifier")]
@@ -350,6 +362,27 @@ async fn run_execution(
     store: Arc<store::SqlStore>,
 ) -> Result<Output, Failure> {
     match command {
+        FlowRunCommand::List { flow_id } => {
+            let executions =
+                workspace_runtime::flow_service::list_flow_executions(&store, flow_id).await?;
+            let text = executions
+                .iter()
+                .map(|execution| {
+                    format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision)
+                })
+                .collect::<String>();
+            Output::new(FLOW_RUN_LIST, &executions, text)
+        }
+        FlowRunCommand::ForRun { run_id } => {
+            let execution =
+                workspace_runtime::flow_service::get_flow_execution_for_run(&store, run_id).await?;
+            match execution {
+                Some(execution) => execution_output(FLOW_RUN_FOR_RUN, &execution),
+                None => {
+                    Output::new(FLOW_RUN_FOR_RUN, &Option::<FlowExecution>::None, String::new())
+                }
+            }
+        }
         FlowRunCommand::Start { id, version, package } => {
             let package = parse_package(&package)?;
             validate_agent_run_repository_path(&package.repository_path)?;

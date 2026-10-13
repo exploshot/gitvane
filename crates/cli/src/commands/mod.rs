@@ -681,7 +681,7 @@ where
         Command::RemoteHost { command } => return remote_host::run(command, global).await,
         Command::Clone { command } => return clone::run(command, global).await,
         Command::Repo { command } if repo::global(&command) => {
-            return repo::run_global(command, global);
+            return repo::run_global(command, global).await;
         }
         Command::Settings { command } => return repo::run_app_settings(command),
         other => other,

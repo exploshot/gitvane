@@ -427,6 +427,7 @@ define_ipc_error_codes! {
     shared_errors::Error::YouTrackRateLimited { .. } => YouTrackRateLimited,
     shared_errors::Error::ProviderResponse { .. } => Provider,
     shared_errors::Error::ProviderRefused { .. } => Provider,
+    shared_errors::Error::ProviderPermissionDenied { .. } => Provider,
     shared_errors::Error::ProviderVersionBelowMinimum { .. } => Provider,
     shared_errors::Error::ProviderResponseField { .. } => Provider,
     shared_errors::Error::ProviderRepositoryIdentityChanged { .. } => Provider,

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -5,7 +7,7 @@ import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
 import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { agentRun } from '@/tests/support/agentRunFixtures'
 import { useMessagesStore } from '@/stores/messages'
-import type { AgentRunDetail } from '@/types/generated/bindings'
+import type { AgentRunDetail, AgentWorktreeOwnership } from '@/types/generated/bindings'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
 enableAutoUnmount(afterEach)
@@ -38,6 +40,28 @@ describe('GcAgentMap', () => {
     expect(wrapper.emitted('newTask')).toHaveLength(1)
     await wrapper.findAll('[data-ui="agent-workspace.map.empty"] button')[1]?.trigger('click')
     expect(wrapper.emitted('startFlow')).toHaveLength(1)
+  })
+
+  it.each([1, 4])('keeps the orchestrator card in its grid cell beside %i worktrees', count => {
+    const source = readFileSync(resolve(process.cwd(), 'src/components/organisms/GcAgentMap.vue'), 'utf8')
+    const styleSource = source.match(/<style scoped>([\s\S]*?)<\/style>/)
+    expect(styleSource).not.toBeNull()
+    const style = document.createElement('style')
+    style.textContent = styleSource![1]!
+    document.head.append(style)
+    try {
+      const owners = Array.from({ length: count }, (_, index) => ({
+        worktree: { path: `/work/${index}`, branchName: `branch-${index}` }, owner: null,
+      })) as unknown as AgentWorktreeOwnership[]
+      const wrapper = mount(GcAgentMap, { props: { ...baseProps, owners } })
+      expect(wrapper.findAll('.agents-map-node.worktree')).toHaveLength(count)
+      expect(wrapper.findAll('.agents-map-list > ul > li')).toHaveLength(2)
+      expect(wrapper.get('.agents-map-worktrees').classes()).toContain('agents-map-worktrees-direct')
+      const root = wrapper.get('.agents-map-node.root').element
+      expect(getComputedStyle(root).position).toBe('relative')
+    } finally {
+      style.remove()
+    }
   })
 
   it('updates the run node from lifecycle props and fills the inspector on selection', async () => {

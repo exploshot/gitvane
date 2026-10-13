@@ -28,7 +28,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2216),
     'agents': ('agents_integration', 333),
     'gitvane-core': ('issue_tracker_origin', 30),
-    'store': ('store_integration', 1002),
+    'store': ('store_integration', 1004),
     'ngg': ('ngg_integration', 621),
     'providers': ('providers_integration', 930),
     'shared-errors': ('shared_errors_integration', 29),

@@ -57,6 +57,8 @@ mod pr_flow_insights_cache;
 mod provider_profiles;
 #[path = "../provider_refresh_lock.rs"]
 mod provider_refresh_lock;
+#[path = "../pull_request_inbox_lock.rs"]
+mod pull_request_inbox_lock;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
 #[path = "../redb_sqlite_durable_migration.rs"]

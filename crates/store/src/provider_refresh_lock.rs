@@ -1,17 +1,9 @@
 use std::path::PathBuf;
 
-#[cfg(unix)]
-use sha2::{Digest, Sha256};
 use shared_errors::Result;
 
-#[cfg(unix)]
-use crate::error::store_err;
 #[cfg(not(unix))]
 use crate::error::store_failure;
-#[cfg(unix)]
-use crate::secure_fs::create_private_file;
-#[cfg(unix)]
-use crate::sql::sidecar_path;
 
 #[cfg(unix)]
 const REFRESH_LOCK_SUFFIX: &str = "-oauth-refresh-";
@@ -39,17 +31,13 @@ impl ProviderRefreshLock {
 
     #[cfg(unix)]
     pub fn acquire(&self, connection_id: &str) -> Result<std::os::fd::OwnedFd> {
-        use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
-
-        let digest = Sha256::digest(connection_id.as_bytes());
-        let suffix = format!("{REFRESH_LOCK_SUFFIX}{digest:x}");
-        let path = sidecar_path(&self.database_path, &suffix);
-        create_private_file(&path)?;
-        let lock = open(&path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(store_err(REFRESH_LOCK_OPERATION, REFRESH_LOCK_TABLE))?;
-        flock(&lock, FlockOperation::LockExclusive)
-            .map_err(store_err(REFRESH_LOCK_OPERATION, REFRESH_LOCK_TABLE))?;
-        Ok(lock)
+        crate::sidecar_lock::acquire(
+            &self.database_path,
+            REFRESH_LOCK_SUFFIX,
+            connection_id,
+            REFRESH_LOCK_OPERATION,
+            REFRESH_LOCK_TABLE,
+        )
     }
 
     #[cfg(not(unix))]

@@ -52,6 +52,8 @@ mod job_sequence_ledger;
 mod ownership_gaps;
 mod pr_flow_insights_cache;
 mod provider_profiles;
+#[cfg(unix)]
+mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;

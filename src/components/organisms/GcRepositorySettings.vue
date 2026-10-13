@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
@@ -197,6 +198,7 @@ watch(tab, selected => {
         <p>{{ copy.osSandboxAgentsDescription }}</p>
         <GcButton type="button" data-ui="repo.settings.os-sandbox-agents" :aria-pressed="osSandboxAgentsEnabled === true" :disabled="osSandboxPending || osSandboxAgentsEnabled === null && !osSandboxError" @click="toggleOsSandboxAgents">{{ osSandboxError ? copy.retry : osSandboxAgentsEnabled === null ? copy.osSandboxAgentsLoading : osSandboxAgentsEnabled ? copy.osSandboxAgentsEnabled : copy.osSandboxAgentsDisabled }}</GcButton>
       </div>
+      <GcEmptyState v-else-if="tab === 'rules'" data-ui="repo.settings.rules.unavailable" role="status" icon="settings" :line="copy.rulesUnavailable" />
       <GcRepositorySubmoduleSettings
         v-else-if="tab === 'submodules'"
         :submodules="props.submodules" :submodule-state="submoduleState" :submodule-error="submoduleError"

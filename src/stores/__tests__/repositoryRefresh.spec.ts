@@ -11,7 +11,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -518,8 +518,8 @@ describe('repository refresh reconciliation', () => {
     expect(store.worktreeRows).toHaveLength(2)
     const failedRows = store.worktreeRows.filter(row => row.worktree.path !== repoPath)
     expect(failedRows.length).toBeGreaterThan(0)
-    expect(failedRows.every(row => row.state === null && row.error?.code === (reason === 'missing' ? 'worktree_not_a_working_tree' : 'worktree')
-      && row.error?.message === WORKTREE_UNAVAILABLE_REASON_COPY[reason])).toBe(true)
+    expect(failedRows.every(row => row.state === null && row.error === null
+      && row.worktree.unavailableReason === reason)).toBe(true)
     expect(store.worktreeRows.find(row => row.worktree.path === repoPath)?.state?.status).toEqual(clean)
   })
 

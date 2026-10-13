@@ -1328,6 +1328,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   add_worktree: worktreeState,
   add_detached_worktree: worktreeState,
   remove_worktree: worktreeState,
+  remove_worktree_registration: worktreeState,
   remove_worktree_with_branch: worktreeState,
   set_worktree_lock: worktreeState,
   prune_worktrees: (): Worktree[] => [],

@@ -367,6 +367,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   addWorktree: notFixtured('addWorktree'),
   addDetachedWorktree: notFixtured('addDetachedWorktree'),
   removeWorktree: notFixtured('removeWorktree'),
+  removeWorktreeRegistration: notFixtured('removeWorktreeRegistration'),
   removeWorktreeWithBranch: notFixtured('removeWorktreeWithBranch'),
   setWorktreeLock: notFixtured('setWorktreeLock'),
   pruneWorktrees: notFixtured('pruneWorktrees'),

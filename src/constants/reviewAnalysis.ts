@@ -27,6 +27,7 @@ export const REVIEW_PRIORITY_TONES: Record<ReviewPriority, StatusTone> = {
 export const REVIEW_UNKNOWN_COUNT = '—'
 export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
 export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
+export const REVIEW_HEAD_RESTART_LIMIT = 2
 export const REVIEW_FIRST_PAGE_ORDINAL = 0
 export const REVIEW_SECOND_PAGE_ORDINAL = 1
 export const REVIEW_HOTSPOT_WINDOW_SECONDS = 90 * 24 * 60 * 60
@@ -70,6 +71,8 @@ export const REVIEW_ANALYSIS_COPY = {
   progressPartition: 'Grouping changed files…',
   progressDetail: 'Building review stacks…',
   progressPublishing: 'Saving review stacks…',
+  headRestarted: 'Restarted for new head',
+  headRestartLimit: 'The pull request kept changing while the review plan was being prepared.',
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',
   loadFailed: 'Review plan could not be loaded.',
@@ -78,7 +81,6 @@ export const REVIEW_ANALYSIS_COPY = {
   busyFailed: 'The review plan is busy. Retry in a moment.',
   providerFailed: 'The pull request provider could not prepare the review plan.',
   progressLost: 'The review request stopped responding. Retry the review plan.',
-  stale: 'The pull request changed before the review plan was ready.',
   rankingUnavailable: 'Ranking details are unavailable.',
   exactDiffLabel: 'Exact review diff',
   exactDiffUnavailable: 'The exact review diff is unavailable.',
@@ -396,8 +398,10 @@ export function reviewProgressTaskDetail(
   phase: ReviewRepositoryPhase | null,
   progress: ReviewRepositoryProgress | null,
   analyzing: boolean,
+  headRestartCount = 0,
 ): string {
-  const parts = [reviewProgressLabel(phase, progress, analyzing)]
+  const parts = headRestartCount > 0 ? [REVIEW_ANALYSIS_COPY.headRestarted, reviewProgressLabel(phase, progress, analyzing)]
+    : [reviewProgressLabel(phase, progress, analyzing)]
   if (progress?.filesTotal != null) parts.push(REVIEW_ANALYSIS_COPY.progressFiles(progress.filesDone ?? 0, progress.filesTotal))
   if (progress?.stacksTotal != null) parts.push(REVIEW_ANALYSIS_COPY.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal))
   if (progress?.stacksPersisted != null) parts.push(REVIEW_ANALYSIS_COPY.progressPersisted(progress.stacksPersisted))

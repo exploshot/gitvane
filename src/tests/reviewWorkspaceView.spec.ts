@@ -583,6 +583,93 @@ describe('GcReviewWorkspaceView', () => {
     returnedView.unmount()
   })
 
+  it('restarts a mounted review when its detail head changes during analysis and keeps the background job', async () => {
+    const id = openReviewWorkspace()
+    const reviews = useReviewTabsStore()
+    reviews.records[id]!.detail = review()
+    let finishFirst!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
+    let finishNext!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
+    commands.analyzePullRequest.mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNext = resolve }))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    await wrapper.find(`[aria-label="${REVIEW_DIFF_COPY.actions}"]`).trigger('click')
+    await flushPromises()
+    Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find(button => button.textContent === REVIEW_ANALYSIS_COPY.analyze)!.click()
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore()
+    const taskId = tasks.tasks.find(task => task.kind === 'review-analysis')?.id
+    expect(taskId).toBeDefined()
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    const nextHead = 'd'.repeat(HEAD.length)
+    const record = reviews.records[id]
+    if (record?.detail === null || record?.detail === undefined) throw new Error('Review fixture did not load')
+    record.detail = { ...record.detail, request: { ...record.detail.request, headOid: nextHead } }
+    await flushPromises()
+
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
+    expect(tasks.tasks.find(task => task.id === taskId)?.detail).toContain(REVIEW_ANALYSIS_COPY.headRestarted)
+    expect(useReviewAnalysisStore().activeHeadOid).toBe(nextHead)
+    expect(useMessagesStore().items).toHaveLength(0)
+    finishFirst({ status: 'ok', data: paged(analysis()) })
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
+
+    const currentPlan = analysis()
+    const nextPlan = { ...currentPlan, scope: { ...currentPlan.scope, headOid: nextHead } }
+    finishNext({ status: 'ok', data: paged(nextPlan) })
+    await flushPromises()
+    expect(useReviewAnalysisStore().active.analysis?.scope.headOid).toBe(nextHead)
+    expect(useReviewAnalysisStore().active.analysis?.stacks.length).toBeGreaterThan(0)
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('keeps the background job and restart count when the head changes during manifest loading', async () => {
+    const id = openReviewWorkspace()
+    const reviews = useReviewTabsStore()
+    reviews.records[id]!.detail = review()
+    let finishManifest!: (value: { status: 'ok'; data: null }) => void
+    let finishAnalysis!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
+    commands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(resolve => { finishManifest = resolve }))
+    commands.analyzePullRequest.mockImplementationOnce(() => new Promise(resolve => { finishAnalysis = resolve }))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    const taskId = tasks.tasks.find(task => task.kind === 'review-analysis')?.id
+    expect(taskId).toBeDefined()
+    expect(commands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
+    const nextHead = 'd'.repeat(HEAD.length)
+    const record = reviews.records[id]
+    if (record?.detail === null || record?.detail === undefined) throw new Error('Review fixture did not load')
+    record.detail = { ...record.detail, request: { ...record.detail.request, headOid: nextHead } }
+    await flushPromises()
+
+    const store = useReviewAnalysisStore()
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.headRestartCount).toBe(1)
+    expect(store.activeHeadOid).toBe(nextHead)
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
+    expect(tasks.tasks.find(task => task.id === taskId)?.detail).toContain(REVIEW_ANALYSIS_COPY.headRestarted)
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    const nextPlan = analysis()
+    finishAnalysis({ status: 'ok', data: paged({ ...nextPlan, scope: { ...nextPlan.scope, headOid: nextHead } }) })
+    await flushPromises()
+    expect(store.active.analysis?.scope.headOid).toBe(nextHead)
+    expect(store.active.headRestartCount).toBe(1)
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    finishManifest({ status: 'ok', data: null })
+    await flushPromises()
+    expect(store.active.analysis?.scope.headOid).toBe(nextHead)
+    wrapper.unmount()
+  })
+
   it('loads PR B while PR A analysis is pending and ignores A when it finishes', async () => {
     const first = openReviewWorkspace()
     const workspace = useWorkspaceStore()

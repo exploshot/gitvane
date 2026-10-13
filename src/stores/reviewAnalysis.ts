@@ -1,6 +1,6 @@
 import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
-import { markRaw, toRaw } from 'vue'
+import { markRaw, toRaw, watch } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { clearCredentialStoreCooldown } from '@/api/credentialStore'
@@ -40,6 +40,7 @@ import {
   REVIEW_FAILURE_TOAST_PREFIX,
   REVIEW_PAGE_WINDOW_RADIUS,
   REVIEW_PRECOMPUTE_POLL_MS,
+  REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_PAGE_PROGRESS_TOTAL,
   REVIEW_PROGRESS_PHASES,
   reviewProgressFraction,
@@ -113,7 +114,7 @@ export interface ReviewAnalysisFailure {
   recovery: ReviewAnalysisRecovery | null
 }
 
-type ReviewAnalysisLocalFailureKind = 'anchorScopeMismatch' | 'anchorDiffMissing' | 'anchorTargetMismatch'
+type ReviewAnalysisLocalFailureKind = 'anchorScopeMismatch' | 'anchorDiffMissing' | 'anchorTargetMismatch' | 'headRestartLimit'
 
 class ReviewAnalysisLocalError extends Error {
   constructor(readonly kind: ReviewAnalysisLocalFailureKind) {
@@ -159,6 +160,7 @@ export interface ReviewAnalysisRecord {
   preferencesLoading: boolean
   loading: boolean
   analyzing: boolean
+  headRestartCount: number
   phase: ReviewRepositoryPhase | null
   progress: ReviewRepositoryProgress | null
   repositoryRefusal: IpcReviewRepositoryRefusal | null
@@ -207,6 +209,11 @@ function captureRefusal(reason: unknown): ReviewCaptureRefusal | null {
   const variant = fields[REVIEW_CAPTURE_REFUSAL_FIELDS.reason]
   if (typeof variant !== 'string') return null
   return Object.hasOwn(REVIEW_CAPTURE_COPY, variant) ? variant as ReviewCaptureRefusal : null
+}
+
+function headMoveRefusal(reason: unknown): boolean {
+  const refusal = captureRefusal(reason)
+  return refusal === 'headMoved' || refusal === 'fenceChangedDuringCapture'
 }
 
 function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
@@ -381,6 +388,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     preferencesLoading: false,
     loading: false,
     analyzing: false,
+    headRestartCount: 0,
     phase: null,
     progress: null,
     repositoryRefusal: null,
@@ -633,7 +641,29 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     removeAnalysisTask(ownerKey: string, taskId: BackgroundTaskId): void {
       if (this.analysisTasks[ownerKey]?.taskId === taskId) delete this.analysisTasks[ownerKey]
     },
-    async retryTrackedAnalysis(review: WorkspaceReview, headOid: string | null): Promise<void> {
+    updateAnalysisTaskHead(review: WorkspaceReview, headOid: string | null, restarted: boolean): void {
+      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+      const task = this.analysisTask(providerReviewTaskKey(review, account))
+      if (task !== undefined) {
+        task.headOid = headOid
+        if (restarted) useBackgroundTasksStore().describe(task.taskId, REVIEW_ANALYSIS_COPY.headRestarted)
+      }
+    },
+    recordHeadRestart(review: WorkspaceReview, headOid: string | null, count: number): void {
+      this.active.headRestartCount = count
+      this.updateAnalysisTaskHead(review, headOid, true)
+    },
+    async restartForNewHead(review: WorkspaceReview, headOid: string | null): Promise<void> {
+      if (this.activeReview === null || !sameReview(this.activeReview, review)
+        || headOid !== null && this.activeHeadOid === headOid) return
+      const count = this.active.headRestartCount + 1
+      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+      const task = this.analysisTask(providerReviewTaskKey(review, account))
+      this.recordHeadRestart(review, headOid, count)
+      if (task !== undefined) await this.analyze(review, headOid, count)
+      else await this.retryTrackedAnalysis(review, headOid, count)
+    },
+    async retryTrackedAnalysis(review: WorkspaceReview, headOid: string | null, initialHeadRestartCount = 0): Promise<void> {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const ownerKey = providerReviewTaskKey(review, account)
       const existing = this.analysisTask(ownerKey)
@@ -641,11 +671,33 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const tasks = useBackgroundTasksStore()
       if (existing !== undefined) tasks.abandon(existing.taskId)
       const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
-        identityKey: ownerKey })
+        identityKey: ownerKey, detail: initialHeadRestartCount > 0 ? REVIEW_ANALYSIS_COPY.headRestarted : null })
       const promise = (async (): Promise<void> => {
         try {
-          await this.analyze(review, headOid)
-          if (this.activeReview === null || !sameReview(this.activeReview, review) || this.activeHeadOid !== headOid) {
+          let resolveHeadChange!: () => void
+          const headChanged = new Promise<void>(resolve => { resolveHeadChange = resolve })
+          const stopHeadWatch = watch(() => this.analysisTask(ownerKey)?.headOid,
+            nextHeadOid => { if (nextHeadOid !== headOid) resolveHeadChange() }, { flush: 'sync' })
+          try {
+            await Promise.race([this.analyze(review, headOid, initialHeadRestartCount), headChanged])
+          } finally {
+            stopHeadWatch()
+          }
+          const isCurrentTask = (): boolean => this.activeReview !== null && sameReview(this.activeReview, review)
+            && this.analysisTask(ownerKey)?.taskId === taskId
+            && this.activeHeadOid === this.analysisTask(ownerKey)?.headOid
+          const pending = (): boolean => this.active.loading || this.active.analyzing || this.active.preferencesLoading
+          if (isCurrentTask() && pending()) {
+            await new Promise<void>(resolve => {
+              const stop = watch(() => [this.active.loading, this.active.analyzing, this.active.preferencesLoading,
+                this.activeReview, this.activeHeadOid] as const,
+              () => { if (!isCurrentTask() || !pending()) { stop(); resolve() } }, { flush: 'post' })
+              if (!isCurrentTask() || !pending()) { stop(); resolve() }
+            })
+          }
+          if (this.activeReview === null || !sameReview(this.activeReview, review)
+            || this.analysisTask(ownerKey)?.taskId !== taskId
+            || this.activeHeadOid !== this.analysisTask(ownerKey)?.headOid) {
             tasks.abandon(taskId)
           } else {
             const message = this.active.error
@@ -870,7 +922,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const task = this.analysisTask(providerReviewTaskKey(review, account))
       if (task === undefined) return
       const tasks = useBackgroundTasksStore()
-      tasks.describe(task.taskId, reviewProgressTaskDetail(accepted.phase, accepted, this.active.analyzing))
+      tasks.describe(task.taskId, reviewProgressTaskDetail(accepted.phase, accepted, this.active.analyzing, this.active.headRestartCount))
       tasks.report(task.taskId, Math.round(reviewProgressFraction(accepted, accepted.phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
     },
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
@@ -967,6 +1019,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         tasks.settle(taskId)
       } catch (reason: unknown) {
         if (current()) {
+          if (headMoveRefusal(reason)) {
+            await this.restartForNewHead(review, null)
+            return
+          }
           const reportedMessage = reviewAnalysisMessage(reason).message
           record.pageErrors[ordinal] = reportedMessage
           record.pageErrorCodes[ordinal] = ipcErrorCode(reason) ?? 'ipc'
@@ -1061,6 +1117,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     async load(review: WorkspaceReview, headOid: string | null, reload = false): Promise<void> {
       const key = reviewKey(review, headOid)
       if (!reload && this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
+      const headRestartCount = reload && this.activeReview !== null && sameReview(this.activeReview, review)
+        ? this.active.headRestartCount : 0
       const generation = ++this.requestGeneration
       if (this.activeReview !== null && !sameReview(this.activeReview, review)) useToastStore().remove(failureToastKey(this.activeReview))
       useToastStore().remove(failureToastKey(review))
@@ -1071,7 +1129,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.invalidateFileDiffRequests()
       if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
       this.activeScopeKey = null
-      this.transient = { ...emptyRecord(), loading: true, phase: 'resolving' }
+      this.transient = { ...emptyRecord(), loading: true, phase: 'resolving', headRestartCount }
       this.updateFailureToast({ kind: 'switch', review })
       try {
         const manifest = await fetchReadyManifest(
@@ -1088,19 +1146,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           return
         }
         if (headOid !== null && manifest.scope.headOid !== headOid) {
-          this.transient.loading = false
-          this.transient.phase = null
-          this.transient.error = REVIEW_ANALYSIS_COPY.stale
-          this.transient.errorCode = 'validation'
-          this.transient.errorDetails = REVIEW_ANALYSIS_COPY.stale
-          this.transient.recovery = 'syncAndRetry'
-          this.updateFailureToast({ kind: 'failure', review, headOid })
+          await this.restartForNewHead(review, manifest.scope.headOid)
           return
         }
         const queuedProgress = headOid === null ? null
           : await getReviewPrecomputeProgress(review, headOid)
         if (!this.isCurrent(key, generation)) return
         const record = this.activate(manifest.scope)
+        record.headRestartCount = headRestartCount
         const acceptedProgress = queuedProgress === null ? this.transient.progress
           : monotonicReviewProgress(this.transient.progress, queuedProgress) ?? this.transient.progress
         record.phase = manifest.complete && queuedProgress === null ? null : (acceptedProgress?.phase ?? this.transient.phase)
@@ -1139,6 +1192,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (this.isCurrent(key, generation)) this.updateFailureToast({ kind: 'success', review, headOid })
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
+          if (headMoveRefusal(reason)) {
+            await this.restartForNewHead(review, null)
+            return
+          }
           this.transient.loading = false
           this.transient.phase = null
           failTarget(this.transient, reason)
@@ -1165,6 +1222,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           const manifest = await fetchManifest(review, progress => this.updateProgress(key, generation, progress))
           if (!this.isCurrent(key, generation)) return
           if (manifest === null) continue
+          if (record.manifest !== null && manifest.scope.headOid !== record.manifest.scope.headOid) {
+            await this.restartForNewHead(review, manifest.scope.headOid)
+            return
+          }
           if (record.manifest?.generation !== manifest.generation) {
             await this.load(review, headOid, true)
             return
@@ -1181,6 +1242,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
+          if (headMoveRefusal(reason)) {
+            await this.restartForNewHead(review, null)
+            return
+          }
           fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.analysis))
           record.analyzing = false
           record.phase = null
@@ -1188,8 +1253,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
       }
     },
-    async analyze(review: WorkspaceReview, headOid: string | null): Promise<void> {
-      const key = reviewKey(review, headOid)
+    async analyze(review: WorkspaceReview, headOid: string | null, initialHeadRestartCount = 0): Promise<void> {
+      let key = reviewKey(review, headOid)
       if (this.activeKey === key && (this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       if (this.activeReview !== null && !sameReview(this.activeReview, review)) useToastStore().remove(failureToastKey(this.activeReview))
@@ -1201,65 +1266,101 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.invalidateFileDiffRequests()
       if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
       this.activeScopeKey = null
-      this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
-      try {
-        const manifest = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
-        if (!this.isCurrent(key, generation)) return
-        if (!validManifest(manifest)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
-        if (headOid !== null && manifest.scope.headOid !== headOid) {
-          this.requestGeneration += 1
-          this.active.loading = false
-          this.active.analyzing = false
-          this.active.phase = null
-          this.active.error = REVIEW_ANALYSIS_COPY.stale
-          this.active.errorDetails = REVIEW_ANALYSIS_COPY.stale
-          this.active.recovery = 'syncAndRetry'
-          this.updateFailureToast({ kind: 'failure', review, headOid })
-          return
-        }
-        this.requestGeneration += 1
-        const completedGeneration = this.requestGeneration
-        const record = this.activate(manifest.scope)
-        record.phase = null
-        record.progress = null
-        record.repositoryRefusal = null
-        record.manifest = markRaw(manifest)
-        record.review = review
-        record.pages = {}
-        record.pageErrors = {}
-        record.pageErrorCodes = {}
-        record.pageErrorDetails = {}
-        record.pageRecoveries = {}
-        record.pageLoading = {}
-        record.pageExpansions = {}
-        record.nodePages.clear()
-        record.pageFileIds.clear()
-        record.filePageOrdinals.clear()
-        this.invalidatePageRequests(record)
-        record.fileDiffs = {}
-        record.pinnedOrdinals = []
-        record.activeOrdinal = 0
-        record.analysis = assembledAnalysis(record)
-        record.analyzing = true
-        record.error = null
-        record.errorDetails = null
-        record.failures = {}
-        record.repositoryUnavailable = false
-        record.recovery = null
+      this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving', headRestartCount: initialHeadRestartCount }
+      let expectedHeadOid = headOid
+      let restartCount = initialHeadRestartCount
+      const restart = (nextHeadOid: string | null): void => {
+        restartCount += 1
+        expectedHeadOid = nextHeadOid
+        key = reviewKey(review, nextHeadOid)
+        this.activeKey = key
+        this.activeHeadOid = nextHeadOid
+        this.recordHeadRestart(review, nextHeadOid, restartCount)
+        this.transient.phase = 'resolving'
+        this.transient.progress = null
+      }
+      if (restartCount > REVIEW_HEAD_RESTART_LIMIT) {
+        failTarget(this.active, new ReviewAnalysisLocalError('headRestartLimit'), 'analysis')
+        this.active.analyzing = false
+        this.active.phase = null
+        this.updateFailureToast({ kind: 'failure', review, headOid: expectedHeadOid })
+        return
+      }
+      while (restartCount <= REVIEW_HEAD_RESTART_LIMIT) {
         try {
-          await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, completedGeneration)])
-        } finally {
-          record.analyzing = false
-        }
-        if (this.isCurrent(key, completedGeneration)) this.updateFailureToast({ kind: 'success', review, headOid })
-      } catch (reason: unknown) {
-        if (this.isCurrent(key, generation)) {
+          const attemptKey = key
+          const attemptRestartCount = restartCount
+          const manifest = await analyzePullRequest(review, (progress) => {
+            if (attemptRestartCount === restartCount) this.updateProgress(attemptKey, generation, progress)
+          })
+          if (!this.isCurrent(key, generation)) return
+          if (!validManifest(manifest)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+          if (expectedHeadOid !== null && manifest.scope.headOid !== expectedHeadOid) {
+            if (restartCount >= REVIEW_HEAD_RESTART_LIMIT) throw new ReviewAnalysisLocalError('headRestartLimit')
+            restart(manifest.scope.headOid)
+            continue
+          }
+          if (expectedHeadOid === null) {
+            expectedHeadOid = manifest.scope.headOid
+            key = reviewKey(review, expectedHeadOid)
+            this.activeKey = key
+            this.activeHeadOid = expectedHeadOid
+            this.updateAnalysisTaskHead(review, expectedHeadOid, restartCount > 0)
+          }
           this.requestGeneration += 1
-          failTarget(this.active, reason, 'analysis')
-          this.active.loading = false
-          this.active.analyzing = false
-          this.active.phase = null
-          this.updateFailureToast({ kind: 'failure', review, headOid })
+          const completedGeneration = this.requestGeneration
+          const record = this.activate(manifest.scope)
+          record.headRestartCount = restartCount
+          record.phase = null
+          record.progress = null
+          record.repositoryRefusal = null
+          record.manifest = markRaw(manifest)
+          record.review = review
+          record.pages = {}
+          record.pageErrors = {}
+          record.pageErrorCodes = {}
+          record.pageErrorDetails = {}
+          record.pageRecoveries = {}
+          record.pageLoading = {}
+          record.pageExpansions = {}
+          record.nodePages.clear()
+          record.pageFileIds.clear()
+          record.filePageOrdinals.clear()
+          this.invalidatePageRequests(record)
+          record.fileDiffs = {}
+          record.pinnedOrdinals = []
+          record.activeOrdinal = 0
+          record.analysis = assembledAnalysis(record)
+          record.analyzing = true
+          record.error = null
+          record.errorDetails = null
+          record.failures = {}
+          record.repositoryUnavailable = false
+          record.recovery = null
+          try {
+            await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, completedGeneration)])
+          } finally {
+            record.analyzing = false
+          }
+          if (this.isCurrent(key, completedGeneration)) this.updateFailureToast({ kind: 'success', review, headOid: expectedHeadOid })
+          return
+        } catch (reason: unknown) {
+          if (this.isCurrent(key, generation)) {
+            if (headMoveRefusal(reason)) {
+              if (restartCount < REVIEW_HEAD_RESTART_LIMIT) {
+                restart(null)
+                continue
+              }
+              reason = new ReviewAnalysisLocalError('headRestartLimit')
+            }
+            this.requestGeneration += 1
+            failTarget(this.active, reason, 'analysis')
+            this.active.loading = false
+            this.active.analyzing = false
+            this.active.phase = null
+            this.updateFailureToast({ kind: 'failure', review, headOid: expectedHeadOid })
+          }
+          return
         }
       }
     },

@@ -111,23 +111,17 @@ fn validate_snapshot(snapshot: &str) -> Result<(), Error> {
 }
 
 fn encode<T: serde::Serialize>(value: &T, limit: u64) -> Result<Vec<u8>, Error> {
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(limit)
-        .serialize(value)
-        .map_err(failure)
+    crate::bounded_record_codec::encode(value, limit, COMMIT_INDEX_OPERATION, COMMIT_INDEX_SUBJECT)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limit: u64) -> Result<T, Error> {
-    if bytes.len() as u64 > limit {
-        return Err(failure("commit index record exceeds decode budget"));
-    }
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(limit)
-        .reject_trailing_bytes()
-        .deserialize(bytes)
-        .map_err(failure)
+    crate::bounded_record_codec::decode(
+        bytes,
+        limit,
+        COMMIT_INDEX_OPERATION,
+        COMMIT_INDEX_SUBJECT,
+        "commit index record exceeds decode budget",
+    )
 }
 
 fn decode_layout_input(bytes: &[u8]) -> Result<(String, Vec<String>), Error> {

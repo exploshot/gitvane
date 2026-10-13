@@ -25,6 +25,7 @@ mod account_registry;
 mod authorized_repository;
 mod branch_health_cache;
 pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
+mod bounded_record_codec;
 mod cache_compaction;
 mod cache_retention;
 mod cache_roles;
@@ -39,6 +40,9 @@ pub use graph_insights::{
     CachedCommitHeat, GRAPH_INSIGHTS_CACHE_BUDGET_BYTES, GraphDateBins, get_commit_heat,
     graph_date_map, graph_date_selection, put_commit_heat,
 };
+#[cfg(test)]
+#[path = "../tests/unit/bounded_record_codec.rs"]
+mod bounded_record_codec_tests;
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;

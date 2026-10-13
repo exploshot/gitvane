@@ -528,11 +528,12 @@ pub enum CouplingReport {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CouplingUnavailableReason {
     Repository,
     RemoteSession,
     Cache,
+    SelectionLimit { selected: usize, limit: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

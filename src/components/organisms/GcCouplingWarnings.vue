@@ -9,6 +9,7 @@ import { errorMessage } from '@/utils/ipcError'
 const props = defineProps<{ repoPath: string | null; paths: string[]; context: 'review' | 'commit' }>()
 const state = ref<'idle' | 'loading' | 'ready' | 'unavailable' | 'error'>('idle')
 const failure = ref<string | null>(null)
+const selectionLimit = ref<{ selected: number; limit: number } | null>(null)
 const tasks = useBackgroundTasksStore()
 let generation = 0
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value === 'loading',
@@ -17,6 +18,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value 
 
 watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repoPath], previous) => {
   const request = ++generation
+  selectionLimit.value = null
   if (repoPath === null) { state.value = 'unavailable'; return }
   if (previous?.[0] !== repoPath) { state.value = 'idle'; failure.value = null }
   if (props.paths.length === 0) { state.value = 'idle'; failure.value = null; return }
@@ -30,6 +32,13 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
       return
     }
     const report = result.data
+    if (report.status === 'unavailable' && typeof report.reason === 'object'
+      && report.reason !== null && 'selectionLimit' in report.reason) {
+      selectionLimit.value = report.reason.selectionLimit
+      failure.value = null
+      state.value = 'unavailable'
+      return
+    }
     if (report.status === 'unavailable'
       || !props.paths.every(path => report.observedPaths.includes(path) || report.unobservedPaths.includes(path))) {
       state.value = 'unavailable'
@@ -51,4 +60,9 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
 }, { immediate: true })
 </script>
 
-<template><slot /></template>
+<template>
+  <p v-if="selectionLimit !== null" class="p-gc-12 text-tx3" role="status" data-ui="coupling-selection-unavailable">
+    {{ COUPLING_COPY.selectionLimit(selectionLimit.selected, selectionLimit.limit) }}
+  </p>
+  <slot />
+</template>

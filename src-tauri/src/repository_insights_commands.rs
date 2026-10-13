@@ -10,15 +10,15 @@ use crate::ipc::route;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
 use shared_errors::InsightUnavailability;
-use shared_types::repository_insights::CouplingReport;
 use shared_types::repository_insights::{ActivityUnavailableReason, RepositoryActivity};
+use shared_types::repository_insights::{CouplingReport, CouplingUnavailableReason};
 use shared_types::repository_insights::{INSIGHT_REMOTE_SESSION_REASON, INSIGHT_REPOSITORY_REASON};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 const PR_INSIGHTS_RESULT_MISMATCH: &str = "remote result mismatch";
-const INVALID_SELECTION: &str = "coupling selection exceeds its path limits";
+const INVALID_SELECTION: &str = "coupling selection contains an invalid path";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsightLoss {
     Repository,
@@ -235,14 +235,8 @@ pub async fn get_repository_coupling(
     windows: State<'_, RemoteWindowRegistry>,
     cache: State<'_, Arc<GraphCacheService>>,
 ) -> Result<CouplingReport, IpcError> {
-    if paths.len() > workspace_runtime::repository_insights::COUPLING_SELECTION_LIMIT
-        || paths
-            .iter()
-            .any(|path| !workspace_runtime::repository_insights::valid_selection_path(path))
-    {
-        return Err(
-            shared_errors::Error::Validation { reason: INVALID_SELECTION.to_owned() }.into()
-        );
+    if let Some(report) = coupling_selection_unavailable(&paths)? {
+        return Ok(report);
     }
     let services = ReadServices {
         graph_cache: Some(Arc::clone(cache.inner())),
@@ -261,4 +255,22 @@ pub async fn get_repository_coupling(
         .await,
         &selected,
     )
+}
+
+pub fn coupling_selection_unavailable(
+    paths: &[String],
+) -> Result<Option<CouplingReport>, IpcError> {
+    if paths.iter().any(|path| !workspace_runtime::repository_insights::valid_selection_path(path))
+    {
+        return Err(
+            shared_errors::Error::Validation { reason: INVALID_SELECTION.to_owned() }.into()
+        );
+    }
+    let limit = workspace_runtime::repository_insights::COUPLING_SELECTION_LIMIT;
+    if paths.len() > limit {
+        return Ok(Some(CouplingReport::Unavailable {
+            reason: CouplingUnavailableReason::SelectionLimit { selected: paths.len(), limit },
+        }));
+    }
+    Ok(None)
 }

@@ -14,6 +14,7 @@ enableAutoUnmount(afterEach)
 const PATH = 'src/a.ts'
 const COMPANION = 'src/b.ts'
 const REPO = '/repo'
+const COUPLING_SELECTION_LIMIT = 512
 const relation = { path: PATH, companion: COMPANION, support: 3, pathCommits: 4 }
 
 function ready(missing = [relation], observedPaths = [PATH], unobservedPaths: string[] = []) {
@@ -33,6 +34,21 @@ beforeEach(() => {
 })
 
 describe('GcCouplingWarnings', () => {
+  it.each(['review', 'commit'] as const)('renders a large %s selection as unavailable without a message', async context => {
+    const paths = Array.from({ length: COUPLING_SELECTION_LIMIT + 1 }, (_, index) => `src/file-${index}.ts`)
+    expect(paths).toHaveLength(COUPLING_SELECTION_LIMIT + 1)
+    commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'unavailable',
+      reason: { selectionLimit: { selected: paths.length, limit: COUPLING_SELECTION_LIMIT } } } })
+    const wrapper = mountWarnings(paths, context)
+    await flushPromises()
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith(REPO, paths)
+    expect(wrapper.get('[data-ui="coupling-selection-unavailable"]').text()).toBe(
+      COUPLING_COPY.selectionLimit(paths.length, COUPLING_SELECTION_LIMIT))
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
+
   it('records a review warning without rendering it inline', async () => {
     const wrapper = mountWarnings()
     await flushPromises()

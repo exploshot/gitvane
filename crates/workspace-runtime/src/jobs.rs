@@ -1072,7 +1072,23 @@ impl GitScheduler {
         } else {
             None
         };
-        let repository_slot = if lane == JobLane::Background && !kind.is_mutation() {
+        let repository_slot = if kind.is_mutation() || kind == GitOperationKind::Refresh {
+            match repository {
+                None => None,
+                Some(path) => {
+                    state.repository_slots.retain(|_, slot| slot.strong_count() > 0);
+                    let slot = match state.repository_slots.get(&path).and_then(Weak::upgrade) {
+                        Some(slot) => slot,
+                        None => {
+                            let slot = Arc::new(Semaphore::new(MUTATION_REPOSITORY_CAPACITY));
+                            state.repository_slots.insert(path, Arc::downgrade(&slot));
+                            slot
+                        }
+                    };
+                    Some(slot)
+                }
+            }
+        } else if lane == JobLane::Background {
             match repository {
                 None => None,
                 Some(path) => {
@@ -1086,22 +1102,6 @@ impl GitScheduler {
                         None => {
                             let slot = Arc::new(Semaphore::new(self.inner.background_capacity));
                             state.background_repository_slots.insert(path, Arc::downgrade(&slot));
-                            slot
-                        }
-                    };
-                    Some(slot)
-                }
-            }
-        } else if matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation) {
-            match repository {
-                None => None,
-                Some(path) => {
-                    state.repository_slots.retain(|_, slot| slot.strong_count() > 0);
-                    let slot = match state.repository_slots.get(&path).and_then(Weak::upgrade) {
-                        Some(slot) => slot,
-                        None => {
-                            let slot = Arc::new(Semaphore::new(MUTATION_REPOSITORY_CAPACITY));
-                            state.repository_slots.insert(path, Arc::downgrade(&slot));
                             slot
                         }
                     };

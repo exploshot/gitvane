@@ -37,6 +37,12 @@ impl From<Error> for ConsentPreviewFailure {
     }
 }
 
+impl From<RemoteConnectError> for ConsentPreviewFailure {
+    fn from(error: RemoteConnectError) -> Self {
+        Self::Discovery(error)
+    }
+}
+
 struct PendingPreview {
     request: RemoteDeploymentConsentRequest,
     created_at: Instant,

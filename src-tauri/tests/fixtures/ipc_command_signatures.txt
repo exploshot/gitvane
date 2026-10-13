@@ -340,6 +340,7 @@ async cancelRemoteClone(sessionId: string, incarnation: string, jobId: string) :
 async startLocalClone(request: RemoteCloneRequest) : Promise<Result<CloneStartOutcome, IpcError>> {
 async cancelLocalClone(jobId: string) : Promise<Result<CloneCancelOutcome, IpcError>> {
 async prepareRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<Result<RemoteDeploymentConsentRequest, IpcError>> {
+async prepareRemoteWorkerConsent(target: RemoteDeploymentTarget) : Promise<Result<RemoteDeploymentConsentRequest, IpcError>> {
 async grantRemoteDeploymentConsent(approvedRequest: RemoteDeploymentConsentRequest) : Promise<Result<RemoteDeploymentConsentGrant, IpcError>> {
 async revokeRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<Result<boolean, IpcError>> {
 async listRemoteDeploymentConsent() : Promise<Result<RemoteDeploymentConsentList, IpcError>> {

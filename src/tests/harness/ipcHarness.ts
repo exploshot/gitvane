@@ -411,6 +411,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   startLocalClone: notFixtured('startLocalClone'),
   cancelLocalClone: notFixtured('cancelLocalClone'),
   prepareRemoteDeploymentConsent: notFixtured('prepareRemoteDeploymentConsent'),
+  prepareRemoteWorkerConsent: notFixtured('prepareRemoteWorkerConsent'),
   grantRemoteDeploymentConsent: notFixtured('grantRemoteDeploymentConsent'),
   revokeRemoteDeploymentConsent: notFixtured('revokeRemoteDeploymentConsent'),
   listRemoteDeploymentConsent: notFixtured('listRemoteDeploymentConsent'),

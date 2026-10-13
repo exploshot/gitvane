@@ -39,9 +39,8 @@ impl Cli {
         let Some(separator) = arguments.iter().position(|argument| argument == "--") else {
             return;
         };
-        if let Command::Diff { paths, literal_first_path, .. } = &mut self.command {
-            *literal_first_path =
-                !paths.is_empty() && paths.len() == arguments.len() - separator - 1;
+        if let Command::Diff { paths, literal_path_count, .. } = &mut self.command {
+            *literal_path_count = (arguments.len() - separator - 1).min(paths.len());
         }
     }
 }

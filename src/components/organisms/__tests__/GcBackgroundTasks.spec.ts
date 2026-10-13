@@ -148,6 +148,7 @@ describe('GcBackgroundTasks', () => {
     tasks.finishClone(finished, 'finished')
     tasks.finishClone(cancelled, 'cancelled')
     tasks.finishClone(failed, 'failed', 'Clone failed')
+    await nextTick()
     await wrapper.get(TRIGGER).trigger('click')
     await nextTick()
     expect(panel()?.querySelectorAll('[data-ui="background-tasks.completed-task"]')).toHaveLength(3)

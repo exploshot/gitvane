@@ -9,7 +9,9 @@ use shared_types::{
 use crate::contract::{
     account::verify_account as verify_account_value,
     capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
-    description::{prepare_description, update_description as update_description_workflow},
+    description::{
+        DescriptionUpdate, prepare_description, update_description as update_description_workflow,
+    },
     dto::*,
     identity::*,
     time::Timestamp,
@@ -766,11 +768,13 @@ impl GithubAdapter {
         let provider = self.scope().instance().kind().label();
         update_description_workflow(
             current,
-            &expected_head,
-            expected_body,
-            &body,
-            number,
-            provider,
+            DescriptionUpdate {
+                expected_head: &expected_head,
+                expected_body,
+                body: &body,
+                number,
+                provider,
+            },
             move |body| async move {
                 let mut path = self.repository_path(repository).await?;
                 path.extend(["pulls".into(), positive_number(number)?]);

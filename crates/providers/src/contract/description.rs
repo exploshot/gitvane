@@ -70,13 +70,17 @@ pub(crate) fn prepare_description(expected_head: &str, body: &str) -> Result<(St
     ))
 }
 
+pub(crate) struct DescriptionUpdate<'a> {
+    pub(crate) expected_head: &'a str,
+    pub(crate) expected_body: &'a str,
+    pub(crate) body: &'a str,
+    pub(crate) number: u64,
+    pub(crate) provider: &'a str,
+}
+
 pub(crate) async fn update_description<W, WF, R, RF>(
     current: ChangeRequest,
-    expected_head: &str,
-    expected_body: &str,
-    body: &str,
-    number: u64,
-    provider: &str,
+    update: DescriptionUpdate<'_>,
     write: W,
     reread: R,
 ) -> Result<WriteOutcome<ChangeRequest>>
@@ -86,6 +90,7 @@ where
     R: FnOnce() -> RF,
     RF: Future<Output = Result<ChangeRequest>>,
 {
+    let DescriptionUpdate { expected_head, expected_body, body, number, provider } = update;
     if current.head_oid != expected_head {
         return Err(wire::rejected(REVIEW_HEAD_CHANGED));
     }

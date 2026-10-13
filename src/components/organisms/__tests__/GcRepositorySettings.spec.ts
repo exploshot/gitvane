@@ -52,6 +52,21 @@ beforeEach(() => {
 })
 
 describe('GcRepositorySettings integrations', () => {
+  it('explains when repository rules, skills, and MCP settings are unavailable', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    const rulesTab = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.rules)
+    if (rulesTab === undefined) throw new Error('Expected Rules, skills & MCP tab')
+
+    await rulesTab.trigger('click')
+
+    const unavailable = wrapper.get('[data-ui="repo.settings.rules.unavailable"]')
+    expect(unavailable.attributes('role')).toBe('status')
+    expect(unavailable.text()).toBe('This view does not yet provide controls to display or edit repository rules, skills and MCP configuration.')
+    expect(wrapper.get('.settings-content h2').text()).toBe(WORKBENCH_COPY.rules)
+  })
+
   it('requires an explicit repository opt-in for weaker OS sandbox isolation', async () => {
     const repository = useRepositoryStore()
     repository.repoPath = '/repo/main'

@@ -46,7 +46,7 @@ export const WORKBENCH_COPY = {
   providerLoadFailed: 'Could not load connected accounts.',
   integrationUnavailable: 'Forge URLs, issue connections and account configuration are not exposed by the application yet.',
   agentUnavailable: 'AgentQ remains a separate prototype. Agent accounts and verified run links are not connected to this repository view yet.',
-  rulesUnavailable: 'Repository rules, skills and MCP settings do not have a storage interface yet.',
+  rulesUnavailable: 'This view does not yet provide controls to display or edit repository rules, skills and MCP configuration.',
   noRepository: 'Open a repository to inspect its settings.',
   worktreeMissing: 'This worktree is no longer available. Refresh the worktree list.',
   invalidDiff: 'The application returned invalid diff data.',

@@ -138,14 +138,7 @@ fn manifest_pin(
     path: &Path,
     target: DaemonArtifactTarget,
 ) -> Result<(String, u64), RemoteConnectError> {
-    #[cfg(feature = "test-support")]
-    if let Some(pin) = TEST_PINS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .map_err(|_| unavailable())?
-        .get(path)
-        .cloned()
-    {
+    if let Some(pin) = registered_test_pin(path)? {
         return Ok(pin);
     }
     let architecture = match target.arch() {
@@ -156,6 +149,21 @@ fn manifest_pin(
     let pin = workspace_runtime::guest_layers::pinned_artifact(architecture, BASE_ARTIFACT)
         .map_err(|_| unavailable())?;
     Ok((pin.manifest_sha256().to_owned(), pin.manifest_bytes()))
+}
+
+#[cfg(feature = "test-support")]
+fn registered_test_pin(path: &Path) -> Result<Option<(String, u64)>, RemoteConnectError> {
+    Ok(TEST_PINS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| unavailable())?
+        .get(path)
+        .cloned())
+}
+
+#[cfg(not(feature = "test-support"))]
+fn registered_test_pin(_path: &Path) -> Result<Option<(String, u64)>, RemoteConnectError> {
+    Ok(None)
 }
 
 #[cfg(feature = "test-support")]

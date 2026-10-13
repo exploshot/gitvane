@@ -157,6 +157,10 @@ impl HeadlessRemoteConnection {
         self.owned.catalog()
     }
 
+    pub fn connected_destination(&self) -> &RemoteDeploymentTarget {
+        self.owned.connected_destination()
+    }
+
     pub fn into_parts(
         self,
     ) -> Result<

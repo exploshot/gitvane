@@ -622,13 +622,14 @@ impl RemoteConnectionService {
             .map_err(|_| RemoteConnectError::InvalidCatalog)?;
         let config = self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?;
         let mut provisioned = window.0.provisioned.lock().await;
-        let intents = lock(&window.0.intents)?;
-        provisioned.retain(|session| intents.contains_key(session));
-        if provisioned.contains(&key) {
-            return Ok(ResourceBundleStatus::Available);
-        }
-        let intent = intents.get(&key).cloned().ok_or(RemoteConnectError::InvalidCatalog)?;
-        drop(intents);
+        let intent = {
+            let intents = lock(&window.0.intents)?;
+            provisioned.retain(|session| intents.contains_key(session));
+            if provisioned.contains(&key) {
+                return Ok(ResourceBundleStatus::Available);
+            }
+            intents.get(&key).cloned().ok_or(RemoteConnectError::InvalidCatalog)?
+        };
         let connected_destination = self
             .0
             .registry

@@ -37,6 +37,8 @@ const STORY = 'story.txt'
 const REBASE_PANEL = 'section[aria-label="Interactive rebase"]'
 const PREPARE_PLAN = 'Prepare plan'
 const BRANCH_MENU = '.repository-switch-menu'
+const PUSH_REFUSAL_TEXT = 'non-fast-forward'
+const PULL_DIVERGED_TEXT = 'The histories have diverged'
 const BRANCH_ALERTS = `${BRANCH_MENU} [role="alert"], .repository-switchers [role="alert"]`
 const REPOSITORY_SOURCE_MENU = '[data-ui="menu-button.panel"]'
 const BRANCH_ACTION_MENU = '[data-ui="repo.command.branch-menu"]'
@@ -252,6 +254,31 @@ async function elementText(selector) {
     return element === null ? null : element.textContent
   }, selector)
 }
+async function messageCentreMatches(expected) {
+  const matches = await browser.execute((needle) => {
+    if (document.querySelector('[data-ui="messages.panel"]') === null) {
+      document.querySelector('[data-ui="messages.trigger"]')?.click()
+      return null
+    }
+    return [...document.querySelectorAll('[data-ui="messages.item"]')]
+      .map(item => item.textContent ?? '').filter(text => text.includes(needle)).join('\n')
+  }, expected)
+  if (matches === null) return null
+  await browser.keys('Escape')
+  await browser.$('[data-ui="messages.panel"]').waitForDisplayed({ reverse: true })
+  return matches
+}
+async function readMessageCentre(expected) {
+  let matches = null
+  await browser.waitUntil(async () => (matches = await messageCentreMatches(expected)) !== null)
+  return matches
+}
+async function waitForMessageCentre(expected, previous) {
+  await browser.waitUntil(async () => {
+    const matches = await messageCentreMatches(expected)
+    return matches !== null && matches !== '' && matches !== previous
+  }, { timeoutMsg: `message centre never reported "${expected}"` })
+}
 async function commandAlertText() {
   return elementText('.command-panel [role="alert"]')
 }
@@ -269,9 +296,6 @@ async function waitForCommandOutcome(condition, staleAlert) {
   } catch (error) {
     throw new Error(`${error.message}; last command status=${JSON.stringify(feedback.status)}; alert=${JSON.stringify(feedback.alert)}`, { cause: error })
   }
-}
-async function waitForCommandStatus(expected, staleAlert) {
-  await waitForCommandOutcome(({ status }) => status !== null && status.includes(expected), staleAlert)
 }
 async function describeRegion(selector) {
   return browser.execute((query) => {
@@ -1002,16 +1026,17 @@ describe('real binary repository workflow', () => {
     await git('commit', '-m', 'Local divergence')
     const localDivergence = await oid(repo)
     await refresh()
+    const priorPushRefusal = await readMessageCentre(PUSH_REFUSAL_TEXT)
     panel = await command('push')
     await selectOption(await panel.$('select'), 'origin')
     await panel.$('form button[type="submit"]').click()
-    await panel.$('[role="alert"]').waitForDisplayed()
+    await waitForMessageCentre(PUSH_REFUSAL_TEXT, priorPushRefusal)
     assert.equal(await oid(remote, MAIN_REF), remoteAdvance)
     assert.equal(await oid(repo), localDivergence)
 
-    const pushRefusal = await commandAlertText()
+    const priorPullRefusal = await readMessageCentre(PULL_DIVERGED_TEXT)
     await choosePullPolicy('fastForwardOnly')
-    await waitForCommandStatus('diverg', pushRefusal)
+    await waitForMessageCentre(PULL_DIVERGED_TEXT, priorPullRefusal)
     assert.equal(await oid(remote, MAIN_REF), remoteAdvance)
     assert.equal(await oid(repo), localDivergence)
     assert.equal((await readFile(join(repo, 'local.txt'), 'utf8')).trim(), 'local divergence')

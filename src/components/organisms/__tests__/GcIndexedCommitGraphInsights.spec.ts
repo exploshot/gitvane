@@ -176,7 +176,7 @@ it('shows reindexed history after an earlier startup index request fails', async
   const wrapper = graph(pinia)
   await vi.advanceTimersByTimeAsync(HISTORY_SETTLE_MS)
   expect(wrapper.find('[data-ui="indexed-history.unavailable"]').exists()).toBe(false)
-  expect(wrapper.get('[data-ui="indexed-history-scroll"]').exists()).toBe(true)
+  expect(wrapper.find('[data-ui="indexed-history-scroll"]').exists()).toBe(true)
 })
 
 it('loads optional heat only for visible indexed rows and brushes dates without a history rewalk', async () => {

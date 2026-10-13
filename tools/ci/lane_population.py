@@ -74,7 +74,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1131)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
-    'git-engine': 'd842f9b35c5309eb4d63c490a3b0e87a6694acf7a498608fae5db165fa33a9c6',
+    'git-engine': 'a3111ad1f380e3dab5d157bce08029f343b7d2b1c04fe636c074015c18012cad',
     'agents': 'f036f291c1cc3d24348b98ece602d22292cc54b19675c91227289848fcaf7fab',
     'ngg': '4bee2f8465e4b27ca59a6a5ac4e807e63adee347fd003970729ea68b69f36d7e',
     'gitvane-core': '899848e23208343b8cb3057f7d21f5467a55e551ff03ca8b314286c684e81329',
@@ -93,15 +93,15 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '22b89c3175e1d5b7e7f794842f1112856b6a8fd5ff66c004b6cb4d4e8eb76e1b',
     'shared-errors': 'b1c86137d20aa24921b6ead30757a6c7f13774913075242ffeba105f50c4529c',
     'shared-types': 'c4734c072acb1c542a5821e2f735fab51c7c0beae5fae0659ec369fc23ccbe55',
-    'workspace-runtime': '3755607a68303940fbec5d89735d9ab8c577a95f7a1d6d04e4cc6c62c981fe53',
+    'workspace-runtime': 'c9ff90ddc6eaa4b320cd0564a8140abc43e7a20372c251f4768b26707dbef6e4',
     'workspace-runtime+lease-test-support': 'faafc070c9eabe5ade508c3e86ec4eab6ae0d06258b9e3c744d8b6e52816c2cf',
     'gitvane-cli': '5b93310914fce68cebb8986e515578f6fcbfc9b67b00dfdadb0291f707b196d3',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {
-    'git-engine': '8a74ada6fac5fe35d6d89408ec8a60fdcf85d36afebeeddf66c6910d0d960aa8',
+    'git-engine': '4a62c903ecd6a8b234cde74c4b65c177ca48df20fd94f41984ce85e01a758974',
     'ngg': 'cb992fa25260a33d8efc72028b9e6d49edc8933b8297aacc3247e12be3bf2930',
-    'workspace-runtime': '391d9135ea050982ae190f0e396c5829886b3a8304e2724b60038427adf600dd',
+    'workspace-runtime': '9ed31b09ad388c3a203abb1b397ebf92d686687db79c6aeb3a0cc6377fe715f4',
     'workspace-runtime+lease-test-support': '8bc8e3359c2a0a535ddd05589faba0918d782df4d30b50c44c71afa43815b166',
     'gitvane-cli': 'b1d3d7f7f40a88775b48327de3ca3790ce40576e50c5e02960d2924f5c582f84',
 }
@@ -122,12 +122,6 @@ REQUIRED_TEST_NAMES = {
     ),
 }
 ADDED_TEST_NAMES = {
-    'git-engine': (
-        'graph_pages::desktop_graph_pages_with_many_refs_stay_within_the_response_budget',
-    ),
-    'workspace-runtime': (
-        'reads::graph_refs_page_dispatches_through_runtime_for_a_captured_snapshot',
-    ),
     'store': (
         'sql_migration_jira_tracker_source::jira_source_migration_rewrites_a_legacy_tracker_and_keeps_it_readable',
     ),

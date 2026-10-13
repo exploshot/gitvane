@@ -255,6 +255,11 @@ fn pin_commit_parents(commit: &Commit<'_>) -> Result<Vec<Oid>, Error> {
         .collect()
 }
 
+struct StreamedPageFrame<'a> {
+    pinned_sha: Option<&'a str>,
+    response_envelope_bytes: usize,
+}
+
 struct StreamedPageBody {
     nodes: Vec<CommitNode>,
     layout: Vec<GraphLayoutRow>,
@@ -2860,8 +2865,10 @@ impl GraphPageStore {
             &session.snapshot,
             &position,
             limit,
-            session.pinned_sha.as_deref(),
-            response_envelope_bytes,
+            StreamedPageFrame {
+                pinned_sha: session.pinned_sha.as_deref(),
+                response_envelope_bytes,
+            },
             &mut checkpoint,
         )?;
         let next_index = position
@@ -2997,8 +3004,10 @@ impl GraphPageStore {
             &snapshot,
             &position,
             request.limit,
-            None,
-            RESPONSE_ENVELOPE_BYTES,
+            StreamedPageFrame {
+                pinned_sha: None,
+                response_envelope_bytes: RESPONSE_ENVELOPE_BYTES,
+            },
             &mut checkpoint,
         )?;
         let next = position
@@ -3053,13 +3062,13 @@ impl GraphPageStore {
         snapshot: &CommitGraphRefSnapshot,
         position: &StreamedLogPosition,
         limit: u32,
-        pinned_sha: Option<&str>,
-        response_envelope_bytes: usize,
+        frame: StreamedPageFrame<'_>,
         checkpoint: &mut F,
     ) -> Result<StreamedPageBody, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
+        let StreamedPageFrame { pinned_sha, response_envelope_bytes } = frame;
         let count = usize::try_from(limit)
             .map_err(|_| invalid("log page limit is not representable"))?
             .checked_add(PAGE_LOOKAHEAD_NODES)

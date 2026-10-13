@@ -75,6 +75,13 @@ else:
         print('fake test started', file=sys.stderr, flush=True)
         import time
         time.sleep(30)
+    if args[0] == 'test' and '--no-run' not in args and os.environ.get('FAKE_TEST_BINARY'):
+        print('    Finished `test` profile [unoptimized] target(s) in 0.01s', file=sys.stderr, flush=True)
+        for name in ('sample-123', 'other-456'):
+            print(f'     Running target/debug/deps/{name} (target/debug/deps/{name})', file=sys.stderr, flush=True)
+            print('running 1 test', flush=True)
+            print('test sample ... ok', flush=True)
+            print('test result: ok. 1 passed; 0 failed', flush=True)
     if os.environ.get('FAIL_BUILD'):
         sys.exit(3)
 '''
@@ -131,26 +138,38 @@ class CargoSnapshotTests(unittest.TestCase):
             ['build', '--workspace', '--message-format=json-render-diagnostics'],
             ['build', '--workspace'],
         ])
+        for arguments in (['test', '--workspace', '--no-run'],
+                          ['test', '--workspace', '--', '--list']):
+            with self.subTest(arguments=arguments):
+                before = len(self.calls())
+                self.run_cargo(arguments=arguments)
+                invoked = [call for call in self.calls()[before:] if call[0] == 'test']
+                self.assertEqual(invoked, [arguments])
 
-    def test_running_test_emits_no_progress_after_artifact_pass(self):
-        expected = ['test_one', 'test_two']
+    def test_running_test_uses_one_cargo_invocation_and_tracks_ordered_binaries(self):
+        profile = tomllib.loads((REPO_ROOT / 'Cargo.toml').read_text())['profile']['test']
+        self.assertEqual(profile['opt-level'], 0)
+        self.assertEqual(profile['debug'], 0)
+        self.assertIs(profile['incremental'], False)
+        self.assertEqual(profile['codegen-units'], 256)
+        self.assertIn(profile['package']['*']['opt-level'], (2, 3))
         process = subprocess.Popen(
             [sys.executable, str(SCRIPT), 'test', '--workspace', '--', '--skip', 'root-only'],
-            cwd=self.root, env=dict(self.env, FAKE_ARTIFACTS=json.dumps(expected), HANG_TEST='1'),
+            cwd=self.root, env=dict(self.env, HANG_TEST='1'),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         observed = b''
         try:
             deadline = time.monotonic() + PROCESS_START_TIMEOUT_SECONDS
             while b'fake test started\n' not in observed and time.monotonic() < deadline:
-                ready, _, _ = select.select([process.stderr], [], [], 0.1)
-                chunk = os.read(process.stderr.fileno(), PIPE_READ_BYTES) if ready else None
+                ready, _, _ = select.select([process.stdout], [], [], 0.1)
+                chunk = os.read(process.stdout.fileno(), PIPE_READ_BYTES) if ready else None
                 if chunk:
                     observed += chunk
                 elif process.poll() is not None:
                     break
             self.assertTrue((self.root / 'test-started').exists(), observed.decode(errors='replace'))
             self.assertIn(b'fake test started\n', observed)
-            ready, _, _ = select.select([process.stderr], [], [], SILENCE_SAMPLE_SECONDS)
+            ready, _, _ = select.select([process.stdout], [], [], SILENCE_SAMPLE_SECONDS)
             self.assertFalse(ready, 'Snapshot produced progress while the test process was silent')
         finally:
             if process.poll() is None:
@@ -160,14 +179,26 @@ class CargoSnapshotTests(unittest.TestCase):
                     pass
             stdout, stderr = process.communicate(timeout=5)
         self.assertEqual(stdout, b'')
-        progress = [line for line in (observed + stderr).decode().splitlines()
-                    if line.startswith('cargo snapshot: artifact ')]
-        self.assertEqual(progress, [f'cargo snapshot: artifact {name}' for name in expected])
         tests = [call for call in self.calls() if call[0] == 'test']
-        self.assertEqual(tests, [
-            ['test', '--workspace', '--no-run', '--message-format=json-render-diagnostics'],
-            ['test', '--workspace', '--', '--skip', 'root-only'],
-        ])
+        self.assertEqual(tests, [['test', '--workspace', '--', '--skip', 'root-only']])
+        measured = subprocess.run([sys.executable, str(SCRIPT), 'test', '--workspace'],
+                                  cwd=self.root, env=dict(self.env, FAKE_TEST_BINARY='1'),
+                                  capture_output=True, text=True)
+        self.assertEqual(measured.returncode, 0, measured.stderr)
+        self.assertEqual(measured.stdout.count('test result: ok. 1 passed; 0 failed'), 2)
+        events = [json.loads(line.removeprefix('cargo snapshot: '))
+                  for line in measured.stderr.splitlines() if line.startswith('cargo snapshot: {')]
+        named = [event for event in events if event['event'] == 'test_binary_done']
+        self.assertEqual([event['binary'] for event in named],
+                         ['target/debug/deps/sample-123', 'target/debug/deps/other-456'])
+        self.assertTrue(all(event['run_elapsed_s'] >= 0 for event in named))
+        self.assertEqual(len([event for event in events if event['event'] == 'cargo_compile_done']), 1)
+        completed = [event for event in events if event['event'] == 'cargo_done']
+        self.assertEqual(len(completed), 1)
+        self.assertGreaterEqual(completed[0]['command_elapsed_s'],
+                                sum(event['run_elapsed_s'] for event in named))
+        self.assertEqual([call for call in self.calls() if call[0] == 'test'][-1],
+                         ['test', '--workspace'])
 
     def calls(self):
         calls = [json.loads(line) for line in (self.root / 'calls.jsonl').read_text().splitlines()]

@@ -7,7 +7,7 @@ import { attentionChip, pullRequestChip } from '@/composables/dashboardSummaryCh
 import { useDashboardAttention } from '@/composables/useDashboardAttention'
 import { DASHBOARD_SUMMARY_COPY as copy } from '@/constants/dashboardSummary'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
-import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
 import type { PrInboxBucket } from '@/types/generated/bindings'
 
@@ -15,7 +15,7 @@ defineProps<{ attentionOnly: boolean; bucket: PrInboxBucket | null }>()
 const emit = defineEmits<{ repositories: []; attention: []; reviews: [bucket: PrInboxBucket] }>()
 
 const { rows, refreshing } = storeToRefs(useDashboardRepositoriesStore())
-const { pages, error, syncError } = storeToRefs(useDashboardPullRequestsStore())
+const { dashboardPages: pages, dashboardError: error, dashboardSyncError: syncError } = storeToRefs(usePullRequestInboxStore())
 const { accounts } = storeToRefs(useProvidersStore())
 const { items, valid, hasStatus } = useDashboardAttention()
 const readyCount = computed(() => rows.value.filter(row => row.phase === 'ready' && row.summary !== null).length)

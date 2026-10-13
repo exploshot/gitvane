@@ -4,6 +4,10 @@ export const DASHBOARD_PR_LIMIT = 4
 export const DASHBOARD_PR_ALL_ID = 'all'
 export const DASHBOARD_PR_BUCKETS: readonly PrInboxBucket[] = ['reviewRequested', 'authored']
 export const DASHBOARD_PR_FILTER: PrInboxFilter = { query: null, includeDrafts: true }
+export const DASHBOARD_PR_EVENT_ERROR_KEY = 'dashboard-pr:events'
+export const DASHBOARD_PR_LOAD_ERROR_KEY = 'dashboard-pr:load'
+export const DASHBOARD_PR_SYNC_ERROR_KEY = 'dashboard-pr:sync'
+export const DASHBOARD_PR_MESSAGE_SUBJECT = 'dashboard'
 export const DASHBOARD_PR_COPY = {
   title: 'Pull requests',
   refresh: 'Refresh',

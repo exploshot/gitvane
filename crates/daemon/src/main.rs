@@ -4,6 +4,10 @@ mod host_transport;
 mod owned_runtime;
 mod owner_channel;
 mod prepare_bootstrap;
+#[cfg(feature = "test-support")]
+#[path = "../tests/support/daemon_worker_backend.rs"]
+mod test_worker_backend;
+mod worker_backend;
 mod worker_catalog;
 
 use daemon_binding::{DaemonReadBinding, WorkerHost};
@@ -54,11 +58,7 @@ const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
 
 fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBackend> {
-    let configured = worker_bundle(config_directory).and_then(|bundle| bundle.worker_backend());
-    match configured {
-        Ok(backend) => backend,
-        Err(error) => Arc::new(agents::microvm::session::MicroVmWorkerBackend::unavailable(error)),
-    }
+    Arc::new(worker_backend::LazyWorkerBackend::new(config_directory.to_owned()))
 }
 
 fn worker_bundle(
@@ -66,7 +66,7 @@ fn worker_bundle(
 ) -> shared_errors::Result<workspace_runtime::agent_run_microvm::MicroVmBundle> {
     let resources = packaged_resource_directory()?.ok_or(shared_errors::Error::MicroVmRefused {
         stage: shared_errors::MicroVmStage::Artifact,
-        reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+        reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
     })?;
     let data = runtime_data_directory(config_directory)?;
     workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resources, &data)

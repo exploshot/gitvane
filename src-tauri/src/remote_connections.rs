@@ -27,6 +27,7 @@ use shared_types::remote_connect::{
     RemoteDirectoryListing, RemoteDirectoryRequest, RemoteDisconnectReason, RemoteLossCause,
     RemoteLossLimit, RemoteRepositoryEvent, SshConfigHosts,
 };
+use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_events::RepositoryInvalidation;
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_leases::LeaseControlOperation;
@@ -134,6 +135,7 @@ pub struct OwnedConnection {
 struct Session {
     client: Arc<Client>,
     catalog: RemoteConnectionCatalog,
+    connected_destination: Option<RemoteDeploymentTarget>,
     owner: RemoteWindow,
     active: AtomicBool,
     published: AtomicBool,
@@ -346,10 +348,37 @@ impl RemoteConnections {
         owner: &RemoteWindow,
         owned: OwnedConnection,
     ) -> ConnectResult<RemotePublication> {
+        self.prepare_with_resource_status(
+            runtime,
+            owner,
+            owned,
+            ResourceBundleStatus::Unknown,
+            None,
+        )
+        .await
+    }
+
+    pub async fn prepare_with_resource_status(
+        &self,
+        runtime: &Handle,
+        owner: &RemoteWindow,
+        owned: OwnedConnection,
+        resource_bundle_status: ResourceBundleStatus,
+        connected_destination: Option<RemoteDeploymentTarget>,
+    ) -> ConnectResult<RemotePublication> {
         let OwnedConnection { client, tunnel, daemon } = owned;
         #[cfg(test)]
         let daemon = DaemonOwner::Prepared(daemon);
-        self.prepare_owned(runtime, owner, client, tunnel, daemon).await
+        self.prepare_owned(
+            runtime,
+            owner,
+            client,
+            tunnel,
+            daemon,
+            resource_bundle_status,
+            connected_destination,
+        )
+        .await
     }
 
     async fn prepare_owned(
@@ -359,6 +388,8 @@ impl RemoteConnections {
         mut client: Client,
         tunnel: SshTunnel,
         daemon: DaemonOwner,
+        resource_bundle_status: ResourceBundleStatus,
+        connected_destination: Option<RemoteDeploymentTarget>,
     ) -> ConnectResult<RemotePublication> {
         let catalog = ProtocolText::try_from(daemon.expected_version().to_owned())
             .map_err(ConnectError::Protocol)
@@ -374,9 +405,10 @@ impl RemoteConnections {
         let outputs = client.take_worker_output();
         let client = Arc::new(client);
         let (catalog, streams) = match (catalog, invalidations, progress, outputs) {
-            (Ok(catalog), Some(invalidations), Some(progress), Some(outputs)) => {
-                (catalog, Streams::new(invalidations, progress, outputs))
-            }
+            (Ok(catalog), Some(invalidations), Some(progress), Some(outputs)) => (
+                catalog.with_resource_bundle_status(resource_bundle_status),
+                Streams::new(invalidations, progress, outputs),
+            ),
             (catalog, _, _, _) => {
                 let primary = match catalog {
                     Err(error) => error,
@@ -392,6 +424,7 @@ impl RemoteConnections {
         let session = Arc::new(Session {
             client,
             catalog,
+            connected_destination,
             owner: owner.clone(),
             active: AtomicBool::new(false),
             published: AtomicBool::new(false),
@@ -459,6 +492,28 @@ impl RemoteConnections {
     ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
         let (response, _origin) = self.request_bound(owner, endpoint, operation).await?;
         Ok(response)
+    }
+
+    pub fn session_key_for_endpoint(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+    ) -> shared_errors::Result<(String, String)> {
+        remote_only(endpoint)?;
+        let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+        let binding = state.read_binding(owner, endpoint)?;
+        Ok(session_key(&binding.session.catalog))
+    }
+
+    pub fn connected_destination_for_endpoint(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+    ) -> shared_errors::Result<RemoteDeploymentTarget> {
+        remote_only(endpoint)?;
+        let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+        let binding = state.read_binding(owner, endpoint)?;
+        binding.session.connected_destination.clone().ok_or(Error::RemoteSessionUnavailable)
     }
 
     pub async fn request_bound(
@@ -1671,6 +1726,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         | "remote_connect_consent_artifact_unapproved"
         | "remote_connect_consent_unreadable"
         | "remote_connect_resource_bundle_unavailable"
+        | "remote_connect_resource_bundle_failed_verification"
         | "remote_connect_invalid_ssh_port"
         | "remote_connect_artifact_rejected"
         | "remote_connect_preparation_failed"

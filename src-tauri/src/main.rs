@@ -278,25 +278,22 @@ fn register_remote_transport(
         daemon_artifacts.len(),
         daemon_artifact_base.display()
     );
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
     let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
         sql_store,
         daemon_artifacts.clone(),
-        Some(
-            app.path()
-                .resource_dir()
-                .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?,
-        ),
+        Some(resource_dir.clone()),
         store::DurableGrantee::Gui,
     ));
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
     // see NGG-273
     let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()?,
-        resource_dir: app
-            .path()
-            .resource_dir()
-            .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?,
         artifacts: daemon_artifacts,
+        resource_dir: Some(resource_dir),
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent: deployment_consent,

@@ -294,6 +294,7 @@ async pruneWorktrees(repoPath: string) : Promise<Result<Worktree[], IpcError>> {
 async listAgentWorktreeLeases(repoPath: string) : Promise<Result<AgentWorktreeLease[], IpcError>> {
 async breakAgentWorktreeLease(repoPath: string, leaseId: string) : Promise<Result<null, IpcError>> {
 async listRemoteWorkerProfiles(repoPath: string) : Promise<Result<RemoteWorkerProfile[], IpcError>> {
+async provisionRemoteWorkerResources(repoPath: string) : Promise<Result<ResourceBundleStatus, IpcError>> {
 async launchRemoteWorker(repoPath: string, profileId: string, taskId: string, input: string) : Promise<Result<RemoteWorkerLaunch, IpcError>> {
 async getWorktreeState(repoPath: string, worktreePath: string) : Promise<Result<WorktreeState, IpcError>> {
 async getWorktreeStates(repoPath: string, paths: string[], lane: JobLane) : Promise<Result<WorktreeStateRead[], IpcError>> {

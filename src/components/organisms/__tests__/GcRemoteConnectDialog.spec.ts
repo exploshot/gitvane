@@ -84,7 +84,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [],
       },
     })
@@ -153,7 +153,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -255,7 +255,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     resolveConnect({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -375,7 +375,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -405,7 +405,7 @@ describe('GcRemoteConnectDialog host list states', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })
@@ -549,13 +549,13 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     remoteStagingPath: '~/.gitvane-stage-abcd1234abcd1234abcd1234abcd1234',
     remoteExecutableName: 'gitvane-daemon', remoteRuntimePath: '/tmp/gv-1000',
     artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0', protocolVersion: REMOTE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
-    resources: [],
+    resources: [], resourceBundleStatus: 'missing',
     runsAsInvokingSshUser: true, stagingRemovedAfterLaunch: true, stagingMayRemainAfterInterruptedUpload: true,
   }
   const SUCCESS_CATALOG = {
     status: 'ok' as const,
     data: {
-      schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'missing',
       repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
     },
   }
@@ -618,6 +618,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     await flushPromises()
     expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(CONSENT_REQUEST)
     expect(commands.connect).toHaveBeenCalledTimes(2)
+    expect(useRemoteConnectionsStore().recordFor(ENDPOINT)?.resourceBundleStatus).toBe('missing')
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(false)
   })

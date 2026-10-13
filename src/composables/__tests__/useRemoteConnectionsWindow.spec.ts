@@ -57,7 +57,7 @@ beforeEach(() => {
   mocks.connect.mockReset().mockResolvedValue({
     status: 'ok',
     data: {
-      schemaVersion: 1, sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1',
+      schemaVersion: 1, sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
       repositories: [{ endpoint: ENDPOINT, grantId: GRANT, label: 'gitvane', repositoryPath: '/home/ada/project' }],
     },
   })

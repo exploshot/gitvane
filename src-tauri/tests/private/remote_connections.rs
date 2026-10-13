@@ -38,6 +38,7 @@ const FIXTURE_CLIENT_NONCE: &str = "fixture-client-nonce";
 const FIXTURE_VERSION: &str = "fixture";
 const FIRST_SEQUENCE: u64 = 1;
 const FIXTURE_GIT_EXIT_CODE: u8 = 1;
+const CLEAN_LAUNCHER_EXIT_CODE: u8 = 0;
 const WIDE_GENERATION: u64 = 9_007_199_254_740_993;
 const FIRST_INVALIDATION_SEQUENCE: &str = "1";
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
@@ -864,13 +865,22 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
     let Fixture { root, handler, server, owned } = Fixture::new().await;
     let (_app_data, registry) = isolated_registry();
     let (owner, emitted) = window();
-    let publication = registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
+    let publication = registry
+        .prepare_fixture_with_status(
+            &Handle::current(),
+            &owner,
+            owned,
+            ResourceBundleStatus::Available,
+        )
+        .await
+        .unwrap();
     let endpoint = publication.session.catalog.repositories()[0].endpoint().to_owned();
     let uncommitted = registry
         .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
         .await;
     assert!(matches!(uncommitted, Err(Error::RemoteSessionUnavailable)));
     let catalog = publication.commit().unwrap();
+    assert_eq!(catalog.resource_bundle_status(), ResourceBundleStatus::Available);
     assert_eq!(catalog.repositories().len(), 1);
     assert_eq!(catalog.repositories()[0].label().as_str(), "Remote fixture");
     let operation = RepositoryOperation::Read(ReadOperation::Branches {});
@@ -1766,6 +1776,16 @@ impl RemoteConnections {
         owner: &RemoteWindow,
         owned: FixtureOwnedConnection,
     ) -> ConnectResult<RemotePublication> {
+        self.prepare_fixture_with_status(runtime, owner, owned, ResourceBundleStatus::Unknown).await
+    }
+
+    async fn prepare_fixture_with_status(
+        &self,
+        runtime: &Handle,
+        owner: &RemoteWindow,
+        owned: FixtureOwnedConnection,
+        resource_bundle_status: ResourceBundleStatus,
+    ) -> ConnectResult<RemotePublication> {
         let FixtureOwnedConnection { client, tunnel, launcher, expected_version } = owned;
         self.prepare_owned(
             runtime,
@@ -1773,6 +1793,28 @@ impl RemoteConnections {
             client,
             tunnel,
             DaemonOwner::Fixture { launcher, expected_version },
+            resource_bundle_status,
+            None,
+        )
+        .await
+    }
+
+    async fn prepare_fixture_with_destination(
+        &self,
+        runtime: &Handle,
+        owner: &RemoteWindow,
+        owned: FixtureOwnedConnection,
+        destination: shared_types::remote_consent::RemoteDeploymentTarget,
+    ) -> ConnectResult<RemotePublication> {
+        let FixtureOwnedConnection { client, tunnel, launcher, expected_version } = owned;
+        self.prepare_owned(
+            runtime,
+            owner,
+            client,
+            tunnel,
+            DaemonOwner::Fixture { launcher, expected_version },
+            ResourceBundleStatus::Missing,
+            Some(destination),
         )
         .await
     }
@@ -1803,6 +1845,32 @@ pub(super) async fn service_connector(
 ) -> (super::service::Connector, Vec<ServiceFixture>) {
     let handlers = (0..count).map(|_| ReadFixture::default()).collect();
     service_connector_with(registry, handlers, entered, release, launcher_exit).await
+}
+pub(super) async fn service_connector_with_destination(
+    registry: Arc<RemoteConnections>,
+    destination: shared_types::remote_consent::RemoteDeploymentTarget,
+) -> (super::service::Connector, ServiceFixture) {
+    let (root, server, owned) =
+        serve(ReadFixture::default(), false, None, CLEAN_LAUNCHER_EXIT_CODE).await;
+    assert_eq!(owned.client.repository_grants().repositories.len(), 1);
+    let fixture = ServiceFixture { root, server };
+    let owned = Mutex::new(Some(owned));
+    let connector: super::service::Connector = Arc::new(move |owner, _intent| {
+        let connection = owned.lock().unwrap().take().expect("one connected fixture");
+        let registry = Arc::clone(&registry);
+        let destination = destination.clone();
+        Box::pin(async move {
+            registry
+                .prepare_fixture_with_destination(
+                    &Handle::current(),
+                    &owner,
+                    connection,
+                    destination,
+                )
+                .await
+        })
+    });
+    (connector, fixture)
 }
 pub(super) async fn service_connector_with<H>(
     registry: Arc<RemoteConnections>,

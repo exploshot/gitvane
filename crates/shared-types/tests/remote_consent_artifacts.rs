@@ -64,4 +64,10 @@ fn discovered_runtime_path_matches_only_the_validated_host_target() {
     assert_eq!(linux_wire["remoteRuntimePath"], "/tmp/gv-1000");
     assert_eq!(linux_arm_wire["remoteRuntimePath"], "/tmp/gv-1000");
     assert_eq!(macos_wire["remoteRuntimePath"], "/private/tmp/gv-501");
+    assert_eq!(linux_wire["artifacts"].as_array().unwrap().len(), 1);
+    assert_eq!(linux_wire["artifacts"][0]["target"], "x86_64-unknown-linux-musl");
+    assert_eq!(linux_arm_wire["artifacts"].as_array().unwrap().len(), 1);
+    assert_eq!(linux_arm_wire["artifacts"][0]["target"], "aarch64-unknown-linux-musl");
+    assert_eq!(macos_wire["artifacts"].as_array().unwrap().len(), 1);
+    assert_eq!(macos_wire["artifacts"][0]["target"], "aarch64-apple-darwin");
 }

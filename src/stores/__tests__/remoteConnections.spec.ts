@@ -1,8 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent } from '@/types/generated/bindings'
-import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent, ResourceBundleStatus } from '@/types/generated/bindings'
+import { REMOTE_CONNECT_FAILURE_COPY, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 
 const commands = vi.hoisted(() => ({
@@ -19,9 +19,10 @@ const DRAFT = { host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/proj
 const SESSION = 'session_a_1234567'
 const ENDPOINT = `remote://${SESSION.length}-${SESSION}-incarnation_12345/grant_12345678901`
 
-function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnectionCatalog {
+function catalog(overrides: Partial<RemoteConnectionCatalog> = {}): RemoteConnectionCatalog & { resourceBundleStatus: ResourceBundleStatus } {
   return {
     schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+    resourceBundleStatus: 'available',
     repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane', repositoryPath: DRAFT.path }],
     ...overrides,
   }
@@ -33,6 +34,42 @@ beforeEach(() => {
 })
 
 describe('useRemoteConnectionsStore connect', () => {
+  it('uses the connected daemon bundle status for a preapproved verified bundle', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: 'available' } })
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    expect(store.recordFor(ENDPOINT)?.resourceBundleStatus).toBe('available')
+  })
+
+  it('reports a failed bundle from a preapproved daemon connection to the message centre', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: 'failedVerification' } })
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    expect(store.recordFor(ENDPOINT)?.resourceBundleStatus).toBe('failedVerification')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('failed verification')
+  })
+
+  it('rejects a connection catalog without a typed bundle status', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: undefined } })
+    const store = useRemoteConnectionsStore()
+    expect(await store.connect(DRAFT)).toBeNull()
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+    expect(useMessagesStore().items.at(-1)?.text).toBe(REMOTE_CONNECT_FAILURE_COPY.invalidCatalog)
+  })
+
+  it.each(['missing', 'failedVerification'] as const)('retains %s guest availability on the connected host', async status => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: { ...catalog(), resourceBundleStatus: status } })
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    expect(store.recordFor(ENDPOINT)?.resourceBundleStatus).toBe(status)
+    await store.connectAgain(ENDPOINT)
+    expect(store.recordFor(ENDPOINT)?.resourceBundleStatus).toBe(status)
+  })
+
   it('keeps the requested repository path in the typed connection catalog', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
@@ -278,6 +315,21 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     expect(load).toHaveBeenCalledWith(newEndpoint, tab)
   })
 
+  it('reports failed verification after automatic reconnect', async () => {
+    const store = await connected()
+    const nextSession = 'session_b_1234567'
+    const newEndpoint = `remote://${nextSession.length}-${nextSession}-incarnation_67890/grant_12345678901`
+    store.applyEvent({
+      schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      event: { type: 'reconnected', catalog: catalog({
+        sessionId: nextSession, incarnation: 'incarnation_67890', resourceBundleStatus: 'failedVerification',
+        repositories: [{ endpoint: newEndpoint, grantId: 'grant_12345678901', label: DRAFT.label, repositoryPath: DRAFT.path }],
+      }) },
+    })
+    expect(store.recordFor(newEndpoint)?.resourceBundleStatus).toBe('failedVerification')
+    expect(useMessagesStore().items.at(-1)?.text).toContain('failed verification')
+  })
+
   it('transitions a connected record to invalidated on an Invalidated event', async () => {
     const store = await connected()
     const event: RemoteRepositoryEvent = {
@@ -440,7 +492,7 @@ describe('useRemoteConnectionsStore loadHostSpecs', () => {
         [SIBLING_ENDPOINT]: {
           endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/sibling', label: 'sibling', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
       },
     })
@@ -464,12 +516,12 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: DRAFT.path, label: 'gitvane', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
         [SIBLING_ENDPOINT]: {
           endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: SIBLING_PATH, label: 'sibling', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
       },
     })
@@ -491,12 +543,12 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [FOREIGN_SESSION_ENDPOINT]: {
           endpoint: FOREIGN_SESSION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/foreign', label: 'foreign', sessionId: 'foreign_session_1',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
         [FOREIGN_INCARNATION_ENDPOINT]: {
           endpoint: FOREIGN_INCARNATION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: '/home/ada/restarted', label: 'restarted', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_99999', daemonVersion: 'daemon-1', health: { status: 'connected' },
+          incarnation: 'incarnation_99999', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
       },
     })
@@ -538,7 +590,7 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
         [AMBIGUOUS_ENDPOINT]: {
           endpoint: AMBIGUOUS_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
           path: SIBLING_PATH, label: 'dup', sessionId: 'session_a_1234567',
-          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
       },
     })

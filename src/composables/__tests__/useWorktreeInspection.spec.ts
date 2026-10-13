@@ -525,12 +525,12 @@ describe('remote worktree inspection', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
         [CHILD_ENDPOINT]: {
           endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
           label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
       },
     })

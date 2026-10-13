@@ -33,6 +33,18 @@ pub async fn prepare_remote_deployment_consent(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn prepare_remote_worker_consent(
+    target: RemoteDeploymentTarget,
+    consent: State<'_, Arc<DeploymentConsentService>>,
+) -> Result<RemoteDeploymentConsentRequest, IpcError> {
+    let ssh_binary = crate::remote_connections::service::discover_ssh_binary()?;
+    let known_hosts = providers_remote::user_known_hosts()
+        .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+    consent.inner().preview_resources(target, ssh_binary, known_hosts).await.map_err(preview_error)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn grant_remote_deployment_consent(
     approved_request: RemoteDeploymentConsentRequest,
     consent: State<'_, Arc<DeploymentConsentService>>,

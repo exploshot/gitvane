@@ -1,14 +1,15 @@
 use crate::remote_consent::DaemonDeploymentConsent;
 use crate::{
     Cancellation, OwnedRemoteDaemon, RemoteClient, SshStagingConfig, SshTunnel, SshTunnelConfig,
-    TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle, discover_ssh_host,
-    prepare_and_launch, prepare_and_launch_with_resources, resolve_ssh_deployment_target,
-    stage_daemon,
+    TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle, discover_ssh_host_for_consent,
+    prepare_and_launch, resolve_ssh_deployment_target, stage_daemon,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
-use shared_types::remote_consent::{MAX_REMOTE_CONSENT_ARTIFACTS, RemoteDeploymentTarget};
+use shared_types::remote_consent::{
+    MAX_REMOTE_CONSENT_ARTIFACTS, RemoteDeploymentTarget, ResourceBundleStatus,
+};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcOperation,
 };
@@ -46,6 +47,7 @@ where
 {
     parts: Option<RemoteConnectionParts<P, R>>,
     catalog: RemoteConnectionCatalog,
+    connected_destination: RemoteDeploymentTarget,
     runtime: Handle,
 }
 impl<P, R> OwnedRemoteConnection<P, R>
@@ -55,6 +57,9 @@ where
 {
     pub fn catalog(&self) -> &RemoteConnectionCatalog {
         &self.catalog
+    }
+    pub fn connected_destination(&self) -> &RemoteDeploymentTarget {
+        &self.connected_destination
     }
     pub fn client(&self) -> Result<&RemoteClient<P, R>> {
         Ok(&self.parts.as_ref().ok_or(Error::SupervisorStopped)?.client)
@@ -164,18 +169,17 @@ where
         intent.port(),
     )?;
     let ssh_binary = config.ssh_binary.clone();
-    let resolved =
-        tokio::task::spawn_blocking(move || resolve_ssh_deployment_target(&ssh_binary, &target))
-            .await
-            .map_err(|_| Error::ConsentUnreadable)??;
+    let resolution_target = target.clone();
+    let resolved = tokio::task::spawn_blocking(move || {
+        resolve_ssh_deployment_target(&ssh_binary, &resolution_target)
+    })
+    .await
+    .map_err(|_| Error::ConsentUnreadable)??;
     let deployment_intent = intent.with_destination(
         intent.host().to_owned(),
         resolved.user().ok_or(Error::ConsentUnreadable)?.to_owned(),
         resolved.port(),
     )?;
-    let request = crate::daemon_deployment_consent_request(resolved.clone(), &config.artifacts)?;
-    let consent_token = config.consent.authorize(&request)?;
-    cancelled(&stop)?;
     let staging = SshStagingConfig {
         ssh_binary: config.ssh_binary.clone(),
         known_hosts: config.known_hosts.clone(),
@@ -184,7 +188,13 @@ where
         pinned_proxy_command: resolved.proxy_command().map(str::to_owned),
         pinned_proxy_jump: resolved.proxy_jump().map(str::to_owned),
     };
-    let capabilities = discover_ssh_host(&staging, &consent_token).await?;
+    let capabilities = discover_ssh_host_for_consent(
+        &target,
+        &resolved,
+        config.ssh_binary.clone(),
+        config.known_hosts.clone(),
+    )
+    .await?;
     cancelled(&stop)?;
     let artifact = config
         .artifacts
@@ -192,28 +202,23 @@ where
         .find(|artifact| artifact.manifest().target() == capabilities.target())
         .cloned()
         .ok_or(Error::UnsupportedHost)?;
-    let resources = match resource_dir {
+    let resource_bundle_status = match resource_dir {
         Some(directory) => {
             let target = capabilities.target();
-            Some(
-                tokio::task::spawn_blocking(move || {
-                    VerifiedResourceBundle::open(&directory, target)
-                })
+            tokio::task::spawn_blocking(move || VerifiedResourceBundle::status(&directory, target))
                 .await
-                .map_err(|_| Error::SupervisorStopped)??,
-            )
+                .map_err(|_| Error::SupervisorStopped)?
         }
-        None => None,
+        None => ResourceBundleStatus::Missing,
     };
-    let resource_consent = resources
-        .as_ref()
-        .map(|bundle| {
-            request
-                .clone()
-                .with_resources(bundle.consent_resources())
-                .and_then(|request| config.consent.authorize(&request))
-        })
-        .transpose()?;
+    let request = crate::daemon_deployment_consent_request(resolved.clone(), &config.artifacts)?
+        .for_discovered_host(
+            capabilities.target(),
+            capabilities.uid(),
+            capabilities.runtime_base(),
+        )?
+        .with_resource_bundle_status(resource_bundle_status);
+    let consent_token = config.consent.authorize(&request)?;
     let staged = stage_daemon(staging, capabilities, artifact, &consent_token).await?;
     if stop.requested() {
         return match staged.cleanup().await {
@@ -221,14 +226,7 @@ where
             Err(cleanup) => Err(combine(Error::Cancelled, cleanup)),
         };
     }
-    let daemon = match resources {
-        Some(bundle) => {
-            let consent = resource_consent.as_ref().ok_or(Error::ConsentMissing)?;
-            prepare_and_launch_with_resources(staged, deployment_intent.clone(), bundle, consent)
-                .await?
-        }
-        None => prepare_and_launch(staged, deployment_intent.clone()).await?,
-    };
+    let daemon = prepare_and_launch(staged, deployment_intent.clone()).await?;
     if stop.requested() {
         return Err(stop_daemon(daemon, Error::Cancelled).await);
     }
@@ -306,7 +304,12 @@ where
     if stop.requested() {
         return cleanup(parts, Err(Error::Cancelled)).await.and_then(|()| Err(Error::Cancelled));
     }
-    Ok(OwnedRemoteConnection { parts: Some(parts), catalog, runtime: Handle::current() })
+    Ok(OwnedRemoteConnection {
+        parts: Some(parts),
+        catalog: catalog.with_resource_bundle_status(resource_bundle_status),
+        connected_destination: resolved,
+        runtime: Handle::current(),
+    })
 }
 fn validate_artifacts(artifacts: &[Arc<VerifiedDaemonArtifact>]) -> Result<()> {
     if artifacts.is_empty() || artifacts.len() > MAX_REMOTE_CONSENT_ARTIFACTS {

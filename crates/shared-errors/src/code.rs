@@ -78,6 +78,7 @@ macro_rules! define_error_codes {
             "remote_connect_consent_artifact_unapproved",
             "remote_connect_consent_unreadable",
             "remote_connect_resource_bundle_unavailable",
+            "remote_connect_resource_bundle_failed_verification",
             "remote_connect_invalid_ssh_port",
             "remote_connect_artifact_rejected",
             "remote_connect_preparation_failed",

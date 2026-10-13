@@ -4,7 +4,7 @@ use providers_remote::{
     StagedDaemon, VerifiedDaemonArtifact, VerifiedResourceBundle, cancel_prepared_runtime,
     connect_owned_remote_with_resources, daemon_deployment_consent_request, deliver_owned,
     discover_ssh_host, prepare_and_launch, prepare_and_launch_with_resources, stage_daemon,
-    verify_daemon_artifact_bundle,
+    stage_remote_resources, verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteConnectError, RemoteConnectPhase};
@@ -33,6 +33,7 @@ const GRANTED_AT: i64 = 1;
 const RENEWED_AT: i64 = 2;
 const PREPARED_FILE_MODE: u32 = 0o600;
 const PREPARED_DIRECTORY_MODE: u32 = 0o700;
+const APP_DATA_DIRECTORY: &str = "gitvane-data";
 
 fn resource_target() -> shared_types::daemon_artifact::DaemonArtifactTarget {
     match std::env::consts::ARCH {
@@ -83,6 +84,7 @@ fn resource_fixture(root: &Path) -> PathBuf {
     });
     fs::write(sidecars.join("manifest.json"), serde_json::to_vec(&sidecar_manifest).unwrap())
         .unwrap();
+    providers_remote::register_resource_bundle_test_pin(&resources).unwrap();
     resources
 }
 
@@ -92,6 +94,10 @@ fn installed_resources(fixture: &Fixture) -> PathBuf {
     )
     .unwrap();
     fixture.root.path().join("home/.gitvane/bin").join(manifest["sha256"].as_str().unwrap())
+}
+
+fn staged_guest_resources(fixture: &Fixture) -> PathBuf {
+    fixture.runtime().parent().unwrap().join(APP_DATA_DIRECTORY).join("guest-image")
 }
 
 fn rewrite_manifest(path: &Path, field: &str, value: serde_json::Value) {
@@ -106,6 +112,22 @@ fn resource_bundle_rejects_invalid_rootfs_digest() {
     let resources = resource_fixture(root.path());
     let manifest = resources.join("guest-image/manifest.json");
     rewrite_manifest(&manifest, "rootfsSha256", serde_json::json!(digest(b"wrong")));
+    providers_remote::register_resource_bundle_test_pin(&resources).unwrap();
+    assert!(matches!(
+        VerifiedResourceBundle::open(&resources, resource_target()),
+        Err(RemoteConnectError::ResourceBundleUnavailable)
+    ));
+}
+
+#[test]
+fn self_consistent_unpinned_guest_bundle_is_not_available() {
+    let root = tempfile::tempdir().unwrap();
+    let resources = resource_fixture(root.path());
+    providers_remote::clear_resource_bundle_test_pin(&resources).unwrap();
+    assert_eq!(
+        VerifiedResourceBundle::status(&resources, resource_target()),
+        shared_types::remote_consent::ResourceBundleStatus::FailedVerification
+    );
     assert!(matches!(
         VerifiedResourceBundle::open(&resources, resource_target()),
         Err(RemoteConnectError::ResourceBundleUnavailable)
@@ -118,6 +140,7 @@ fn resource_bundle_rejects_invalid_shipped_rootfs_length() {
     let resources = resource_fixture(root.path());
     let manifest = resources.join("guest-image/manifest.json");
     rewrite_manifest(&manifest, "rootfsShippedBytes", serde_json::json!(ROOTFS_BYTES.len() - 1));
+    providers_remote::register_resource_bundle_test_pin(&resources).unwrap();
     assert!(matches!(
         VerifiedResourceBundle::open(&resources, resource_target()),
         Err(RemoteConnectError::ResourceBundleUnavailable)
@@ -241,25 +264,42 @@ async fn daemon_only_grant_refuses_guest_resource_upload() {
     .unwrap();
     let request =
         daemon_deployment_consent_request(target, std::slice::from_ref(&artifact)).unwrap();
+    assert!(request.resources().is_empty());
     let grant =
         shared_types::remote_consent::RemoteDeploymentConsentGrant::approve(&request, GRANTED_AT)
             .unwrap();
+    let consent = RecordedGrant(grant);
+    let token = consent.authorize(&request).unwrap();
+    let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let config = SshConnectConfig {
         ssh_binary: fixture.config.ssh_binary.clone(),
         known_hosts: fixture.config.known_hosts.clone(),
-        artifacts: vec![artifact],
+        artifacts: vec![Arc::clone(&artifact)],
         client_version: shared_types::remote_protocol::ProtocolText::try_from("fixture".to_owned())
             .unwrap(),
         limits: providers_remote::TransportLimits::default(),
-        consent: Arc::new(RecordedGrant(grant)),
+        consent: Arc::new(consent),
     };
-    let result = connect_owned_remote_with_resources::<RepositoryOperation, RepositoryResult>(
+    let owner = connect_owned_remote_with_resources::<RepositoryOperation, RepositoryResult>(
         config,
         fixture.config.intent.clone(),
         resources,
     )
-    .await;
+    .await
+    .unwrap();
+    assert_eq!(
+        owner.catalog().resource_bundle_status(),
+        shared_types::remote_consent::ResourceBundleStatus::Available
+    );
+    fixture.marker("serving").await;
+    assert!(!staged_guest_resources(&fixture).exists());
+    let capabilities = discover_ssh_host(&fixture.config, &token).await.unwrap();
+    let result =
+        stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &token)
+            .await;
     assert!(matches!(result, Err(RemoteConnectError::ConsentArtifactUnapproved)));
+    assert!(!staged_guest_resources(&fixture).exists());
+    owner.shutdown().await.unwrap();
     assert!(fixture.stages().is_empty());
 }
 
@@ -321,7 +361,7 @@ async fn cancelled_prepared_runtime_is_discarded_before_staging_cleanup() {
 }
 
 #[tokio::test]
-async fn remote_staged_bundle_refuses_uninstalled_guest_on_fake_host() {
+async fn remote_staged_bundle_reaches_worker_path_and_refuses_unpinned_guest() {
     let fixture = Fixture::new("normal", HELPER);
     assert!(!include_str!("../../../workspace-runtime/src/guest_image_pins.txt").is_empty());
     let resources = resource_fixture(fixture.root.path());
@@ -337,18 +377,45 @@ async fn remote_staged_bundle_refuses_uninstalled_guest_on_fake_host() {
     .unwrap();
     fixture.marker("serving").await;
     let installed = installed_resources(&fixture);
-    let app_data = fixture.root.path().join("app-data");
-    fs::create_dir(&app_data).unwrap();
-    fs::set_permissions(&app_data, fs::Permissions::from_mode(0o700)).unwrap();
+    let app_data = fixture.runtime().parent().unwrap().join(APP_DATA_DIRECTORY);
     assert!(matches!(
         MicroVmBundle::locate(&installed, &app_data),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestLayerUnavailable,
+            reason: MicroVmRefusal::InvalidGuestDigest,
         })
     ));
-    assert_eq!(fs::read(installed.join("guest-image/kernel")).unwrap(), KERNEL_BYTES);
+    assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
+    assert!(!installed.join("guest-image").exists());
     assert_eq!(fs::read(installed.join("sidecars/virtiofsd")).unwrap(), SIDECAR_BYTES);
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn running_daemon_receives_guest_bundle_only_after_contained_task_request() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let consent = resource_token(&fixture, &bundle);
+    let owner =
+        prepare_and_launch(fixture.staged().await, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("serving").await;
+    let installed = installed_resources(&fixture);
+    assert!(!installed.join("guest-image").exists());
+    let capabilities = discover_ssh_host(&fixture.config, &consent).await.unwrap();
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            resource_target(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    stage_remote_resources(fixture.config.clone(), capabilities, artifact, bundle, &consent)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
+    assert!(!installed.join("guest-image").exists());
     owner.shutdown().await.unwrap();
 }
 
@@ -381,7 +448,7 @@ async fn missing_and_mismatched_guest_resources_are_typed_unavailable() {
     .unwrap();
     fixture.marker("serving").await;
     owner.shutdown().await.unwrap();
-    fs::write(installed_resources(&fixture).join("guest-image/kernel"), b"corrupted kernel")
+    fs::write(installed_resources(&fixture).join("sidecars/virtiofsd"), b"corrupted sidecar")
         .unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let consent = resource_token(&fixture, &bundle);

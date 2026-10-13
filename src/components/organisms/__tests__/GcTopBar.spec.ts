@@ -380,7 +380,7 @@ describe('clone modal remote connect handoff', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: CONNECT_ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })

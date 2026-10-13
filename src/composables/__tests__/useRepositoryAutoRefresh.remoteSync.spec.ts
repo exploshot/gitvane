@@ -65,7 +65,7 @@ function setup() {
     connections: {
       [ENDPOINT]: {
         endpoint: ENDPOINT, host: 'box-96core', user: null, port: 22, path: '/home/ada/project', label: 'gitvane',
-        sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1', health: { status: 'connected' },
+        sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
       },
     },
   })

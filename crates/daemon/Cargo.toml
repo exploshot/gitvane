@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 agents = { workspace = true }
 agent-mcp = { workspace = true }
@@ -24,6 +27,7 @@ gitvane-core = { workspace = true }
 store = { workspace = true }
 
 [dev-dependencies]
+gitvane-daemon = { path = ".", features = ["test-support"] }
 clap = { workspace = true }
 futures-util = { workspace = true, features = ["sink"] }
 git2 = { workspace = true }

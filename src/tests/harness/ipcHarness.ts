@@ -390,6 +390,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   resolveLocalRepositoryId: notFixtured('resolveLocalRepositoryId'),
   registerWindow: notFixtured('registerWindow'),
   listRemoteWorkerProfiles: notFixtured('listRemoteWorkerProfiles'),
+  provisionRemoteWorkerResources: notFixtured('provisionRemoteWorkerResources'),
   launchRemoteWorker: notFixtured('launchRemoteWorker'),
   subscribeRemoteWorkerOutput: notFixtured('subscribeRemoteWorkerOutput'),
   acknowledgeRemoteWorkerOutput: notFixtured('acknowledgeRemoteWorkerOutput'),

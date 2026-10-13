@@ -11,7 +11,7 @@ use providers_remote::{
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentGrant, RemoteDeploymentConsentList, RemoteDeploymentConsentRequest,
-    RemoteDeploymentTarget,
+    RemoteDeploymentTarget, ResourceBundleStatus,
 };
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
@@ -102,7 +102,18 @@ impl DeploymentConsentService {
         ssh_binary: PathBuf,
         known_hosts: PathBuf,
     ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
-        let request = self.discover_request(target, ssh_binary, known_hosts).await?;
+        let request = self.discover_request(target, ssh_binary, known_hosts, false).await?;
+        self.remember_preview(request.clone())?;
+        Ok(request)
+    }
+
+    pub async fn preview_resources(
+        &self,
+        target: RemoteDeploymentTarget,
+        ssh_binary: PathBuf,
+        known_hosts: PathBuf,
+    ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
+        let request = self.discover_request(target, ssh_binary, known_hosts, true).await?;
         self.remember_preview(request.clone())?;
         Ok(request)
     }
@@ -112,6 +123,7 @@ impl DeploymentConsentService {
         target: RemoteDeploymentTarget,
         ssh_binary: PathBuf,
         known_hosts: PathBuf,
+        include_resources: bool,
     ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
         let permit = Arc::clone(&self.preview_capacity)
             .try_acquire_owned()
@@ -129,23 +141,32 @@ impl DeploymentConsentService {
         let host = discover_ssh_host_for_consent(&target, &resolved, ssh_binary, known_hosts)
             .await
             .map_err(ConsentPreviewFailure::Discovery)?;
-        let mut request = request
+        let request = request
             .for_discovered_host(host.target(), host.uid(), host.runtime_base())
             .map_err(ConsentPreviewFailure::Discovery)?;
-        if let Some(directory) = &self.resource_dir {
+        let (status, resources) = if let Some(directory) = &self.resource_dir {
             let directory = directory.clone();
             let target = host.target();
-            let resources = tokio::task::spawn_blocking(move || {
-                VerifiedResourceBundle::open(&directory, target)
-                    .map(|bundle| bundle.consent_resources())
+            tokio::task::spawn_blocking(move || {
+                let status = VerifiedResourceBundle::status(&directory, target);
+                if !include_resources || status != ResourceBundleStatus::Available {
+                    return (status, None);
+                }
+                match VerifiedResourceBundle::open(&directory, target) {
+                    Ok(bundle) => (status, Some(bundle.consent_resources())),
+                    Err(_) => (ResourceBundleStatus::FailedVerification, None),
+                }
             })
             .await
             .map_err(|_| Error::Ipc { detail: PREVIEW_UNAVAILABLE.to_owned() })?
-            .map_err(ConsentPreviewFailure::Discovery)?;
-            request =
-                request.with_resources(resources).map_err(ConsentPreviewFailure::Discovery)?;
+        } else {
+            (ResourceBundleStatus::Missing, None)
+        };
+        let request = request.with_resource_bundle_status(status);
+        match resources {
+            Some(resources) => request.with_resources(resources).map_err(Into::into),
+            None => Ok(request),
         }
-        Ok(request)
     }
 
     pub async fn grant_revalidated(
@@ -155,7 +176,14 @@ impl DeploymentConsentService {
         ssh_binary: PathBuf,
         known_hosts: PathBuf,
     ) -> std::result::Result<RemoteDeploymentConsentGrant, ConsentPreviewFailure> {
-        let fresh_request = self.discover_request(original_target, ssh_binary, known_hosts).await?;
+        let fresh_request = self
+            .discover_request(
+                original_target,
+                ssh_binary,
+                known_hosts,
+                !approved_request.resources().is_empty(),
+            )
+            .await?;
         if fresh_request != approved_request {
             return Err(Error::Validation { reason: PREVIEW_MISMATCH.to_owned() }.into());
         }

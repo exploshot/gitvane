@@ -41,7 +41,7 @@ function mountModal() {
 function connectSession(connections: ReturnType<typeof useRemoteConnectionsStore>) {
   connections.connections[ENDPOINT] = {
     endpoint: ENDPOINT, host: 'host', user: 'user', port: 22, path: '/srv/repo', label: 'repo',
-    sessionId: SESSION, incarnation: INCARNATION, daemonVersion: '1.0.0', health: { status: 'connected' },
+    sessionId: SESSION, incarnation: INCARNATION, daemonVersion: '1.0.0', resourceBundleStatus: 'available', health: { status: 'connected' },
   }
 }
 

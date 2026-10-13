@@ -2,12 +2,17 @@
 use providers_remote::{
     AuthSecret, Cancellation, DaemonDeploymentConsent, DeploymentConsentToken, ReadHandler,
     RemoteServer, SshConnectConfig, SshStagingConfig, StagedDaemon, TransportLimits,
-    VerifiedDaemonArtifact, connect_owned_remote, daemon_deployment_consent_request,
-    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle,
+    VerifiedDaemonArtifact, VerifiedResourceBundle, connect_owned_remote,
+    connect_owned_remote_with_resources, daemon_deployment_consent_request, discover_ssh_host,
+    stage_daemon, verify_daemon_artifact_bundle,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+    ResourceBundleStatus,
+};
 use shared_types::remote_protocol::*;
 use std::fs;
 use std::io::Read;
@@ -27,6 +32,7 @@ const SUB_FLOOR_GRANT: &str = "short-grant";
 const OWNER_BEFORE_TUNNEL_MODE: &str = "ownerbeforetunnel";
 const OWNER_BEFORE_TUNNEL_MARKER: &str = "owner-before-tunnel";
 const AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE: &str = "authfail-ownerbeforetunnel";
+const GRANTED_AT: i64 = 1;
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -114,6 +120,42 @@ impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
     ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
         Ok(())
     }
+}
+struct RecordedDeploymentConsent(RemoteDeploymentConsentGrant);
+impl DaemonDeploymentConsent for RecordedDeploymentConsent {
+    fn evaluate(
+        &self,
+        request: &RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
+        if self.0.authorizes(request) {
+            Ok(())
+        } else {
+            Err(shared_errors::RemoteConnectError::ConsentArtifactUnapproved)
+        }
+    }
+}
+
+fn daemon_only_config(
+    fixture: &bootstrap::Fixture,
+    status: ResourceBundleStatus,
+) -> SshConnectConfig {
+    let mut config = config(fixture);
+    let target = RemoteDeploymentTarget::new(
+        fixture.config.intent.host().to_owned(),
+        fixture.config.intent.user().map(str::to_owned),
+        fixture.config.intent.port(),
+    )
+    .unwrap();
+    let uid = rustix::process::geteuid().as_raw();
+    let host_target = config.artifacts[0].manifest().target();
+    let request = daemon_deployment_consent_request(target, &config.artifacts)
+        .unwrap()
+        .for_discovered_host(host_target, uid, &format!("/tmp/gv-{uid}"))
+        .unwrap()
+        .with_resource_bundle_status(status);
+    let grant = RemoteDeploymentConsentGrant::approve(&request, GRANTED_AT).unwrap();
+    config.consent = Arc::new(RecordedDeploymentConsent(grant));
+    config
 }
 fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
     assert!(matches!(
@@ -279,6 +321,64 @@ async fn common_attempt_forwards_prepared_socket_and_authenticates_its_generated
     fixture.marker("stopped").await;
     assert!(!fixture.runtime().exists());
     assert!(!local.parent().unwrap().exists());
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn missing_guest_bundle_connects_and_authenticates_daemon_only() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "normal").unwrap();
+    let resources = fixture.root.path().join("empty-resources");
+    fs::create_dir(&resources).unwrap();
+    let config = daemon_only_config(&fixture, ResourceBundleStatus::Missing);
+    let target = config.artifacts[0].manifest().target();
+    assert_eq!(VerifiedResourceBundle::status(&resources, target), ResourceBundleStatus::Missing);
+    let owned = connect_owned_remote_with_resources::<Operation, u32>(
+        config,
+        fixture.config.intent.clone(),
+        resources,
+    )
+    .await
+    .unwrap();
+    assert_eq!(owned.catalog().repositories().len(), 1);
+    assert_eq!(owned.catalog().resource_bundle_status(), ResourceBundleStatus::Missing);
+    owned.shutdown().await.unwrap();
+    fixture.marker("stopped").await;
+    assert!(fixture.stages().is_empty());
+}
+
+#[tokio::test]
+async fn tampered_guest_bundle_connects_and_authenticates_daemon_only() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "normal").unwrap();
+    let resources = fixture.root.path().join("tampered-resources");
+    let guest = resources.join("guest-image");
+    fs::create_dir_all(&guest).unwrap();
+    fs::write(guest.join("manifest.json"), b"tampered manifest").unwrap();
+    let config = daemon_only_config(&fixture, ResourceBundleStatus::FailedVerification);
+    let target = config.artifacts[0].manifest().target();
+    let dangling_resources = fixture.root.path().join("dangling-resources");
+    std::os::unix::fs::symlink(fixture.root.path().join("absent-resources"), &dangling_resources)
+        .unwrap();
+    assert_eq!(
+        VerifiedResourceBundle::status(&dangling_resources, target),
+        ResourceBundleStatus::FailedVerification
+    );
+    assert_eq!(
+        VerifiedResourceBundle::status(&resources, target),
+        ResourceBundleStatus::FailedVerification
+    );
+    let owned = connect_owned_remote_with_resources::<Operation, u32>(
+        config,
+        fixture.config.intent.clone(),
+        resources,
+    )
+    .await
+    .unwrap();
+    assert_eq!(owned.catalog().repositories().len(), 1);
+    assert_eq!(owned.catalog().resource_bundle_status(), ResourceBundleStatus::FailedVerification);
+    owned.shutdown().await.unwrap();
+    fixture.marker("stopped").await;
     assert!(fixture.stages().is_empty());
 }
 

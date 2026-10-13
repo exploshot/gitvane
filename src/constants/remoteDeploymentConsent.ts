@@ -33,6 +33,8 @@ export function truncatedSha256(value: string): string {
 
 export const REMOTE_CONSENT_COPY = {
   title: 'Approve remote deployment',
+  containedTitle: 'Approve contained worker resources',
+  containedIntro: 'Review the verified guest resources needed for this contained task. They will be staged on this host after approval.',
   reapprovalTitle: 'Approve the updated daemon build',
   firstApprovalIntro: 'GitVane has not been approved to deploy its remote daemon to this host yet. Review exactly what will happen, then approve or decline.',
   // see NGG-277: consentArtifactUnapproved means an EARLIER approval exists
@@ -53,12 +55,18 @@ export const REMOTE_CONSENT_COPY = {
   configuredPort: 'From SSH configuration',
   defaultUser: '(your SSH login)',
   stagingHeading: 'What gets written to the host',
+  installedDaemonHeading: 'Installed daemon build',
+  containedCleanup: 'The guest image remains in the private runtime data directory; sidecars remain in the private daemon installation. Temporary upload files are removed after staging completes; an interrupted upload may leave partial resources behind.',
   stagingPath: 'Staging path',
   executableName: 'Executable name',
   runtimePath: 'Runtime path',
   runsAsUser: 'Runs as your own SSH account — GitVane does not escalate privileges on this host.',
   artifactsHeading: 'Daemon build being approved',
   resourcesHeading: 'Guest resources being approved',
+  containedMissing: 'Contained tasks are unavailable while the guest resource bundle is missing. A task request checks again before launch.',
+  containedFailedVerification: 'Contained tasks are unavailable on this host: the guest resource bundle failed verification.',
+  containedAvailable: 'Verified guest resources are ready to stage when a contained task is requested.',
+  containedUnknown: 'Contained task availability has not been checked.',
   resourcePath: 'File',
   artifactTarget: 'Platform',
   artifactVersion: 'Version',
@@ -76,6 +84,15 @@ export const REMOTE_CONSENT_COPY = {
   declineLabel: 'Decline and close without approving',
   grantFailedPrefix: 'Could not record your approval: ',
 } as const
+
+export function remoteContainedTaskAvailability(status: 'unknown' | 'missing' | 'failedVerification' | 'available'): string {
+  switch (status) {
+    case 'missing': return REMOTE_CONSENT_COPY.containedMissing
+    case 'failedVerification': return REMOTE_CONSENT_COPY.containedFailedVerification
+    case 'available': return REMOTE_CONSENT_COPY.containedAvailable
+    case 'unknown': return REMOTE_CONSENT_COPY.containedUnknown
+  }
+}
 
 export function remoteConsentPrepareErrorMessage(error: IpcError): string {
   const failure = error.remoteConnect

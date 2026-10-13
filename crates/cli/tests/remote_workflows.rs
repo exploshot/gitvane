@@ -1,5 +1,5 @@
 use clap::Parser;
-use gitvane_cli::commands::remote_host::{RemoteHostProbe, connect_failure};
+use gitvane_cli::commands::remote_host::{RemoteHostCommand, RemoteHostProbe, connect_failure};
 use gitvane_cli::reply::{EXIT_CREDENTIAL, EXIT_REFUSED, Reply};
 use gitvane_cli::{Cli, Command};
 use serde_json::Value;
@@ -21,6 +21,8 @@ use std::process::Command as Process;
 use crate::common;
 
 const VALID_INTENT: &str = r#"{"schemaVersion":1,"host":"fixture.example.test","user":null,"port":22,"repository":{"label":"Fixture","path":"/srv/repo"}}"#;
+const ARTIFACT_DIRECTORY: &str = "/tmp/fixture-artifacts";
+const RESOURCE_DIRECTORY: &str = "/tmp/fixture-resources";
 
 #[test]
 fn remote_host_connect_result_is_a_probe_without_a_session_handle() {
@@ -80,6 +82,38 @@ fn remote_host_commands_parse_without_repository_selection() {
     let output =
         Cli::try_parse_from(["gv", "remote-host", "output", "--subscription", "42"]).unwrap();
     assert!(matches!(output.command, Command::RemoteHost { .. }));
+}
+
+#[test]
+fn remote_host_connect_forwards_the_parsed_resource_directory() {
+    let cli = Cli::try_parse_from([
+        "gv",
+        "remote-host",
+        "connect",
+        "--intent",
+        VALID_INTENT,
+        "--artifact-dir",
+        ARTIFACT_DIRECTORY,
+        "--resource-dir",
+        RESOURCE_DIRECTORY,
+    ])
+    .unwrap();
+    let Command::RemoteHost { command: RemoteHostCommand::Connect { connection } } = cli.command
+    else {
+        panic!("remote host connect command required");
+    };
+    assert_eq!(connection.resource_dir.as_deref(), Some(std::path::Path::new(RESOURCE_DIRECTORY)));
+
+    let source = include_str!("../src/commands/remote_host.rs");
+    let connect = source
+        .split("pub(crate) async fn connect(")
+        .nth(1)
+        .unwrap()
+        .split("fn primary_endpoint(")
+        .next()
+        .unwrap();
+    let compact = connect.split_whitespace().collect::<String>();
+    assert!(compact.contains("connect_headless_with_resources(config,intent,args.resource_dir)"));
 }
 
 #[test]

@@ -11,7 +11,7 @@ import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import type { RemoteDeploymentConsentRequest, RemoteDeploymentTarget } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
+  prepareRemoteDeploymentConsent: vi.fn(), prepareRemoteWorkerConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -35,19 +35,24 @@ const REQUEST: RemoteDeploymentConsentRequest = {
     sha256: 'a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff',
     byteLength: 14_088_336,
   }],
-  resources: [{ path: 'guest-image/kernel', sha256: 'b'.repeat(64), byteLength: 1024 }],
+  resources: [],
+  resourceBundleStatus: 'available',
   runsAsInvokingSshUser: true,
   stagingRemovedAfterLaunch: true,
   stagingMayRemainAfterInterruptedUpload: true,
+}
+const RESOURCE_REQUEST: RemoteDeploymentConsentRequest = {
+  ...REQUEST, resources: [{ path: 'guest-image/kernel', sha256: 'b'.repeat(64), byteLength: 1024 }],
 }
 
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
   commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: REQUEST })
+  commands.prepareRemoteWorkerConsent.mockResolvedValue({ status: 'ok', data: RESOURCE_REQUEST })
 })
 
-function mountModal(props: { open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }) {
+function mountModal(props: { open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean; contained?: boolean }) {
   return mount(GcRemoteConsentModal, { props, attachTo: document.body, global: { stubs: { teleport: true } } })
 }
 
@@ -60,6 +65,52 @@ function mountModalTeleported(props: { open: boolean; target: RemoteDeploymentTa
 }
 
 describe('GcRemoteConsentModal', () => {
+  it('previews guest resources only after a contained task asks for fresh approval', async () => {
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: true, contained: true })
+    await flushPromises()
+    expect(commands.prepareRemoteWorkerConsent).toHaveBeenCalledWith(TARGET)
+    expect(commands.prepareRemoteDeploymentConsent).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="remote-consent.resources"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain(REMOTE_CONSENT_COPY.containedTitle)
+  })
+
+  it('refuses a contained resource approval when no verified bundle can be staged', async () => {
+    commands.prepareRemoteWorkerConsent.mockResolvedValue({ status: 'ok', data: REQUEST })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: true, contained: true })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeDefined()
+    expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
+  })
+  it('labels contained tasks unavailable when a host has no guest bundle while allowing daemon approval', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { ...REQUEST, resources: [], resourceBundleStatus: 'missing' },
+    })
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, host: TARGET.host, user: TARGET.user,
+        port: TARGET.port, artifacts: REQUEST.artifacts, resources: [], grantedAtUnixSeconds: 1_700_000_000 },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.contained-availability"]').text()).toContain('unavailable')
+    expect(wrapper.find('[data-ui="remote-consent.resources"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="remote-consent.artifact"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(expect.objectContaining({ resources: [] }))
+    expect(wrapper.emitted('approve')).toHaveLength(1)
+  })
+
+  it('reports failed bundle verification to the message centre and keeps daemon approval available', async () => {
+    commands.prepareRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { ...REQUEST, resources: [], resourceBundleStatus: 'failedVerification' },
+    })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.contained-availability"]').text()).toContain('failed verification')
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeUndefined()
+    expect(useMessagesStore().items.at(-1)?.text).toContain('failed verification')
+  })
+
   it('shows an inherited port as an SSH configuration choice', async () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({
       status: 'ok', data: { ...REQUEST, port: SSH_CONFIG_PORT },
@@ -72,17 +123,18 @@ describe('GcRemoteConsentModal', () => {
   })
 
   it('prepares and renders the host, remote path, version and digest from the DTO', async () => {
-    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: true, contained: true })
     await flushPromises()
-    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith(TARGET)
+    expect(commands.prepareRemoteWorkerConsent).toHaveBeenCalledWith(TARGET)
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe('box-96core')
-    expect(wrapper.get('[data-ui="remote-consent.staging-path"]').text()).toBe(REQUEST.remoteStagingPath)
+    expect(wrapper.find('[data-ui="remote-consent.staging-path"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="remote-consent.cleanup-text"]').text()).toBe(REMOTE_CONSENT_COPY.containedCleanup)
     expect(wrapper.get('[data-ui="remote-consent.artifact-version"]').text()).toBe('0.9.0')
     expect(wrapper.get('[data-ui="remote-consent.artifact"]').classes()).toContain('gc-surface--padding-sm')
     expect(wrapper.get('[data-ui="remote-consent.artifact-digest"]').attributes('title')).toBe(REQUEST.artifacts[0]!.sha256)
     expect(wrapper.get('[data-ui="remote-consent.resource"]').text()).toContain('guest-image/kernel')
     expect(wrapper.get('[data-ui="remote-consent.resource"]').classes()).toContain('gc-surface--raised')
-    expect(wrapper.get('[data-ui="remote-consent.resource"] dd[title]').attributes('title')).toBe(REQUEST.resources[0]!.sha256)
+    expect(wrapper.get('[data-ui="remote-consent.resource"] dd[title]').attributes('title')).toBe(RESOURCE_REQUEST.resources[0]!.sha256)
     expect(wrapper.get('[data-ui="remote-consent.runs-as-user"]').text()).toBe(REMOTE_CONSENT_COPY.runsAsUser)
   })
 

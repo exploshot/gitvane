@@ -131,39 +131,8 @@ impl StagedDaemon {
         stop: Cancellation,
     ) -> Result<()> {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
-        for resource in bundle.into_files() {
-            let mut random = [0_u8; 16];
-            getrandom::fill(&mut random).map_err(|_| Error::ResourceBundleUnavailable)?;
-            let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-            let mut arguments = lease.capabilities.arguments();
-            arguments.extend([
-                lease.artifact.manifest().sha256().to_owned(),
-                resource.name.to_owned(),
-                resource.length.to_string(),
-                resource.digest,
-                nonce,
-            ]);
-            let capture = execute(
-                &lease.capabilities.trust,
-                RESOURCE,
-                &arguments,
-                Input::File(resource.file),
-                stop.clone(),
-                Phase::Upload,
-            )
-            .await?;
-            match capture.status {
-                Err(Error::Exited { code: Some(POLICY_REFUSAL_EXIT), .. }) => {
-                    return Err(Error::ResourceBundleUnavailable);
-                }
-                Err(error) => return Err(error),
-                Ok(()) if !capture.stdout.is_empty() => {
-                    return Err(Error::ResourceBundleUnavailable);
-                }
-                Ok(()) => {}
-            }
-        }
-        Ok(())
+        stage_resource_files(&lease.capabilities, lease.artifact.manifest().sha256(), bundle, stop)
+            .await
     }
     pub(crate) async fn discard_prepared(&self, runtime_directory: &str) -> Result<()> {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
@@ -190,6 +159,72 @@ impl StagedDaemon {
         let task = lease.runtime_handle.clone().spawn(cleanup_lease(lease));
         observe(task, Phase::Shutdown).await
     }
+}
+
+pub async fn stage_remote_resources(
+    config: SshStagingConfig,
+    capabilities: SshHostCapabilities,
+    artifact: Arc<VerifiedDaemonArtifact>,
+    bundle: VerifiedResourceBundle,
+    consent: &DeploymentConsentToken,
+) -> Result<()> {
+    if validate(&config)? != capabilities.trust {
+        return Err(invalid("capability_destination"));
+    }
+    if artifact.manifest().target() != capabilities.target {
+        return Err(shared_errors::DaemonArtifactError::TargetMismatch.into());
+    }
+    ensure_consent_target(consent, &capabilities.trust)?;
+    consent.ensure_artifact(&artifact)?;
+    consent.ensure_resources(&bundle)?;
+    stage_resource_files(
+        &capabilities,
+        artifact.manifest().sha256(),
+        bundle,
+        Cancellation::default(),
+    )
+    .await
+}
+
+async fn stage_resource_files(
+    capabilities: &SshHostCapabilities,
+    artifact_digest: &str,
+    bundle: VerifiedResourceBundle,
+    stop: Cancellation,
+) -> Result<()> {
+    for resource in bundle.into_files() {
+        let mut random = [0_u8; 16];
+        getrandom::fill(&mut random).map_err(|_| Error::ResourceBundleUnavailable)?;
+        let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut arguments = capabilities.arguments();
+        arguments.extend([
+            artifact_digest.to_owned(),
+            resource.name.to_owned(),
+            resource.length.to_string(),
+            resource.digest,
+            nonce,
+        ]);
+        let capture = execute(
+            &capabilities.trust,
+            RESOURCE,
+            &arguments,
+            Input::File(resource.file),
+            stop.clone(),
+            Phase::Upload,
+        )
+        .await?;
+        match capture.status {
+            Err(Error::Exited { code: Some(POLICY_REFUSAL_EXIT), .. }) => {
+                return Err(Error::ResourceBundleUnavailable);
+            }
+            Err(error) => return Err(error),
+            Ok(()) if !capture.stdout.is_empty() => {
+                return Err(Error::ResourceBundleUnavailable);
+            }
+            Ok(()) => {}
+        }
+    }
+    Ok(())
 }
 impl Drop for StagedDaemon {
     fn drop(&mut self) {

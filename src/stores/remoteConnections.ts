@@ -4,12 +4,13 @@ import { toRaw } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
-  REMOTE_CONNECT_COPY, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
+  REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION, SSH_CONFIG_PORT,
   remoteConnectFailureDetails,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
+import { REMOTE_CONSENT_COPY, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -17,6 +18,7 @@ import { commands } from '@/api/ipcCommands'
 import type {
   InvalidationKind, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
   RemoteDisconnectReason, RemoteHostSpecs, RemoteLossCause, RemoteRepositoryEvent,
+  ResourceBundleStatus,
 } from '@/types/generated/bindings'
 
 export interface RemoteConnectDraft {
@@ -43,7 +45,15 @@ export interface RemoteConnectionRecord {
   sessionId: string
   incarnation: string
   daemonVersion: string
+  resourceBundleStatus: ResourceBundleStatus
   health: RemoteConnectionHealth
+}
+
+const RESOURCE_BUNDLE_STATUSES = new Set<ResourceBundleStatus>(['unknown', 'missing', 'failedVerification', 'available'])
+
+function catalogResourceBundleStatus(catalog: RemoteConnectionCatalog): ResourceBundleStatus | null {
+  const status = (catalog as RemoteConnectionCatalog & { resourceBundleStatus?: ResourceBundleStatus }).resourceBundleStatus
+  return status !== undefined && RESOURCE_BUNDLE_STATUSES.has(status) ? status : null
 }
 
 function publishConnectFailure(draft: RemoteConnectDraft, message: string): void {
@@ -51,6 +61,12 @@ function publishConnectFailure(draft: RemoteConnectDraft, message: string): void
   useMessagesStore().add({ key: `remote-connect:${subject}`,
     identity: { kind: 'remote-connect', subject }, severity: 'error',
     source: REMOTE_CONNECT_COPY.connectFailed, text: message })
+}
+
+function publishBundleVerificationFailure(host: string, user: string | null, port: number): void {
+  useMessagesStore().add({ key: `remote-consent:bundle:${remoteDeploymentConsentKey({ host, user, port })}`,
+    severity: 'error', source: REMOTE_CONSENT_COPY.title,
+    text: REMOTE_CONSENT_COPY.containedFailedVerification })
 }
 
 function publishDisconnect(record: RemoteConnectionRecord): void {
@@ -228,6 +244,11 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           publishConnectFailure(draft, message)
           return null
         }
+        const connectedResourceBundleStatus = catalogResourceBundleStatus(result.data)
+        if (connectedResourceBundleStatus === null) throw new Error(REMOTE_CONNECT_FAILURE_COPY.invalidCatalog)
+        if (connectedResourceBundleStatus === 'failedVerification') {
+          publishBundleVerificationFailure(draft.host, intent.user, draft.port)
+        }
         for (const repository of result.data.repositories) {
           this.connections[repository.endpoint] = {
             endpoint: repository.endpoint,
@@ -239,6 +260,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
             sessionId: result.data.sessionId,
             incarnation: result.data.incarnation,
             daemonVersion: result.data.daemonVersion,
+            resourceBundleStatus: connectedResourceBundleStatus,
             health: { status: 'connected' },
           }
         }
@@ -288,8 +310,10 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       }
       if (event.event.type === 'reconnected') {
         const binding = event.event.catalog.repositories[0]
+        const resourceBundleStatus = catalogResourceBundleStatus(event.event.catalog)
         if (event.event.catalog.repositories.length !== 1 || binding === undefined
-          || binding.label !== record.label || this.connections[binding.endpoint] !== undefined) {
+          || binding.label !== record.label || this.connections[binding.endpoint] !== undefined
+          || resourceBundleStatus === null) {
           record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
           publishDisconnect(record)
           return
@@ -306,7 +330,11 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         this.connections[binding.endpoint] = {
           ...record, endpoint: binding.endpoint, sessionId: event.event.catalog.sessionId,
           incarnation: event.event.catalog.incarnation, daemonVersion: event.event.catalog.daemonVersion,
+          resourceBundleStatus,
           health: { status: 'connected' },
+        }
+        if (resourceBundleStatus === 'failedVerification') {
+          publishBundleVerificationFailure(record.host, record.user, record.port)
         }
         const repository = useRepositoryStore()
         for (const tab of tabs) {

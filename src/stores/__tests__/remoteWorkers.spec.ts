@@ -5,15 +5,18 @@ import { flushPromises, mount } from '@vue/test-utils'
 import GcRemoteWorkerPanel from '@/components/organisms/GcRemoteWorkerPanel.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
+import { useMessagesStore } from '@/stores/messages'
 import { WORKER_COPY, WORKER_LIMITS, workerOutcomeLabel } from '@/constants/remoteWorkers'
 import type { RemoteWorkerOutcome, RemoteWorkerOutputEvent } from '@/types/generated/bindings'
 
 const fixture = vi.hoisted(() => ({
-  connection: { sessionId: 'session-123456789', incarnation: 'incarnation-123456', health: { status: 'connected' } } as { sessionId: string; incarnation: string; health: { status: string } } | null,
+  connection: { host: 'fixture-host', user: null, port: 22, sessionId: 'session-123456789', incarnation: 'incarnation-123456', resourceBundleStatus: 'available', health: { status: 'connected' } } as { host: string; user: string | null; port: number; sessionId: string; incarnation: string; resourceBundleStatus: string; health: { status: string } } | null,
   state: { repoPath: 'remote://repo', agentWorktreeLeasesUnavailable: false, agentWorktreeLeases: [] as { worktreePath: string; status: string }[], worktreeRows: [{ worktree: { path: '/host/repo' }, state: { isCurrent: true } }] },
-  profiles: vi.fn(), launch: vi.fn(), leases: vi.fn(),
+  profiles: vi.fn(), provision: vi.fn(), launch: vi.fn(), leases: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listRemoteWorkerProfiles: fixture.profiles, launchRemoteWorker: fixture.launch } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: {
+  listRemoteWorkerProfiles: fixture.profiles, provisionRemoteWorkerResources: fixture.provision, launchRemoteWorker: fixture.launch,
+} }))
 vi.mock('@/stores/remoteConnections', () => ({ useRemoteConnectionsStore: () => ({ recordFor: () => fixture.connection }) }))
 vi.mock('@/stores/repository', () => ({ useRepositoryStore: () => ({ activeTabId: 'tab', tabStates: { tab: fixture.state }, resolveTab: () => ({ state: fixture.state }), loadAgentWorktreeLeases: fixture.leases }) }))
 const origin = { endpoint: 'remote://repo', sessionId: 'session-123456789', incarnation: 'incarnation-123456', grantId: 'grant-12345678901' }
@@ -22,11 +25,120 @@ const chunk = (sequence: number, text = 'hello'): RemoteWorkerOutputEvent => ({ 
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
-  fixture.connection = { sessionId: origin.sessionId, incarnation: origin.incarnation, health: { status: 'connected' } }
+  fixture.connection = { host: 'fixture-host', user: null, port: 22, sessionId: origin.sessionId, incarnation: origin.incarnation, resourceBundleStatus: 'available', health: { status: 'connected' } }
   fixture.state.agentWorktreeLeases = []
   fixture.state.agentWorktreeLeasesUnavailable = false
   fixture.leases.mockResolvedValue(undefined)
   fixture.profiles.mockResolvedValue({ status: 'ok', data: [{ profileId: 'test-worker', label: 'Test' }] })
+  fixture.provision.mockResolvedValue({ status: 'ok', data: 'available' })
+})
+
+it('loads configured profiles with a missing bundle and reports a typed unavailable launch', async () => {
+  fixture.connection = { host: 'fixture-host', user: null, port: 22, sessionId: origin.sessionId, incarnation: origin.incarnation,
+    resourceBundleStatus: 'missing', health: { status: 'connected' } }
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  expect(store.profiles[origin.endpoint]?.profiles).toHaveLength(1)
+  fixture.provision.mockResolvedValue({ status: 'ok', data: 'missing' })
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(fixture.provision).toHaveBeenCalledTimes(1)
+  expect(fixture.launch).not.toHaveBeenCalled()
+  expect(fixture.connection?.resourceBundleStatus).toBe('missing')
+  expect(store.bundleUnavailable[origin.endpoint]).toBe(true)
+  expect(store.consentRequired[origin.endpoint]).toBe(false)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+})
+
+it('requests fresh resource consent on first contained task and retries after approval', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.provision.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'remote_connect', message: 'fresh consent required',
+    remoteConnect: { code: 'consentArtifactUnapproved' },
+  } })
+  fixture.launch.mockImplementationOnce(async (_endpoint, profileId, taskId) => ({ status: 'ok', data: {
+    origin, leaseId, profileId, taskId,
+  } }))
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(store.consentRequired[origin.endpoint]).toBe(true)
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(true)
+  expect(store.consentRequired[origin.endpoint]).toBe(false)
+  expect(fixture.provision).toHaveBeenCalledTimes(2)
+  expect(fixture.launch).toHaveBeenCalledTimes(1)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+})
+
+it('blocks a bundle that fails verification during on-demand staging and reports it centrally', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.provision.mockResolvedValue({ status: 'ok', data: 'failedVerification' })
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(fixture.connection?.resourceBundleStatus).toBe('failedVerification')
+  expect(useBackgroundTasksStore().failures).toEqual([expect.objectContaining({ message: WORKER_COPY.bundleFailedVerification })])
+  expect(useMessagesStore().items.at(-1)?.text).toBe(WORKER_COPY.bundleFailedVerification)
+  expect(fixture.launch).not.toHaveBeenCalled()
+})
+
+it('marks the bundle available after provisioning before worker launch completes', async () => {
+  fixture.connection!.resourceBundleStatus = 'missing'
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  let complete!: (value: unknown) => void
+  fixture.launch.mockImplementation(() => new Promise(resolve => { complete = resolve }))
+
+  const launching = store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')
+  await flushPromises()
+  expect(fixture.provision).toHaveBeenCalledTimes(1)
+  expect(fixture.launch).toHaveBeenCalledTimes(1)
+  expect(fixture.connection?.resourceBundleStatus).toBe('available')
+  const taskId = fixture.launch.mock.calls[0]![2]
+  complete({ status: 'ok', data: { origin, leaseId, profileId: 'test-worker', taskId } })
+  expect(await launching).toBe(true)
+  expect(fixture.connection?.resourceBundleStatus).toBe('available')
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+})
+
+it('retains staged bundle status when worker launch fails', async () => {
+  fixture.connection!.resourceBundleStatus = 'missing'
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.launch.mockResolvedValue({ status: 'error', error: {
+    code: 'remote_connect', message: 'worker launch refused', remoteConnect: { code: 'invalidCatalog' },
+  } })
+  const tasks = useBackgroundTasksStore()
+  const begin = vi.spyOn(tasks, 'begin')
+  const settle = vi.spyOn(tasks, 'settle')
+
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(fixture.provision).toHaveBeenCalledTimes(1)
+  expect(fixture.launch).toHaveBeenCalledTimes(1)
+  expect(fixture.connection?.resourceBundleStatus).toBe('available')
+  expect(begin.mock.calls.map(([task]) => task.subject)).toContain(WORKER_COPY.provisioning)
+  expect(begin.mock.calls.map(([task]) => task.subject)).toContain(WORKER_COPY.starting)
+  expect(settle).toHaveBeenCalledTimes(1)
+  expect(tasks.failures).toEqual([expect.objectContaining({ message: 'worker launch refused' })])
+  expect(useMessagesStore().items.at(-1)?.text).toBe('worker launch refused')
+})
+
+it('fails provisioning in Background jobs when staging throws', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.provision.mockRejectedValue(new Error('staging failed'))
+  const tasks = useBackgroundTasksStore()
+  const fail = vi.spyOn(tasks, 'fail')
+  const settle = vi.spyOn(tasks, 'settle')
+
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(fail).toHaveBeenCalledWith(expect.any(Number), WORKER_COPY.failed, null, false)
+  expect(settle).not.toHaveBeenCalled()
+  expect(tasks.failures).toEqual([expect.objectContaining({ message: WORKER_COPY.failed })])
+  expect(useMessagesStore().items.at(-1)?.text).toBe(WORKER_COPY.failed)
 })
 
 it('retains earliest chunk and terminal before launch response without reopening completed output', async () => {

@@ -284,6 +284,21 @@ fn validate_resources(resources: &[RemoteConsentResource]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ResourceBundleStatus {
+    Unknown,
+    Missing,
+    FailedVerification,
+    Available,
+}
+
+impl Default for ResourceBundleStatus {
+    fn default() -> Self {
+        Self::Unknown
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteDeploymentConsentRequest {
@@ -300,6 +315,8 @@ pub struct RemoteDeploymentConsentRequest {
     remote_runtime_path: Option<String>,
     artifacts: Vec<RemoteConsentArtifact>,
     resources: Vec<RemoteConsentResource>,
+    #[serde(default)]
+    resource_bundle_status: ResourceBundleStatus,
     runs_as_invoking_ssh_user: bool,
     staging_removed_after_launch: bool,
     staging_may_remain_after_interrupted_upload: bool,
@@ -314,6 +331,7 @@ impl RemoteDeploymentConsentRequest {
         if !self.artifacts.iter().any(|artifact| artifact.target == host_target) {
             return Err(invalid("artifacts"));
         }
+        self.artifacts.retain(|artifact| artifact.target == host_target);
         let root = match host_target {
             DaemonArtifactTarget::Aarch64UnknownLinuxMusl
             | DaemonArtifactTarget::X86_64UnknownLinuxMusl => LINUX_RUNTIME_ROOT,
@@ -344,6 +362,7 @@ impl RemoteDeploymentConsentRequest {
             remote_runtime_path: None,
             artifacts,
             resources: Vec::new(),
+            resource_bundle_status: ResourceBundleStatus::Unknown,
             runs_as_invoking_ssh_user: RUNS_AS_INVOKING_SSH_USER,
             staging_removed_after_launch: STAGING_REMOVED_AFTER_LAUNCH,
             staging_may_remain_after_interrupted_upload:
@@ -370,6 +389,13 @@ impl RemoteDeploymentConsentRequest {
     }
     pub fn resources(&self) -> &[RemoteConsentResource] {
         &self.resources
+    }
+    pub fn resource_bundle_status(&self) -> ResourceBundleStatus {
+        self.resource_bundle_status
+    }
+    pub fn with_resource_bundle_status(mut self, status: ResourceBundleStatus) -> Self {
+        self.resource_bundle_status = status;
+        self
     }
     pub fn with_resources(mut self, resources: Vec<RemoteConsentResource>) -> Result<Self> {
         validate_resources(&resources)?;

@@ -3,24 +3,87 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
+use gitvane_core::remote_connections::{RemoteTransportConfig, provision_remote_resources};
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use providers_remote::{
-    DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
+    DaemonDeploymentConsent, TransportLimits, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
-use shared_types::remote_consent::{RemoteDeploymentConsentRequest, RemoteDeploymentTarget};
-use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
+use shared_types::remote_connect::{REMOTE_CONNECT_SCHEMA_VERSION, decode_remote_connect_intent};
+use shared_types::remote_consent::{
+    RemoteConsentResource, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+    ResourceBundleStatus,
+};
+use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
 use store::DurableGrantee;
 
 const HOST: &str = "consent.example.test";
+const CHANGED_HOST: &str = "changed.example.test";
 const USER: &str = "operator";
 const PORT: u16 = 2222;
 const FIRST_BODY: &str = "first daemon build";
 const SECOND_BODY: &str = "second daemon build";
 const PREVIEW_EXPIRATION: std::time::Duration = std::time::Duration::from_secs(300);
+const KERNEL_BYTES: &[u8] = b"fixture kernel";
+const ROOTFS_BYTES: &[u8] = b"fixture rootfs";
+const SIDECAR_BYTES: &[u8] = b"#!/bin/sh\nexit 0\n";
+const LINUX_RESOURCE_COUNT: usize = 6;
+const MACOS_RESOURCE_COUNT: usize = 3;
+const PROVISION_CHILD: &str = "GITVANE_PROVISION_CHILD";
+const SSH_SHIM: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../providers/remote/tests/fixtures/ssh-shim.sh");
+const CLIENT_VERSION: &str = "fixture";
+const RESOURCE_DIRECTORY_MODE: u32 = 0o700;
+const APP_DATA_DIRECTORY: &str = "gitvane-data";
+
+fn digest(bytes: &[u8]) -> String {
+    openssl::sha::sha256(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn verified_resources(root: &Path) -> PathBuf {
+    let resources = root.join("verified-resources");
+    let guest = resources.join("guest-image");
+    let sidecars = resources.join("sidecars");
+    fs::create_dir_all(&guest).unwrap();
+    fs::create_dir_all(&sidecars).unwrap();
+    let arch = format!("{}-linux", host_target().arch());
+    fs::write(guest.join("kernel"), KERNEL_BYTES).unwrap();
+    fs::write(guest.join("rootfs.squashfs"), ROOTFS_BYTES).unwrap();
+    let manifest = serde_json::json!({
+        "arch": arch.clone(),
+        "kernelSha256": digest(KERNEL_BYTES),
+        "kernelBytes": KERNEL_BYTES.len(),
+        "rootfsSha256": digest(ROOTFS_BYTES),
+        "rootfsUncompressedBytes": ROOTFS_BYTES.len(),
+        "rootfsShippedBytes": ROOTFS_BYTES.len(),
+        "format": "squashfs",
+        "layers": [
+            {"name":"codex","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/codex","device":"/dev/vdc","format":"squashfs"},
+            {"name":"claude-code","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/claude-code","device":"/dev/vdd","format":"squashfs"},
+            {"name":"rust-toolchain","version":"1","sha256":digest(ROOTFS_BYTES),"uncompressedBytes":ROOTFS_BYTES.len(),"shippedBytes":ROOTFS_BYTES.len(),"mountPoint":"/run/gitvane/layers/rust-toolchain","device":"/dev/vde","format":"squashfs"}
+        ],
+    });
+    fs::write(guest.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    for name in ["cloud-hypervisor", "virtiofsd"] {
+        fs::write(sidecars.join(name), SIDECAR_BYTES).unwrap();
+    }
+    let sidecar_manifest = serde_json::json!({
+        "schemaVersion": 1,
+        "arch": arch,
+        "binaries": [
+            {"name":"cloud-hypervisor","version":"1.0.0","byteLength":SIDECAR_BYTES.len(),"sha256":digest(SIDECAR_BYTES)},
+            {"name":"virtiofsd","version":"1.0.0","byteLength":SIDECAR_BYTES.len(),"sha256":digest(SIDECAR_BYTES)}
+        ]
+    });
+    fs::write(sidecars.join("manifest.json"), serde_json::to_vec(&sidecar_manifest).unwrap())
+        .unwrap();
+    providers_remote::register_resource_bundle_test_pin(&resources).unwrap();
+    resources
+}
 
 fn host_target() -> DaemonArtifactTarget {
     match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -99,10 +162,19 @@ impl Fixture {
         grantee: DurableGrantee,
         artifact: &Arc<VerifiedDaemonArtifact>,
     ) -> DeploymentConsentService {
+        self.service_with_resources(grantee, artifact, None)
+    }
+
+    fn service_with_resources(
+        &self,
+        grantee: DurableGrantee,
+        artifact: &Arc<VerifiedDaemonArtifact>,
+        resource_dir: Option<PathBuf>,
+    ) -> DeploymentConsentService {
         DeploymentConsentService::new(
             Arc::clone(&self.database),
             vec![Arc::clone(artifact)],
-            None,
+            resource_dir,
             grantee,
         )
     }
@@ -117,6 +189,8 @@ async fn preview_requires_exact_approval_and_consumes_it() {
     let fixture = Fixture::new();
     let service = fixture.service(DurableGrantee::Gui, &fixture.first_artifact);
     let preview = fixture.preview(&service).await;
+    assert_eq!(preview.resource_bundle_status(), ResourceBundleStatus::Missing);
+    assert!(preview.resources().is_empty());
     let other = providers_remote::daemon_deployment_consent_request(
         target(),
         std::slice::from_ref(&fixture.second_artifact),
@@ -126,8 +200,229 @@ async fn preview_requires_exact_approval_and_consumes_it() {
     assert!(matches!(service.evaluate(&preview), Err(RemoteConnectError::ConsentMissing)));
     let grant = service.grant(preview.clone()).unwrap();
     assert!(grant.authorizes(&preview));
+    assert!(service.evaluate(&preview).is_ok());
     assert!(matches!(service.grant(preview), Err(Error::Validation { .. })));
     assert_eq!(service.list().unwrap().grants.len(), 1);
+}
+
+#[tokio::test]
+async fn empty_resource_directory_grants_daemon_only_deployment() {
+    let fixture = Fixture::new();
+    let resource_dir = fixture._root.path().join("empty-resources");
+    fs::create_dir(&resource_dir).unwrap();
+    let service = fixture.service_with_resources(
+        DurableGrantee::Gui,
+        &fixture.first_artifact,
+        Some(resource_dir),
+    );
+    let preview = fixture.preview(&service).await;
+    assert_eq!(preview.resource_bundle_status(), ResourceBundleStatus::Missing);
+    assert!(preview.resources().is_empty());
+    let grant = service.grant(preview.clone()).unwrap();
+    assert!(grant.authorizes(&preview));
+    assert!(service.evaluate(&preview).is_ok());
+}
+
+#[tokio::test]
+async fn tampered_resource_bundle_reports_failure_and_grants_daemon_only_deployment() {
+    let fixture = Fixture::new();
+    let resource_dir = fixture._root.path().join("tampered-resources");
+    let guest_dir = resource_dir.join("guest-image");
+    fs::create_dir_all(&guest_dir).unwrap();
+    fs::write(guest_dir.join("manifest.json"), b"tampered manifest").unwrap();
+    let service = fixture.service_with_resources(
+        DurableGrantee::Gui,
+        &fixture.first_artifact,
+        Some(resource_dir),
+    );
+    let preview = fixture.preview(&service).await;
+    assert_eq!(preview.resource_bundle_status(), ResourceBundleStatus::FailedVerification);
+    assert!(preview.resources().is_empty());
+    let grant = service.grant(preview.clone()).unwrap();
+    assert!(grant.authorizes(&preview));
+    assert!(service.evaluate(&preview).is_ok());
+}
+
+#[tokio::test]
+async fn verified_resource_bundle_remains_unstaged_in_daemon_consent() {
+    let fixture = Fixture::new();
+    let resources = verified_resources(fixture._root.path());
+    let service = fixture.service_with_resources(
+        DurableGrantee::Gui,
+        &fixture.first_artifact,
+        Some(resources),
+    );
+    let preview = fixture.preview(&service).await;
+    assert_eq!(preview.resource_bundle_status(), ResourceBundleStatus::Available);
+    assert!(preview.resources().is_empty());
+    let grant = service.grant(preview.clone()).unwrap();
+    assert!(grant.authorizes(&preview));
+    assert!(service.evaluate(&preview).is_ok());
+}
+
+#[tokio::test]
+async fn resource_staging_requires_a_fresh_resource_preview_and_grant() {
+    let fixture = Fixture::new();
+    let resources = verified_resources(fixture._root.path());
+    let service = fixture.service_with_resources(
+        DurableGrantee::Gui,
+        &fixture.first_artifact,
+        Some(resources),
+    );
+    let daemon_preview = fixture.preview(&service).await;
+    service.grant(daemon_preview.clone()).unwrap();
+    let resource_preview = service
+        .preview_resources(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone())
+        .await
+        .unwrap();
+    assert_eq!(resource_preview.resource_bundle_status(), ResourceBundleStatus::Available);
+    assert_eq!(
+        resource_preview.resources().len(),
+        if cfg!(target_os = "linux") { LINUX_RESOURCE_COUNT } else { MACOS_RESOURCE_COUNT }
+    );
+    assert!(matches!(
+        service.evaluate(&resource_preview),
+        Err(RemoteConnectError::ConsentArtifactUnapproved)
+    ));
+    service.grant(resource_preview.clone()).unwrap();
+    assert!(service.evaluate(&resource_preview).is_ok());
+    assert!(service.evaluate(&daemon_preview).is_ok());
+}
+
+#[tokio::test]
+async fn daemon_only_grant_does_not_authorize_later_guest_staging() {
+    let fixture = Fixture::new();
+    let service = fixture.service(DurableGrantee::Gui, &fixture.first_artifact);
+    let preview = fixture.preview(&service).await;
+    let grant = service.grant(preview.clone()).unwrap();
+    let staged = preview
+        .with_resources(vec![RemoteConsentResource {
+            path: "guest-image/kernel".to_owned(),
+            sha256: fixture.first_artifact.manifest().sha256().to_owned(),
+            byte_length: fixture.first_artifact.manifest().byte_length(),
+        }])
+        .unwrap();
+    assert!(!grant.authorizes(&staged));
+    assert!(matches!(
+        service.evaluate(&staged),
+        Err(RemoteConnectError::ConsentArtifactUnapproved)
+    ));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn first_contained_task_rejects_changed_destination_then_stages_with_consent() {
+    if std::env::var_os(PROVISION_CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "first_contained_task_rejects_changed_destination_then_stages_with_consent",
+                "--nocapture",
+            ])
+            .env(PROVISION_CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+
+    let fixture = Fixture::new();
+    fs::remove_file(&fixture.ssh_binary).unwrap();
+    std::os::unix::fs::symlink(SSH_SHIM, &fixture.ssh_binary).unwrap();
+    let home = fixture._root.path().join("home");
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(RESOURCE_DIRECTORY_MODE)).unwrap();
+    let resources = verified_resources(fixture._root.path());
+    let installed = home.join(".gitvane/bin").join(fixture.first_artifact.manifest().sha256());
+    let runtime_root = if cfg!(target_os = "macos") { "/private/tmp" } else { "/tmp" };
+    let runtime_base =
+        PathBuf::from(runtime_root).join(format!("gv-{}", unsafe { libc::geteuid() }));
+    match fs::create_dir(&runtime_base) {
+        Ok(()) => {
+            fs::set_permissions(&runtime_base, fs::Permissions::from_mode(RESOURCE_DIRECTORY_MODE))
+                .unwrap();
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => panic!("runtime base creation failed: {error}"),
+    }
+    let staged_guest = runtime_base.join(APP_DATA_DIRECTORY).join("guest-image");
+    for directory in [home.join(".gitvane"), home.join(".gitvane/bin"), installed.clone()] {
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(RESOURCE_DIRECTORY_MODE))
+            .unwrap();
+    }
+    let search_path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(fixture._root.path().to_path_buf())
+            .chain(std::env::split_paths(&search_path)),
+    )
+    .unwrap();
+    unsafe { std::env::set_var("PATH", path) };
+
+    let service = Arc::new(fixture.service_with_resources(
+        DurableGrantee::Gui,
+        &fixture.first_artifact,
+        Some(resources.clone()),
+    ));
+    let daemon_preview = fixture.preview(&service).await;
+    assert!(daemon_preview.resources().is_empty());
+    service.grant(daemon_preview).unwrap();
+    let intent = decode_remote_connect_intent(
+        &serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": REMOTE_CONNECT_SCHEMA_VERSION,
+            "host": HOST,
+            "user": USER,
+            "port": PORT,
+            "repository": {"label": "Fixture", "path": home.join("repository")},
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let config = RemoteTransportConfig {
+        known_hosts: fixture.known_hosts.clone(),
+        artifacts: vec![Arc::clone(&fixture.first_artifact)],
+        resource_dir: Some(resources),
+        client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
+        limits: TransportLimits::default(),
+        consent: service.clone(),
+    };
+    fs::remove_file(&fixture.ssh_binary).unwrap();
+    fs::write(
+        &fixture.ssh_binary,
+        format!(
+            "#!/bin/sh\nprintf 'hostname %s\\nuser %s\\nport %s\\n' '{CHANGED_HOST}' '{USER}' '{PORT}'\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(RESOURCE_DIRECTORY_MODE))
+        .unwrap();
+    assert!(matches!(
+        provision_remote_resources(&config, &intent, &target()).await,
+        Err(RemoteConnectError::InvalidCatalog)
+    ));
+    assert!(!installed.join("guest-image/kernel").exists());
+    fs::remove_file(&fixture.ssh_binary).unwrap();
+    std::os::unix::fs::symlink(SSH_SHIM, &fixture.ssh_binary).unwrap();
+    let first = provision_remote_resources(&config, &intent, &target()).await;
+    assert!(matches!(first, Err(RemoteConnectError::ConsentArtifactUnapproved)));
+    assert!(!installed.join("guest-image/kernel").exists());
+
+    let resource_preview = service
+        .preview_resources(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone())
+        .await
+        .unwrap();
+    assert_eq!(resource_preview.resource_bundle_status(), ResourceBundleStatus::Available);
+    assert!(!resource_preview.resources().is_empty());
+    service.grant(resource_preview).unwrap();
+    assert_eq!(
+        provision_remote_resources(&config, &intent, &target()).await.unwrap(),
+        ResourceBundleStatus::Available
+    );
+    assert_eq!(fs::read(staged_guest.join("kernel")).unwrap(), KERNEL_BYTES);
+    assert!(!installed.join("guest-image").exists());
+    if cfg!(target_os = "linux") {
+        assert_eq!(fs::read(installed.join("sidecars/virtiofsd")).unwrap(), SIDECAR_BYTES);
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

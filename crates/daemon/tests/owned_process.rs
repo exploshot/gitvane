@@ -3,6 +3,7 @@ use daemon_binding::{RepositoryOperation, RepositoryResult};
 use gitvane_cli::commands::branch::{self, BranchCommand, HygieneCommand};
 use gitvane_cli::{GlobalArgs, Target};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
+use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmRefusal, MicroVmStage};
 use shared_types::AgentWorktreeLease;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
@@ -11,8 +12,8 @@ use shared_types::remote_protocol::{
     RemoteGrantId, RpcFailure, RpcFailureCode, RpcResponse,
 };
 use shared_types::remote_workers::{
-    WorkerControlOperation, WorkerControlResult, WorkerProfile, WorkerProfileId, WorkerTaskId,
-    WorkerTaskInput,
+    WorkerControlOperation, WorkerControlResult, WorkerOutputUpdate, WorkerProfile,
+    WorkerProfileId, WorkerTaskId, WorkerTaskInput,
 };
 use std::fs;
 use std::io::{Read, Write};
@@ -46,6 +47,14 @@ const MARKER_LABEL: &str = "Marker helper";
 const IDLE_PROFILE: &str = "idle-helper";
 const IDLE_LABEL: &str = "Idle helper";
 const GROUP_WRITABLE_CONFIG_MODE: u32 = 0o775;
+const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+const STAGED_MANIFEST: &[u8] = b"staged guest manifest";
+const TEST_GUEST_BYTES: &[u8] = b"fixture guest";
+const TEST_GUEST_OUTPUT: &str = "guest ready\n";
+const TEST_LAYER_VERSION: &str = "1";
+const TEST_GUEST_FORMAT: &str = "squashfs";
+const STAGED_GUEST_DIRECTORY: &str = "gitvane-data/guest-image";
+const GUEST_MANIFEST_FILE: &str = "manifest.json";
 
 #[tokio::test]
 async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
@@ -170,6 +179,23 @@ impl Fixture {
         self.spawn_with(owned, None)
     }
     fn spawn_with(&self, owned: bool, home: Option<&Path>) -> Running {
+        self.spawn_with_resources(owned, home, None)
+    }
+    fn spawn_with_resources(
+        &self,
+        owned: bool,
+        home: Option<&Path>,
+        resources: Option<&Path>,
+    ) -> Running {
+        self.spawn_with_resources_and_test_digest(owned, home, resources, None)
+    }
+    fn spawn_with_resources_and_test_digest(
+        &self,
+        owned: bool,
+        home: Option<&Path>,
+        resources: Option<&Path>,
+        test_digest: Option<&str>,
+    ) -> Running {
         let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
         if owned {
             command.arg("--serve-owned");
@@ -177,6 +203,12 @@ impl Fixture {
         command.arg(&self.runtime).env_clear().env("HOME", &self.root);
         if let Some(home) = home {
             command.env("HOME", home);
+        }
+        if let Some(resources) = resources {
+            command.env(RESOURCE_DIRECTORY_ENV, resources);
+        }
+        if let Some(digest) = test_digest {
+            command.env(gitvane_daemon::TEST_GUEST_MANIFEST_DIGEST_ENV, digest);
         }
         Running(
             command
@@ -307,6 +339,27 @@ impl Fixture {
         assert_eq!(role.value(), "daemon");
         assert_eq!(instance.value(), identifier);
     }
+}
+
+fn valid_staged_manifest() -> Vec<u8> {
+    let digest = format!("{:x}", Sha256::digest(TEST_GUEST_BYTES));
+    let bytes = TEST_GUEST_BYTES.len();
+    let arch = format!("{}-linux", std::env::consts::ARCH);
+    serde_json::to_vec(&serde_json::json!({
+        "arch": arch,
+        "format": TEST_GUEST_FORMAT,
+        "kernelSha256": digest,
+        "kernelBytes": bytes,
+        "rootfsSha256": digest,
+        "rootfsUncompressedBytes": bytes,
+        "rootfsShippedBytes": bytes,
+        "layers": [
+            {"name":"codex","version":TEST_LAYER_VERSION,"sha256":digest,"uncompressedBytes":bytes,"shippedBytes":bytes,"mountPoint":"/run/gitvane/layers/codex","device":"/dev/vdc","format":TEST_GUEST_FORMAT},
+            {"name":"claude-code","version":TEST_LAYER_VERSION,"sha256":digest,"uncompressedBytes":bytes,"shippedBytes":bytes,"mountPoint":"/run/gitvane/layers/claude-code","device":"/dev/vdd","format":TEST_GUEST_FORMAT},
+            {"name":"rust-toolchain","version":TEST_LAYER_VERSION,"sha256":digest,"uncompressedBytes":bytes,"shippedBytes":bytes,"mountPoint":"/run/gitvane/layers/rust-toolchain","device":"/dev/vde","format":TEST_GUEST_FORMAT}
+        ]
+    }))
+    .unwrap()
 }
 fn signal(child: &Running, signal: rustix::process::Signal) {
     rustix::process::kill_process(
@@ -838,20 +891,23 @@ async fn leases(client: &Client, grant: &RemoteGrantId) -> Vec<AgentWorktreeLeas
     }
 }
 #[tokio::test]
-async fn configured_catalog_lists_no_profiles_and_refuses_launch_until_guest_activation() {
+async fn configured_catalog_lists_profiles_and_refuses_launch_until_guest_activation() {
     let workers = Workers::new();
     let catalog: serde_json::Value = serde_json::from_slice(&workers.catalog_bytes).unwrap();
     assert!(!catalog["profiles"].as_array().unwrap().is_empty());
     let (mut daemon, client) = workers.start().await;
     let main = grant(&client, MAIN_LABEL);
     let agent = grant(&client, AGENT_LABEL);
-    assert!(profiles(&client, &agent).await.is_empty());
-    assert!(profiles(&client, &main).await.is_empty());
+    let configured = profiles(&client, &agent).await;
+    assert_eq!(configured.len(), 2);
+    assert_eq!(configured[0].profile_id.as_str(), MARKER_PROFILE);
+    assert_eq!(configured[1].profile_id.as_str(), IDLE_PROFILE);
+    assert_eq!(profiles(&client, &main).await, configured);
     let refused =
         failure(call(&client, &agent, launch(MARKER_PROFILE, "task-refused", "refused")).await);
     let expected = shared_errors::Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::InvalidGuestDigest,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
     };
     assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
     let typed = refused.typed.as_deref().unwrap();
@@ -875,7 +931,7 @@ async fn missing_worker_resource_dir_is_silent_until_typed_launch_refusal() {
         failure(call(&client, &agent, launch(MARKER_PROFILE, "missing-image", "input")).await);
     let expected = shared_errors::Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::InvalidGuestDigest,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
     };
     assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
     assert_eq!(refused.message.as_str(), expected.to_string());
@@ -887,6 +943,86 @@ async fn missing_worker_resource_dir_is_silent_until_typed_launch_refusal() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    drop(client);
+}
+
+#[tokio::test]
+async fn running_daemon_rechecks_worker_resources_after_late_staging() {
+    let workers = Workers::new();
+    let resources = workers.fixture.root.join("resources");
+    fs::create_dir(&resources).unwrap();
+    let mut daemon =
+        workers.fixture.spawn_with_resources(true, Some(&workers.home), Some(&resources));
+    let client = workers.fixture.connect(&mut daemon).await;
+    let agent = grant(&client, AGENT_LABEL);
+    let missing =
+        failure(call(&client, &agent, launch(MARKER_PROFILE, "before-stage", "input")).await);
+    let missing_expected = shared_errors::Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
+    };
+    assert_eq!(missing.code, RpcFailureCode::ExecutionFailed);
+    assert_eq!(missing.typed.as_deref().unwrap().code().unwrap(), missing_expected.code());
+
+    let guest = workers.fixture.root.join(STAGED_GUEST_DIRECTORY);
+    fs::create_dir_all(&guest).unwrap();
+    fs::write(guest.join(GUEST_MANIFEST_FILE), STAGED_MANIFEST).unwrap();
+    let staged =
+        failure(call(&client, &agent, launch(MARKER_PROFILE, "after-stage", "input")).await);
+    let staged_expected = shared_errors::Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::InvalidGuestDigest,
+    };
+    assert_eq!(staged.code, RpcFailureCode::ExecutionFailed);
+    assert_eq!(staged.typed.as_deref().unwrap().code().unwrap(), staged_expected.code());
+    assert_ne!(missing_expected.code(), staged_expected.code());
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    drop(client);
+}
+
+#[tokio::test]
+async fn running_daemon_launches_contained_worker_after_valid_late_staging() {
+    let workers = Workers::new();
+    let manifest = valid_staged_manifest();
+    let digest = format!("{:x}", Sha256::digest(&manifest));
+    let resources = workers.fixture.root.join("resources");
+    fs::create_dir(&resources).unwrap();
+    let mut daemon = workers.fixture.spawn_with_resources_and_test_digest(
+        true,
+        Some(&workers.home),
+        Some(&resources),
+        Some(&digest),
+    );
+    let mut client = workers.fixture.connect(&mut daemon).await;
+    let agent = grant(&client, AGENT_LABEL);
+    let missing = failure(call(&client, &agent, launch(MARKER_PROFILE, "missing", "input")).await);
+    let missing_expected = shared_errors::Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
+    };
+    assert_eq!(missing.code, RpcFailureCode::ExecutionFailed);
+    assert_eq!(missing.typed.as_deref().unwrap().code().unwrap(), missing_expected.code());
+
+    let guest = workers.fixture.root.join(STAGED_GUEST_DIRECTORY);
+    fs::create_dir_all(&guest).unwrap();
+    fs::write(guest.join(GUEST_MANIFEST_FILE), manifest).unwrap();
+    let mut output = client.take_worker_output().unwrap();
+    let launched = success(call(&client, &agent, launch(MARKER_PROFILE, "staged", "input")).await);
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    let ready = tokio::time::timeout(DEADLINE, output.next()).await.unwrap().unwrap();
+    assert!(matches!(
+        ready.update(),
+        WorkerOutputUpdate::Chunk { text, .. } if text.as_str() == TEST_GUEST_OUTPUT
+    ));
+    drop(daemon.0.stdin.take().unwrap());
+    let exited = finish(daemon).await;
+    assert!(exited.status.success(), "{}", String::from_utf8_lossy(&exited.stderr));
+    assert!(!workers.fixture.runtime.exists());
     drop(client);
 }
 

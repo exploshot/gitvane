@@ -1,7 +1,7 @@
 use super::routing::{
     RemoteRoute, break_remote_lease, launch_worker, list_leases, list_worker_profiles,
 };
-use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
+use super::service::{RegisteredRemoteWindow, RemoteConnectionService, RemoteTransportConfig};
 use super::tests::{
     Handler, ServiceFixture, isolated_arc_registry, service_connector_with, service_window,
 };
@@ -12,15 +12,17 @@ use super::workers::{
 };
 use super::*;
 use providers_remote::{
-    InvalidationReceiver, ReadHandler, TerminalReceipt, WorkerFrameReceiver, WorkerFrameSink,
-    worker_frame_channel,
+    DaemonDeploymentConsent, InvalidationReceiver, ReadHandler, TerminalReceipt, TransportLimits,
+    WorkerFrameReceiver, WorkerFrameSink, worker_frame_channel,
 };
 use shared_errors::{Error, RemoteConnectError, Result as BackendResult};
 use shared_types::endpoint::REMOTE_SCHEME;
 use shared_types::remote_catalog::RepositoryGrants;
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_leases::{LeaseControlResult, RemoteLeaseId, RemoteLeaseList};
-use shared_types::remote_protocol::{RemoteSessionId, RequestId, RpcRequest, ServerWelcome};
+use shared_types::remote_protocol::{
+    ProtocolText, RemoteSessionId, RequestId, RpcRequest, ServerWelcome,
+};
 use shared_types::remote_workers::{
     WORKER_OUTPUT_UNREGISTERED_LEASE, WorkerControlResult, WorkerOutcome, WorkerOutputText,
     WorkerOutputUpdate, WorkerProfile, WorkerProfileId, WorkerProfileLabel, WorkerProfileList,
@@ -35,6 +37,7 @@ const MAIN: &str = "main";
 const SIDE: &str = "side";
 const GHOST: &str = "ghost";
 const INTENT: &[u8] = br#"{"schemaVersion":1,"host":"fixture.example.test","port":22,"repository":{"label":"Remote fixture","path":"/fixture/repository"}}"#;
+const CLIENT_VERSION: &str = "fixture";
 
 const REPOSITORY_GRANT: &str = "fixture-grant-one";
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -441,6 +444,17 @@ struct Harness {
     fixtures: Vec<ServiceFixture>,
     _app_data: tempfile::TempDir,
 }
+
+struct GrantingConsent;
+impl DaemonDeploymentConsent for GrantingConsent {
+    fn evaluate(
+        &self,
+        _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> Result<(), RemoteConnectError> {
+        Ok(())
+    }
+}
+
 impl Harness {
     async fn new() -> Self {
         let harness = Self::unsubscribed().await;
@@ -462,10 +476,18 @@ impl Harness {
         )
         .await;
         assert_eq!(fixtures.len(), 1);
-        let service = RemoteConnectionService::with_connector(
+        let service = RemoteConnectionService::with_connector_and_config(
             Handle::current(),
             Arc::clone(&registry),
             connector,
+            Some(Arc::new(RemoteTransportConfig {
+                known_hosts: app_data.path().join("known_hosts"),
+                artifacts: Vec::new(),
+                resource_dir: None,
+                client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
+                limits: TransportLimits::default(),
+                consent: Arc::new(GrantingConsent),
+            })),
         );
         let windows = RemoteWindowRegistry::default();
         let owner = plain_window();
@@ -475,6 +497,7 @@ impl Harness {
         let catalog = service.connect(&main, intent).await.unwrap();
         assert_eq!(catalog.repositories().len(), 1);
         let endpoint = catalog.repositories()[0].endpoint().to_owned();
+        service.mark_provisioned(&main, &endpoint).await.unwrap();
         let outputs = Outputs::default();
         Self {
             registry,
@@ -704,22 +727,25 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
             harness.route(GHOST),
             IpcError::from(Error::RemoteSessionUnavailable),
             transport_error(WINDOW_UNREGISTERED),
+            transport_error(WINDOW_UNREGISTERED),
         ),
         (
             harness.route(SIDE),
             IpcError::from(Error::RepositoryNotInSession { path: None }),
+            ipc_error(RemoteConnectError::InvalidCatalog),
             IpcError::from(Error::RepositoryNotInSession { path: None }),
         ),
         (
             None,
             IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }),
             IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }),
+            IpcError::from(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }),
         ),
     ];
     assert_eq!(refusals.len(), 3);
-    for (route, read_expected, control_expected) in &refusals {
+    for (route, read_expected, launch_expected, control_expected) in &refusals {
         assert_eq!(&list_worker_profiles(*route, endpoint).await.unwrap_err(), read_expected);
-        assert_eq!(&launch(*route, endpoint).await.unwrap_err(), control_expected);
+        assert_eq!(&launch(*route, endpoint).await.unwrap_err(), launch_expected);
         let error = break_remote_lease(*route, endpoint, LEASE_ID.to_owned()).await.unwrap_err();
         assert_eq!(&error, control_expected);
     }
@@ -729,7 +755,10 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
     let local = local.path().to_str().unwrap().to_owned();
     let refused = transport_error(LOCAL_ENDPOINT);
     assert_eq!(list_worker_profiles(route, &local).await.unwrap_err(), refused);
-    assert_eq!(launch(route, &local).await.unwrap_err(), refused);
+    assert_eq!(
+        launch(route, &local).await.unwrap_err(),
+        ipc_error(RemoteConnectError::InvalidCatalog)
+    );
     let refused_break = break_remote_lease(route, &local, LEASE_ID.to_owned()).await.unwrap_err();
     assert_eq!(refused_break, refused);
 
@@ -990,7 +1019,7 @@ async fn worker_output_reaches_only_the_owner_windows_channel() {
     let endpoint = harness.endpoint.as_str();
 
     let foreign = launch(harness.route(SIDE), endpoint).await.unwrap_err();
-    assert_eq!(foreign, IpcError::from(Error::RepositoryNotInSession { path: None }));
+    assert_eq!(foreign, ipc_error(RemoteConnectError::InvalidCatalog));
     let launched = launch(harness.route(MAIN), endpoint).await.unwrap();
     let expected = expected_updates();
     let events = collected(&harness.outputs, expected.len()).await;

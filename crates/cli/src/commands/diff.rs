@@ -214,17 +214,17 @@ async fn positional_range(
         }
         return Ok(None);
     }
-    if positional_count >= REVISION_PAIR_LEN {
-        if let (Some(old_sha), Some(new_sha)) = (
+    if positional_count >= REVISION_PAIR_LEN
+        && let (Some(old_sha), Some(new_sha)) = (
             classify_revision(target, &paths[0]).await?,
             classify_revision(target, &paths[1]).await?,
-        ) {
-            let selected = DiffRange { old: paths[0].clone(), new: paths[1].clone() };
-            let diff_target = DiffTarget::TreeToTree { old_sha, new_sha };
-            reject_range_path_ambiguity(target, &diff_target, &paths[..REVISION_PAIR_LEN]).await?;
-            paths.drain(..REVISION_PAIR_LEN);
-            return Ok(Some(selected));
-        }
+        )
+    {
+        let selected = DiffRange { old: paths[0].clone(), new: paths[1].clone() };
+        let diff_target = DiffTarget::TreeToTree { old_sha, new_sha };
+        reject_range_path_ambiguity(target, &diff_target, &paths[..REVISION_PAIR_LEN]).await?;
+        paths.drain(..REVISION_PAIR_LEN);
+        return Ok(Some(selected));
     }
     Ok(None)
 }

@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia'
 
 import { toIpcError } from '@/utils/ipcError'
-import { applyCloneUpdate, buildCloneRequest, TERMINAL_STATUSES } from '@/stores/cloneShared'
-import { LOCAL_CLONE_COPY } from '@/constants/localClone'
+import { applyCloneUpdate, buildCloneRequest, publishCloneCancellationError, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
+import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { commands } from '@/api/ipcCommands'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { CloneProgressJob } from '@/stores/remoteClone'
 import type { IpcError, LocalCloneProgressEvent } from '@/types/generated/bindings'
 
@@ -23,6 +24,7 @@ export interface LocalCloneDraft {
 
 interface LocalCloneState {
   jobs: Record<string, LocalCloneJobRecord>
+  backgroundTaskIds: Record<string, number>
   pendingEvents: Record<string, LocalCloneProgressEvent[]>
   starting: boolean
   cancelling: Record<string, boolean>
@@ -33,7 +35,7 @@ interface LocalCloneState {
 
 export const useLocalCloneStore = defineStore('localClone', {
   state: (): LocalCloneState => (
-    { jobs: {}, pendingEvents: {}, starting: false, cancelling: {}, startError: null, cancelErrors: {}, listenerError: null }
+    { jobs: {}, backgroundTaskIds: {}, pendingEvents: {}, starting: false, cancelling: {}, startError: null, cancelErrors: {}, listenerError: null }
   ),
   getters: {
     jobFor(state) {
@@ -63,6 +65,13 @@ export const useLocalCloneStore = defineStore('localClone', {
         this.jobs[jobId] = job
         const insertedJob = this.jobs[jobId]
         if (insertedJob === undefined) throw new Error(LOCAL_CLONE_COPY.jobInsertMissing)
+        const taskId = registerCloneBackgroundTask(insertedJob, LOCAL_CLONE_TASK_SCOPE, () => {
+          void this.cancelClone(jobId).then(accepted => {
+            const activeTaskId = this.backgroundTaskIds[jobId]
+            if (activeTaskId !== undefined) useBackgroundTasksStore().setCancelling(activeTaskId, accepted)
+          })
+        })
+        this.backgroundTaskIds[jobId] = taskId
         const buffered = this.pendingEvents[jobId]
         if (buffered !== undefined) {
           delete this.pendingEvents[jobId]
@@ -70,6 +79,8 @@ export const useLocalCloneStore = defineStore('localClone', {
             if (TERMINAL_STATUSES.includes(insertedJob.status)) break
             applyCloneUpdate(insertedJob, bufferedEvent.update)
           }
+          updateCloneBackgroundTask(taskId, insertedJob, LOCAL_CLONE_FAILURE_COPY)
+          if (TERMINAL_STATUSES.includes(insertedJob.status)) delete this.backgroundTaskIds[jobId]
           if (TERMINAL_STATUSES.includes(insertedJob.status)) {
             if (insertedJob.status === 'succeeded') useRecentRepositories().recordRepository(insertedJob.destination)
             this.pruneTerminalJobs()
@@ -91,15 +102,22 @@ export const useLocalCloneStore = defineStore('localClone', {
       this.cancelling[jobId] = true
       try {
         const result = await commands.cancelLocalClone(jobId)
-        if (result.status === 'error') { this.cancelErrors[jobId] = result.error; return false }
+        if (result.status === 'error') {
+          this.cancelErrors[jobId] = result.error
+          publishCloneCancellationError('local', jobId, result.error.message)
+          return false
+        }
         if (!result.data.accepted) {
           this.cancelErrors[jobId] = { code: 'ipc', message: LOCAL_CLONE_COPY.cancelRefused }
+          publishCloneCancellationError('local', jobId, LOCAL_CLONE_COPY.cancelRefused)
           return false
         }
         if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
         return true
       } catch (reason: unknown) {
-        this.cancelErrors[jobId] = toIpcError(reason, LOCAL_CLONE_COPY.cancelRefused)
+        const error = toIpcError(reason, LOCAL_CLONE_COPY.cancelRefused)
+        this.cancelErrors[jobId] = error
+        publishCloneCancellationError('local', jobId, error.message)
         return false
       } finally {
         delete this.cancelling[jobId]
@@ -119,6 +137,11 @@ export const useLocalCloneStore = defineStore('localClone', {
       }
       if (TERMINAL_STATUSES.includes(job.status)) return
       applyCloneUpdate(job, event.update)
+      const taskId = this.backgroundTaskIds[event.jobId]
+      if (taskId !== undefined) {
+        updateCloneBackgroundTask(taskId, job, LOCAL_CLONE_FAILURE_COPY)
+        if (TERMINAL_STATUSES.includes(job.status)) delete this.backgroundTaskIds[event.jobId]
+      }
       if (TERMINAL_STATUSES.includes(job.status)) {
         if (job.status === 'succeeded') useRecentRepositories().recordRepository(job.destination)
         this.pruneTerminalJobs()

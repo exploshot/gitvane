@@ -1,5 +1,7 @@
 import type { CloneFailure } from '@/types/generated/bindings'
 
+export const LOCAL_CLONE_TASK_SCOPE = 'local'
+
 // see NGG-335 review B/N1: local_clone.rs clones onto this machine, not a
 // remote host - constants/remoteClone.ts copy that names "the remote host"
 // is wrong here and must not be reused for the Local tab.

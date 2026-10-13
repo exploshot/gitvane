@@ -3,6 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcBackgroundTaskRow from '@/components/molecules/GcBackgroundTaskRow.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
@@ -10,7 +11,10 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { trapTab } from '@/composables/useFocusTrap'
-import { repositoryDisplay, repositoryTabLabel } from '@/composables/useRepositoryPath'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { useMessagesStore } from '@/stores/messages'
+import { LOCAL_CLONE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
+import { errorMessage } from '@/utils/ipcError'
 import {
   BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY as copy, BACKGROUND_TASK_ELAPSED_TICK_MS, BACKGROUND_TASK_PERCENT,
 } from '@/constants/backgroundTasks'
@@ -20,7 +24,9 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTask, BackgroundTaskId } from '@/stores/backgroundTasks'
 
 const store = useBackgroundTasksStore()
-const { running, queued } = storeToRefs(store)
+const navigation = useRepositoryNavigation()
+const messages = useMessagesStore()
+const { running, queued, completed } = storeToRefs(store)
 const open = ref(false)
 const trigger = ref<InstanceType<typeof GcButton> | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -109,15 +115,31 @@ onMounted(() => {
 
 const current = computed(() => running.value[0] ?? queued.value[0] ?? null)
 const others = computed(() => Math.max(0, running.value.length + queued.value.length - 1))
-const visible = computed(() => open.value || running.value.length > 0 || queued.value.length > 0)
+const visible = computed(() => open.value || running.value.length > 0 || queued.value.length > 0 || completed.value.length > 0)
 const summary = computed(() => {
   const task = current.value
-  if (task === null) return copy.idle
+  if (task === null) {
+    const latest = completed.value.at(-1)
+    return latest === undefined ? copy.idle : `${label(latest)} ${copy[latest.outcome ?? 'finished'].toLocaleLowerCase()}`
+  }
   return task.phase === 'queued' ? copy.announceQueued(label(task), others.value) : copy.announceRunning(label(task), others.value)
 })
 
 function label(task: { kind: BackgroundTaskKind; subject: string | null }): string {
   return copy.label(task.kind, task.subject)
+}
+
+async function openClone(task: BackgroundTask): Promise<void> {
+  const destination = task.completedDestination
+  if (destination === null) return
+  try {
+    const opened = await navigation.openPath(destination)
+    if (opened.status === 'unavailable') messages.add({ key: `clone:open:${task.id}`, severity: 'error',
+      source: copy.label('clone', destination), text: opened.error?.message ?? LOCAL_CLONE_COPY.openFailed })
+  } catch (reason: unknown) {
+    messages.add({ key: `clone:open:${task.id}`, severity: 'error',
+      source: copy.label('clone', destination), text: errorMessage(reason, LOCAL_CLONE_COPY.openFailed) })
+  }
 }
 
 function percent(task: BackgroundTask): number | null {
@@ -138,7 +160,7 @@ function announce(text: string): void {
 
 watch(() => [summary.value, current.value !== null] as const, ([text, busy], [, wasBusy]) => {
   if (busy || text !== copy.idle) announce(text)
-  else if (wasBusy) announce(copy.finished)
+  else if (wasBusy) announce(copy.finishedAnnouncement)
 })
 
 function place(): void {
@@ -234,47 +256,26 @@ onBeforeUnmount(() => {
         @keydown="onPanelKeydown"
       >
         <GcSectionHeader :id="headingId" variant="eyebrow" :title="copy.heading" class="px-gc-4 pb-gc-6" />
-        <GcEmptyState v-if="running.length === 0 && queued.length === 0" data-ui="background-tasks.idle" icon="clock" :line="copy.idle" />
+        <GcEmptyState v-if="running.length === 0 && queued.length === 0 && completed.length === 0" data-ui="background-tasks.idle" icon="clock" :line="copy.idle" />
         <ul v-if="running.length > 0" :aria-label="copy.running" class="flex flex-col gap-gc-2">
-          <li v-for="task in running" :key="task.id" data-ui="background-tasks.task" class="flex flex-col gap-gc-4 rounded-gc-4 px-gc-4 py-gc-6">
-            <div class="flex min-w-0 items-center gap-gc-6">
-              <GcIcon name="spinner" size="tiny" class="motion-safe:animate-spin text-ac" aria-hidden="true" />
-              <span class="min-w-0 flex-1 truncate" data-ui="background-tasks.task-label">{{ label(task) }}</span>
-              <span class="shrink-0 font-mono text-tx3" data-ui="background-tasks.elapsed">{{ copy.elapsed(now - task.startedAt) }}</span>
-              <span v-if="task.queuedWaitMs !== null" class="shrink-0 font-mono text-tx3" data-ui="background-tasks.queued-wait">{{ copy.waited(task.queuedWaitMs) }}</span>
-              <GcButton size="compact"
-                v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="shrink-0"
-                :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
-              >{{ task.cancelling ? copy.cancelling : copy.cancel }}</GcButton>
-            </div>
-            <span v-if="task.detail !== null" class="truncate font-mono text-gc-11 text-tx2" :title="task.detail" data-ui="background-tasks.detail">{{ task.detail }}</span>
-            <span v-if="task.repoPath !== null" class="truncate text-gc-11 text-tx3" :title="repositoryDisplay(task.repoPath).displayPath" data-ui="background-tasks.repository">{{ repositoryTabLabel(task.repoPath) }}</span>
-            <span v-else-if="task.subject !== null" class="truncate text-gc-11 text-tx3" data-ui="background-tasks.repository">{{ task.subject }}</span>
-            <span
-              v-if="percent(task) !== null" role="progressbar" :aria-label="copy.progress(label(task))"
-              :aria-valuemin="0" :aria-valuemax="BACKGROUND_TASK_PERCENT" :aria-valuenow="percent(task) ?? undefined"
-              :aria-valuetext="copy.percent(percent(task) ?? 0)" data-ui="background-tasks.progress"
-              class="flex items-center gap-gc-6"
-            >
-              <span class="h-1 flex-1 overflow-hidden rounded-full bg-bd" aria-hidden="true">
-                <span class="block h-full rounded-full bg-ac" :style="{ width: `${percent(task)}%` }" />
-              </span>
-              <span class="shrink-0 font-mono text-gc-11 text-tx3" aria-hidden="true">{{ copy.percent(percent(task) ?? 0) }}</span>
-              <span v-if="task.progress !== null" class="shrink-0 font-mono text-gc-11 text-tx3" data-ui="background-tasks.count">{{ copy.count(task.progress.completed, task.progress.total) }}</span>
-            </span>
-          </li>
+          <GcBackgroundTaskRow v-for="task in running" :key="task.id" :task="task" :label="label(task)"
+            :now="now" :percent="percent(task)" @cancel="store.cancel(task.id)" />
         </ul>
         <template v-if="queued.length > 0">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.queued" class="px-gc-4 pb-gc-4 pt-gc-8" />
           <ul :aria-label="copy.queued" class="flex flex-col gap-gc-2">
-            <li v-for="task in queued" :key="task.id" data-ui="background-tasks.queued-task" class="flex min-w-0 items-center gap-gc-6 rounded-gc-4 px-gc-4 py-gc-6">
-              <span class="min-w-0 flex-1 truncate">{{ label(task) }}</span>
-              <span class="shrink-0 font-mono text-tx3">{{ copy.elapsed(now - task.queuedAt) }}</span>
-              <GcButton size="compact"
-                v-if="task.cancel !== null" type="button" data-ui="background-tasks.cancel" class="shrink-0"
-                :disabled="task.cancelling" :aria-label="copy.cancelTask(label(task))" @click="store.cancel(task.id)"
-              >{{ task.cancelling ? copy.cancelling : copy.cancel }}</GcButton>
-            </li>
+            <GcBackgroundTaskRow v-for="task in queued" :key="task.id" :task="task" :label="label(task)"
+              :now="now" :percent="percent(task)" @cancel="store.cancel(task.id)" />
+          </ul>
+        </template>
+        <template v-if="completed.length > 0">
+          <GcSectionHeader variant="eyebrow" as="h3" :title="copy.outcomes" class="px-gc-4 pb-gc-4 pt-gc-8" />
+          <ul :aria-label="copy.outcomes" class="flex flex-col gap-gc-2">
+          <GcBackgroundTaskRow v-for="task in completed" :key="task.id" :task="task" :label="label(task)"
+            :now="now" :percent="percent(task)" :openable="task.kind === 'clone'
+              && task.completedDestination !== null && task.identityKey?.startsWith(`${LOCAL_CLONE_TASK_SCOPE}:`) === true
+              && task.outcome === 'finished'"
+            @open="openClone(task)" />
           </ul>
         </template>
     </GcPopover>

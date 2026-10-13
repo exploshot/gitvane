@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_TERMINAL_LIMIT } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
@@ -47,6 +47,10 @@ export interface BackgroundTask {
   cancelling: boolean
   pollSequence: number
   appliedPollSequence: number
+  outcome: 'finished' | 'cancelled' | 'failed' | null
+  completedAt: number | null
+  completionSequence: number
+  completedDestination: string | null
 }
 
 export interface BackgroundTaskFailure {
@@ -120,9 +124,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
   const failedRows = new Set<BackgroundTaskId>()
   let nextId = 0
+  let nextCompletionSequence = 0
 
-  const running = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'running'))
-  const queued = computed(() => tasks.value.filter(task => task.revealed && task.phase === 'queued'))
+  const running = computed(() => tasks.value.filter(task => task.revealed && task.outcome === null && task.phase === 'running'))
+  const queued = computed(() => tasks.value.filter(task => task.revealed && task.outcome === null && task.phase === 'queued'))
+  const completed = computed(() => tasks.value
+    .filter(task => task.revealed && task.outcome !== null)
+    .sort((left, right) => left.completionSequence - right.completionSequence))
 
   watch(supersededJob, job => {
     if (job === null) return
@@ -196,6 +204,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       startedAt: queuedAt, queuedAt, queuedWaitMs: null,
       revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
       pollSequence: 0, appliedPollSequence: 0,
+      outcome: null,
+      completedAt: null, completionSequence: 0, completedDestination: null,
     }]
     revealTimers.set(id, setTimeout(() => {
       revealTimers.delete(id)
@@ -241,7 +251,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined) task.progress = { completed, total }
   }
 
-  function describe(id: BackgroundTaskId, detail: string): void {
+  function setCancelling(id: BackgroundTaskId, cancelling: boolean): void {
+    const task = find(id)
+    if (task !== undefined) task.cancelling = cancelling
+  }
+
+  function describe(id: BackgroundTaskId, detail: string | null): void {
     const task = find(id)
     if (task !== undefined) task.detail = detail
   }
@@ -260,6 +275,38 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   function abandon(id: BackgroundTaskId): void {
     const task = release(id)
     if (task !== undefined) failedRows.delete(task.id)
+  }
+
+  function finishClone(id: BackgroundTaskId, outcome: 'finished' | 'cancelled' | 'failed', message?: string,
+    destination?: string): void {
+    const task = find(id)
+    if (task === undefined) return
+    if (outcome === 'failed' && message !== undefined) recordFailure(task, message, null)
+    const owner = owners.get(id)
+    if (owner !== undefined) {
+      for (const [ownerId, value] of owners) {
+        if (value.rowId === owner.rowId) owners.delete(ownerId)
+      }
+      const timer = revealTimers.get(owner.rowId)
+      if (timer !== undefined) clearTimeout(timer)
+      revealTimers.delete(owner.rowId)
+      const jobTimer = jobTimers.get(owner.rowId)
+      if (jobTimer !== undefined) clearInterval(jobTimer)
+      jobTimers.delete(owner.rowId)
+    }
+    task.outcome = outcome
+    task.completedAt = Date.now()
+    task.completionSequence = ++nextCompletionSequence
+    task.completedDestination = outcome === 'finished' ? destination ?? null : null
+    task.cancel = null
+    task.cancelling = false
+    task.revealed = true
+    const terminalTasks = tasks.value.filter(candidate => candidate.outcome !== null)
+      .sort((left, right) => left.completionSequence - right.completionSequence)
+    while (terminalTasks.length > BACKGROUND_TASK_TERMINAL_LIMIT) {
+      const oldest = terminalTasks.shift()
+      if (oldest !== undefined) tasks.value = tasks.value.filter(candidate => candidate.id !== oldest.id)
+    }
   }
 
   function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[], clearFailures = true): void {
@@ -356,5 +403,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, queued, begin, setPhase, setJob, report, describe, settle, abandon, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, queued, completed, begin, setPhase, setJob, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
 })

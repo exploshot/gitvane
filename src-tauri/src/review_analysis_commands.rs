@@ -1,18 +1,16 @@
 use std::sync::Arc;
 
 use providers::contract::{
-    dto::FileChangeKind,
     identity,
     time::{Clock, SystemClock},
 };
 use providers::review_capture::{
     ProviderReviewCapture as CapturedReview, ReviewCaptureOutcome, ReviewCaptureRefusal,
-    ReviewComparisonBaseSource, ReviewInventoryTruncation, ReviewPatchCoverage,
+    ReviewInventoryTruncation,
 };
 use review_analysis::{
-    ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
-    ReviewAnalysisPhaseDurations, ReviewOrderRuleInput, reconcile_review_capture,
+    ProviderReviewCapture, ReviewAnalysisPhaseDurations, ReviewOrderRuleInput,
+    reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -20,10 +18,9 @@ use shared_errors::{
 use shared_types::{
     DiffFile, InboxRanking, JobId, MAX_REVIEW_NODE_EXPANSION_BATCH, ReviewAnalysis,
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnalysisStage,
-    ReviewDensity, ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeExpansion,
-    ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules, ReviewRepositoryPhase,
-    ReviewRepositoryProgress, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
-    SetReviewNodesExpandedRequest, WorkspaceReview,
+    ReviewDensity, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
+    ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest, WorkspaceReview,
 };
 use tauri::{State, ipc::Channel};
 
@@ -321,100 +318,6 @@ async fn require_current_connection_ownership(
     Ok(())
 }
 
-fn capture_source(source: ReviewComparisonBaseSource) -> ProviderReviewCandidateSource {
-    match source {
-        ReviewComparisonBaseSource::GithubPinnedCompare => {
-            ProviderReviewCandidateSource::GithubPinnedCompare
-        }
-        ReviewComparisonBaseSource::GitlabDiffRefs => ProviderReviewCandidateSource::GitlabDiffRefs,
-    }
-}
-
-fn candidate_metadata(capture: &CapturedReview) -> String {
-    let source = match capture.comparison_candidate.source {
-        ReviewComparisonBaseSource::GithubPinnedCompare => "githubPinnedCompare",
-        ReviewComparisonBaseSource::GitlabDiffRefs => "gitlabDiffRefs",
-    };
-    match &capture.selected_version {
-        Some(version) => {
-            format!(r#"{{"candidateSource":"{source}","selectedVersionId":{}}}"#, version.id)
-        }
-        None => format!(r#"{{"candidateSource":"{source}"}}"#),
-    }
-}
-
-fn coverage(
-    file: &providers::review_capture::CapturedReviewFile,
-) -> Result<ProviderPatchCoverage, Error> {
-    match file.coverage {
-        ReviewPatchCoverage::Complete => {
-            let patch = file
-                .file
-                .patch
-                .as_deref()
-                .ok_or_else(|| invalid("Complete provider review patch is absent"))?;
-            let (hunk_count, line_count) = patch_counts(patch);
-            Ok(ProviderPatchCoverage::Complete { hunk_count, line_count })
-        }
-        ReviewPatchCoverage::Empty => Ok(ProviderPatchCoverage::NoTextualChanges {
-            reason: empty_reason(file.file.kind, file.file.binary),
-        }),
-        ReviewPatchCoverage::ProviderOmitted => Ok(ProviderPatchCoverage::Unavailable {
-            reason: ReviewLineUnavailableReason::ProviderOmitted,
-        }),
-        ReviewPatchCoverage::ProviderCollapsed => Ok(ProviderPatchCoverage::Unavailable {
-            reason: ReviewLineUnavailableReason::ProviderCollapsed,
-        }),
-        ReviewPatchCoverage::ProviderTooLarge => Ok(ProviderPatchCoverage::Unavailable {
-            reason: ReviewLineUnavailableReason::ProviderTooLarge,
-        }),
-    }
-}
-
-fn empty_reason(kind: FileChangeKind, binary: Option<bool>) -> ReviewNoTextualChangeReason {
-    if binary == Some(true) {
-        return ReviewNoTextualChangeReason::Binary;
-    }
-    match kind {
-        FileChangeKind::Renamed => ReviewNoTextualChangeReason::RenameOnly,
-        FileChangeKind::Added | FileChangeKind::Removed => ReviewNoTextualChangeReason::Empty,
-        FileChangeKind::Modified | FileChangeKind::Copied | FileChangeKind::TypeChanged => {
-            ReviewNoTextualChangeReason::ModeOnly
-        }
-    }
-}
-
-fn patch_counts(patch: &str) -> (usize, usize) {
-    let mut hunk_count = 0;
-    let mut line_count = 0;
-    let mut in_hunk = false;
-    for raw in patch.as_bytes().split_inclusive(|byte| *byte == b'\n') {
-        let line = match raw.strip_suffix(b"\n") {
-            Some(line) => line,
-            None => raw,
-        };
-        if line.starts_with(b"@@ ") {
-            hunk_count += 1;
-            in_hunk = true;
-        } else if in_hunk && matches!(line.first(), Some(b' ') | Some(b'+') | Some(b'-')) {
-            line_count += 1;
-        }
-    }
-    (hunk_count, line_count)
-}
-
-fn file_status(kind: FileChangeKind) -> ProviderReviewFileStatus {
-    match kind {
-        FileChangeKind::Added => ProviderReviewFileStatus::Added,
-        FileChangeKind::Modified | FileChangeKind::TypeChanged => {
-            ProviderReviewFileStatus::Modified
-        }
-        FileChangeKind::Removed => ProviderReviewFileStatus::Deleted,
-        FileChangeKind::Renamed => ProviderReviewFileStatus::Renamed,
-        FileChangeKind::Copied => ProviderReviewFileStatus::Copied,
-    }
-}
-
 fn require_captured_target(
     target: &ResolvedReviewTarget,
     connection: &crate::provider_commands::Connection,
@@ -469,65 +372,14 @@ fn captured_review(
     prefer_local: bool,
 ) -> Result<(ProviderReviewCapture, store::ReviewComparisonCapture), Error> {
     require_captured_target(target, connection, &captured)?;
-    let scope = ReviewAnalysisScope {
-        provider_kind: captured.identity.provider_kind,
-        provider_account_id: target.account.id.as_str().to_string(),
-        provider_repository_id: target.repository.id.as_str().to_string(),
-        pull_request_id: target.pull_request.id.as_str().to_string(),
-        base_oid: captured.comparison_candidate.oid.clone(),
-        head_oid: captured.before.head_oid.clone(),
-    };
-    let files = captured
-        .files
-        .iter()
-        .map(|entry| {
-            Ok(ProviderReviewFile {
-                collector_id: entry.collector_id.clone(),
-                path: entry.file.path.clone(),
-                previous_path: entry.file.previous_path.clone(),
-                status: file_status(entry.file.kind),
-                patch: entry.file.patch.as_ref().map(|patch| patch.as_bytes().to_vec()),
-                coverage: coverage(entry)?,
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let review_capture = ProviderReviewCapture {
-        scope,
-        candidate_base_oid: captured.comparison_candidate.oid.clone(),
-        candidate_source: capture_source(captured.comparison_candidate.source),
-        before: ProviderReviewFence {
-            target_repository_id: target.repository.id.as_str().to_string(),
-            target_ref: captured.before.target_ref.clone(),
-            target_tip_oid: captured.before.target_tip.clone(),
-            head_oid: captured.before.head_oid.clone(),
-        },
-        after: ProviderReviewFence {
-            target_repository_id: target.repository.id.as_str().to_string(),
-            target_ref: captured.after.target_ref.clone(),
-            target_tip_oid: captured.after.target_tip.clone(),
-            head_oid: captured.after.head_oid.clone(),
-        },
-        complete_inventory: matches!(
-            captured.inventory_completeness,
-            providers::review_capture::ReviewInventoryCompleteness::Complete
-        ),
-        expected_file_count: captured.inventory_provenance.expected_file_count,
-        observed_file_count: captured.inventory_provenance.observed_file_count,
-        terminal_page_observed: captured.inventory_provenance.terminal_page_observed,
+    gitvane_core::review_analysis_start::map_review_capture(
+        &captured,
+        target.account.id.as_str(),
+        target.repository.id.as_str(),
+        target.pull_request.id.as_str(),
         prefer_local,
-        files,
-    };
-    let comparison = store::ReviewComparisonCapture {
-        target_provider_repository_id: target.repository.id.as_str().to_string(),
-        target_ref: captured.before.target_ref.clone(),
-        target_tip_oid: captured.before.target_tip.clone(),
-        head_oid: captured.before.head_oid.clone(),
-        effective_base_oid: captured.comparison_candidate.oid.clone(),
-        reconciliation_digest: String::new(),
-        candidate_metadata: candidate_metadata(&captured),
-        captured_at: current_time()?,
-    };
-    Ok((review_capture, comparison))
+        current_time()?,
+    )
 }
 
 fn refusal_rejection(refusal: &ReviewCaptureRefusal) -> ReviewCaptureRejection {

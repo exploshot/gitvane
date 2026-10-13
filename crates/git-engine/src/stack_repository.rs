@@ -83,7 +83,6 @@ struct LocalCandidate {
     trunk_fork: Oid,
     own_commits: BTreeSet<Oid>,
     positions: Vec<Oid>,
-    committed_positions: BTreeSet<Oid>,
 }
 
 impl CommitAncestry for StackRepository {
@@ -492,16 +491,10 @@ impl StackRepository {
             if own_commits.is_empty() {
                 continue;
             }
-            let (positions, committed_positions) = self.branch_positions(branch_name, *tip)?;
+            let positions = self.branch_positions(branch_name, *tip)?;
             candidates.insert(
                 branch_name,
-                LocalCandidate {
-                    tip: *tip,
-                    trunk_fork,
-                    own_commits,
-                    positions,
-                    committed_positions,
-                },
+                LocalCandidate { tip: *tip, trunk_fork, own_commits, positions },
             );
         }
         let first_parent_lines: BTreeMap<&str, BTreeSet<Oid>> = candidates
@@ -533,6 +526,11 @@ impl StackRepository {
             })
             .collect();
         candidates.retain(|branch_name, _| !merged.contains(branch_name));
+        let mut tip_counts: BTreeMap<Oid, usize> = BTreeMap::new();
+        for candidate in candidates.values() {
+            *tip_counts.entry(candidate.tip).or_default() += 1;
+        }
+        candidates.retain(|_, candidate| tip_counts.get(&candidate.tip) == Some(&1));
 
         let mut nodes: BTreeMap<String, StackNode> = BTreeMap::new();
         let mut edges: Vec<StackEdge> = Vec::new();
@@ -753,13 +751,8 @@ impl StackRepository {
         Ok(reference.peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id())
     }
 
-    fn branch_positions(
-        &self,
-        branch_name: &str,
-        tip: Oid,
-    ) -> Result<(Vec<Oid>, BTreeSet<Oid>), Error> {
+    fn branch_positions(&self, branch_name: &str, tip: Oid) -> Result<Vec<Oid>, Error> {
         let mut positions: Vec<Oid> = vec![tip];
-        let mut committed_positions: BTreeSet<Oid> = BTreeSet::new();
         let reflog =
             match self.repository.reflog(&format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}")) {
                 Ok(reflog) => Some(reflog),
@@ -767,15 +760,12 @@ impl StackRepository {
                 Err(error) => return Err(git_err(OPERATION, error)),
             };
         let Some(reflog) = reflog else {
-            return Ok((positions, committed_positions));
+            return Ok(positions);
         };
         for entry in reflog.iter() {
             positions.push(entry.id_new());
-            if !entry.id_old().is_zero() {
-                committed_positions.insert(entry.id_new());
-            }
         }
-        Ok((positions, committed_positions))
+        Ok(positions)
     }
 
     fn local_branch_tips(&self) -> Result<BTreeMap<String, Oid>, Error> {
@@ -878,23 +868,8 @@ fn branch_fork_in<'a>(
     parent: &LocalCandidate,
     child: &LocalCandidate,
 ) -> Option<(&'a str, Oid)> {
-    if parent.tip == child.tip {
-        return None;
-    }
-    if child.own_commits.contains(&parent.tip) {
-        return Some((parent_name, parent.tip));
-    }
-    parent
-        .positions
-        .iter()
-        .copied()
-        .find(|position| {
-            *position != child.tip
-                && child.own_commits.contains(position)
-                && !child.positions.contains(position)
-                && !child.committed_positions.contains(position)
-        })
-        .map(|fork| (parent_name, fork))
+    (parent.tip != child.tip && child.own_commits.contains(&parent.tip))
+        .then_some((parent_name, parent.tip))
 }
 
 fn nearest_branch_parents<'a>(

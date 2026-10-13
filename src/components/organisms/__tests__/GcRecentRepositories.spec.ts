@@ -11,14 +11,18 @@ import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSIT
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 
-const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
+const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
+  openRepository: vi.fn(),
+  canonicalizeRepositoryPath: vi.fn(),
+  listRepositoryGrants: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
-  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories } }
+  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories,
+    openRepository, canonicalizeRepositoryPath, listRepositoryGrants } }
 })
 
 enableAutoUnmount(afterEach)
@@ -26,6 +30,9 @@ beforeEach(() => {
   localStorage.removeItem(currentRecentRepositoriesKey()!)
   loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  openRepository.mockReset()
+  canonicalizeRepositoryPath.mockReset()
+  listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -38,6 +45,26 @@ function mountRecent() {
 }
 
 describe('GcRecentRepositories', () => {
+  it('regrants an identity-changed card, reloads grants, then opens the repository', async () => {
+    const path = '/work/replaced'
+    const { wrapper, recent, repository } = mountRecent()
+    recent.repositories = [{ path, openedAt: 1, availability: 'identityChanged' }]
+    openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path } })
+    canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: path })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath) => {
+      repository.$patch({ repoPath, loadState: 'ready' })
+      return { status: 'ready' }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.repo-open').trigger('click')
+    await flushPromises()
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(canonicalizeRepositoryPath).toHaveBeenCalledWith(path)
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledWith(path, expect.any(String), true)
+    expect(openRepository.mock.invocationCallOrder[0]).toBeLessThan(listRepositoryGrants.mock.invocationCallOrder[0]!)
+    expect(listRepositoryGrants.mock.invocationCallOrder[0]).toBeLessThan(load.mock.invocationCallOrder[0]!)
+  })
   async function removeFromMenu(wrapper: ReturnType<typeof mountRecent>['wrapper'], name: string): Promise<void> {
     const trigger = wrapper.get(`[aria-label="Repository actions: ${name}"]`)
     await trigger.trigger('click')
@@ -87,7 +114,9 @@ describe('GcRecentRepositories', () => {
     if (entry === undefined) return
     entry.availability = 'missing'
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-ui="repository-unavailable-badge"]').text()).toBe(WORKSPACE_COPY.unavailableBadge)
+    expect(wrapper.get('[data-ui="repository-unavailable-badge"]').text()).toBe(WORKSPACE_COPY.attentionBadge)
+    expect(wrapper.text()).not.toContain(WORKSPACE_COPY.missingPath)
+    expect(wrapper.get('.repo-open').text()).toBe(WORKSPACE_COPY.reopenRecent)
   })
 
   it('removes a repository from recents and offers an undo toast action', async () => {

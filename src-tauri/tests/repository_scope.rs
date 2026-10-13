@@ -22,6 +22,9 @@ use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
 use crate::common;
 
+#[cfg(target_os = "macos")]
+const UNMOUNTED_LEGACY_DEVICE: u64 = u64::MAX;
+
 async fn read(repo_path: String, operation: ReadOperation) -> Result<ReadResult, IpcError> {
     run_repository_read(None, repo_path, operation, ReadServices::default(), None).await
 }
@@ -179,6 +182,78 @@ async fn a_persisted_workspace_session_does_not_authorise_its_repository() {
     assert_eq!(seeded.unreadable, 0);
     let branches = list_branches(text(&repo)).await.unwrap();
     assert!(!branches.is_empty());
+}
+
+#[tokio::test]
+async fn a_recorded_linked_worktree_grant_restores_after_scope_restarts() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let repo = repository(root.path(), "linked-parent");
+    let linked = root.path().join("linked-checkout");
+    let linked_text = text(&linked);
+    git(&repo, &["worktree", "add", "-b", "linked", &linked_text]);
+    let sql_store = store::open_app_sql_store(&data).unwrap();
+    let identity = repository_identity_from_directory(&linked).unwrap();
+    let recorded = identity.as_str().to_owned();
+    record_repository_scope(&sql_store, identity, &linked).unwrap();
+    assert!(remove_repository_grant(&recorded).unwrap());
+
+    let seeded = seed_repository_scope(&sql_store).unwrap();
+
+    assert_eq!(seeded.restored, 1);
+    assert_eq!(seeded.mismatched, 0);
+    assert_eq!(seeded.unavailable, 0);
+    assert_eq!(seeded.unreadable, 0);
+    get_repository_status(linked_text).await.unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_linked_worktree_legacy_grant_rekeys_only_after_explicit_open() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let repo = repository(root.path(), "renumber-parent");
+    let linked = root.path().join("renumber-checkout");
+    git(&repo, &["worktree", "add", "-b", "renumbered", &text(&linked)]);
+    let canonical = linked.canonicalize().unwrap();
+    let metadata = canonical.metadata().unwrap();
+    let recorded = format!("directory:{}:{}", UNMOUNTED_LEGACY_DEVICE, metadata.ino());
+    let live = repository_identity_from_directory(&canonical).unwrap();
+    let sql_store = store::open_app_sql_store(&data).unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        &recorded,
+        &text(&canonical),
+    )
+    .unwrap();
+
+    let seeded = seed_repository_scope(&sql_store).unwrap();
+
+    assert_eq!(seeded.restored, 0);
+    assert_eq!(seeded.mismatched, 1);
+    assert_eq!(seeded.unavailable, 0);
+    let before =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
+    assert_eq!(before.grants.len(), 1);
+    assert_eq!(before.grants[0].identity, recorded);
+    assert!(get_repository_status(text(&canonical)).await.is_err());
+    workspace_runtime::operational_repository::open_repository(
+        &sql_store,
+        ngg::ipc::dispatch::repository_scope(),
+        &canonical,
+    )
+    .unwrap();
+    let grants =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
+    assert_eq!(grants.grants.len(), 1);
+    assert_eq!(grants.grants[0].identity, live.as_str());
+    assert_eq!(grants.grants[0].canonical_path, text(&canonical));
+    get_repository_status(text(&canonical)).await.unwrap();
 }
 
 #[cfg(unix)]
@@ -375,12 +450,14 @@ async fn a_recorded_identity_that_no_longer_matches_its_path_is_not_restored() {
 
     let refused = list_branches(text(&occupant)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
-    assert!(
-        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
-            .unwrap()
-            .grants
-            .is_empty()
-    );
+    let retained =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
+    assert_eq!(retained.grants.len(), 1);
+    assert_eq!(retained.grants[0].identity, stale_identity.as_str());
+    let listed = ngg::ipc::repository_grant_list(&sql_store).unwrap();
+    assert_eq!(listed.grants.len(), 1);
+    assert!(!listed.grants[0].active);
+    assert!(listed.grants[0].identity_changed);
 }
 
 #[tokio::test]
@@ -415,12 +492,10 @@ async fn revoking_a_mismatched_grant_reports_no_success_and_leaves_nothing_reach
     );
     let refused = list_branches(text(&occupant)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
-    assert!(
-        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
-            .unwrap()
-            .grants
-            .is_empty()
-    );
+    let retained =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
+    assert_eq!(retained.grants.len(), 1);
+    assert_eq!(retained.grants[0].identity, stale_identity.as_str());
 }
 
 #[tokio::test]

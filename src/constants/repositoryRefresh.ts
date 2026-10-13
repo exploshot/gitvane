@@ -39,6 +39,7 @@ export const REPOSITORY_UNAVAILABLE_REASON_COPY = {
   missing: 'The repository directory is missing.',
   invalidRepository: 'The path is no longer a valid repository.',
   permissionDenied: 'Permission to open the repository was denied.',
+  identityChanged: 'Repository changed at this path. Reopen it to grant access.',
 } as const
 
 export function isRepositoryChangeToken(value: unknown): value is string {

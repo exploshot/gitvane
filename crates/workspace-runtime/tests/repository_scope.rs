@@ -23,6 +23,11 @@ const RESTART_WORKER_TEST: &str = "repository_scope::retained_sequencer_restart_
 const RESTART_WORKER_MARKER: &str = "ngg-1495-restart-worker-ran";
 const SEQUENCER_CREATION_TOKEN: &str = ".git/.ngg-creation-token";
 const REPLACEMENT_TOKEN: &str = "ffeeddccbbaa99887766554433221100";
+#[cfg(target_os = "macos")]
+const UNMOUNTED_LEGACY_DEVICE: u64 = u64::MAX;
+#[cfg(target_os = "linux")]
+const DIFFERENT_DEVICE_MASK: u64 = 1;
+const MALFORMED_RECORDED_IDENTITY: &str = "directory:broken";
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
@@ -807,6 +812,14 @@ fn restoration_requires_exact_identity_and_is_scoped_to_the_receiving_instance()
     let replacement = root.path().join("replacement");
     git2::Repository::init(&original).unwrap();
     git2::Repository::init(&replacement).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let original_metadata = original.metadata().unwrap();
+        let replacement_metadata = replacement.metadata().unwrap();
+        assert_eq!(original_metadata.dev(), replacement_metadata.dev());
+        assert_ne!(original_metadata.ino(), replacement_metadata.ino());
+    }
     let recorded = repository_identity_from_directory(&original).unwrap();
     let scope = RepositoryScope::default();
     assert_eq!(
@@ -828,6 +841,86 @@ fn restoration_requires_exact_identity_and_is_scoped_to_the_receiving_instance()
         RepositoryScope::default().admit(&original),
         Err(Error::RepositoryNotInSession { .. })
     ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restoration_refuses_legacy_identity_with_matching_inode_and_canonical_path() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("renumbered");
+    git2::Repository::init(&repository).unwrap();
+    let canonical = repository.canonicalize().unwrap();
+    let metadata = canonical.metadata().unwrap();
+    let recorded = format!("directory:{}:{}", UNMOUNTED_LEGACY_DEVICE, metadata.ino());
+    let scope = RepositoryScope::default();
+
+    assert_eq!(
+        scope.restore_repository_grant(&recorded, &canonical).unwrap(),
+        RestoredGrant::IdentityMismatch
+    );
+    assert!(scope.granted_repository_identities().unwrap().is_empty());
+    assert!(matches!(scope.admit(&canonical), Err(Error::RepositoryNotInSession { .. })));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_rejects_a_device_change_even_when_the_inode_matches() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).unwrap();
+    let canonical = repository.canonicalize().unwrap();
+    let metadata = canonical.metadata().unwrap();
+    let recorded =
+        format!("directory:{}:{}", metadata.dev() ^ DIFFERENT_DEVICE_MASK, metadata.ino());
+    let scope = RepositoryScope::default();
+    assert_eq!(
+        scope.restore_repository_grant(&recorded, &canonical).unwrap(),
+        RestoredGrant::IdentityMismatch
+    );
+    assert!(scope.granted_repository_identities().unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mounted_legacy_device_and_noncanonical_path_remain_mismatched() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).unwrap();
+    let canonical = repository.canonicalize().unwrap();
+    let metadata = canonical.metadata().unwrap();
+    let mounted = format!("directory:{}:{}", metadata.dev(), metadata.ino());
+    let scope = RepositoryScope::default();
+    assert_eq!(
+        scope.restore_repository_grant(&mounted, &canonical).unwrap(),
+        RestoredGrant::IdentityMismatch
+    );
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&canonical, &alias).unwrap();
+    let old = format!("directory:{}:{}", u64::MAX, metadata.ino());
+    assert_eq!(
+        scope.restore_repository_grant(&old, &alias).unwrap(),
+        RestoredGrant::IdentityMismatch
+    );
+    assert!(scope.granted_repository_identities().unwrap().is_empty());
+}
+
+#[test]
+fn restoration_rejects_a_malformed_recorded_identity() {
+    let root = tempfile::tempdir().unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    let scope = RepositoryScope::default();
+
+    assert!(matches!(
+        scope.restore_repository_grant(MALFORMED_RECORDED_IDENTITY, root.path()),
+        Err(Error::Validation { .. })
+    ));
+    assert!(scope.list().unwrap().is_empty());
 }
 
 #[derive(Clone, Copy)]

@@ -21,6 +21,7 @@ const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
 const REPOSITORY_SCOPE_METADATA_OPERATION: &str = "repository_scope_metadata";
 
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const RECORDED_REPOSITORY_IDENTITY_INVALID: &str = "recorded repository identity is invalid";
 
 const GIT_DIRECTORY: &str = ".git";
 
@@ -46,6 +47,9 @@ fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_error
         RepositoryIdentityError::NotUtf8 { .. } => {
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_string() }
         }
+        RepositoryIdentityError::MalformedRecorded => shared_errors::Error::Validation {
+            reason: RECORDED_REPOSITORY_IDENTITY_INVALID.to_owned(),
+        },
     }
 }
 
@@ -568,7 +572,7 @@ impl RepositoryScope {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoredGrant {
     Granted,
     Unavailable(shared_types::RepositoryUnavailableReason),
@@ -581,10 +585,12 @@ impl RepositoryScope {
         recorded_identity: &str,
         canonical: &Path,
     ) -> shared_errors::Result<RestoredGrant> {
+        let recorded = RepositoryIdentity::parse_recorded(recorded_identity)
+            .map_err(map_repository_identity_error)?;
         match RepositoryIdentity::from_directory(canonical) {
-            Ok(identity) if identity.as_str() == recorded_identity => {
+            Ok(identity) if identity == recorded => {
                 match self.grant_repository_identity(
-                    identity,
+                    identity.clone(),
                     canonical,
                     GrantSource::RestoredGrant,
                 ) {

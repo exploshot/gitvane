@@ -68,7 +68,11 @@ pub fn restore_recorded_repository_grant(
     recorded_identity: &str,
     canonical: &Path,
 ) -> shared_errors::Result<RestoredGrant> {
-    repository_scope().restore_repository_grant(recorded_identity, canonical)
+    workspace_runtime::operational_repository::restore_repository_grant(
+        repository_scope(),
+        recorded_identity,
+        canonical,
+    )
 }
 pub fn remove_repository_grant(identity: &str) -> shared_errors::Result<bool> {
     repository_scope().remove_repository_grant(identity)

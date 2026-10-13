@@ -2210,6 +2210,7 @@ pub struct RepositoryGrantView {
     pub canonical_path: String,
     pub granted_at_unix_seconds: i64,
     pub active: bool,
+    pub identity_changed: bool,
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -2390,11 +2391,6 @@ pub fn seed_repository_scope(
                 seed.unavailable_reasons.push(reason);
             }
             dispatch::RestoredGrant::IdentityMismatch => {
-                store::remove_authorized_repository(
-                    sql_store,
-                    store::DurableGrantee::Gui,
-                    &grant.identity,
-                )?;
                 seed.mismatched += 1;
             }
         }
@@ -2506,6 +2502,7 @@ pub fn repository_grant_list(
         .into_iter()
         .map(|grant| RepositoryGrantView {
             active: grant.active,
+            identity_changed: grant.identity_changed,
             identity: grant.identity,
             canonical_path: grant.canonical_path,
             granted_at_unix_seconds: grant.granted_at_unix_seconds,

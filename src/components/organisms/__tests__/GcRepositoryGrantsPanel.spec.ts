@@ -17,8 +17,8 @@ enableAutoUnmount(afterEach)
 beforeEach(() => { listRepositoryGrants.mockReset(); revokeRepositoryGrant.mockReset(); openRepository.mockReset() })
 afterEach(() => { document.body.innerHTML = '' })
 
-const GRANT_A: RepositoryGrantView = { identity: 'a', canonicalPath: '/repos/a', grantedAtUnixSeconds: 1_700_000_000, active: true }
-const GRANT_B: RepositoryGrantView = { identity: 'b', canonicalPath: '/repos/b', grantedAtUnixSeconds: 1_700_000_500, active: false }
+const GRANT_A = { identity: 'a', canonicalPath: '/repos/a', grantedAtUnixSeconds: 1_700_000_000, active: true, identityChanged: false } as RepositoryGrantView
+const GRANT_B = { identity: 'b', canonicalPath: '/repos/b', grantedAtUnixSeconds: 1_700_000_500, active: false, identityChanged: false } as RepositoryGrantView
 const EXPECTED_GRANT_COUNT = 2
 const IPC_ERROR: IpcError = { code: 'ipc', message: 'refused' }
 

@@ -2,6 +2,7 @@ import { ref, toRef, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
@@ -114,6 +115,15 @@ export function useOpenRepository() {
         }
       }
       const path = expectedPath === undefined ? endpoint.path : expectedPath
+      const grants = await commands.listRepositoryGrants()
+      if (grants.status === 'error') {
+        fail(grants.error.message, path)
+        return
+      }
+      if (!Array.isArray(grants.data.grants)) {
+        fail(WORKSPACE_COPY.invalidGrantResponse, path)
+        return
+      }
       const opened = await openPath(path, null, { reloadGranted: true })
       const loaded = opened.status === 'pending' ? await waitForRepository(path) : opened
       if (loaded.status === 'unavailable') {

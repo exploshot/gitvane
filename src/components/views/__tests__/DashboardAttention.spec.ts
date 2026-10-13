@@ -1,4 +1,3 @@
-import { useMessagesStore } from '@/stores/messages'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -129,6 +128,44 @@ describe('Dashboard attention', () => {
     expect(probe).toHaveBeenCalledWith(path)
     expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
     expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
+  })
+
+  it('keeps a changed repository identity distinct after refresh', async () => {
+    const path = '/replaced/repository'
+    const pinia = createPinia()
+    const recent = useRecentRepositories(pinia)
+    recent.recordRepository(path, 1)
+    const entry = recent.repositories[0]
+    expect(entry).toBeDefined()
+    if (entry === undefined) return
+    entry.availability = 'identityChanged'
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: {
+      grants: [], unreadableCount: 0,
+    } as RepositoryGrantList })
+    vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+
+    dashboard.activate()
+    await dashboard.refresh()
+    expect(dashboard.rows).toHaveLength(1)
+    expect(dashboard.rows[0]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged)
+  })
+
+  it('labels an existing path without a grant as access needed', async () => {
+    const path = '/existing/ungranted'
+    const pinia = createPinia()
+    useRecentRepositories(pinia).recordRepository(path, 1)
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: {
+      grants: [], unreadableCount: 0,
+    } as RepositoryGrantList })
+    vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+
+    dashboard.activate()
+    await dashboard.refresh()
+
+    expect(dashboard.rows).toHaveLength(1)
+    expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.openToCheck)
   })
 
   it('does not restore a snapshot when the recent repository is removed during its probe', async () => {

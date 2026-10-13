@@ -92,6 +92,91 @@ pub fn record_authorized_repository(
     })
 }
 
+pub fn rekey_authorized_repository(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+    recorded_identity: &str,
+    identity: &str,
+    canonical_path: &str,
+) -> Result<()> {
+    validate_identity(recorded_identity)?;
+    validate_identity(identity)?;
+    validate_path(canonical_path)?;
+    if recorded_identity == identity {
+        return Err(store_failure(
+            VALIDATION_OPERATION,
+            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            "authorized repository rekey requires a new identity",
+        ));
+    }
+    let recorded_identity = recorded_identity.to_owned();
+    let identity = identity.to_owned();
+    let canonical_path = canonical_path.to_owned();
+    store.call_blocking(move |connection| {
+        write_transaction(
+            connection,
+            VALIDATION_OPERATION,
+            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            |connection| {
+                let old = durable_records::security_get(
+                    connection,
+                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                    grantee.as_str(),
+                    &recorded_identity,
+                )?
+                .ok_or_else(|| {
+                    store_failure(
+                        VALIDATION_OPERATION,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        "recorded repository grant disappeared during restore",
+                    )
+                })?;
+                let mut grant = decode_grant(&recorded_identity, &old)?;
+                if grant.canonical_path != canonical_path {
+                    return Err(store_failure(
+                        VALIDATION_OPERATION,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        "recorded repository grant path changed during restore",
+                    ));
+                }
+                if durable_records::security_exists(
+                    connection,
+                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                    grantee.as_str(),
+                    &identity,
+                )? {
+                    return Err(store_failure(
+                        VALIDATION_OPERATION,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        "new repository grant identity already exists",
+                    ));
+                }
+                grant.identity = identity.clone();
+                let value = encode_grant(&grant)?;
+                if !durable_records::security_remove(
+                    connection,
+                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                    grantee.as_str(),
+                    &recorded_identity,
+                )? {
+                    return Err(store_failure(
+                        VALIDATION_OPERATION,
+                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                        "recorded repository grant disappeared during restore",
+                    ));
+                }
+                durable_records::security_put(
+                    connection,
+                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+                    grantee.as_str(),
+                    &identity,
+                    &value,
+                )
+            },
+        )
+    })
+}
+
 #[derive(Debug)]
 pub struct AuthorizedRepositoryLoad {
     pub grants: Vec<AuthorizedRepositoryGrant>,

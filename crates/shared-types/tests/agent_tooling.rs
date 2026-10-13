@@ -66,7 +66,7 @@ fn gitvane_tool_wire_names_are_canonical_and_strict() {
         (GitVaneTool::ConflictProposal, "conflict_proposal"),
     ];
     let variants = enum_variants("GitVaneTool");
-    assert!(variants.len() >= 1);
+    assert!(!variants.is_empty());
     assert_eq!(variants.len(), tools.len());
     for (tool, name) in tools {
         assert_eq!(tool.wire_name(), name);

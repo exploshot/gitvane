@@ -459,7 +459,7 @@ export const remoteConnectFailureFixture: RemoteConnectFailure = {
   cleanupCode: 'timedOut',
   stagingPath: '/home/fixture/.gitvane-stage-abc',
 }
-const CREDENTIAL_COMMANDS = new Set(['connect_provider', 'connect_issue_tracker'])
+const CREDENTIAL_COMMANDS = new Set(['connect_provider', 'connect_issue_tracker', 'connect_jira_issue_tracker'])
 const signature = {
   name: 'QA Author',
   email: 'qa@example.invalid',
@@ -1028,6 +1028,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   reparent_stack_onto_merged_upstream: (): StackEdge => ({ ...STACK_EDGE }),
   list_issue_tracker_connections: (): TrackerConnection[] => [],
   connect_issue_tracker: (): TrackerConnectOutcome => ({ kind: 'connected', connection: TRACKER_CONNECTION }),
+  connect_jira_issue_tracker: unavailableQaCommand,
   disconnect_issue_tracker: (): null => null,
   get_issue_tracker_bindings: (): RepositoryTrackerBinding[] => [],
   put_issue_tracker_binding: (): null => null,
@@ -1035,6 +1036,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_assigned_issue_tracker_issues: (): TrackerIssueListOutcome => ({ kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 0 }),
   list_open_issue_tracker_issues: (): TrackerIssueListOutcome => ({ kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 0 }),
   get_issue_tracker_preview: (): TrackerIssueOutcome => ({ kind: 'notFound', connectionId: TRACKER_CONNECTION.connectionId, issueId: 'NGG-303' }),
+  get_jira_transitions: unavailableQaCommand,
+  transition_jira_issue: unavailableQaCommand,
+  comment_on_jira_issue: unavailableQaCommand,
+  link_jira_pull_request: unavailableQaCommand,
   get_issue_tracker_asset: (): number[] => Array.from(atob(TRACKER_PNG), character => character.charCodeAt(0)),
   open_issue_tracker_issue: (): null => null,
   connect_provider: (): ProviderAccountView => ({

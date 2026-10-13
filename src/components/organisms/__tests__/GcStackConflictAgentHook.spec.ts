@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcStackConflictAgentHook from '@/components/molecules/GcStackConflictAgentHook.vue'
+import GcStackConflictAgentHook from '@/components/organisms/GcStackConflictAgentHook.vue'
 import { STACK_CONFLICT_AGENT_POLL_MS } from '@/constants/stackConflictAgent'
 
 const commands = vi.hoisted(() => ({

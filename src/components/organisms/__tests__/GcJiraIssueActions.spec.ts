@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import GcJiraIssueActions from '@/components/molecules/GcJiraIssueActions.vue'
+import GcJiraIssueActions from '@/components/organisms/GcJiraIssueActions.vue'
 import { useMessagesStore } from '@/stores/messages'
 
 const ipc = vi.hoisted(() => ({

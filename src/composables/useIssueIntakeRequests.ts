@@ -258,7 +258,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     const assigned = filter.value === ISSUE_FILTER_IDS.assigned
     trackerLoading.value = true
     trackerError.value = null
-    const taskId = background.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: copy.trackerLoading, identityKey: path })
+    const taskId = background.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: automatic ? copy.trackerIssues : copy.trackerLoading, identityKey: path })
     let failed = false
     let credentialUnavailable = false
     let unavailable = false

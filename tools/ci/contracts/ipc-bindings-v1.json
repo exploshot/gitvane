@@ -214,6 +214,7 @@
     "get_graph_date_selection",
     "get_graph_heat_range",
     "get_commit_graph_page",
+    "get_commit_graph_refs_page",
     "search_history",
     "issue_job_sequence",
     "get_job_progress",

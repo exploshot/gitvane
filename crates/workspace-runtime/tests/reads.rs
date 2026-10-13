@@ -1,6 +1,7 @@
 use shared_errors::Error;
 use shared_types::{
-    DiffContextRequest, DiffFileStats, DiffTarget, GraphPageRequest, WorkingFileRead,
+    DiffContextRequest, DiffFileStats, DiffTarget, GraphPageRequest, GraphRefsPageRequest,
+    WorkingFileRead,
 };
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -21,6 +22,74 @@ const CANCEL_SNAPSHOT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const CANCEL_CHECKPOINT_CALL: usize = 8;
 const CANCELLED_SNAPSHOT: &str = "snapshot checkpoint cancelled";
 const HEAD_FILE: &str = "HEAD";
+
+#[tokio::test]
+async fn graph_refs_page_dispatches_through_runtime_for_a_captured_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let head = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[])
+        .unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let services = ReadServices {
+        graph_pages: Some(Arc::new(Mutex::new(
+            git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
+        ))),
+        ..ReadServices::default()
+    };
+    let page = execute_read(
+        Arc::clone(&scope),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::GraphPage {
+            request: GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: 1,
+            },
+        },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_graph_page()
+    .unwrap();
+    assert_eq!(page.nodes.len(), 1);
+    let operation = ReadOperation::GraphRefsPage {
+        request: GraphRefsPageRequest { snapshot_id: page.snapshot_id.clone(), offset: 0 },
+    };
+    assert_eq!(operation.command_name(), "get_commit_graph_refs_page");
+    let result = execute_read(
+        scope,
+        &scheduler,
+        services,
+        path,
+        operation,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_graph_refs_page()
+    .unwrap();
+    assert_eq!(result.snapshot_id, page.snapshot_id);
+    assert_eq!(result.total_refs, 1);
+    assert_eq!(result.refs.len(), 1);
+    assert_eq!(result.refs[0].target_sha, head.to_string());
+    assert!(result.refs[0].is_head);
+    assert!(result.next_offset.is_none());
+}
 
 #[tokio::test]
 async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {

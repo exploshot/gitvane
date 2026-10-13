@@ -23,8 +23,9 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
-    DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter,
-    HistorySearchOutcome, HistorySearchRequest, JobId, RepositoryStatus, WorkingFileRead,
+    DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphRefsPage,
+    GraphRefsPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest, JobId,
+    RepositoryStatus, WorkingFileRead,
 };
 
 use crate::graph_cache::GraphCacheService;
@@ -253,6 +254,9 @@ pub enum ReadOperation {
     GraphPage {
         request: GraphPageRequest,
     },
+    GraphRefsPage {
+        request: GraphRefsPageRequest,
+    },
     LogPage {
         request: GraphPageRequest,
         positive_refs: Vec<String>,
@@ -342,6 +346,7 @@ pub enum ReadResult {
     FileAtRevision(Vec<u8>),
     FileBlame(FileBlame),
     GraphPage(GraphPage),
+    GraphRefsPage(GraphRefsPage),
     LogPage { page: GraphPage, text: Option<String> },
     HistorySearch(HistorySearchOutcome),
 }
@@ -421,6 +426,7 @@ impl ReadOperation {
             Self::FileAtRevision { .. } => "get_file_at_revision",
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
+            Self::GraphRefsPage { .. } => "get_commit_graph_refs_page",
             Self::LogPage { .. } => "get_log_page",
             Self::Changelog { .. } => "get_changelog",
             Self::HistorySearch { .. } => "search_history",
@@ -499,6 +505,7 @@ impl ReadOperation {
                 GitOperationKind::HeavyRead
             }
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
+            Self::GraphRefsPage { .. } => GitOperationKind::Read,
             Self::LogPage { .. } => GitOperationKind::HeavyRead,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
@@ -569,6 +576,7 @@ impl ReadResult {
         into_file_at_revision => FileAtRevision: Vec<u8>,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
+        into_graph_refs_page => GraphRefsPage: GraphRefsPage,
         into_changelog => Changelog: crate::changelog::ChangelogReport,
     );
 
@@ -672,6 +680,7 @@ impl ReadResult {
                 | (Self::FileAtRevision(_), ReadOperation::FileAtRevision { .. })
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
+                | (Self::GraphRefsPage(_), ReadOperation::GraphRefsPage { .. })
                 | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
                 | (Self::HistorySearch(_), ReadOperation::HistorySearch { .. })
         )
@@ -1287,6 +1296,17 @@ fn dispatch_read(
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             graph_page(path, &request, pages, environment, checkpoint).map(ReadResult::GraphPage)
+        }
+        ReadOperation::GraphRefsPage { request } => {
+            let pages = services
+                .graph_pages
+                .as_ref()
+                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            checkpoint()?;
+            let pages = pages
+                .lock()
+                .map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+            pages.desktop_graph_refs_page(path, &request).map(ReadResult::GraphRefsPage)
         }
         ReadOperation::LogPage { request, positive_refs, filter, graph, oneline } => {
             let pages = services

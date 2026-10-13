@@ -9,7 +9,10 @@ use git_engine::{
 use git2::{ObjectType, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
-use shared_types::{GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
+use shared_types::{
+    GraphCursor, GraphPage, GraphPageRequest, GraphRefsPageRequest, GraphSeedFilter,
+    GraphTruncation,
+};
 use tempfile::TempDir;
 
 const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
@@ -75,6 +78,10 @@ const RANDOM_GRAPH_MERGE_PARENTS: usize = 2;
 const RANDOM_GRAPH_OCTOPUS_PARENTS: usize = 3;
 const RANDOM_GRAPH_EXTRA_PARENT_MODULUS: u64 = 3;
 const RANDOM_GRAPH_DATE_SKEW_INTERVAL: usize = 3;
+const DENSE_REF_HISTORY_NODES: usize = 30;
+const DENSE_REF_COUNT: usize = 100;
+const DENSE_REF_NAME_PADDING: usize = 80;
+const DENSE_REF_RESPONSE_BYTES: usize = 8 * 1024;
 
 struct Fixture {
     directory: TempDir,
@@ -376,9 +383,17 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
         )
         .unwrap();
     assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
-    assert_eq!(page.refs.len(), 1);
-    assert_eq!(page.refs[0].target_sha, commits[commits.len() - 1].to_string());
-    assert!(page.refs[0].is_head);
+    assert!(page.refs.is_empty());
+    let refs_page = store
+        .desktop_graph_refs_page(
+            fixture.path(),
+            &GraphRefsPageRequest { snapshot_id: page.snapshot_id.clone(), offset: 0 },
+        )
+        .unwrap();
+    assert_eq!(refs_page.refs.len(), 1);
+    assert_eq!(refs_page.refs[0].target_sha, commits[commits.len() - 1].to_string());
+    assert!(refs_page.refs[0].is_head);
+    assert!(refs_page.next_offset.is_none());
     assert!(page.has_more);
     assert!(checkpoints >= page.nodes.len());
     assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
@@ -403,9 +418,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
                 || Ok(()),
             )
             .unwrap();
-        assert_eq!(page.refs.len(), 1);
-        assert_eq!(page.refs[0].target_sha, commits[commits.len() - 1].to_string());
-        assert!(page.refs[0].is_head);
+        assert!(page.refs.is_empty());
     }
     assert_eq!(actual.len(), commits.len());
     assert_eq!(actual, commits.iter().rev().map(Oid::to_string).collect::<Vec<_>>());
@@ -1303,6 +1316,89 @@ fn desktop_graph_cursor_budget_includes_retained_references() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn desktop_graph_pages_with_many_refs_stay_within_the_response_budget() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(DENSE_REF_HISTORY_NODES);
+    assert_eq!(commits.len(), DENSE_REF_HISTORY_NODES);
+    let tip = *commits.last().unwrap();
+    for index in 0..DENSE_REF_COUNT {
+        fixture
+            .tip(&format!("refs/heads/branch-{index}-{}", "x".repeat(DENSE_REF_NAME_PADDING)), tip);
+    }
+    let searched_tag = "refs/tags/search-target";
+    fixture.tip(searched_tag, tip);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let snapshot = git_engine::capture_commit_graph_refs(fixture.path()).unwrap();
+    let captured_refs = snapshot.graph_refs();
+    assert_eq!(captured_refs.len(), DENSE_REF_COUNT + 2);
+    assert!(serde_json::to_vec(&captured_refs).unwrap().len() > DENSE_REF_RESPONSE_BYTES);
+    let limits = GraphPageLimits { max_response_bytes: DENSE_REF_RESPONSE_BYTES, ..test_limits() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let mut cursor = None;
+    let mut snapshot_id = None;
+    let mut actual = Vec::new();
+    let mut pages = 0;
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: None,
+                    cursor,
+                    limit: DENSE_REF_HISTORY_NODES as u32,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                || Ok(()),
+            )
+            .unwrap();
+        assert!(!page.nodes.is_empty());
+        assert!(page.refs.is_empty());
+        if let Some(id) = &snapshot_id {
+            assert_eq!(&page.snapshot_id, id);
+        } else {
+            snapshot_id = Some(page.snapshot_id.clone());
+        }
+        assert!(serde_json::to_vec(&page).unwrap().len() <= DENSE_REF_RESPONSE_BYTES);
+        actual.extend(page.nodes.iter().map(|node| node.sha.clone()));
+        pages += 1;
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(pages > 1);
+    assert_eq!(actual.len(), DENSE_REF_HISTORY_NODES);
+    assert_eq!(actual, commits.into_iter().rev().map(|oid| oid.to_string()).collect::<Vec<_>>());
+    let snapshot_id = snapshot_id.unwrap();
+    let mut offset = Some(0);
+    let mut refs = Vec::new();
+    let mut ref_pages = 0;
+    while let Some(next) = offset {
+        let page = store
+            .desktop_graph_refs_page(
+                fixture.path(),
+                &GraphRefsPageRequest { snapshot_id: snapshot_id.clone(), offset: next },
+            )
+            .unwrap();
+        assert!(!page.refs.is_empty());
+        assert_eq!(page.snapshot_id, snapshot_id);
+        assert!(serde_json::to_vec(&page).unwrap().len() <= DENSE_REF_RESPONSE_BYTES);
+        refs.extend(page.refs);
+        ref_pages += 1;
+        offset = page.next_offset;
+        if let Some(next) = offset {
+            assert_eq!(next as usize, refs.len());
+        }
+    }
+    assert!(ref_pages > 1);
+    assert_eq!(refs.len(), captured_refs.len());
+    assert_eq!(refs, captured_refs);
+    assert!(refs.iter().any(|reference| reference.full_name == searched_tag));
+    assert!(refs.iter().any(|reference| reference.is_head));
 }
 
 #[test]

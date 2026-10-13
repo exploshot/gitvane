@@ -4,15 +4,21 @@ import { effectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
-import { isGraphPage, useGraphPages } from '@/composables/useGraphPages'
+import { isGraphPage, isGraphRefsPage, useGraphPages } from '@/composables/useGraphPages'
+import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraphDisplayRows'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
+import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitNode, GraphPage } from '@/types/generated/bindings'
 
-const { getCommitGraphPage, cancelJob, issueJobSequence } = vi.hoisted(() => ({ getCommitGraphPage: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraphPage, cancelJob, issueJobSequence } }))
+const { getCommitGraphPage, getCommitGraphRefsPage, cancelJob, issueJobSequence } = vi.hoisted(() => ({ getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraphPage, getCommitGraphRefsPage, cancelJob, issueJobSequence } }))
+const REMOTE_REPO_PATH = 'remote://16-1234567890abcdef-fedcba0987654321/abcdef1234567890'
 const scopes: ReturnType<typeof effectScope>[] = []
 function node(index: number): CommitNode {
   const signature = { name: 'Reviewer', email: 'reviewer@example.test', timestamp: 100, offsetMinutes: 0 }
@@ -22,17 +28,72 @@ function page(nodes: CommitNode[], position: string | null, snapshotId = 'snapsh
   return { snapshotId, refs: [], nodes, layout: nodes.map((node, row) => ({ sha: node.sha, row, lane: 0, edges: [] })), openingRails: [], nextCursor: position === null ? null : { snapshotId, position }, hasMore: position !== null, truncation: null }
 }
 function respond(value: GraphPage) { return { status: 'ok', data: value } }
-function setup(nodes: CommitNode[] = []) {
+function setup(nodes: CommitNode[] = [], repoPath = '/repo') {
   const repository = useRepositoryStore()
-  repository.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: nodes })
+  repository.$patch({ repoPath, loadState: 'ready', commitGraph: nodes })
   const scope = effectScope(); scopes.push(scope)
   const pages = scope.run(useGraphPages)!
   return { repository, pages }
 }
-beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
+beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: { snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null } })); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 
 describe('history snapshot paging', () => {
+  it('records a graph-page IPC failure in Messages before showing Retry', async () => {
+    const { repository, pages } = setup()
+    const failure = { code: 'validation', message: 'Graph response exceeds its byte budget' }
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: failure })
+
+    expect(await pages.loadMore()).toBe(false)
+    expect(pages.error.value).toBe(failure.message)
+    expect(repository.commitGraph).toHaveLength(0)
+    expect(getCommitGraphRefsPage).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', source: GRAPH_PAGES.errorSource, text: failure.message,
+    })])
+  })
+  it('removes a graph-page error toast when its repository tab closes', async () => {
+    const path = '/repo'
+    const tab = useWorkspaceStore().openRepositoryTab(path)
+    const { pages } = setup([], path)
+    const failure = { code: 'validation', message: 'Graph response exceeds its byte budget' }
+    getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: failure })
+
+    expect(await pages.loadMore()).toBe(false)
+    expect(useToastStore().items.map(toast => toast.key)).toEqual([`history-pages:${path}`])
+
+    useRepositoryNavigation().closeTab(tab)
+
+    expect(useToastStore().items).toHaveLength(0)
+  })
+  it('pages portable remote history with embedded refs without requesting desktop refs', async () => {
+    const first = node(1)
+    const second = node(2)
+    const reference = { fullName: 'refs/heads/remote-search-target', targetSha: second.sha, isHead: true }
+    const { repository, pages } = setup([], REMOTE_REPO_PATH)
+    getCommitGraphPage.mockResolvedValueOnce(respond({ ...page([first], 'page-2'), refs: [reference] }))
+      .mockResolvedValueOnce(respond({ ...page([second], null), refs: [reference] }))
+
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(true)
+    expect(getCommitGraphRefsPage).not.toHaveBeenCalled()
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([first.sha, second.sha])
+    const refs = pages.refsBySha.value
+    expect(refs?.get(second.sha)?.[0]?.fullName).toBe(reference.fullName)
+    const rows = graphDisplayRows(repository.commitGraph, refs!, [], repository.commitGraphLayout)
+    expect(graphFilterDisplayRows(rows, refs!, 'remote-search-target').map(row => row.key)).toEqual([second.sha])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('accepts portable remote history with no named refs', async () => {
+    const { repository, pages } = setup([], REMOTE_REPO_PATH)
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+
+    expect(await pages.loadMore()).toBe(true)
+    expect(repository.commitGraph).toHaveLength(1)
+    expect(pages.refsBySha.value?.size).toBe(0)
+    expect(getCommitGraphRefsPage).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
   it('publishes page rows with their captured refs before repository refs catch up', async () => {
     const oldHead = node(1)
     const oldTopic = node(2)
@@ -43,10 +104,11 @@ describe('history snapshot paging', () => {
       { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: oldHead.sha, isHead: true, upstream: null, ahead: 0, behind: 0 },
       { name: 'topic', fullName: 'refs/heads/topic', kind: 'localBranch', remoteName: null, targetSha: oldTopic.sha, isHead: false, upstream: null, ahead: 0, behind: 0 },
     ]
-    getCommitGraphPage.mockResolvedValueOnce(respond({ ...page([newHead, newTopic, oldHead, oldTopic], null), refs: [
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([newHead, newTopic, oldHead, oldTopic], null)))
+    getCommitGraphRefsPage.mockResolvedValueOnce({ status: 'ok', data: { snapshotId: 'snapshot-a', totalRefs: 2, refs: [
       { fullName: 'refs/heads/main', targetSha: newHead.sha, isHead: true },
       { fullName: 'refs/heads/topic', targetSha: newTopic.sha, isHead: false },
-    ] }))
+    ], nextOffset: null } })
     expect(await pages.loadMore()).toBe(true)
     expect(repository.branches[0]?.targetSha).toBe(oldHead.sha)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([newHead.sha, newTopic.sha, oldHead.sha, oldTopic.sha])
@@ -54,6 +116,73 @@ describe('history snapshot paging', () => {
     expect(pages.refsBySha.value?.get(oldTopic.sha)).toBeUndefined()
     expect(pages.refsBySha.value?.get(newHead.sha)?.[0]?.isHead).toBe(true)
     expect(pages.refsBySha.value?.get(newTopic.sha)?.[0]?.name).toBe('topic')
+  })
+  it('searches branch and tag names delivered after the first ref page', async () => {
+    const target = node(1)
+    const { repository, pages } = setup()
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([target], null)))
+    getCommitGraphRefsPage
+      .mockResolvedValueOnce({ status: 'ok', data: { snapshotId: 'snapshot-a', totalRefs: 3, refs: [
+        { fullName: 'refs/heads/main', targetSha: target.sha, isHead: true },
+      ], nextOffset: 1 } })
+      .mockResolvedValueOnce({ status: 'ok', data: { snapshotId: 'snapshot-a', totalRefs: 3, refs: [
+        { fullName: 'refs/heads/late-search-branch', targetSha: target.sha, isHead: false },
+      ], nextOffset: 2 } })
+      .mockResolvedValueOnce({ status: 'ok', data: { snapshotId: 'snapshot-a', totalRefs: 3, refs: [
+        { fullName: 'refs/tags/late-search-tag', targetSha: target.sha, isHead: false },
+      ], nextOffset: null } })
+    expect(await pages.loadMore()).toBe(true)
+    expect(getCommitGraphRefsPage.mock.calls.map(call => call[1].offset)).toEqual([0, 1, 2])
+    const refs = pages.refsBySha.value
+    expect(refs?.get(target.sha)).toHaveLength(3)
+    const base = graphDisplayRows(repository.commitGraph, refs!, [], repository.commitGraphLayout)
+    expect(graphFilterDisplayRows(base, refs!, 'late-search-branch').map(row => row.key)).toEqual([target.sha])
+    expect(graphFilterDisplayRows(base, refs!, 'late-search-tag').map(row => row.key)).toEqual([target.sha])
+  })
+  it('records a refs-page validation failure in Messages before publishing commit rows', async () => {
+    const { repository, pages } = setup()
+    const failure = { code: 'validation', message: 'Graph reference offset is invalid' }
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+    getCommitGraphRefsPage.mockResolvedValueOnce({ status: 'error', error: failure })
+
+    expect(await pages.loadMore()).toBe(false)
+    expect(pages.error.value).toBe(failure.message)
+    expect(repository.commitGraph).toHaveLength(0)
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', source: GRAPH_PAGES.errorSource, text: failure.message,
+    })])
+  })
+  it('records a rejected refs-page call in Messages before publishing commit rows', async () => {
+    const { repository, pages } = setup()
+    const failure = 'Could not load history references'
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+    getCommitGraphRefsPage.mockRejectedValueOnce(new Error(failure))
+
+    expect(await pages.loadMore()).toBe(false)
+    expect(pages.error.value).toBe(failure)
+    expect(repository.commitGraph).toHaveLength(0)
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      severity: 'error', source: GRAPH_PAGES.errorSource, text: failure,
+    })])
+  })
+  it('fetches refs again when a rejected first page is retried with a new snapshot', async () => {
+    const rejected = node(1)
+    const accepted = node(2)
+    const { repository, pages } = setup()
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([rejected, rejected], null)))
+      .mockResolvedValueOnce(respond(page([accepted], null, 'snapshot-b')))
+    getCommitGraphRefsPage.mockResolvedValueOnce({ status: 'ok', data: { snapshotId: 'snapshot-a', totalRefs: 1, refs: [
+      { fullName: 'refs/heads/old', targetSha: rejected.sha, isHead: true },
+    ], nextOffset: null } })
+      .mockResolvedValueOnce({ status: 'ok', data: { snapshotId: 'snapshot-b', totalRefs: 1, refs: [
+        { fullName: 'refs/heads/new', targetSha: accepted.sha, isHead: true },
+      ], nextOffset: null } })
+    expect(await pages.loadMore()).toBe(false)
+    expect(pages.error.value).toBe(GRAPH_PAGES.invalid)
+    expect(await pages.loadMore()).toBe(true)
+    expect(getCommitGraphRefsPage.mock.calls.map(call => call[1].snapshotId)).toEqual(['snapshot-a', 'snapshot-b'])
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([accepted.sha])
+    expect(pages.refsBySha.value?.get(accepted.sha)?.[0]?.name).toBe('new')
   })
   it('uses the saved page size at the request source', async () => {
     useSettingsStore().settings.performance.graphPageSize = 100
@@ -100,6 +229,21 @@ describe('history snapshot paging', () => {
     expect(pages.more.value).toBe(true)
     expect(pages.busy.value).toBe(false)
   })
+  it('finishes a no-match search after short pages exceed the requested-size page count', async () => {
+    const { repository, pages } = setup()
+    const expectedPages = Math.ceil(DEFAULT_PERFORMANCE_SETTINGS.graphNodeLimit / DEFAULT_PERFORMANCE_SETTINGS.graphPageSize) + 1
+    let requested = 0
+    getCommitGraphPage.mockImplementation(async () => {
+      requested += 1
+      return respond(page([node(requested)], requested < expectedPages ? `page-${requested + 1}` : null))
+    })
+
+    expect(await pages.loadMore(node(DEFAULT_PERFORMANCE_SETTINGS.graphNodeLimit).sha)).toBe(false)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(expectedPages)
+    expect(repository.commitGraph).toHaveLength(expectedPages)
+    expect(pages.more.value).toBe(false)
+    expect(pages.error.value).toBe(GRAPH_PAGES.missing)
+  })
   it('rejects an inconsistent snapshot without appending its nodes', async () => {
     const { repository, pages } = setup()
     getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
@@ -107,6 +251,7 @@ describe('history snapshot paging', () => {
     await pages.loadMore()
     expect(await pages.loadMore()).toBe(false)
     expect(pages.error.value).toBe(GRAPH_PAGES.invalid)
+    expect(useMessagesStore().items.some(item => item.text === GRAPH_PAGES.invalid)).toBe(true)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
   })
   it('rejects repeated commits and non-advancing cursors', async () => {
@@ -192,6 +337,8 @@ describe('history snapshot paging', () => {
     expect(isGraphPage({ ...valid, nextCursor: undefined })).toBe(false)
     expect(isGraphPage({ ...valid, nodes: [] })).toBe(false)
     expect(isGraphPage({ ...valid, refs: undefined })).toBe(false)
+    expect(isGraphRefsPage({ snapshotId: 'snapshot-a', refs: [], totalRefs: 0, nextOffset: null })).toBe(true)
+    expect(isGraphRefsPage({ snapshotId: 'snapshot-a', refs: [], nextOffset: -1 })).toBe(false)
     expect(isGraphPage({ ...valid, refs: [{ fullName: 'refs/heads/main', targetSha: node(1).sha, isHead: true }, { fullName: 'refs/heads/topic', targetSha: node(1).sha, isHead: true }] })).toBe(false)
     expect(isGraphPage({ ...valid, truncation: 'invented' })).toBe(false)
     expect(isGraphPage({ ...valid, openingRails: ["invalid"] })).toBe(false)

@@ -261,6 +261,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getGraphDateSelection: notFixtured('getGraphDateSelection'),
   getGraphHeatRange: notFixtured('getGraphHeatRange'),
   getCommitGraphPage: notFixtured('getCommitGraphPage'),
+  getCommitGraphRefsPage: notFixtured('getCommitGraphRefsPage'),
   getJobProgress: notFixtured('getJobProgress'),
   cancelJob: notFixtured('cancelJob'),
   issueJobSequence: notFixtured('issueJobSequence'),

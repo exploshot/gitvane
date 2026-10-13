@@ -337,9 +337,6 @@ async function submitPrompt(): Promise<void> {
 }
 const pages = useGraphPages()
 const toasts = useToastStore()
-watch(pages.error, error => {
-  if (error !== null) toasts.show({ key: `history-pages:${store.repoPath}`, kind: 'error', message: error })
-})
 const seedFilter = computed(() => graphSeedFilterFor(store.repoPath))
 const { commitGraph, commitGraphLayout, refsBySha, selectedSha, loadState, status, repoPath, worktreeRows, worktreeLoadState, stagingError } = storeToRefs(store)
 const pageRefsBySha = computed(() => pages.refsBySha.value ?? refsBySha.value)

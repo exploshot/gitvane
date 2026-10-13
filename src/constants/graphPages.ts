@@ -1,8 +1,9 @@
 export const GRAPH_PAGES = {
   tokenLimit: 128,
+  maxRefs: 10_000,
   yieldDelayMs: 0,
+  errorSource: 'History',
   cancelFailed: 'Could not cancel the history request.',
-  batchLimit: 'Search paused after a batch of pages. Continue to load older history.',
   loading: 'Loading history snapshot…',
   complete: 'All commits in this snapshot loaded',
   limited: 'Snapshot limit reached; some history is not included',

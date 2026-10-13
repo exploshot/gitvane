@@ -61,6 +61,7 @@ import type {
   FetchOutcome,
   ForwardRepositoryLinkOutcome,
   GraphPage,
+  GraphRefsPage,
   GraphLayoutRow,
   GitVaneTool,
   HistoryIndexStatus,
@@ -1161,6 +1162,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_commit_graph_page: (): GraphPage => ({
     snapshotId: HEAD_SHA, refs: [], nodes: commits, layout: graphLayout, openingRails: [], nextCursor: null, hasMore: false, truncation: null,
   }),
+  get_commit_graph_refs_page: (): GraphRefsPage => ({ snapshotId: HEAD_SHA, refs: [], totalRefs: 0, nextOffset: null }),
   get_history_size: () => ({ status: 'unavailable', data: { reason: 'repository' } }),
   issue_job_sequence: (): number => {
     if (jobSequence >= MAX_JOB_SEQUENCE) throw { code: 'validation', message: 'job sequence is exhausted' } satisfies IpcError

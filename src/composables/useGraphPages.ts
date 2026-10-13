@@ -5,12 +5,14 @@ import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
 import { graphPageRefsBySha, isGraphPageRef } from '@/composables/graphPageRefs'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useSettingsStore } from '@/stores/settings'
+import { useMessagesStore } from '@/stores/messages'
 import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
-import type { BranchRef, GraphCursor, GraphPage, GraphPageRef, JobId } from '@/types/generated/bindings'
+import type { BranchRef, GraphCursor, GraphPage, GraphPageRef, GraphRefsPage, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
@@ -33,6 +35,17 @@ export function isGraphPage(value: unknown): value is GraphPage {
     && signature(node.author) && signature(node.committer) && typeof node.summary === 'string' && (node.body === null || typeof node.body === 'string'))
 }
 
+export function isGraphRefsPage(value: unknown): value is GraphRefsPage {
+  if (!object(value) || !token(value.snapshotId) || !Array.isArray(value.refs)
+    || !value.refs.every(isGraphPageRef)) return false
+  const refs = value.refs as GraphPageRef[]
+  return typeof value.totalRefs === 'number' && Number.isSafeInteger(value.totalRefs) && value.totalRefs >= 0 && value.totalRefs <= GRAPH_PAGES.maxRefs
+    && (value.nextOffset === null || typeof value.nextOffset === 'number'
+      && Number.isSafeInteger(value.nextOffset) && value.nextOffset >= 0)
+    && new Set(refs.map(ref => ref.fullName)).size === refs.length
+    && refs.filter(ref => ref.isHead).length <= 1
+}
+
 export function useGraphPages() {
   const repository = useRepositoryStore()
   const readCommands = commandsForOwner({})
@@ -51,6 +64,11 @@ export function useGraphPages() {
   let activeJob: JobId | null = null
   let pendingEdges = new Map<string, number[]>()
   let ownedGraph = repository.commitGraph
+  function reportFailure(message: string): void {
+    error.value = message
+    useMessagesStore().add({ key: `history-pages:${repository.repoPath}`, severity: 'error',
+      source: GRAPH_PAGES.errorSource, text: message })
+  }
   const pinnedSha = () => {
     const pinned = graphPinFor(repository.repoPath)
     return pinned === null ? null : repository.branches.find(branch => branch.fullName === pinned)?.targetSha ?? null
@@ -68,9 +86,9 @@ export function useGraphPages() {
     const current = () => report && !disposed && cancellation === generation && context === scope()
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
-      if (current() && result.status === 'error' && result.error.code !== 'job_not_found') error.value = result.error.message
+      if (current() && result.status === 'error' && result.error.code !== 'job_not_found') reportFailure(result.error.message)
     } catch (reason: unknown) {
-      if (current()) error.value = errorMessage(reason, GRAPH_PAGES.cancelFailed)
+      if (current()) reportFailure(errorMessage(reason, GRAPH_PAGES.cancelFailed))
     }
   }
   function cancel(): Promise<void> { return stop(true) }
@@ -105,8 +123,7 @@ export function useGraphPages() {
     const oldCount = repository.commitGraph.length
     try {
       const performance = useSettingsStore().settings.performance
-      const maxPages = Math.ceil(performance.graphNodeLimit / performance.graphPageSize)
-      for (let pageIndex = 0; pageIndex < maxPages && current(); pageIndex++) {
+      while (current()) {
         const previous = initialized.value ? repository.commitGraph : []
         if (previous.length >= performance.graphNodeLimit) {
           more.value = false
@@ -122,11 +139,51 @@ export function useGraphPages() {
         if (!current()) return false
         activeJob = null
         if (isSuperseded(result)) return false
-        if (result.status === 'error') { error.value = result.error.message; return false }
+        if (result.status === 'error') { reportFailure(result.error.message); return false }
         const page = result.data
         if (!isGraphPage(page) || snapshot !== null && snapshot !== page.snapshotId
-          || snapshotRefs !== null && JSON.stringify(snapshotRefs) !== JSON.stringify(page.refs)
           || requestedCursor !== null && page.nextCursor?.position === requestedCursor.position) throw new Error(GRAPH_PAGES.invalid)
+        let pageRefs = snapshotRefs
+        if (isRemoteRepository(path)) {
+          if (pageRefs !== null && JSON.stringify(pageRefs) !== JSON.stringify(page.refs)) throw new Error(GRAPH_PAGES.invalid)
+          pageRefs = page.refs
+        } else {
+          if (page.refs.length !== 0) throw new Error(GRAPH_PAGES.invalid)
+        }
+        if (pageRefs === null) {
+          const refs: GraphPageRef[] = []
+          const names = new Set<string>()
+          let offset: number | null = 0
+          let totalRefs: number | null = null
+          while (offset !== null && current()) {
+            const refsJob = await issueJobId(queryKey)
+            if (!current()) return false
+            activeJob = refsJob
+            const refsResult = await readCommands.getCommitGraphRefsPage(path, { snapshotId: page.snapshotId, offset }, refsJob)
+            if (!current()) return false
+            activeJob = null
+            if (isSuperseded(refsResult)) return false
+            if (refsResult.status === 'error') {
+              reportFailure(refsResult.error.message)
+              return false
+            }
+            const refsPage = refsResult.data
+            if (!isGraphRefsPage(refsPage) || refsPage.snapshotId !== page.snapshotId
+              || totalRefs !== null && totalRefs !== refsPage.totalRefs
+              || refsPage.nextOffset !== null && (refsPage.refs.length === 0 || refsPage.nextOffset !== offset + refsPage.refs.length)
+              || refs.some(ref => ref.isHead) && refsPage.refs.some(ref => ref.isHead)) throw new Error(GRAPH_PAGES.invalid)
+            totalRefs = refsPage.totalRefs
+            for (const entry of refsPage.refs) {
+              if (names.has(entry.fullName)) throw new Error(GRAPH_PAGES.invalid)
+              names.add(entry.fullName)
+              refs.push(entry)
+            }
+            offset = refsPage.nextOffset
+          }
+          if (!current()) return false
+          if (refs.length !== totalRefs) throw new Error(GRAPH_PAGES.invalid)
+          pageRefs = refs
+        }
         const previousLayout = initialized.value ? repository.commitGraphLayout : []
         if (previous.length + page.nodes.length > performance.graphNodeLimit) throw new Error(GRAPH_PAGES.invalid)
         const ids = new Set(previous.map(node => node.sha))
@@ -134,7 +191,8 @@ export function useGraphPages() {
           if (ids.has(node.sha)) throw new Error(GRAPH_PAGES.invalid)
           ids.add(node.sha)
         }
-        snapshot = page.snapshotId; snapshotRefs = page.refs; cursor.value = page.nextCursor
+        snapshotRefs = pageRefs
+        snapshot = page.snapshotId; cursor.value = page.nextCursor
         more.value = page.hasMore; truncated.value = page.truncation !== null
         const layout = previousLayout.concat(page.layout.map((row, index) => ({ ...row, row: previous.length + index })))
         const nextPending = new Map(pendingEdges)
@@ -156,7 +214,7 @@ export function useGraphPages() {
         })
         pendingEdges = nextPending
         ownedGraph = markRaw(previous.concat(page.nodes))
-        refsBySha.value = graphPageRefsBySha(page.refs, repository.branches)
+        refsBySha.value = graphPageRefsBySha(pageRefs, repository.branches)
         repository.commitGraph = ownedGraph
         repository.commitGraphLayout = markRaw(layout)
         initialized.value = true
@@ -174,10 +232,12 @@ export function useGraphPages() {
         if (target === null && repository.commitGraph.length > oldCount) return true
         await new Promise<void>(resolve => setTimeout(resolve, GRAPH_PAGES.yieldDelayMs))
       }
-      if (current()) error.value = GRAPH_PAGES.batchLimit
       return false
     } catch (reason: unknown) {
-      if (current()) error.value = errorMessage(reason, GRAPH_PAGES.invalid)
+      if (current()) {
+        const message = errorMessage(reason, GRAPH_PAGES.invalid)
+        reportFailure(message)
+      }
       return false
     } finally {
       if (run === generation) { busy.value = false; activeJob = null }

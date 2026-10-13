@@ -25,7 +25,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 77),
-    'git-engine': ('git_engine_integration', 2209),
+    'git-engine': ('git_engine_integration', 2210),
     'agents': ('agents_integration', 325),
     'gitvane-core': ('issue_tracker_origin', 30),
     'store': ('store_integration', 1002),
@@ -33,10 +33,10 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 929),
     'shared-errors': ('shared_errors_integration', 29),
     'shared-types': ('shared_types_integration', 431),
-    'workspace-runtime': ('workspace_runtime_integration', 1111),
+    'workspace-runtime': ('workspace_runtime_integration', 1112),
     'gitvane-cli': ('gitvane_cli_integration', 1274),
 }
-MACOS_CONSOLIDATED_TESTS = {'git-engine': 2206, 'ngg': 618, 'workspace-runtime': 1114, 'gitvane-cli': 1273}
+MACOS_CONSOLIDATED_TESTS = {'git-engine': 2207, 'ngg': 618, 'workspace-runtime': 1115, 'gitvane-cli': 1273}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1133}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -106,7 +106,7 @@ MACOS_NAME_DIGESTS = {
     'gitvane-cli': 'b1d3d7f7f40a88775b48327de3ca3790ce40576e50c5e02960d2924f5c582f84',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2208),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2209),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1001),
 }
 REQUIRED_TEST_NAMES = {
@@ -122,6 +122,12 @@ REQUIRED_TEST_NAMES = {
     ),
 }
 ADDED_TEST_NAMES = {
+    'git-engine': (
+        'graph_pages::desktop_graph_pages_with_many_refs_stay_within_the_response_budget',
+    ),
+    'workspace-runtime': (
+        'reads::graph_refs_page_dispatches_through_runtime_for_a_captured_snapshot',
+    ),
     'store': (
         'sql_migration_jira_tracker_source::jira_source_migration_rewrites_a_legacy_tracker_and_keeps_it_readable',
     ),

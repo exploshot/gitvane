@@ -6551,6 +6551,8 @@ const LIVE_PYTHON_COMMAND_OPTION: &str = "-c";
 const LIVE_MEMORY_LIMIT_MODE: &str = "--memory-limit";
 const LIVE_MEMORY_MODE: &str = "--memory";
 const LIVE_STDOUT_MODE: &str = "--stdout";
+const LIVE_MANIFEST_MODE: &str = "--manifest";
+const LIVE_EXPECTED_BASE_PACKAGES: usize = 9;
 const LIVE_TRUE_PROGRAM: &str = "/bin/true";
 
 struct DelayedNativeBackend {
@@ -6794,6 +6796,34 @@ fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
         },
     })
     .expect("live task")
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_guest_reads_embedded_manifest_from_base_image() {
+    let (_root, session, _events, _armed, _delayed) = start_live_acceptance_session().await;
+    let task = live_acceptance_task(
+        MEASURED_IO_PROGRAM,
+        &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MANIFEST_MODE],
+    );
+    let result = session.run_guest_task(&task).await;
+    let report = session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(report.guest_stopped);
+    let result = result.expect("guest manifest read");
+    assert_eq!(result.exit_code, 0);
+    let actual: serde_json::Value =
+        serde_json::from_slice(&result.stdout).expect("in-guest manifest json");
+    let mut expected: serde_json::Value = serde_json::from_slice(
+        &fs::read(live_required("NGG_MICROVM_BENCH_MANIFEST")).expect("host manifest bytes"),
+    )
+    .expect("host manifest json");
+    let fields = expected.as_object_mut().expect("host manifest object");
+    for field in ["rootfsSha256", "rootfsUncompressedBytes", "rootfsShippedBytes"] {
+        assert!(fields.remove(field).is_some());
+    }
+    assert_eq!(actual, expected);
+    let packages = actual["packages"].as_array().expect("base package population");
+    assert_eq!(packages.len(), LIVE_EXPECTED_BASE_PACKAGES);
 }
 
 #[tokio::test]

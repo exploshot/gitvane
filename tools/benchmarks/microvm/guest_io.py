@@ -11,9 +11,11 @@ MEMORY_CONTENT_BYTE = ord("Z")
 SELF_CGROUP = Path("/proc/self/cgroup")
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 MEMORY_MAX_FILE = "memory.max"
+GUEST_MANIFEST = Path("/etc/gitvane/guest-manifest.json")
 STDOUT_MODE = "--stdout"
 MEMORY_LIMIT_MODE = "--memory-limit"
 MEMORY_MODE = "--memory"
+MANIFEST_MODE = "--manifest"
 
 
 def emit_stdout(size, content_byte, output):
@@ -47,6 +49,11 @@ def task_memory_limit(membership=SELF_CGROUP, root=CGROUP_ROOT):
     if not parts or any(part in (".", "..") for part in parts):
         raise ValueError("invalid task cgroup path")
     return int((Path(root).joinpath(*parts) / MEMORY_MAX_FILE).read_text().strip())
+
+
+def emit_guest_manifest(path, output):
+    output.write(path.read_bytes())
+    output.flush()
 
 
 def measure(path, size, mode, content_byte):
@@ -88,6 +95,8 @@ if __name__ == "__main__":
     elif sys.argv[1] == MEMORY_MODE:
         exceeded = exceed_memory(int(sys.argv[2]), int(sys.argv[3]))
         print(json.dumps({"exceeded_bytes": exceeded}))
+    elif sys.argv[1] == MANIFEST_MODE:
+        emit_guest_manifest(GUEST_MANIFEST, sys.stdout.buffer)
     else:
         print(
             json.dumps(

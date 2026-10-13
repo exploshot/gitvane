@@ -21,6 +21,20 @@ MEMORY_STEP_BYTES = 4096
 
 
 class MicroVmGuestIo(unittest.TestCase):
+    def test_guest_manifest_read_emits_exact_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "guest-manifest.json"
+            expected = b'{"arch":"x86_64-linux","packages":[{"name":"busybox"}]}\n'
+            path.write_bytes(expected)
+            output = BytesIO()
+            guest_io.emit_guest_manifest(path, output)
+            self.assertEqual(output.getvalue(), expected)
+
+    def test_guest_manifest_read_fails_when_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(FileNotFoundError):
+                guest_io.emit_guest_manifest(Path(directory) / "missing", BytesIO())
+
     def test_memory_limit_reads_the_task_cgroup(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

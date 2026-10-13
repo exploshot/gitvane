@@ -20,7 +20,7 @@ import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
-import { PROVIDER_COPY as copy, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
+import { PROVIDER_COPY as copy, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
@@ -265,7 +265,7 @@ function updateAction(event: Event): void {
     <div v-else class="review-checks">
       <GcCiInsights :repository="ciRepository" :number="detail.request.number" :repo-path="linkedRepositoryPath ?? null" />
       <article v-for="(check, index) in checks" :key="`${check.id}:${index}`">
-        <strong>{{ check.name }}</strong><span>{{ PROVIDER_FAILURE_CHECK_OUTCOMES.has(check.conclusion ?? check.status) ? '' : check.conclusion ?? check.status }}</span>
+        <strong>{{ check.name }}</strong><span>{{ check.conclusion ?? check.status }}</span>
         <span v-if="check.headOid !== detail.request.headOid">{{ copy.outdated }}</span>
         <GcButton v-if="canOpenJobLog(check, index)"
           size="row" :disabled="jobLog?.loading === true" data-ui="provider-check.open-log" @click="reviews.openJobLog(id, check.id)">{{ copy.openJobLog }}</GcButton>

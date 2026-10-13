@@ -11,7 +11,8 @@ use crate::{
         headers::{
             HeaderReading, MAX_HEADER_DIGITS as MAX_RATE_LIMIT_HEADER_DIGITS,
             RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
-            RETRY_AFTER_HEADER, decimal, read_first_numeric_header, retry_after_date_seconds,
+            RATE_LIMIT_RESOURCE_HEADER, RETRY_AFTER_HEADER, decimal, read_first_numeric_header,
+            retry_after_date_seconds,
         },
     },
 };
@@ -20,6 +21,11 @@ pub const MAX_RETRY_AFTER_SECONDS: u64 = 300;
 pub const MIN_RATE_LIMIT_COOLOFF_SECONDS: u64 = 60;
 pub const MAX_RATE_LIMIT_RESET_HORIZON_SECONDS: u64 = 3_600;
 pub const MAX_TRACKED_RATE_LIMIT_ACCOUNTS: usize = 64;
+pub const MAX_RATE_LIMIT_RESOURCE_BYTES: usize = 32;
+pub const GITHUB_CORE_RESOURCE: &str = "core";
+pub const GITHUB_GRAPHQL_RESOURCE: &str = "graphql";
+pub const GITHUB_SEARCH_RESOURCE: &str = "search";
+pub const GITHUB_CODE_SEARCH_RESOURCE: &str = "code_search";
 
 const _: () = assert!(MIN_RATE_LIMIT_COOLOFF_SECONDS <= MAX_RETRY_AFTER_SECONDS);
 
@@ -167,6 +173,24 @@ pub struct RateLimitLedger {
     accounts: Mutex<BoundedFifoMap<RateLimitState>>,
 }
 
+pub fn resource_header(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(RATE_LIMIT_RESOURCE_HEADER).iter();
+    let value = values.next()?;
+    let raw = value.as_bytes();
+    if values.next().is_some()
+        || raw.is_empty()
+        || raw.len() > MAX_RATE_LIMIT_RESOURCE_BYTES
+        || !raw.iter().all(|byte| byte.is_ascii_lowercase() || *byte == b'_')
+    {
+        return None;
+    }
+    std::str::from_utf8(raw).ok()
+}
+
+fn ledger_key(scope: &AccountScope, resource: &str) -> String {
+    format!("{}|{resource}", scope.id())
+}
+
 impl RateLimitLedger {
     pub fn new() -> Result<Self> {
         Self::with_capacity(MAX_TRACKED_RATE_LIMIT_ACCOUNTS)
@@ -190,6 +214,21 @@ impl RateLimitLedger {
         headers: &HeaderMap,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
+        self.observe_for(scope, GITHUB_CORE_RESOURCE, status, headers, now)
+    }
+
+    pub fn observe_for(
+        &self,
+        scope: &AccountScope,
+        expected_resource: &str,
+        status: StatusCode,
+        headers: &HeaderMap,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
+        let resource = match resource_header(headers) {
+            Some(resource) => resource,
+            None => expected_resource,
+        };
         let mut header_faults = Vec::new();
         record_fault(
             headers,
@@ -203,13 +242,12 @@ impl RateLimitLedger {
             RateLimitHeaderFault::Remaining,
             &mut header_faults,
         );
-        let exhausted = remaining == Some(EXHAUSTED_BUDGET)
-            || header_faults.contains(&RateLimitHeaderFault::Remaining);
+        let exhausted = remaining == Some(EXHAUSTED_BUDGET);
         let limited = status == StatusCode::TOO_MANY_REQUESTS
             || (status == StatusCode::FORBIDDEN && exhausted)
             || is_secondary_rate_limit(status, headers);
         let cool_off = cool_off_seconds(headers, now, &mut header_faults)?;
-        self.record(scope, remaining, limited, cool_off, header_faults, now)
+        self.record(scope, resource, remaining, limited, cool_off, header_faults, now)
     }
 
     // see NGG-336: a body-only GitHub secondary limit gets the minimum cool-off.
@@ -219,6 +257,20 @@ impl RateLimitLedger {
         headers: &HeaderMap,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
+        self.observe_secondary_limit_for(scope, GITHUB_CORE_RESOURCE, headers, now)
+    }
+
+    pub fn observe_secondary_limit_for(
+        &self,
+        scope: &AccountScope,
+        expected_resource: &str,
+        headers: &HeaderMap,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
+        let resource = match resource_header(headers) {
+            Some(resource) => resource,
+            None => expected_resource,
+        };
         let mut header_faults = Vec::new();
         let remaining = numeric_or_fault(
             headers,
@@ -230,12 +282,13 @@ impl RateLimitLedger {
             Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
             None => MIN_RATE_LIMIT_COOLOFF_SECONDS,
         };
-        self.record(scope, remaining, true, cool_off, header_faults, now)
+        self.record(scope, resource, remaining, true, cool_off, header_faults, now)
     }
 
     fn record(
         &self,
         scope: &AccountScope,
+        resource: &str,
         remaining: Option<u64>,
         limited: bool,
         cool_off: u64,
@@ -243,8 +296,9 @@ impl RateLimitLedger {
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
         let mut accounts = self.locked()?;
+        let key = ledger_key(scope, resource);
         let in_force = accounts
-            .get(&scope.id())
+            .get(&key)
             .and_then(|state| state.limited_until.clone())
             .filter(|until| until.epoch_seconds() > now.epoch_seconds());
         let limited_until = match (limited, in_force) {
@@ -264,9 +318,7 @@ impl RateLimitLedger {
             limited_until: limited_until.clone(),
             header_faults: header_faults.clone(),
         };
-        if !accounts
-            .insert_evicting_expired(&scope.id(), state, |existing| existing.is_expired(now))
-        {
+        if !accounts.insert_evicting_expired(&key, state, |existing| existing.is_expired(now)) {
             return Err(Error::Validation { reason: FULL_LEDGER.to_owned() });
         }
         drop(accounts);
@@ -274,8 +326,17 @@ impl RateLimitLedger {
     }
 
     pub fn verdict(&self, scope: &AccountScope, now: &Timestamp) -> Result<RateLimitVerdict> {
+        self.verdict_for(scope, GITHUB_CORE_RESOURCE, now)
+    }
+
+    pub fn verdict_for(
+        &self,
+        scope: &AccountScope,
+        resource: &str,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
         let accounts = self.locked()?;
-        let Some(state) = accounts.get(&scope.id()) else {
+        let Some(state) = accounts.get(&ledger_key(scope, resource)) else {
             return Ok(RateLimitVerdict {
                 status: RateLimitStatus::Available { remaining: None },
                 header_faults: Vec::new(),

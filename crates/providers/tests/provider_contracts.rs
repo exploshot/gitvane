@@ -1243,10 +1243,8 @@ async fn github_files_follow_canonical_repository_id_links_without_relaxing_scop
             );
             let mut replies = vec![response(github_repository(scope.instance())), Ok(first)];
             if linked_id == 42 {
-                replies.extend([
-                    response(github_repository(scope.instance())),
-                    response(json!([file("second.rs")])),
-                ]);
+                replies.push(response(github_repository(scope.instance())));
+                replies.push(response(json!([file("second.rs")])));
             }
             let transport = ScriptedTransport::new(replies);
             let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -1288,6 +1286,77 @@ async fn github_changed_locator_identity_is_rejected_before_id_scoped_requests()
     assert!(adapter.changed_files(&identity(&scope), 7, PageCursor::First).await.is_err());
     transport.assert_exhausted(1);
     assert!(transport.requests.lock().unwrap()[0].url().path().ends_with("/repos/group/project"));
+}
+
+#[tokio::test]
+async fn reopened_github_changed_files_revalidate_repository_identity_and_page_validator() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "reopened-files");
+    let file = json!({"filename":"first.rs","status":"modified","additions":1,"deletions":0});
+    let mut first = response(json!([file])).unwrap();
+    first.headers.insert("etag", HeaderValue::from_static("\"files-v1\""));
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        Ok(first),
+        response(github_repository(scope.instance())),
+        response_with(StatusCode::NOT_MODIFIED, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    let first = adapter.changed_files(&repository, 7, PageCursor::First).await.unwrap();
+    let reopened = adapter.changed_files(&repository, 7, PageCursor::First).await.unwrap();
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(reopened.items.len(), 1);
+    assert_eq!(first.items[0].path, reopened.items[0].path);
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests[0].url().path().ends_with("/repos/group/project"));
+    assert!(requests[1].url().path().ends_with("/repositories/42/pulls/7/files"));
+    assert!(requests[2].url().path().ends_with("/repos/group/project"));
+    assert_eq!(requests[3].headers().get("if-none-match").unwrap(), "\"files-v1\"");
+}
+
+#[tokio::test]
+async fn recreated_enterprise_repository_is_rejected_before_cached_file_path_is_used() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "recreated-files");
+    let mut recreated = github_repository(scope.instance());
+    recreated["id"] = json!(43);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(json!([])),
+        response(recreated),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    assert!(adapter.changed_files(&repository, 7, PageCursor::First).await.is_ok());
+    assert!(adapter.changed_files(&repository, 7, PageCursor::First).await.is_err());
+    transport.assert_exhausted(3);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests[0].url().path().ends_with("/repos/group/project"));
+    assert!(requests[1].url().path().ends_with("/repos/group/project/pulls/7/files"));
+    assert!(requests[2].url().path().ends_with("/repos/group/project"));
+}
+
+#[tokio::test]
+async fn renamed_enterprise_repository_uses_the_new_verified_file_path() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "renamed-files");
+    let mut renamed = github_repository(scope.instance());
+    renamed["full_name"] = json!("group/renamed");
+    renamed["html_url"] =
+        json!(format!("{}/group/renamed", scope.instance().web_origin().canonical()));
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(json!([])),
+        response(renamed),
+        response(json!([])),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    assert!(adapter.changed_files(&repository, 7, PageCursor::First).await.is_ok());
+    assert!(adapter.changed_files(&repository, 7, PageCursor::First).await.is_ok());
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests[1].url().path().ends_with("/repos/group/project/pulls/7/files"));
+    assert!(requests[3].url().path().ends_with("/repos/group/renamed/pulls/7/files"));
 }
 
 #[tokio::test]

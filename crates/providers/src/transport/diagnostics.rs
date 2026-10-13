@@ -239,7 +239,10 @@ pub const MAX_RATE_LIMIT_MESSAGE_SCAN_BYTES: usize = 4_096;
 const SECONDARY_RATE_LIMIT_MARKERS: [&[u8]; 2] = [b"secondary rate limit", b"abuse detection"];
 
 pub fn is_secondary_rate_limit(status: StatusCode, headers: &HeaderMap) -> bool {
-    status.as_u16() == FORBIDDEN && headers.contains_key(RETRY_AFTER_HEADER)
+    status.as_u16() == FORBIDDEN
+        && headers.contains_key(RETRY_AFTER_HEADER)
+        && read_first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)
+            == HeaderReading::Value(EXHAUSTED_BUDGET)
 }
 
 fn names_secondary_rate_limit(body: &[u8]) -> bool {

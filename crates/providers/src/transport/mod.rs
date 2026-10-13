@@ -10,10 +10,10 @@ pub mod rate_limit;
 pub mod refresh;
 pub mod resource;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use reqwest::{
@@ -23,6 +23,7 @@ use reqwest::{
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
+use tokio::sync::Semaphore;
 
 use crate::contract::{
     auth::BoundCredential,
@@ -36,21 +37,29 @@ use backoff::{
     BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext, RetryDecision,
     RetrySchedule, RetryStop,
 };
+use bounded::BoundedFifoMap;
 use conditional::{
-    ConditionalOutcome, ProbeFingerprint, RequestKey, ValidatorCache, ValidatorCapture,
-    quoted_fingerprint,
+    CachedValidator, ConditionalOutcome, ProbeFingerprint, RequestKey, ValidatorCache,
+    ValidatorCapture, quoted_fingerprint,
 };
 use diagnostics::{
     ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
     classify_conditional_response, classify_response, classify_transport,
     is_body_secondary_rate_limit, status_delivery,
 };
-use headers::poll_interval as read_poll_interval;
+use headers::{
+    RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
+    RATE_LIMIT_RESOURCE_HEADER, RETRY_AFTER_HEADER, poll_interval as read_poll_interval,
+    read_first_numeric_header,
+};
 use jitter::{Jitter, SystemJitter};
-use pagination::{MAX_PROVIDER_PAGE_NUMBER, Page, PageCursor, RateLimit, next_page};
+use pagination::{
+    DEFAULT_PAGE_SIZE, MAX_PROVIDER_PAGE_NUMBER, Page, PageCursor, RateLimit, next_page,
+};
 use rate_limit::{
-    RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict, RetryAdvice,
-    retry_advice,
+    GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
+    GITHUB_SEARCH_RESOURCE, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
+    RateLimitVerdict, RetryAdvice, resource_header, retry_advice,
 };
 use resource::{repository_noun, resource_noun};
 
@@ -64,6 +73,89 @@ const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
+pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 8;
+const CACHED_GITHUB_PULLS: usize = 3;
+pub const MAX_CACHED_GITHUB_FILE_PAGES: usize = CACHED_GITHUB_PULLS
+    * crate::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING.div_ceil(DEFAULT_PAGE_SIZE as usize);
+const MAX_CACHED_GITHUB_FILE_PAGE_BYTES: usize = 2 * 1024 * 1024;
+const POISONED_FILE_PAGE_CACHE: &str = "provider file page cache is unavailable";
+const GITHUB_PERMIT_CLOSED: &str = "provider request concurrency limiter is closed";
+const POISONED_GITHUB_LIMITERS: &str = "provider request concurrency limiters are unavailable";
+const STALE_FILE_PAGE: &str = "provider returned an unchanged file page without a cached response";
+const INVALID_API_ROUTE: &str = "provider request is outside the configured API origin";
+const PATH_PLACEHOLDER: &str = "{value}";
+const CODE_SEARCH_SEGMENT: &str = "code";
+const GHES_API_SEGMENT: &str = "api";
+const REPOSITORY_ROUTE_SEGMENTS: [&str; 10] = [
+    "pulls", "checks", "issues", "actions", "commits", "statuses", "reviews", "comments", "runs",
+    "teams",
+];
+const REPOSITORY_ITEM_SEGMENTS: [&str; 7] =
+    ["files", "reviews", "comments", "commits", "statuses", "runs", "checks"];
+
+struct ApiRoute<'a> {
+    segments: Vec<&'a str>,
+}
+
+impl<'a> ApiRoute<'a> {
+    fn parse(origin: &origin::InstanceOrigin, kind: ProviderKind, url: &'a Url) -> Result<Self> {
+        let base_path = if origin.contains(url) {
+            origin.base_path()
+        } else if kind == ProviderKind::GitLab && origin.gitlab_graphql_url()? == *url {
+            origin.gitlab_rest_prefix()?
+        } else {
+            return Err(invalid(INVALID_API_ROUTE));
+        };
+        let path = url.path().strip_prefix(base_path).ok_or_else(|| invalid(INVALID_API_ROUTE))?;
+        Ok(Self { segments: path.split('/').filter(|segment| !segment.is_empty()).collect() })
+    }
+
+    fn resource(&self) -> &'static str {
+        match self.segments.as_slice() {
+            [GITHUB_GRAPHQL_RESOURCE] => GITHUB_GRAPHQL_RESOURCE,
+            [GITHUB_SEARCH_RESOURCE, CODE_SEARCH_SEGMENT, ..] => GITHUB_CODE_SEARCH_RESOURCE,
+            [GITHUB_SEARCH_RESOURCE, ..] => GITHUB_SEARCH_RESOURCE,
+            _ => GITHUB_CORE_RESOURCE,
+        }
+    }
+
+    fn endpoint_template(&self) -> String {
+        let mut path = String::new();
+        for (index, segment) in self.segments.iter().enumerate() {
+            path.push('/');
+            if is_route_segment(&self.segments, index) {
+                path.push_str(segment);
+            } else {
+                path.push_str(PATH_PLACEHOLDER);
+            }
+        }
+        if path.is_empty() { String::from("/") } else { path }
+    }
+}
+
+fn is_route_segment(route: &[&str], index: usize) -> bool {
+    match (route, index) {
+        (["repos", _, _, ..], 0)
+        | (["repositories", _, ..], 0)
+        | (["search", ..], 0)
+        | (["graphql", ..], 0)
+        | (["user", ..], 0)
+        | (["notifications", ..], 0)
+        | (["orgs", ..], 0) => true,
+        (["repos", _, _, segment, ..], 3) => REPOSITORY_ROUTE_SEGMENTS.contains(segment),
+        (["repos", _, _, "pulls" | "issues" | "commits" | "checks", _, segment, ..], 5)
+        | (["repositories", _, "pulls" | "issues" | "commits" | "checks", _, segment, ..], 4) => {
+            REPOSITORY_ITEM_SEGMENTS.contains(segment)
+        }
+        (["repos", _, _, "actions", "jobs", _, "logs", ..], 4 | 6) => true,
+        (["repositories", _, segment, ..], 2) => REPOSITORY_ROUTE_SEGMENTS.contains(segment),
+        (["search", CODE_SEARCH_SEGMENT, ..], 1)
+        | ([GHES_API_SEGMENT, GITHUB_GRAPHQL_RESOURCE], 0 | 1)
+        | (["user", "repos" | "teams", ..], 1)
+        | (["orgs", _, "teams" | "repos", ..], 2) => true,
+        _ => false,
+    }
+}
 const GITHUB_VALIDATION_FAILED: &str = "Validation Failed";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 const TRANSPORT_PROVIDER: &str = "transport";
@@ -439,6 +531,7 @@ impl Default for TransportConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct HttpResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
@@ -593,10 +686,34 @@ pub struct ApiClient {
     jitter: Arc<dyn Jitter>,
     validators: Arc<ValidatorCache>,
     credential_source: CredentialSource,
+    github_requests: Arc<Semaphore>,
+    file_pages: Mutex<BoundedFifoMap<CachedFilePage>>,
+}
+
+#[derive(Clone)]
+struct CachedFilePage {
+    validator: CachedValidator,
+    response: HttpResponse,
+}
+
+fn github_requests_for(scope: &AccountScope) -> Result<Arc<Semaphore>> {
+    static LIMITERS: OnceLock<Mutex<HashMap<AccountScope, Weak<Semaphore>>>> = OnceLock::new();
+    let mut limiters = LIMITERS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| invalid(POISONED_GITHUB_LIMITERS))?;
+    if let Some(limiter) = limiters.get(scope).and_then(Weak::upgrade) {
+        return Ok(limiter);
+    }
+    limiters.retain(|_, limiter| limiter.strong_count() > 0);
+    let limiter = Arc::new(Semaphore::new(MAX_GITHUB_CONCURRENT_REQUESTS));
+    limiters.insert(scope.clone(), Arc::downgrade(&limiter));
+    Ok(limiter)
 }
 
 impl ApiClient {
     pub fn new(credential: BoundCredential, transport: Arc<dyn HttpTransport>) -> Result<Self> {
+        let github_requests = github_requests_for(credential.scope())?;
         Ok(Self {
             credential,
             transport,
@@ -607,6 +724,8 @@ impl ApiClient {
             jitter: Arc::new(SystemJitter),
             validators: Arc::new(ValidatorCache::new()?),
             credential_source: CredentialSource::Stored,
+            github_requests,
+            file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
         })
     }
 
@@ -849,18 +968,15 @@ impl ApiClient {
 
     pub(crate) async fn get_once(&self, segments: &[&str]) -> Result<Value> {
         let url = self.credential.origin().resolve(segments, &[])?;
-        let now = self.clock.now()?;
-        let verdict = self.rate_limits.verdict(self.scope(), &now)?;
-        if let RateLimitStatus::Limited { retry_in_seconds, .. } = verdict.status {
-            return Err(rate_limited(
-                self.scope().instance().kind().label(),
-                retry_in_seconds,
-                &verdict.header_faults,
-            ));
-        }
+        let route =
+            ApiRoute::parse(self.credential.origin(), self.scope().instance().kind(), &url)?;
+        self.check_rate_limit(&route)?;
         let request = self.signed_request(&Method::GET, &url, None, &HeaderMap::new()).await?;
+        let permit = self.github_permit().await?;
+        self.check_rate_limit(&route)?;
         let response = self.transport.send(request).await.map_err(|fault| fault.error)?;
-        self.observe_delivery(&response)?;
+        self.observe_delivery(&route, &response)?;
+        drop(permit);
         if response.status == StatusCode::NOT_FOUND && missing_native_stack(&response)? {
             return Err(Error::ProviderResponse {
                 provider: self.scope().instance().kind().label().to_string(),
@@ -944,8 +1060,80 @@ impl ApiClient {
         cursor: PageCursor,
     ) -> Result<Page<Value>> {
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
+        if self.scope().instance().kind() == ProviderKind::GitHub
+            && matches!(
+                segments,
+                ["repos", _, _, "pulls", _, "files"] | ["repositories", _, "pulls", _, "files"]
+            )
+        {
+            return self.github_file_page(&endpoint, &url, visited_pages).await;
+        }
         let response = self.request(Method::GET, url.clone(), None).await?;
         self.page_from_response(&endpoint, &url, &response, None, visited_pages)
+    }
+
+    async fn github_file_page(
+        &self,
+        endpoint: &Url,
+        url: &Url,
+        visited_pages: BTreeSet<u32>,
+    ) -> Result<Page<Value>> {
+        let key = RequestKey::for_url(url)?;
+        let cached = self
+            .file_pages
+            .lock()
+            .map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?
+            .get(key.as_str())
+            .cloned();
+        let conditional = match &cached {
+            Some(page) => page.validator.request_headers()?,
+            None => HeaderMap::new(),
+        };
+        let attempted = self
+            .attempt_classified(Method::GET, Method::GET, url.clone(), None, &conditional)
+            .await
+            .map_err(|refused| refused.error)?;
+        if let Some(fault) = attempted.post_commit_fault {
+            return Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault));
+        }
+        if attempted.response.status == StatusCode::NOT_MODIFIED {
+            let mut response =
+                cached.map(|page| page.response).ok_or_else(|| invalid(STALE_FILE_PAGE))?;
+            for name in RATE_LIMIT_LIMIT_HEADERS
+                .into_iter()
+                .chain(RATE_LIMIT_REMAINING_HEADERS)
+                .chain(RATE_LIMIT_RESET_HEADERS)
+                .chain([RATE_LIMIT_RESOURCE_HEADER, RETRY_AFTER_HEADER])
+            {
+                response.headers.remove(name);
+                for value in attempted.response.headers.get_all(name).iter() {
+                    response.headers.append(name, value.clone());
+                }
+            }
+            return self.page_from_response(endpoint, url, &response, None, visited_pages);
+        }
+        let response = attempted.response;
+        let page = self.page_from_response(endpoint, url, &response, None, visited_pages)?;
+        for item in &page.items {
+            crate::github::parse_changed_file(item)?;
+        }
+        if response.status.is_success() {
+            let validator = if response.body.len() <= MAX_CACHED_GITHUB_FILE_PAGE_BYTES {
+                CachedValidator::from_headers(&response.headers, self.clock.unix_seconds()?)
+            } else {
+                None
+            };
+            let mut pages =
+                self.file_pages.lock().map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?;
+            match validator {
+                Some(validator) => pages
+                    .insert(key.as_str(), CachedFilePage { validator, response: response.clone() }),
+                None => {
+                    pages.remove(key.as_str());
+                }
+            }
+        }
+        Ok(page)
     }
 
     // see NGG-359: a 403 without rate-limit signals is an unauthorized scope.
@@ -1306,6 +1494,8 @@ impl ApiClient {
             RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
         let provider = self.scope().instance().kind().label().to_string();
         let mut delivery = WriteDelivery::NeverSent;
+        let route = ApiRoute::parse(self.credential.origin(), self.scope().instance().kind(), &url)
+            .map_err(|error| refused(error, delivery))?;
         let call_started = self.clock.now().map_err(|error| refused(error, delivery))?;
         let mut elapsed_watermark: u64 = 0;
         let mut rate_limited_active = false;
@@ -1325,7 +1515,7 @@ impl ApiClient {
             let budget = MAX_CALL_DEADLINE.saturating_sub(Duration::from_secs(elapsed_watermark));
             let pre_flight = self
                 .rate_limits
-                .verdict(self.scope(), &now)
+                .verdict_for(self.scope(), route.resource(), &now)
                 .map_err(|error| refused(error, delivery))?;
             if let RateLimitStatus::Limited { retry_in_seconds, .. } = pre_flight.status {
                 let error = rate_limited(&provider, retry_in_seconds, &pre_flight.header_faults);
@@ -1335,9 +1525,13 @@ impl ApiClient {
                 .signed_request(&method, &url, body.as_ref(), conditional)
                 .await
                 .map_err(|error| refused(error, delivery))?;
-            let response = match self.transport.send(request).await {
+            let permit = self.github_permit().await.map_err(|error| refused(error, delivery))?;
+            self.check_rate_limit(&route).map_err(|error| refused(error, delivery))?;
+            let sent = self.transport.send(request).await;
+            let response = match sent {
                 Ok(response) => response,
                 Err(fault) => {
+                    drop(permit);
                     rate_limited_active = false;
                     let attempt_delivery = fault.delivery;
                     delivery = delivery.across(attempt_delivery);
@@ -1365,11 +1559,14 @@ impl ApiClient {
                 &response.body,
                 validator_sent,
             ) else {
-                let post_commit_fault = self.observe_delivery(&response).err();
+                let post_commit_fault = self.observe_delivery(&route, &response).err();
+                drop(permit);
                 return Ok(Attempted { response, post_commit_fault, delivery });
             };
-            let verdict =
-                self.observe_delivery(&response).map_err(|error| refused(error, delivery))?;
+            let verdict = self
+                .observe_delivery(&route, &response)
+                .map_err(|error| refused(error, delivery))?;
+            drop(permit);
             rate_limited_active = failure == ConnectionFailure::RateLimited
                 || matches!(verdict.status, RateLimitStatus::Limited { .. });
             if !failure.retryable() {
@@ -1414,16 +1611,69 @@ impl ApiClient {
         }
     }
 
-    fn observe_delivery(&self, response: &HttpResponse) -> Result<RateLimitVerdict> {
+    async fn github_permit(&self) -> Result<Option<tokio::sync::OwnedSemaphorePermit>> {
+        if self.scope().instance().kind() != ProviderKind::GitHub {
+            return Ok(None);
+        }
+        self.github_requests
+            .clone()
+            .acquire_owned()
+            .await
+            .map(Some)
+            .map_err(|_| invalid(GITHUB_PERMIT_CLOSED))
+    }
+
+    fn check_rate_limit(&self, route: &ApiRoute<'_>) -> Result<()> {
+        let now = self.clock.now()?;
+        let verdict = self.rate_limits.verdict_for(self.scope(), route.resource(), &now)?;
+        if let RateLimitStatus::Limited { retry_in_seconds, .. } = verdict.status {
+            return Err(rate_limited(
+                self.scope().instance().kind().label(),
+                retry_in_seconds,
+                &verdict.header_faults,
+            ));
+        }
+        Ok(())
+    }
+
+    fn observe_delivery(
+        &self,
+        route: &ApiRoute<'_>,
+        response: &HttpResponse,
+    ) -> Result<RateLimitVerdict> {
         let observed_at = self.clock.now()?;
+        let resource = match resource_header(&response.headers) {
+            Some(resource) => resource,
+            None => route.resource(),
+        };
+        let remaining = read_first_numeric_header(&response.headers, &RATE_LIMIT_REMAINING_HEADERS);
+        let reset = read_first_numeric_header(&response.headers, &RATE_LIMIT_RESET_HEADERS);
+        let retry_after = retry_advice(&response.headers, &observed_at);
+        tracing::info!(
+            endpoint = %route.endpoint_template(),
+            status = response.status.as_u16(),
+            resource,
+            remaining = ?remaining,
+            reset = ?reset,
+            retry_after = ?retry_after,
+            "provider_rate_limit_observation"
+        );
+        retry_after?;
         if is_body_secondary_rate_limit(response.status, &response.headers, &response.body) {
-            return self.rate_limits.observe_secondary_limit(
+            return self.rate_limits.observe_secondary_limit_for(
                 self.scope(),
+                route.resource(),
                 &response.headers,
                 &observed_at,
             );
         }
-        self.rate_limits.observe(self.scope(), response.status, &response.headers, &observed_at)
+        self.rate_limits.observe_for(
+            self.scope(),
+            route.resource(),
+            response.status,
+            &response.headers,
+            &observed_at,
+        )
     }
 
     async fn signed_request(

@@ -15,6 +15,7 @@ pub const RATE_LIMIT_LIMIT_HEADERS: [&str; 2] = ["x-ratelimit-limit", "ratelimit
 pub const RATE_LIMIT_REMAINING_HEADERS: [&str; 2] =
     ["x-ratelimit-remaining", "ratelimit-remaining"];
 pub const RATE_LIMIT_RESET_HEADERS: [&str; 2] = ["x-ratelimit-reset", "ratelimit-reset"];
+pub const RATE_LIMIT_RESOURCE_HEADER: &str = "x-ratelimit-resource";
 pub const RETRY_AFTER_HEADER: &str = "retry-after";
 pub const ETAG_HEADER: &str = "etag";
 pub const LAST_MODIFIED_HEADER: &str = "last-modified";

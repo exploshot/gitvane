@@ -115,6 +115,18 @@ it('coalesces one failure across buckets, tasks and call sites', () => {
   expect(toasts.items).toHaveLength(2)
 })
 
+it('updates the failure code when one account refresh fails again', () => {
+  const messages = useMessagesStore()
+  const identity = { kind: 'pr-inbox-account' as const, subject: 'github|account-1' }
+  messages.add({ key: 'first', identity, failure: { kind: 'pr-inbox-account', code: 'provider', provider: identity.subject },
+    severity: 'error', source: 'Pull requests', text: 'Account refresh failed' })
+  messages.add({ key: 'second', identity, failure: { kind: 'pr-inbox-account', code: 'transport', provider: identity.subject },
+    severity: 'error', source: 'Pull requests', text: 'Account refresh failed' })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ count: 2, failure: { code: 'transport' } })
+  expect(useToastStore().items).toHaveLength(1)
+})
+
 it('keeps different keys separate when the same text has a different severity', () => {
   const messages = useMessagesStore()
   messages.add({ key: 'scan:warning', severity: 'warning', source: 'Scan', text: 'Unavailable' })

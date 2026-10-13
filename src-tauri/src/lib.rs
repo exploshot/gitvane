@@ -420,6 +420,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::add_worktree,
             ipc::add_detached_worktree,
             ipc::remove_worktree,
+            ipc::remove_worktree_registration,
             ipc::remove_worktree_with_branch,
             ipc::set_worktree_lock,
             ipc::prune_worktrees,

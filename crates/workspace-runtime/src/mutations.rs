@@ -169,6 +169,9 @@ pub enum MutationOperation {
         #[serde(default)]
         force: u8,
     },
+    RemoveWorktreeRegistration {
+        worktree_path: String,
+    },
     WorktreeLock {
         request: WorktreeLockRequest,
     },
@@ -436,6 +439,7 @@ impl MutationOperation {
             Self::AddWorktreeAtRevision { .. } => "add_worktree_at_revision",
             Self::AddDetachedWorktree { .. } => "add_detached_worktree",
             Self::RemoveWorktree { .. } => "remove_worktree",
+            Self::RemoveWorktreeRegistration { .. } => "remove_worktree_registration",
             Self::WorktreeLock { .. } => "set_worktree_lock",
             Self::RemoveWorktreeWithBranch { .. } => "remove_worktree_with_branch",
             Self::PruneWorktrees { .. } => "prune_worktrees",
@@ -607,6 +611,7 @@ impl MutationResult {
                 | (Self::AddWorktreeAtRevision(_), MutationOperation::AddWorktreeAtRevision { .. })
                 | (Self::AddDetachedWorktree(_), MutationOperation::AddDetachedWorktree { .. })
                 | (Self::RemoveWorktree(_), MutationOperation::RemoveWorktree { .. })
+                | (Self::RemoveWorktree(_), MutationOperation::RemoveWorktreeRegistration { .. })
                 | (Self::WorktreeLock(_), MutationOperation::WorktreeLock { .. })
                 | (
                     Self::RemoveWorktreeWithBranch(_),
@@ -1080,6 +1085,10 @@ fn dispatch_mutation(
         }
         MutationOperation::RemoveWorktree { worktree_path, force } => {
             git_engine::remove_worktree(path, &worktree_path, force)
+                .map(MutationResult::RemoveWorktree)
+        }
+        MutationOperation::RemoveWorktreeRegistration { worktree_path } => {
+            git_engine::remove_worktree_registration(path, &worktree_path)
                 .map(MutationResult::RemoveWorktree)
         }
         MutationOperation::WorktreeLock { request } => {

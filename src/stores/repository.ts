@@ -15,7 +15,7 @@ import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { commands, commandsForOwner, setIpcFailureObserver } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
-import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { useMessagesStore } from '@/stores/messages'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
@@ -90,12 +90,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
       const worktree = requested.get(item.path)!
       if (typeof item.error === 'string' && item.state === null
         && (item.unavailableReason === 'missing' || item.unavailableReason === 'invalidRepository' || item.unavailableReason === 'permissionDenied')) {
-        if (item.unavailableReason !== 'missing') useMessagesStore().add({ key: `worktree-inspection:${repoPath}:${item.path}`,
-          identity: { kind: 'worktree-inspection', subject: `${repoPath}:${item.path}` },
-          severity: 'warning', source: WORKTREE_COPY.heading,
-          text: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason], detail: item.path })
-        results.set(item.path, { worktree, state: null, error: { code: item.unavailableReason === 'missing' ? 'worktree_not_a_working_tree' : 'worktree',
-          message: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason] } })
+        results.set(item.path, { worktree: { ...worktree, unavailableReason: item.unavailableReason }, state: null, error: null })
       } else if (typeof item.error === 'string' && item.state === null && item.unavailableReason == null) {
         results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: WORKTREE_COPY.unavailable } })
       } else if (isWorktreeState(item.state) && item.state.worktree.path === item.path && item.error === null) {
@@ -1526,6 +1521,25 @@ export const useRepositoryStore = defineStore('repository', {
         kind: 'remove', repoPath, paths: [path], generation: tab.handles.worktreeGeneration,
       }
     },
+    requestWorktreeRegistrationRemoval(path: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null || tab.state.worktreeMutationPending || tab.state.worktreeLoadState !== 'ready') return
+      const row = tab.state.worktreeRows.find(item => item.worktree.path === path)
+      const repoPath = tab.state.repoPath
+      tab.state.worktreeConfirmation = null
+      if (repoPath === null || row === undefined || row.worktree.unavailableReason !== 'permissionDenied') {
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
+        return
+      }
+      if (row.worktree.locked || row.state?.isCurrent === true) {
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.protected }
+        return
+      }
+      tab.state.worktreeError = null
+      tab.state.worktreeConfirmation = {
+        kind: 'removeRegistration', repoPath, paths: [path], generation: tab.handles.worktreeGeneration,
+      }
+    },
     requestWorktreePrune(tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null) return
@@ -1565,6 +1579,16 @@ export const useRepositoryStore = defineStore('repository', {
         this.requestWorktreeRemoval(path, scope)
         if (tab.state.worktreeConfirmation === null) return false
         return this.mutateWorktree(() => commands.removeWorktree(confirmation.repoPath, path, false), isWorktreeState, scope)
+      }
+      if (confirmation.kind === 'removeRegistration') {
+        const [path] = confirmation.paths
+        const row = tab.state.worktreeRows.find(item => item.worktree.path === path)
+        if (path === undefined || row?.worktree.unavailableReason !== 'permissionDenied' || row.worktree.locked) {
+          tab.state.worktreeConfirmation = null
+          tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.stale }
+          return false
+        }
+        return this.mutateWorktree(() => commands.removeWorktreeRegistration(confirmation.repoPath, path), isWorktreeState, scope)
       }
       if (confirmation.kind === 'breakLease') {
         const ok = await this.mutateWorktree(

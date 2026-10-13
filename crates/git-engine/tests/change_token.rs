@@ -1,10 +1,9 @@
 use std::path::Path;
 
 use git2::{Repository, Signature, WorktreeAddOptions, WorktreePruneOptions};
+use shared_types::{BranchWorktreeCleanliness, WorktreeUnavailableReason};
 
-// see NGG-172: the token is bounded git metadata, so working-tree content
-// churn is deliberately invisible here and is covered by the native watcher
-// and the frontend reconciliation refresh.
+// see NGG-172
 const TRACKED: &str = "tracked.txt";
 const TRACKED_IGNORED: &str = "target/retained.txt";
 const INITIAL: &[u8] = b"base\n";
@@ -12,6 +11,18 @@ const INITIAL: &[u8] = b"base\n";
 const UNREADABLE_DIRECTORY: &str = "data/private";
 const CHURN_DIRECTORIES: usize = 4;
 const CHURN_FILES: usize = 200;
+const LINKED_WORKTREE_NAME: &str = "linked";
+#[cfg(unix)]
+const LOCK_REASON: &str = "agent session";
+#[cfg(unix)]
+const GITLINK_FILE: &str = ".git";
+const EXPECTED_MAIN_AND_LINKED_WORKTREES: usize = 2;
+#[cfg(unix)]
+const READABLE_DIRECTORY_MODE: u32 = 0o755;
+#[cfg(unix)]
+const READABLE_FILE_MODE: u32 = 0o644;
+#[cfg(unix)]
+const UNREADABLE_FILE_MODE: u32 = 0o000;
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -244,14 +255,18 @@ fn worktree_lifecycle_invalidates_the_token_while_linked_content_edits_do_not() 
     let fixture = Fixture::new();
     let before = fixture.token();
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    let branch = fixture.repo.branch("linked", &head, false).unwrap();
-    let path = fixture.directory.path().join("worktrees/linked");
+    let branch = fixture.repo.branch(LINKED_WORKTREE_NAME, &head, false).unwrap();
+    let path = fixture.directory.path().join("worktrees").join(LINKED_WORKTREE_NAME);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
-    let worktree = fixture.repo.worktree("linked", &path, Some(&options)).unwrap();
+    let worktree = fixture.repo.worktree(LINKED_WORKTREE_NAME, &path, Some(&options)).unwrap();
     let records = git_engine::list_worktrees(fixture.path()).unwrap();
-    assert_eq!(records.len(), 2, "main and linked worktree population");
+    assert_eq!(
+        records.len(),
+        EXPECTED_MAIN_AND_LINKED_WORKTREES,
+        "main and linked worktree population"
+    );
     let added = fixture.token();
     assert_ne!(added, before, "the worktree registry changed");
 
@@ -259,11 +274,188 @@ fn worktree_lifecycle_invalidates_the_token_while_linked_content_edits_do_not() 
     assert_eq!(fixture.token(), added, "linked content edits are outside the bounded token");
     assert_eq!(std::fs::read(fixture.directory.path().join(TRACKED)).unwrap(), INITIAL);
 
+    worktree.lock(None).unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+    assert!(!worktree.is_prunable(None).unwrap());
+    let records = git_engine::list_worktrees(fixture.path()).unwrap();
+    assert_eq!(records.len(), EXPECTED_MAIN_AND_LINKED_WORKTREES);
+    let missing = records.iter().find(|record| record.path == path.to_str().unwrap()).unwrap();
+    assert!(missing.locked);
+    assert!(!missing.prunable);
+    assert_eq!(missing.unavailable_reason, Some(WorktreeUnavailableReason::Missing));
+    let state = git_engine::get_worktree_state(fixture.path(), &missing.path).unwrap();
+    assert_eq!(state.worktree.unavailable_reason, Some(WorktreeUnavailableReason::Missing));
+    assert!(!state.is_current);
+    let locked_missing = fixture.token();
+    assert_ne!(locked_missing, added);
+    assert_eq!(fixture.token(), locked_missing);
+    let base_ref = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    git_engine::classify_local_branch(
+        fixture.path(),
+        &base_ref,
+        LINKED_WORKTREE_NAME,
+        git_engine::BranchHygieneLimits::standard(),
+    )
+    .unwrap();
+    let report = git_engine::classify_local_branches(
+        fixture.path(),
+        &base_ref,
+        git_engine::BranchHygieneLimits::standard(),
+    )
+    .unwrap();
+    assert_eq!(report.entries.len(), 1);
+    let entry =
+        report.entries.iter().find(|entry| entry.branch_name == LINKED_WORKTREE_NAME).unwrap();
+    let binding = entry.worktree.as_ref().unwrap();
+    assert_eq!(binding.cleanliness, BranchWorktreeCleanliness::Unavailable);
+    assert!(!binding.prunable);
+    assert!(binding.unavailable_reason.as_deref().is_some_and(|reason| !reason.is_empty()));
+    let watch = git_engine::repository_watch_relevance(fixture.path()).unwrap();
+    assert!(watch.affects_repository(&[]).unwrap());
+    assert!(!git_engine::repository_recovery_watch_roots(fixture.path()).unwrap().is_empty());
+    assert!(!git_engine::get_commit_graph(fixture.path()).unwrap().is_empty());
+
+    std::fs::create_dir(&path).unwrap();
+    let records = git_engine::list_worktrees(fixture.path()).unwrap();
+    assert_eq!(records.len(), EXPECTED_MAIN_AND_LINKED_WORKTREES);
+    let invalid = records.iter().find(|record| record.path == missing.path).unwrap();
+    assert_eq!(invalid.unavailable_reason, Some(WorktreeUnavailableReason::InvalidRepository));
+    assert_eq!(invalid.locked, missing.locked);
+    assert_eq!(invalid.prunable, missing.prunable);
+    assert_eq!(invalid.branch_name, missing.branch_name);
+    assert_eq!(invalid.head_oid, missing.head_oid);
+    assert_ne!(fixture.token(), locked_missing, "a changed unavailable reason moves the token");
+    std::fs::remove_dir(&path).unwrap();
+
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(true);
+    worktree.unlock().unwrap();
     worktree.prune(Some(&mut options)).unwrap();
     assert_ne!(fixture.token(), added, "pruning the worktree changed the registry");
     assert_eq!(git_engine::list_worktrees(fixture.path()).unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn locked_permission_denied_worktree_retains_admin_lock_and_allows_registration_removal() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let branch = fixture.repo.branch(LINKED_WORKTREE_NAME, &head, false).unwrap();
+    let parent = fixture.directory.path().join("blocked");
+    std::fs::create_dir(&parent).unwrap();
+    let path = parent.join(LINKED_WORKTREE_NAME);
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let worktree = fixture.repo.worktree(LINKED_WORKTREE_NAME, &path, Some(&options)).unwrap();
+    worktree.lock(Some(LOCK_REASON)).unwrap();
+    let admin_lock =
+        fixture.repo.path().join("worktrees").join(LINKED_WORKTREE_NAME).join("locked");
+    assert_eq!(std::fs::read_to_string(&admin_lock).unwrap().trim(), LOCK_REASON);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    assert!(!worktree.is_prunable(None).unwrap());
+    let records = git_engine::list_worktrees(fixture.path()).unwrap();
+    assert_eq!(records.len(), EXPECTED_MAIN_AND_LINKED_WORKTREES);
+    let denied = records.iter().find(|record| record.path == path.to_str().unwrap()).unwrap();
+    assert_eq!(denied.unavailable_reason, Some(WorktreeUnavailableReason::PermissionDenied));
+    assert!(denied.locked);
+    assert_eq!(denied.lock_reason.as_deref(), Some(LOCK_REASON));
+    assert!(!denied.prunable);
+    let state = git_engine::get_worktree_state(fixture.path(), &denied.path).unwrap();
+    assert_eq!(
+        state.worktree.unavailable_reason,
+        Some(WorktreeUnavailableReason::PermissionDenied)
+    );
+    fixture.token();
+    let base_ref = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    git_engine::classify_local_branch(
+        fixture.path(),
+        &base_ref,
+        LINKED_WORKTREE_NAME,
+        git_engine::BranchHygieneLimits::standard(),
+    )
+    .unwrap();
+    let report = git_engine::classify_local_branches(
+        fixture.path(),
+        &base_ref,
+        git_engine::BranchHygieneLimits::standard(),
+    )
+    .unwrap();
+    assert_eq!(report.entries.len(), 1);
+    let entry =
+        report.entries.iter().find(|entry| entry.branch_name == LINKED_WORKTREE_NAME).unwrap();
+    let binding = entry.worktree.as_ref().unwrap();
+    assert_eq!(binding.cleanliness, BranchWorktreeCleanliness::Unavailable);
+    assert!(!binding.prunable);
+    assert!(binding.unavailable_reason.as_deref().is_some_and(|reason| !reason.is_empty()));
+    let watch = git_engine::repository_watch_relevance(fixture.path()).unwrap();
+    assert!(watch.affects_repository(&[]).unwrap());
+    assert!(!git_engine::repository_recovery_watch_roots(fixture.path()).unwrap().is_empty());
+    assert!(!git_engine::get_commit_graph(fixture.path()).unwrap().is_empty());
+
+    git_engine::set_worktree_lock(
+        fixture.path(),
+        &shared_types::WorktreeLockRequest {
+            worktree_path: denied.path.clone(),
+            locked: false,
+            reason: None,
+        },
+    )
+    .unwrap();
+    let unlocked = git_engine::list_worktrees(fixture.path()).unwrap();
+    assert_eq!(unlocked.len(), EXPECTED_MAIN_AND_LINKED_WORKTREES);
+    let denied = unlocked.iter().find(|record| record.path == path.to_str().unwrap()).unwrap();
+    assert!(!denied.locked);
+    assert!(!denied.prunable);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(READABLE_DIRECTORY_MODE))
+        .unwrap();
+    let refusal = git_engine::remove_worktree_registration(fixture.path(), &denied.path);
+    assert!(refusal.is_err(), "restored checkout must reject registration removal");
+    assert!(path.is_dir());
+    assert!(fixture.repo.path().join("worktrees").join(LINKED_WORKTREE_NAME).is_dir());
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let removed = git_engine::remove_worktree_registration(fixture.path(), &denied.path).unwrap();
+    assert_eq!(
+        removed.worktree.unavailable_reason,
+        Some(WorktreeUnavailableReason::PermissionDenied)
+    );
+    assert_eq!(git_engine::list_worktrees(fixture.path()).unwrap().len(), 1);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(READABLE_DIRECTORY_MODE))
+        .unwrap();
+    assert!(path.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn registration_removal_preserves_accessible_checkout_with_unreadable_gitlink() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let branch = fixture.repo.branch(LINKED_WORKTREE_NAME, &head, false).unwrap();
+    let checkout_root = tempfile::tempdir().unwrap();
+    let checkout = checkout_root.path().join(LINKED_WORKTREE_NAME);
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    fixture.repo.worktree(LINKED_WORKTREE_NAME, &checkout, Some(&options)).unwrap();
+    let gitlink = checkout.join(GITLINK_FILE);
+    std::fs::set_permissions(&gitlink, std::fs::Permissions::from_mode(UNREADABLE_FILE_MODE))
+        .unwrap();
+
+    let records = git_engine::list_worktrees(fixture.path()).unwrap();
+    assert_eq!(records.len(), EXPECTED_MAIN_AND_LINKED_WORKTREES);
+    let denied = records.iter().find(|record| record.path == checkout.to_str().unwrap()).unwrap();
+    assert_eq!(denied.unavailable_reason, Some(WorktreeUnavailableReason::PermissionDenied));
+    assert!(std::fs::read_dir(&checkout).is_ok());
+
+    let refusal = git_engine::remove_worktree_registration(fixture.path(), &denied.path);
+    assert!(refusal.is_err());
+    assert!(checkout.is_dir());
+    assert!(fixture.repo.path().join("worktrees").join(LINKED_WORKTREE_NAME).is_dir());
+    std::fs::set_permissions(&gitlink, std::fs::Permissions::from_mode(READABLE_FILE_MODE))
+        .unwrap();
 }
 
 #[test]

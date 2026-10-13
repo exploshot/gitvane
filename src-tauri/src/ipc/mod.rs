@@ -977,6 +977,26 @@ pub async fn remove_worktree(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn remove_worktree_registration(
+    repo_path: String,
+    worktree_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<WorktreeState, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::RemoveWorktreeRegistration { worktree_path },
+        None,
+    )
+    .await?
+    .into_remove_worktree()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn set_worktree_lock(
     repo_path: String,
     request: WorktreeLockRequest,

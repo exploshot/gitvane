@@ -91,7 +91,7 @@ export interface WorktreeRow {
 }
 
 export type WorktreeConfirmation = {
-  kind: 'remove' | 'prune'
+  kind: 'remove' | 'removeRegistration' | 'prune'
   repoPath: string
   paths: string[]
   generation: number

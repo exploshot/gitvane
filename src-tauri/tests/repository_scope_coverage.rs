@@ -299,8 +299,8 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "remaining_conflicts",
     ),
 ];
-const MUTATION_REGISTRY_COMMANDS: usize = 45;
-const MUTATION_REGISTRY_VARIANTS: usize = 74;
+const MUTATION_REGISTRY_COMMANDS: usize = 46;
+const MUTATION_REGISTRY_VARIANTS: usize = 75;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -324,6 +324,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "AddWorktreeAtRevision",
     "AddDetachedWorktree",
     "RemoveWorktree",
+    "RemoveWorktreeRegistration",
     "WorktreeLock",
     "RemoveWorktreeWithBranch",
     "CleanupBranch",

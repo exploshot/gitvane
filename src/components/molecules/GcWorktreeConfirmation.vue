@@ -12,6 +12,7 @@ const emit = defineEmits<{ cancel: [], confirm: [] }>()
 
 const title = computed(() => {
   if (props.confirmation.kind === 'remove') return WORKTREE_COPY.confirmRemove
+  if (props.confirmation.kind === 'removeRegistration') return WORKTREE_COPY.confirmRemoveRegistration
   if (props.confirmation.kind === 'breakLease') return AGENT_LEASE_COPY.confirmBreakLease
   return WORKTREE_COPY.confirmPrune
 })

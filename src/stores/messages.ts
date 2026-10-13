@@ -6,7 +6,7 @@ import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
-  | 'message' | 'toast' | 'repository-open' | 'repository-provider-link' | 'remote-connect' | 'remote-disconnect' | 'agent-run' | 'agent-bus-delivery' | 'review-analysis' | 'review-ownership' | 'review-draft-submit' | 'provider-check' | 'stack-submission' | 'stack-submission-preview' | 'stack-discovery' | 'stack-import' | 'stack-restore' | 'stack-projection' | 'stack-branch-summary' | 'stack-reconciliation' | 'saved-pr-view' | 'rebase-recovery' | 'branch-integration-recovery' | 'submodule-inspection' | 'provider-account' | 'worktree-inspection' | 'pr-inbox-ranking' | 'pr-inbox-load' | 'pr-inbox-status-refresh' | 'pr-inbox-sync' | 'pr-inbox-account' | 'dependency-insight' | 'dependency-corpus' | 'dependency-popover' | 'history-purge'
+  | 'message' | 'toast' | 'repository-open' | 'repository-provider-link' | 'remote-connect' | 'remote-disconnect' | 'agent-run' | 'agent-bus-delivery' | 'review-analysis' | 'review-ownership' | 'review-draft-submit' | 'provider-check' | 'stack-submission' | 'stack-submission-preview' | 'stack-discovery' | 'stack-import' | 'stack-restore' | 'stack-projection' | 'stack-branch-summary' | 'stack-reconciliation' | 'saved-pr-view' | 'rebase-recovery' | 'branch-integration-recovery' | 'submodule-inspection' | 'provider-account' | 'worktree-inspection' | 'pr-inbox-ranking' | 'pr-inbox-load' | 'pr-inbox-status-refresh' | 'pr-inbox-sync' | 'pr-inbox-account' | 'pr-fact-refresh' | 'dependency-insight' | 'dependency-corpus' | 'dependency-popover' | 'history-purge'
 export interface MessageIdentity { kind: MessageOperationKind; subject: string }
 export interface MessageFailure { kind: string; code?: string; provider?: string | null; repository?: string | null }
 export interface MessageInput {
@@ -47,7 +47,7 @@ export const useMessagesStore = defineStore('messages', {
     }),
   },
   actions: {
-    add(input: MessageInput): number {
+    add(input: MessageInput, options: { toast?: boolean } = {}): number {
       if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
         if (input.identity?.kind === 'provider-account') {
           if (this.credentialStoreReportedAccounts.includes(input.identity.subject)) return 0
@@ -70,22 +70,25 @@ export const useMessagesStore = defineStore('messages', {
         previous.read = false
         previous.text = input.text
         previous.detail = input.detail
+        previous.failure = input.failure
         previous.severity = input.severity
         if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
         previous.action = input.action
         previous.identity = identity
         this.items = [...this.items.filter(item => item.id !== previous.id), previous]
-        const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
-          message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: input.action,
-          journaled: true }
-        const toasts = useToastStore()
-        if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
-        else toasts.show(toast)
+        if (options.toast !== false) {
+          const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
+            message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: input.action,
+            journaled: true }
+          const toasts = useToastStore()
+          if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
+          else toasts.show(toast)
+        }
         return previous.id
       }
       const id = ++this.sequence
       this.items = [...this.items, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
-      useToastStore().show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
+      if (options.toast !== false) useToastStore().show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
         message: input.text, details: input.detail, action: input.action, journaled: true })
       return id
     },

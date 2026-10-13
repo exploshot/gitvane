@@ -1,0 +1,102 @@
+use std::future::Future;
+
+use serde_json::Value;
+use shared_errors::{Error, Result};
+
+use super::dto::{ChangeRequest, WriteOutcome};
+use crate::wire;
+
+const DESCRIPTION_READBACK_MISMATCH: &str =
+    "the provider confirmed the description update but the read-back body does not match";
+const DESCRIPTION_HEAD_MOVED: &str =
+    "the head moved during description update: the read-back head no longer matches expected_head";
+const DESCRIPTION_BODY_STALE: &str =
+    "the description changed since it was last read: refresh before writing";
+const DESCRIPTION_BODY_FIELD: &str = "body";
+const EXPECTED_HEAD_FIELD: &str = "expected_head";
+const REVIEW_HEAD_CHANGED: &str = "review head changed";
+
+// see NGG-378: shared by GitLab's PUT-based description update.
+pub(crate) fn validate_outgoing_description(body: &str) -> Result<String> {
+    let checked = wire::outgoing_prose(body, DESCRIPTION_BODY_FIELD)?;
+    crate::stack_markers::assert_markers_well_formed(&checked)?;
+    Ok(checked)
+}
+
+pub(crate) fn description_body_stale(number: u64, provider: &str) -> Error {
+    Error::Provider {
+        provider: provider.to_string(),
+        detail: format!("{DESCRIPTION_BODY_STALE}: change request {number}"),
+    }
+}
+
+pub(crate) fn confirm_description(
+    verified: ChangeRequest,
+    expected_head: &str,
+    body: &str,
+    number: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ChangeRequest>> {
+    if !verified.anchors_to(expected_head) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{DESCRIPTION_HEAD_MOVED}: change request {number} expected '{expected_head}', \
+                 found '{}'",
+                verified.head_oid
+            ),
+        });
+    }
+    if verified.body != body {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{DESCRIPTION_READBACK_MISMATCH}: change request {number} description was not \
+                 applied as sent"
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+pub(crate) fn prepare_description(expected_head: &str, body: &str) -> Result<(String, String)> {
+    Ok((
+        wire::commit_oid(expected_head, EXPECTED_HEAD_FIELD)?,
+        validate_outgoing_description(body)?,
+    ))
+}
+
+pub(crate) async fn update_description<W, WF, R, RF>(
+    current: ChangeRequest,
+    expected_head: &str,
+    expected_body: &str,
+    body: &str,
+    number: u64,
+    provider: &str,
+    write: W,
+    reread: R,
+) -> Result<WriteOutcome<ChangeRequest>>
+where
+    W: FnOnce(String) -> WF,
+    WF: Future<Output = Result<WriteOutcome<Value>>>,
+    R: FnOnce() -> RF,
+    RF: Future<Output = Result<ChangeRequest>>,
+{
+    if current.head_oid != expected_head {
+        return Err(wire::rejected(REVIEW_HEAD_CHANGED));
+    }
+    if current.body != expected_body {
+        return Err(description_body_stale(number, provider));
+    }
+    let outcome = write(body.to_owned()).await?;
+    let (_, fault) = match outcome.into_parts() {
+        Ok(parts) => parts,
+        Err(uncertain) => return Ok(uncertain),
+    };
+    let verified = reread().await?;
+    confirm_description(verified, expected_head, body, number, fault, provider)
+}

@@ -23,6 +23,8 @@ use shared_types::{StackId, StackNavigationJoin, StackNavigationLink, StackNavig
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET: &str = "fixture-token-never-live";
 const CREATED: &str = "2026-09-06T12:00:00Z";
+const GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT: usize = 6;
+const GITHUB_DESCRIPTION_STALE_REQUEST_COUNT: usize = 2;
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -420,8 +422,9 @@ async fn github_update_description_confirms_after_matching_readback() {
         panic!("expected a confirmed description update, got {outcome:?}");
     };
     assert_eq!(change_request.body, "new body");
-    transport.assert_exhausted(6);
+    transport.assert_exhausted(GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT);
     let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT);
     let patch = &requests[3];
     assert_eq!(patch.method(), Method::PATCH);
     assert!(patch.url().path().ends_with("/repositories/42/pulls/7"));
@@ -453,7 +456,11 @@ async fn github_update_description_readback_mismatch_is_a_typed_error() {
         }
         other => panic!("expected a typed provider error, got {other:?}"),
     }
-    transport.assert_exhausted(6);
+    transport.assert_exhausted(GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT);
+    assert_eq!(
+        transport.requests.lock().unwrap().len(),
+        GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT
+    );
 }
 
 #[tokio::test]
@@ -475,7 +482,8 @@ async fn github_update_description_rejects_lost_update_before_any_write() {
         }
         other => panic!("expected a typed provider error, got {other:?}"),
     }
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(GITHUB_DESCRIPTION_STALE_REQUEST_COUNT);
+    assert_eq!(transport.requests.lock().unwrap().len(), GITHUB_DESCRIPTION_STALE_REQUEST_COUNT);
 }
 
 #[tokio::test]
@@ -531,4 +539,24 @@ async fn gitlab_update_description_confirms_after_matching_readback() {
     assert!(put.url().path().ends_with("/projects/42/merge_requests/7"));
     let payload: Value = serde_json::from_slice(put.body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(payload["description"], "new body");
+}
+
+#[tokio::test]
+async fn gitlab_update_description_rejects_lost_update_before_any_write() {
+    let scope = account_scope(ProviderKind::GitLab);
+    let concurrently_edited =
+        gitlab_merge_with_description(scope.instance(), "someone else's edit");
+    let transport = ScriptedTransport::new(vec![response(concurrently_edited)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter
+        .update_description(&identity(&scope), 7, HEAD, "stale caller body", "new body")
+        .await
+        .unwrap_err();
+    match error {
+        Error::Provider { detail, .. } => {
+            assert!(detail.contains("changed since it was last read"));
+        }
+        other => panic!("expected a typed provider error, got {other:?}"),
+    }
+    transport.assert_exhausted(1);
 }

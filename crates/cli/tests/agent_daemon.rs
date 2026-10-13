@@ -213,6 +213,231 @@ async fn preview_mapping_after_repository_grant_loses_scope_is_remote_authorizat
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn remote_target_checks_path_existence_in_the_granted_repository() {
+    let fixture = fixture().await;
+    let directory = "tracked-directory";
+    let nested = format!("{directory}/nested.txt");
+    let empty_directory = "empty-directory";
+    std::fs::create_dir(fixture.repository.path.join(directory)).expect("tracked directory");
+    std::fs::create_dir(fixture.repository.path.join(empty_directory)).expect("empty directory");
+    std::fs::write(fixture.repository.path.join(&nested), "nested\n").expect("tracked file");
+    let mut index = fixture.repository.repo.index().expect("repository index");
+    index.add_path(std::path::Path::new(&nested)).expect("stage nested file");
+    index.write().expect("write index");
+    let tree = fixture
+        .repository
+        .repo
+        .find_tree(index.write_tree().expect("index tree"))
+        .expect("tracked tree");
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    let parent = fixture.repository.repo.find_commit(fixture.repository.head).expect("parent");
+    fixture
+        .repository
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "nested", &tree, &[&parent])
+        .expect("nested commit");
+    let runtime = fixture.runtime.path().to_str().expect("remote runtime path");
+    let cli = Cli::parse_from(["gv", "--remote", runtime, "--grant", LABEL, "diff"]);
+    let target = gitvane_cli::target::Target::open(&cli.global).await.expect("remote target");
+    assert!(target.path_exists("tracked.txt").await.expect("remote tracked path"));
+    assert!(target.path_exists(directory).await.expect("remote tracked directory"));
+    assert!(target.path_exists(empty_directory).await.expect("remote empty directory"));
+    assert!(!target.path_exists("missing.txt").await.expect("remote missing path"));
+    target.close().await.expect("remote close");
+    let runtime = fixture.runtime.path().to_path_buf();
+    std::fs::write(fixture.repository.path.join(common::TRACKED), "changed\n")
+        .expect("updated tracked file");
+    let mut index = fixture.repository.repo.index().expect("repository index");
+    index.add_path(std::path::Path::new(common::TRACKED)).expect("stage tracked file");
+    index.write().expect("write index");
+    let tree = fixture
+        .repository
+        .repo
+        .find_tree(index.write_tree().expect("index tree"))
+        .expect("updated tree");
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    let head = fixture.repository.repo.head().expect("current head").target().expect("head oid");
+    let parent = fixture.repository.repo.find_commit(head).expect("parent");
+    let old_revision = parent.id().to_string();
+    let new_revision = fixture
+        .repository
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "update tracked", &tree, &[&parent])
+        .expect("updated commit")
+        .to_string();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--remote", runtime.to_str().expect("remote runtime path"), "--grant", LABEL])
+        .args(["--json", "diff", &old_revision, &new_revision])
+        .output()
+        .expect("remote diff CLI");
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stdout));
+    let reply: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote diff reply");
+    common::assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().expect("diff files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], common::TRACKED);
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_diff_treats_a_blob_tag_range_token_as_a_path() {
+    let fixture = fixture().await;
+    let path = "blobtag..HEAD";
+    let blob = fixture.repository.repo.blob(b"blob").expect("blob object");
+    let object = fixture.repository.repo.find_object(blob, None).expect("blob lookup");
+    fixture.repository.repo.tag_lightweight("blobtag", &object, false).expect("blob tag");
+    std::fs::write(fixture.repository.path.join(path), "before\n").expect("path file");
+    let mut index = fixture.repository.repo.index().expect("repository index");
+    index.add_path(std::path::Path::new(path)).expect("stage path");
+    index.write().expect("write index");
+    std::fs::write(fixture.repository.path.join(path), "after\n").expect("changed path");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--remote",
+            fixture.runtime.path().to_str().expect("runtime path"),
+            "--grant",
+            LABEL,
+        ])
+        .args(["--json", "diff", path])
+        .output()
+        .expect("remote diff CLI");
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stdout));
+    let reply: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote diff reply");
+    common::assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["newPath"], path);
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_diff_rejects_a_path_below_a_regular_file() {
+    let fixture = fixture().await;
+    let argument = format!("{}/missing.txt", common::TRACKED);
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--remote",
+            fixture.runtime.path().to_str().expect("runtime path"),
+            "--grant",
+            LABEL,
+        ])
+        .args(["--json", "diff", &argument])
+        .output()
+        .expect("remote diff CLI");
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote diff reply");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().expect("error message");
+    assert!(message.contains(&argument), "{message}");
+    assert!(message.contains("--range <old>..<new>"), "{message}");
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_diff_rejects_a_missing_path_below_a_symlink() {
+    let fixture = fixture().await;
+    let link = "broken-link";
+    symlink("absent-target", fixture.repository.path.join(link)).expect("broken symlink");
+    let argument = format!("{link}/missing.txt");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--remote",
+            fixture.runtime.path().to_str().expect("runtime path"),
+            "--grant",
+            LABEL,
+        ])
+        .args(["--json", "diff", &argument])
+        .output()
+        .expect("remote diff CLI");
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote diff reply");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().expect("error message");
+    assert!(message.contains(&argument), "{message}");
+    assert!(message.contains("--range <old>..<new>"), "{message}");
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_diff_rejects_a_trailing_slash_on_a_file() {
+    let fixture = fixture().await;
+    let argument = format!("{}/", common::TRACKED);
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--remote",
+            fixture.runtime.path().to_str().expect("runtime path"),
+            "--grant",
+            LABEL,
+        ])
+        .args(["--json", "diff", &argument])
+        .output()
+        .expect("remote diff CLI");
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote diff reply");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().expect("error message");
+    assert!(message.contains(&argument), "{message}");
+    assert!(message.contains("--range <old>..<new>"), "{message}");
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_diff_accepts_an_untracked_broken_symlink_filter() {
+    let fixture = fixture().await;
+    let link = "broken-link";
+    symlink("absent-target", fixture.repository.path.join(link)).expect("broken symlink");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--remote",
+            fixture.runtime.path().to_str().expect("runtime path"),
+            "--grant",
+            LABEL,
+        ])
+        .args(["--json", "diff", "--name-only", "--include-untracked", link])
+        .output()
+        .expect("remote diff CLI");
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stdout));
+    let reply: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote diff reply");
+    common::assert_success(&reply, "diff", "diffFiles");
+    let files = reply["result"]["data"].as_array().expect("diff files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], link);
+    fixture.server.abort();
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_diff_accepts_path_hidden_from_client_filesystem() {
+    let fixture = fixture().await;
+    let profile = format!(
+        "(version 1) (allow default) (deny file-read* (subpath \"{}\"))",
+        fixture.repository.path.display()
+    );
+    let denied = Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", &profile, "/bin/test", "-e"])
+        .arg(fixture.repository.path.join(common::TRACKED))
+        .output()
+        .expect("sandboxed path probe");
+    assert!(!denied.status.success());
+    let output = Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", &profile, env!("CARGO_BIN_EXE_gv"), "--remote"])
+        .arg(fixture.runtime.path())
+        .args(["--grant", LABEL, "--json", "diff", common::TRACKED])
+        .output()
+        .expect("sandboxed remote diff");
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_success(&reply, "diff", "diff");
+    assert_eq!(reply["result"]["data"], serde_json::json!([]));
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn daemon_preview_mapping_refused_authorization_is_typed_unavailable() {
     let fixture = fixture().await;
     std::fs::write(fixture.runtime.path().join("token"), [88; 32])

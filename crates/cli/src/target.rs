@@ -357,6 +357,70 @@ impl Target {
         }
     }
 
+    pub async fn path_exists(&self, value: &str) -> Result<bool, Failure> {
+        match self {
+            Self::Local(local) => match local.path.join(value).symlink_metadata() {
+                Ok(_) => Ok(true),
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+                {
+                    Ok(false)
+                }
+                Err(error) => Err(Error::Repo {
+                    operation: PATH_ARGUMENT_OPERATION,
+                    path: Some(local.path.join(value)),
+                    detail: error.to_string(),
+                }
+                .into()),
+            },
+            Self::Remote(_) => {
+                let mut current = PathBuf::new();
+                let mut components = Path::new(value).components().peekable();
+                while let Some(component) = components.next() {
+                    current.push(component.as_os_str());
+                    let path = current.to_str().ok_or_else(|| Error::Validation {
+                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                    })?;
+                    let is_leaf = components.peek().is_none();
+                    let requires_directory = !is_leaf || value.ends_with('/');
+                    match self.read(ReadOperation::WorkingFile { path: path.to_owned() }).await? {
+                        ReadResult::WorkingFile(shared_types::WorkingFileRead::Unavailable {
+                            reason: shared_types::WorkingFileUnavailable::Missing,
+                            ..
+                        }) => return Ok(false),
+                        ReadResult::WorkingFile(shared_types::WorkingFileRead::Unavailable {
+                            reason: shared_types::WorkingFileUnavailable::NotRegularFile,
+                            ..
+                        }) => {
+                            let result = self
+                                .read(ReadOperation::StatusSnapshot {
+                                    paths: vec![path.to_owned()],
+                                })
+                                .await?;
+                            let ReadResult::StatusSnapshot(snapshot) = result else {
+                                return Err(result_mismatch(PATH_ARGUMENT_OPERATION));
+                            };
+                            let identity = snapshot
+                                .identities
+                                .into_iter()
+                                .find(|entry| entry.path == path)
+                                .ok_or_else(|| result_mismatch(PATH_ARGUMENT_OPERATION))?;
+                            if identity.workdir_oid.is_some() {
+                                return Ok(is_leaf && !requires_directory);
+                            }
+                            if is_leaf {
+                                return Ok(true);
+                            }
+                        }
+                        ReadResult::WorkingFile(_) => return Ok(is_leaf && !requires_directory),
+                        _ => return Err(result_mismatch(PATH_ARGUMENT_OPERATION)),
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
+
     pub fn conflict_path_argument(&self, value: &str) -> Result<String, Failure> {
         match (self, self.path_display()?) {
             (Self::Local(local), PathDisplay::CurrentDirectory { directory, .. }) => {

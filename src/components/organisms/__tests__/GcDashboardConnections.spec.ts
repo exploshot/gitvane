@@ -7,8 +7,7 @@ import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcDashboardConnections from '@/components/organisms/GcDashboardConnections.vue'
-import { DASHBOARD_PR_COPY } from '@/constants/dashboardPullRequests'
-import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
+import { DASHBOARD_PR_COPY, DASHBOARD_PR_EVENT_ERROR_KEY } from '@/constants/dashboardPullRequests'
 import { useProvidersStore } from '@/stores/providers'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
@@ -28,13 +27,12 @@ function mountConnections() {
   const pinia = createPinia()
   const providers = useProvidersStore(pinia)
   providers.accounts = [account, second]
-  const store = useDashboardPullRequestsStore(pinia)
-  vi.spyOn(store, 'initialize').mockResolvedValue()
   const inbox = usePullRequestInboxStore(pinia)
+  vi.spyOn(inbox, 'initializeDashboard').mockResolvedValue()
   const open = vi.spyOn(inbox, 'openRow').mockImplementation(() => undefined)
   const shell = useShellStore(pinia)
   const wrapper = mount(GcDashboardConnections, { global: { plugins: [pinia] } })
-  return { wrapper, store, inbox, open, shell }
+  return { wrapper, store: inbox, inbox, open, shell }
 }
 
 describe('GcDashboardConnections', () => {
@@ -45,16 +43,18 @@ describe('GcDashboardConnections', () => {
 
   it('keeps unknown results distinct from a completed empty inbox', async () => {
     const { wrapper, store } = mountConnections()
-    expect(wrapper.findAll('[data-pr-bucket]')).toHaveLength(2)
+    const buckets = wrapper.findAll('[data-pr-bucket]')
+    expect(buckets.length).toBeGreaterThan(0)
+    expect(buckets).toHaveLength(2)
     expect(wrapper.text()).not.toContain(DASHBOARD_PR_COPY.empty.authored)
-    store.pages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'complete' }, lastCompleteAt: 1 })])
+    store.dashboardPages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'complete' }, lastCompleteAt: 1 })])
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-pr-bucket="authored"]').text()).toContain(DASHBOARD_PR_COPY.empty.authored)
   })
 
   it('wraps the pull request meta row instead of truncating it in a narrow window', async () => {
     const { wrapper, store } = mountConnections()
-    store.pages = { reviewRequested: inboxPage('reviewRequested', [inboxRow(1)]), authored: inboxPage('authored', [inboxRow(2)]) }
+    store.dashboardPages = { reviewRequested: inboxPage('reviewRequested', [inboxRow(1)]), authored: inboxPage('authored', [inboxRow(2)]) }
     await wrapper.vm.$nextTick()
     const metaRows = wrapper.findAll('.dashboard-pr-meta')
     expect(metaRows.length).toBeGreaterThan(0)
@@ -68,9 +68,10 @@ describe('GcDashboardConnections', () => {
     const { wrapper, store, open, shell } = mountConnections()
     const review = inboxRow(1)
     const authored = inboxRow(2, { connectionId: second.connectionId })
-    store.pages = { reviewRequested: inboxPage('reviewRequested', [review]), authored: inboxPage('authored', [authored]) }
+    store.dashboardPages = { reviewRequested: inboxPage('reviewRequested', [review]), authored: inboxPage('authored', [authored]) }
     await wrapper.vm.$nextTick()
     const rows = wrapper.findAll('[data-ui="dashboard-pr.row"]')
+    expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(2)
     expect(rows[0]!.text()).toContain(DASHBOARD_PR_COPY.account(account.login))
     expect(rows[1]!.text()).toContain(DASHBOARD_PR_COPY.account(second.login))
@@ -112,23 +113,25 @@ describe('GcDashboardConnections', () => {
 
   it('surfaces an account requiring reconnection without presenting its cache as complete', async () => {
     const { wrapper, store } = mountConnections()
-    store.pages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'reconnectRequired' } })])
+    store.dashboardPages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'reconnectRequired' } })])
     await wrapper.vm.$nextTick()
     const group = wrapper.get('[data-pr-bucket="authored"]')
     expect(group.text()).not.toContain(DASHBOARD_PR_COPY.reconnect)
     expect(group.text()).not.toContain(DASHBOARD_PR_COPY.empty.authored)
   })
 
-  it('shows refresh failure details while keeping the last loaded work actionable', async () => {
+  it('publishes dashboard listener errors once without blocking loaded work', async () => {
     const { wrapper, store, open } = mountConnections()
     const row = inboxRow(3)
-    store.pages.authored = inboxPage('authored', [row])
-    store.syncError = 'Provider unavailable'
+    store.dashboardPages.authored = inboxPage('authored', [row])
+    store.reportDashboardEventError('Provider unavailable')
     await wrapper.vm.$nextTick()
+    expect(store.dashboardError).toBeNull()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes(DASHBOARD_PR_COPY.refreshFailed))).toBe(true)
     expect(wrapper.text()).not.toContain('Provider unavailable')
-    expect(useMessagesStore().items.some(item => item.detail?.includes('Provider unavailable'))).toBe(true)
+    const messages = useMessagesStore().items.filter(item => item.key === DASHBOARD_PR_EVENT_ERROR_KEY)
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
     await wrapper.get('[data-ui="dashboard-pr.row"]').trigger('click')
     expect(open).toHaveBeenCalledWith(row)
   })

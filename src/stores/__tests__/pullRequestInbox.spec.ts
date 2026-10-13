@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { DASHBOARD_PR_LOAD_ERROR_KEY } from '@/constants/dashboardPullRequests'
+import { prInboxAccountFailureMessageKey } from '@/constants/pullRequestInboxMessages'
 import { isPrInboxPage } from '@/api/pullRequestInbox'
-import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
@@ -186,16 +187,138 @@ describe('pull request inbox store', () => {
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], incomplete)))
     mockCommands.sweepPullRequestInbox.mockRejectedValueOnce(new Error('offline'))
-    const store = useDashboardPullRequestsStore()
+    const store = usePullRequestInboxStore()
 
-    await store.initialize('account-1')
+    await store.initializeDashboard('account-1')
 
-    expect(store.initialRefreshKey).toBeNull()
+    expect(store.dashboardInitialRefreshKey).toBeNull()
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
-    await store.initialize('account-1')
+    await store.initializeDashboard('account-1')
 
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(2)
-    expect(store.initialRefreshKey).toBe('account-1')
+    expect(store.dashboardInitialRefreshKey).toBe('account-1')
+  })
+
+  it('refreshes both dashboard buckets through the inbox owner', async () => {
+    const store = usePullRequestInboxStore()
+    await store.loadDashboard()
+    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))
+
+    await store.refreshDashboard()
+
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(4)
+    expect(store.dashboardPages.authored?.bucket).toBe('authored')
+    expect(store.dashboardPages.reviewRequested?.bucket).toBe('reviewRequested')
+  })
+
+  it('drops stale dashboard page responses', async () => {
+    const store = usePullRequestInboxStore()
+    let releaseFirst!: (value: unknown) => void
+    mockCommands.listPullRequestInbox.mockImplementationOnce(() => new Promise(resolve => { releaseFirst = resolve }))
+    const staleLoad = store.loadDashboard()
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [inboxRow(request.bucket === 'authored' ? 2 : 3)])))
+
+    await store.loadDashboard()
+    releaseFirst(ok(inboxPage('reviewRequested', [inboxRow(1)])))
+    await staleLoad
+
+    expect(store.dashboardPages.reviewRequested?.items[0]?.pullRequest.number).toBe(3)
+    expect(store.dashboardPages.authored?.items[0]?.pullRequest.number).toBe(2)
+  })
+
+  it('publishes a dashboard load failure once in the message centre', async () => {
+    mockCommands.listPullRequestInbox.mockRejectedValue(new Error('offline'))
+    const store = usePullRequestInboxStore()
+
+    await store.loadDashboard()
+
+    const messages = useMessagesStore().items
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.filter(item => item.key === DASHBOARD_PR_LOAD_ERROR_KEY)).toHaveLength(1)
+    expect(store.dashboardError).not.toBeNull()
+  })
+
+  it('publishes a failed account once when both dashboard buckets report it', async () => {
+    const failed = inboxAccountStatus({ state: { kind: 'failed', reason: 'authentication' } })
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [{ ...failed, bucket: request.bucket }])))
+    const store = usePullRequestInboxStore()
+
+    await store.loadDashboard()
+
+    const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+  })
+
+  it('publishes a review-requested failure after an authored completion', async () => {
+    const complete = inboxAccountStatus({ bucket: 'authored', state: { kind: 'complete' } })
+    const failed = inboxAccountStatus({ bucket: 'reviewRequested', state: { kind: 'failed', reason: 'authentication' } })
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [request.bucket === 'authored' ? complete : failed])))
+    const store = usePullRequestInboxStore()
+
+    await store.loadDashboard()
+
+    const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+  })
+
+  it('publishes an authored failure before a review-requested completion', async () => {
+    const failed = inboxAccountStatus({ bucket: 'authored', state: { kind: 'failed', reason: 'authentication' } })
+    const complete = inboxAccountStatus({ bucket: 'reviewRequested', state: { kind: 'complete' } })
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [request.bucket === 'authored' ? failed : complete])))
+    const store = usePullRequestInboxStore()
+
+    await store.loadDashboard()
+
+    const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+  })
+
+  it('updates one failed account entry when its failed bucket changes on refresh', async () => {
+    const connectionId = 'github|account-1'
+    let failedBucket: 'authored' | 'reviewRequested' = 'authored'
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], request.bucket === failedBucket
+        ? [inboxAccountStatus({ connectionId, bucket: request.bucket, state: { kind: 'failed', reason: 'authentication' } })]
+        : [])))
+    const store = usePullRequestInboxStore()
+
+    await store.loadDashboard()
+    failedBucket = 'reviewRequested'
+    await store.loadDashboard()
+
+    const messages = useMessagesStore().items.filter(item => item.identity.kind === 'pr-inbox-account')
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.key).toBe(prInboxAccountFailureMessageKey(connectionId))
+  })
+
+  it('dismisses the account failure entry and toast while credentials are pending', async () => {
+    const connectionId = 'github|account-1'
+    const failureKey = prInboxAccountFailureMessageKey(connectionId)
+    let credentialsPending = false
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [inboxAccountStatus({ connectionId, bucket: request.bucket,
+        state: credentialsPending ? { kind: 'credentialPending' } : { kind: 'failed', reason: 'authentication' } })])))
+    const store = usePullRequestInboxStore()
+
+    await store.loadDashboard()
+    useToastStore().show({ key: failureKey, kind: 'error', message: PR_INBOX_COPY.failed('authentication'), journaled: true })
+    expect(useMessagesStore().items.some(message => message.key === failureKey)).toBe(true)
+    expect(useToastStore().items.some(toast => toast.key === failureKey)).toBe(true)
+    credentialsPending = true
+
+    await store.loadDashboard()
+
+    expect(useMessagesStore().items.some(message => message.key === failureKey)).toBe(false)
+    expect(useToastStore().items.some(toast => toast.key === failureKey)).toBe(false)
   })
 
   it('reloads account status after an unchanged sweep so a new failure becomes visible', async () => {
@@ -345,10 +468,9 @@ describe('pull request inbox store', () => {
     expect(store.page?.reviewRequestedCount).toBe(1)
     expect(store.rows).toHaveLength(1)
     expect(store.counts.reviewRequested).toBe(1)
-    const dashboard = useDashboardPullRequestsStore()
-    await dashboard.load()
-    expect(dashboard.pages.reviewRequested?.reviewRequestedCount).toBe(1)
-    expect(dashboard.pages.reviewRequested?.items).toHaveLength(1)
+    await store.loadDashboard()
+    expect(store.dashboardPages.reviewRequested?.reviewRequestedCount).toBe(1)
+    expect(store.dashboardPages.reviewRequested?.items).toHaveLength(1)
     await store.applyFilter(prInboxFilterFromFields({ title: 'different', repository: '' }, true))
     expect(store.counts.reviewRequested).toBe(0)
     expect(store.hiddenCount).toBe(1)
@@ -663,6 +785,23 @@ describe('pull request inbox store', () => {
     expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
     expect(useToastStore().items.some(toast => toast.message === PR_INBOX_COPY.reconnect)).toBe(false)
     expect(useMessagesStore().items.some(message => message.text === CREDENTIAL_STORE_COPY.unavailable)).toBe(true)
+  })
+
+  it('dismisses the account failure entry when the provider account transitions to pending credentials', async () => {
+    const connectionId = 'github|transition-pending'
+    const failureKey = prInboxAccountFailureMessageKey(connectionId)
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], [inboxAccountStatus({ connectionId, bucket: request.bucket,
+        state: { kind: 'failed', reason: 'authentication' } })])))
+    await usePullRequestInboxStore().loadDashboard()
+    expect(useMessagesStore().items.filter(item => item.key === failureKey)).toHaveLength(1)
+
+    useProvidersStore().transitionAccount(connectionId, { kind: 'credentialPending', account: {
+      connectionId, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, detail: CREDENTIAL_STORE_COPY.unavailable, canDisconnect: true,
+    } })
+
+    expect(useMessagesStore().items.filter(item => item.key === failureKey)).toHaveLength(0)
+    expect(useToastStore().items.filter(toast => toast.key === failureKey)).toHaveLength(0)
   })
 
   it('keeps a typed pending credential out of reconnect account results', async () => {

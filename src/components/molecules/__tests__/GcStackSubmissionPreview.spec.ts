@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import { STACK_MODE_COPY } from '@/constants/stackModes'
 import { STACK_COPY } from '@/constants/stacks'
@@ -162,13 +163,16 @@ describe('GcStackSubmissionPreview', () => {
 
   it('emits confirmation and cancel and disables both while busy', async () => {
     const wrapper = mount(GcStackSubmissionPreview, { props: { preview: previewFixture(), receipt: null, busy: false } })
-    await wrapper.get('[data-stack-submission-confirm]').trigger('click')
-    await wrapper.get('[data-stack-submission-cancel]').trigger('click')
+    expect(wrapper.find('[data-stack-submission-confirm]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-submission-cancel]').exists()).toBe(true)
+    expect(wrapper.findAllComponents(GcButton).slice(-2).map(button => button.props('size'))).toEqual(['sm', 'sm'])
+    await wrapper.get('[data-ui="stacks.submission.confirm"]').trigger('click')
+    await wrapper.get('[data-ui="stacks.submission.cancel"]').trigger('click')
     expect(wrapper.emitted('confirm')).toHaveLength(1)
     expect(wrapper.emitted('cancel')).toHaveLength(1)
     await wrapper.setProps({ busy: true })
-    expect(wrapper.get('[data-stack-submission-confirm]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-stack-submission-cancel]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="stacks.submission.confirm"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="stacks.submission.cancel"]').attributes('disabled')).toBeDefined()
   })
 
 })

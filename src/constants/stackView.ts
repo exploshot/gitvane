@@ -5,6 +5,51 @@ import { pluralize } from '@/utils/pluralize'
 export const STACK_RESTORE_POINT_PREVIEW_LIMIT = 3
 export const STACK_COLUMN_HEADER_CLASSES = 'min-h-gc-60 shrink-0 border-b border-bd px-gc-16'
 
+export const STACK_CONFIRMATION_UI = {
+  undo: 'stacks.undo',
+  refreshCheckout: 'stacks.refresh-checkout',
+  restorePoint: 'stacks.restore-point',
+  restorePointRefresh: 'stacks.restore-point-refresh',
+  restack: 'stacks.restack',
+  submission: 'stacks.submission',
+  import: 'stacks.import',
+} as const
+
+export const STACK_CONFIRMATION_HOOKS = {
+  undo: {
+    wrapper: { 'data-ui': 'stacks.undo-confirm' },
+    confirm: { 'data-stack-undo-confirm': '' },
+    cancel: { 'data-stack-undo-cancel': '' },
+  },
+  refreshCheckout: {
+    wrapper: { 'data-ui': 'stacks.refresh-checkout-confirm' },
+    confirm: { 'data-stack-refresh-checkout-confirm': '' },
+    cancel: { 'data-stack-refresh-checkout-cancel': '' },
+  },
+  restorePoint: {
+    wrapper: { 'data-stack-restore-confirm': '' },
+    confirm: { 'data-stack-restore-confirm-action': '' },
+    cancel: { 'data-stack-restore-cancel': '' },
+  },
+  restorePointRefresh: {
+    wrapper: { 'data-stack-restore-point-refresh-confirm': '' },
+    confirm: { 'data-stack-restore-point-refresh-confirm-action': '' },
+    cancel: { 'data-stack-restore-point-refresh-cancel': '' },
+  },
+  restack: {
+    confirm: { 'data-stack-apply-restack': '' },
+    cancel: { 'data-stack-cancel-restack': '' },
+  },
+  submission: {
+    confirm: { 'data-stack-submission-confirm': '' },
+    cancel: { 'data-stack-submission-cancel': '' },
+  },
+  import: {
+    confirm: { 'data-stack-confirm-import': '' },
+    cancel: { 'data-stack-cancel-import-preview': '' },
+  },
+} as const
+
 export const STACK_VIEW_COPY = {
   overview: 'Overview',
   mode: 'Stack view',

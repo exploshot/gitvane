@@ -14,8 +14,17 @@ import {
   PullRequestInboxApiError,
 } from '@/api/pullRequestInbox'
 import { retryCredentialStore } from '@/api/credentialStore'
-import { prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
+import { prInboxAccountFailureMessageKey, prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
 import { rankPullRequestInbox } from '@/api/reviewAnalysis'
+import {
+  DASHBOARD_PR_COPY,
+  DASHBOARD_PR_EVENT_ERROR_KEY,
+  DASHBOARD_PR_FILTER,
+  DASHBOARD_PR_LIMIT,
+  DASHBOARD_PR_LOAD_ERROR_KEY,
+  DASHBOARD_PR_MESSAGE_SUBJECT,
+  DASHBOARD_PR_SYNC_ERROR_KEY,
+} from '@/constants/dashboardPullRequests'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
 import {
   PR_INBOX_COPY,
@@ -42,7 +51,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import type {
   PrInboxAccountStatus,
@@ -58,22 +67,29 @@ import type {
 function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   const messages = useMessagesStore()
   const providers = useProvidersStore()
+  const seenFailures = new Set<string>()
   for (const status of pages.flatMap(page => page.accounts)) {
     const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
+    const failureSubject = prInboxAccountFailureMessageKey(status.connectionId)
     if (status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
       && providers.unavailable.some(account => account.connectionId === status.connectionId
         && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
       messages.dismissKey(subject)
       useToastStore().remove(subject)
+      messages.dismissKey(failureSubject)
+      useToastStore().remove(failureSubject)
       continue
     }
     if (status.state.kind === 'failed') {
-      const reason = status.state.reason
-      messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },
-        failure: { kind: 'pr-inbox-account', provider: status.connectionId },
-        severity: 'error', source: PR_INBOX_COPY.tabs,
-        text: PR_INBOX_COPY.failed(typeof reason === 'string'
-          ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider)) })
+      if (!seenFailures.has(status.connectionId)) {
+        seenFailures.add(status.connectionId)
+        const reason = status.state.reason
+        messages.add({ key: failureSubject, identity: { kind: 'pr-inbox-account', subject: failureSubject },
+          failure: { kind: 'pr-inbox-account', provider: status.connectionId },
+          severity: 'error', source: PR_INBOX_COPY.tabs,
+          text: PR_INBOX_COPY.failed(typeof reason === 'string'
+            ? PR_INBOX_STALE_REASON_COPY[reason] : providerFailureCopy(reason.provider)) })
+      }
     } else if (status.state.kind === 'reconnectRequired' || status.state.kind === 'neverSynced' || status.state.kind === 'truncated') {
       messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },
         severity: 'warning', source: PR_INBOX_COPY.tabs,
@@ -97,6 +113,14 @@ export interface PrInboxFilterFields {
 interface PullRequestInboxState {
   bucket: PrInboxBucket | null
   pages: Record<PrInboxBucket, PrInboxPage | null>
+  dashboardPages: Record<PrInboxBucket, PrInboxPage | null>
+  dashboardLoading: boolean
+  dashboardSyncing: boolean
+  dashboardError: string | null
+  dashboardSyncError: string | null
+  dashboardGeneration: number
+  dashboardAccountKey: string | null
+  dashboardInitialRefreshKey: string | null
   loading: boolean
   syncing: boolean
   polling: boolean
@@ -156,6 +180,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
   state: (): PullRequestInboxState => ({
     bucket: PR_INBOX_DEFAULT_BUCKET,
     pages: { authored: null, reviewRequested: null },
+    dashboardPages: { authored: null, reviewRequested: null },
+    dashboardLoading: false,
+    dashboardSyncing: false,
+    dashboardError: null,
+    dashboardSyncError: null,
+    dashboardGeneration: 0,
+    dashboardAccountKey: null,
+    dashboardInitialRefreshKey: null,
     loading: false,
     syncing: false,
     polling: false,
@@ -262,6 +294,72 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     },
   },
   actions: {
+    reportDashboardEventError(message: string): void {
+      useMessagesStore().add({ key: DASHBOARD_PR_EVENT_ERROR_KEY,
+        identity: { kind: 'pr-inbox-load', subject: DASHBOARD_PR_EVENT_ERROR_KEY },
+        severity: 'error', source: DASHBOARD_PR_COPY.title, text: message })
+    },
+    async loadDashboard(): Promise<void> {
+      const generation = ++this.dashboardGeneration
+      this.dashboardLoading = true
+      try {
+        const pages = await Promise.all(PR_INBOX_BUCKETS.map(bucket =>
+          listPullRequestInbox({ bucket, filter: DASHBOARD_PR_FILTER, limit: DASHBOARD_PR_LIMIT })))
+        if (generation !== this.dashboardGeneration) return
+        this.dashboardPages = { authored: null, reviewRequested: null }
+        for (const page of pages) this.dashboardPages[page.bucket] = page
+        this.dashboardError = null
+        publishAccountFailures(pages)
+      } catch (reason: unknown) {
+        if (generation !== this.dashboardGeneration) return
+        this.dashboardError = DASHBOARD_PR_COPY.unavailable
+        useMessagesStore().add({ key: DASHBOARD_PR_LOAD_ERROR_KEY,
+          identity: { kind: 'pr-inbox-load', subject: DASHBOARD_PR_MESSAGE_SUBJECT },
+          severity: 'error', source: DASHBOARD_PR_COPY.title,
+          text: this.dashboardError, detail: errorMessage(reason, DASHBOARD_PR_COPY.unavailable) })
+      } finally {
+        if (generation === this.dashboardGeneration) this.dashboardLoading = false
+      }
+    },
+    async initializeDashboard(accountKey: string): Promise<void> {
+      if (this.dashboardAccountKey !== accountKey) {
+        this.dashboardGeneration += 1
+        this.dashboardPages = { authored: null, reviewRequested: null }
+        this.dashboardError = null
+        this.dashboardSyncError = null
+        this.dashboardAccountKey = accountKey
+      }
+      await this.loadDashboard()
+      if (this.dashboardAccountKey !== accountKey) return
+      const statuses = Object.values(this.dashboardPages).flatMap(page => page?.accounts ?? [])
+      const needsInitialRefresh = statuses.length === 0 || statuses.some(account => account.lastCompleteAt === null && account.state.kind !== 'reconnectRequired')
+      if (this.dashboardError === null && needsInitialRefresh && this.dashboardInitialRefreshKey !== accountKey) {
+        if (await this.refreshDashboard() && this.dashboardAccountKey === accountKey) this.dashboardInitialRefreshKey = accountKey
+      }
+    },
+    async refreshDashboard(): Promise<boolean> {
+      if (this.dashboardSyncing) return false
+      const accountKey = this.dashboardAccountKey
+      this.dashboardSyncing = true
+      this.dashboardSyncError = null
+      let swept = false
+      try {
+        await sweepPullRequestInbox()
+        swept = true
+      } catch (reason: unknown) {
+        if (this.dashboardAccountKey === accountKey) {
+          this.dashboardSyncError = DASHBOARD_PR_COPY.refreshFailed
+          useMessagesStore().add({ key: DASHBOARD_PR_SYNC_ERROR_KEY,
+            identity: { kind: 'pr-inbox-sync', subject: DASHBOARD_PR_MESSAGE_SUBJECT },
+            severity: 'error', source: DASHBOARD_PR_COPY.title,
+            text: this.dashboardSyncError, detail: errorMessage(reason, DASHBOARD_PR_COPY.refreshFailed) })
+        }
+      } finally {
+        this.dashboardSyncing = false
+      }
+      await this.loadDashboard()
+      return swept && this.dashboardAccountKey === accountKey
+    },
     async retryLoad(): Promise<void> {
       await retryCredentialStore(() => this.load())
     },

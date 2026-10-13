@@ -41,10 +41,12 @@ describe('GcStackRestackPreview', () => {
 
   it('emits cancel and disables actions during apply', async () => {
     const wrapper = mount(GcStackRestackPreview, { props: previewProps() })
-    await wrapper.get('[data-stack-cancel-restack]').trigger('click')
+    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-cancel-restack]').exists()).toBe(true)
+    await wrapper.get('[data-ui="stacks.restack.cancel"]').trigger('click')
     expect(wrapper.emitted('cancel')).toHaveLength(1)
     await wrapper.setProps({ applying: true })
-    expect(wrapper.get('[data-stack-cancel-restack]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-stack-apply-restack]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="stacks.restack.cancel"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="stacks.restack.confirm"]').attributes('disabled')).toBeDefined()
   })
 })

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
 import { PROVIDER_COPY } from '@/constants/providers'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
@@ -16,6 +18,8 @@ const account: ProviderAccountView = { connectionId: 'github|account-1', kind: '
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
 const connectRequest = { kind: 'gitHub', deployment: 'cloud', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com',
   token: 'fixture-token-not-a-live-secret', tokenKind: 'personalAccess', proxy: null, trustedRootPem: null } as const
+const UNAVAILABLE_CODE = 'provider_unavailable'
+const CHANGED_UNAVAILABLE_CODE = 'provider_access_denied'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -25,6 +29,170 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('provider accounts', () => {
+  it('reports a new pending credential after a resolved credential warning', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const unavailable = { connectionId: account.connectionId, detail: 'waiting for approval',
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
+    await store.loadAccounts()
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
+    expect(messages.credentialStoreReported).toBe(true)
+    expect(store.accountStates.map(state => state.kind)).toEqual(['credentialPending'])
+    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+
+    await store.loadAccounts()
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(0)
+    expect(messages.credentialStoreReported).toBe(false)
+    expect(store.accountStates.map(state => state.kind)).toEqual(['available'])
+    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
+    await store.loadAccounts()
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
+    expect(messages.credentialStoreReported).toBe(true)
+    expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+  })
+
+  it('replaces pending and unavailable warnings when the account error code changes', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const key = `provider-account:${account.connectionId}`
+    const unavailable = (errorCode: string) => ({ connectionId: account.connectionId, detail: errorCode,
+      errorCode, canDisconnect: true })
+    const loadUnavailable = async (errorCode: string) => {
+      commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+        accounts: [], unavailable: [unavailable(errorCode)],
+      } })
+      await store.loadAccounts()
+    }
+
+    await loadUnavailable(CREDENTIAL_STORE_UNAVAILABLE_CODE)
+    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
+    expect(toasts.items.find(item => item.key === key)?.message).toBe(CREDENTIAL_STORE_COPY.unavailable)
+    const pendingToastId = toasts.items.find(item => item.key === key)?.id
+
+    await loadUnavailable(UNAVAILABLE_CODE)
+    expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: UNAVAILABLE_CODE }])
+    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
+    expect(messages.credentialStoreReported).toBe(false)
+    expect(messages.items.filter(item => item.key === key)).toMatchObject([{ failure: { code: UNAVAILABLE_CODE } }])
+    expect(toasts.items.filter(item => item.key === key)).toMatchObject([{ message: PROVIDER_COPY.operationFailed }])
+    const unavailableToastId = toasts.items.find(item => item.key === key)?.id
+    expect(unavailableToastId).not.toBe(pendingToastId)
+
+    await loadUnavailable(CHANGED_UNAVAILABLE_CODE)
+    expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: CHANGED_UNAVAILABLE_CODE }])
+    expect(messages.items.filter(item => item.key === key)).toMatchObject([{ failure: { code: CHANGED_UNAVAILABLE_CODE } }])
+    expect(toasts.items.filter(item => item.key === key)).toHaveLength(1)
+    expect(toasts.items.find(item => item.key === key)?.id).not.toBe(unavailableToastId)
+
+    await loadUnavailable(CREDENTIAL_STORE_UNAVAILABLE_CODE)
+    expect(store.accountStates.map(state => state.kind)).toEqual(['credentialPending'])
+    expect(messages.items.filter(item => item.key === key)).toMatchObject([{
+      failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE }, text: CREDENTIAL_STORE_COPY.unavailable,
+    }])
+    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
+    expect(toasts.items.filter(item => item.key === key)).toMatchObject([{ message: CREDENTIAL_STORE_COPY.unavailable }])
+  })
+
+  it.each([CREDENTIAL_STORE_UNAVAILABLE_CODE, UNAVAILABLE_CODE])(
+    'moves an available account to unavailable state with code %s', async errorCode => {
+      const store = useProvidersStore()
+      const messages = useMessagesStore()
+      const toasts = useToastStore()
+      const unavailable = { connectionId: account.connectionId, detail: 'account unavailable', errorCode, canDisconnect: true }
+      await store.loadAccounts()
+      commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
+
+      await store.loadAccounts()
+
+      expect(store.accounts).toEqual([])
+      expect(store.unavailable).toEqual([unavailable])
+      expect(store.accountStates.map(state => state.kind)).toEqual([
+        errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE ? 'credentialPending' : 'unavailable',
+      ])
+      expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`))
+        .toMatchObject([{ failure: { code: errorCode } }])
+      expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+    },
+  )
+
+  it.each(['available', 'absent'] as const)('clears an unavailable warning when the account becomes %s', async destination => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const unavailable = { connectionId: account.connectionId, detail: 'account unavailable',
+      errorCode: UNAVAILABLE_CODE, canDisconnect: true }
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
+    await store.loadAccounts()
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: destination === 'available' ? [account] : [], unavailable: [],
+    } })
+
+    await store.loadAccounts()
+
+    expect(store.accounts).toEqual(destination === 'available' ? [account] : [])
+    expect(store.unavailable).toEqual([])
+    expect(store.accountStates.map(state => state.kind)).toEqual(destination === 'available' ? ['available'] : [])
+    expect(messages.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
+    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
+  })
+
+  it('keeps another account pending after one account reconnects', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const otherConnectionId = 'github|account-2'
+    const pending = (connectionId: string) => ({ connectionId, detail: 'waiting for approval',
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
+    } })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [account], unavailable: [pending(otherConnectionId)],
+    } })
+
+    await store.loadAccounts()
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(2)
+
+    await store.loadAccounts()
+
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
+    expect(messages.items.find(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)?.key)
+      .toBe(`provider-account:${otherConnectionId}`)
+    expect(store.unavailable.map(item => item.connectionId)).toEqual([otherConnectionId])
+  })
+
+  it('reports a returning pending account while another account remains pending', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const otherConnectionId = 'github|account-2'
+    const pending = (connectionId: string) => ({ connectionId, detail: 'waiting for approval',
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
+    } })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [pending(otherConnectionId)],
+    } })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
+    } })
+
+    await store.loadAccounts()
+    await store.loadAccounts()
+    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
+    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
+    await store.loadAccounts()
+
+    expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
+    expect(messages.credentialStoreReportedAccounts).toContain(account.connectionId)
+    expect(toasts.items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(true)
+  })
+
   it('routes provider issue lookup through the generated IPC command', async () => {
     const store = useProvidersStore()
     const repository = { connectionId: account.connectionId, remoteId: '42', fullPath: 'owner/repo',
@@ -117,16 +285,26 @@ describe('provider accounts', () => {
 
   it('keeps usable saved accounts visible alongside credential restoration failures', async () => {
     const store = useProvidersStore()
-    const unavailable = { connectionId: 'gitlab|https://gitlab.com:443/api/v4|2', detail: 'API credential is not connected', canDisconnect: true }
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const unavailable = { connectionId: 'gitlab|https://gitlab.com:443/api/v4|2', detail: 'waiting for approval',
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }
     commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [unavailable] } })
     await store.loadAccounts()
     expect(store.accounts).toHaveLength(1)
     expect(store.unavailable).toEqual([unavailable])
+    expect(messages.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(true)
+    expect(toasts.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(true)
+    expect(messages.credentialStoreReported).toBe(true)
     commands.disconnectProvider.mockResolvedValue({ status: 'ok', data: null })
     await store.disconnect(unavailable.connectionId)
     expect(commands.disconnectProvider).toHaveBeenCalledWith(unavailable.connectionId)
     expect(store.accounts).toHaveLength(1)
     expect(store.unavailable).toHaveLength(0)
+    expect(messages.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
+    expect(toasts.items.some(item => item.key === `provider-account:${unavailable.connectionId}`)).toBe(false)
+    expect(messages.credentialStoreReportedAccounts).not.toContain(unavailable.connectionId)
+    expect(messages.credentialStoreReported).toBe(false)
   })
 
   it('connects an account through IPC and never stores access tokens in Pinia', async () => {
@@ -139,6 +317,30 @@ describe('provider accounts', () => {
     expect(store.accountChangeRevision).toBe(1)
     expect(invalidate).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(store.$state)).not.toContain(connectRequest.token)
+  })
+
+  it('clears only the recovered account warning after connecting', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const otherConnectionId = 'github|account-2'
+    const pending = (connectionId: string) => ({ connectionId, detail: 'waiting for approval',
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
+    } })
+    commands.connectProvider.mockResolvedValueOnce({ status: 'ok', data: account })
+
+    await store.loadAccounts()
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(2)
+    expect(await store.connect(connectRequest)).toBe(true)
+
+    expect(store.unavailable.map(item => item.connectionId)).toEqual([otherConnectionId])
+    expect(messages.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
+    expect(toasts.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
+    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
+    expect(messages.credentialStoreReportedAccounts).toContain(otherConnectionId)
+    expect(messages.credentialStoreReported).toBe(true)
   })
 
   it('applies a successful connect after a later account load finishes first', async () => {

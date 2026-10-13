@@ -23,6 +23,7 @@ import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { BACKGROUND_TASK_PERCENT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { reviewProgressFraction, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
@@ -37,6 +38,7 @@ const localPullRequests = useLocalPullRequestsStore()
 const backgroundTasks = useBackgroundTasksStore()
 const toasts = useToastStore()
 const marks = useReviewMarksStore()
+const lastCredentialRetryGeneration = ref<number | null>(null)
 const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
 const scopedStackId = ref<string | null>(null)
@@ -227,11 +229,12 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
       }
       if (!isCurrentReview()) { backgroundTasks.abandon(taskId); return }
       const message = analysis.active.error
-      if (message !== null) backgroundTasks.fail(taskId, message, {
+      if (message !== null && analysis.active.errorCode !== CREDENTIAL_STORE_UNAVAILABLE_CODE) backgroundTasks.fail(taskId, message, {
         available: () => activeAnalysisOwnerKey.value === ownerKey,
         run: retry,
       }, false)
-      else backgroundTasks.settle(taskId)
+      else if (message === null) backgroundTasks.settle(taskId)
+      else backgroundTasks.abandon(taskId)
     } finally {
       analysis.removeAnalysisTask(ownerKey, taskId)
       if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.abandon(taskId)
@@ -451,7 +454,9 @@ useReviewKeyboard({
 })
 onMounted(() => {
   analysis.updateFailureToast({ kind: 'mount' })
-  if (providerTab.value && !providers.accounts.length && !providers.accountsLoading) void providers.loadAccounts()
+  if (providerTab.value && !providers.accounts.length && !providers.accountsLoading
+    && !providers.unavailable.some(account => account.connectionId === providerTab.value?.review.connectionId
+      && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) void providers.loadAccounts()
   if (localTab.value && localReview.value?.record === null) load()
 })
 onUnmounted(() => analysis.updateFailureToast({ kind: 'unmount' }))
@@ -459,6 +464,13 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
   if (providers.accountsLoading || !record.value || !providerTab.value) return
   if (!record.value.detail && !record.value.busy) load()
 }, { immediate: true })
+watch(() => [account.value?.connectionId, providers.accountsLoading, providers.accountLoadGeneration,
+  analysis.active.errorCode] as const, ([connectionId, loading, generation, errorCode]) => {
+  if (connectionId === undefined || loading || errorCode !== CREDENTIAL_STORE_UNAVAILABLE_CODE
+    || lastCredentialRetryGeneration.value === generation) return
+  lastCredentialRetryGeneration.value = generation
+  loadAnalysis()
+})
 watch(() => localTab.value?.id, () => {
   if (localTab.value && localReview.value?.record === null && !localReview.value.loading) load()
 }, { immediate: true })

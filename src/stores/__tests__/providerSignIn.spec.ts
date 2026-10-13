@@ -2,11 +2,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import type { ProviderAccountView, ProviderSignInStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   beginProviderSignIn: vi.fn(), pollProviderSignIn: vi.fn(), cancelProviderSignIn: vi.fn(),
-  connectProvider: vi.fn(), getProviderOauthAvailability: vi.fn(),
+  connectProvider: vi.fn(), getProviderOauthAvailability: vi.fn(), listProviderAccounts: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const account: ProviderAccountView = {
@@ -40,6 +43,30 @@ describe('browser sign-in lifecycle', () => {
     expect(store.signingIn).toBe(false)
     expect(commands.pollProviderSignIn).not.toHaveBeenCalled()
     expect(commands.connectProvider).not.toHaveBeenCalled()
+  })
+
+  it('clears a pending account warning after browser sign-in', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const toasts = useToastStore()
+    const otherConnectionId = 'github|account-2'
+    const pending = (connectionId: string) => ({ connectionId, detail: 'waiting for approval',
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
+    } })
+    commands.beginProviderSignIn.mockResolvedValueOnce({ status: 'ok', data: status('connected') })
+
+    await store.loadAccounts()
+    expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(2)
+    await store.startSignIn('gitHub', 'full')
+
+    expect(store.unavailable.map(item => item.connectionId)).toEqual([otherConnectionId])
+    expect(messages.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
+    expect(toasts.items.map(item => item.key)).toEqual([`provider-account:${otherConnectionId}`])
+    expect(messages.credentialStoreReportedAccounts).not.toContain(account.connectionId)
+    expect(messages.credentialStoreReportedAccounts).toContain(otherConnectionId)
+    expect(messages.credentialStoreReported).toBe(true)
   })
 
   it('serializes begin requests and cancels a late attempt after the form closes', async () => {

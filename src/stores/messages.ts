@@ -38,7 +38,7 @@ function failureIdentity(input: MessageInput): MessageIdentity {
 }
 
 export const useMessagesStore = defineStore('messages', {
-  state: () => ({ items: [] as Message[], sequence: 0, credentialStoreReported: false }),
+  state: () => ({ items: [] as Message[], sequence: 0, credentialStoreReported: false, credentialStoreReportedAccounts: [] as string[] }),
   getters: {
     unread: state => ({
       error: state.items.filter(item => !item.read && item.severity === 'error').length,
@@ -49,8 +49,14 @@ export const useMessagesStore = defineStore('messages', {
   actions: {
     add(input: MessageInput): number {
       if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
-        if (this.credentialStoreReported) return 0
-        this.credentialStoreReported = true
+        if (input.identity?.kind === 'provider-account') {
+          if (this.credentialStoreReportedAccounts.includes(input.identity.subject)) return 0
+          this.credentialStoreReportedAccounts.push(input.identity.subject)
+          this.credentialStoreReported = true
+        } else {
+          if (this.credentialStoreReported) return 0
+          this.credentialStoreReported = true
+        }
       }
       const timestamp = Date.now()
       const key = input.key
@@ -86,6 +92,9 @@ export const useMessagesStore = defineStore('messages', {
     markRead(): void { for (const item of this.items) item.read = true },
     dismiss(id: number): void { this.items = this.items.filter(item => item.id !== id) },
     dismissKey(key: string): void { this.items = this.items.filter(item => item.key !== key) },
+    resetCredentialStoreReportedAccount(connectionId: string): void {
+      this.credentialStoreReportedAccounts = this.credentialStoreReportedAccounts.filter(account => account !== connectionId)
+    },
     clear(): void { this.items = [] },
     async act(id: number): Promise<void> {
       const item = this.items.find(message => message.id === id)

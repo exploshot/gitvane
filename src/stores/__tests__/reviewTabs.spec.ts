@@ -22,6 +22,7 @@ import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
@@ -392,6 +393,43 @@ describe('independent provider review tabs', () => {
     expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
     expect(commands.getProviderReview).not.toHaveBeenCalled()
     expect(reviews.records[first].error).toBe(REVIEW_TAB_COPY.unavailable)
+  })
+  it('does not reread a pending credential when a PR head changes', async () => {
+    const providers = useProvidersStore()
+    providers.accountsLoaded = true
+    providers.unavailable = [{ connectionId: 'missing', detail: 'waiting for approval',
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }]
+    const id = open(7, 'missing')
+    const reviews = useReviewTabsStore()
+    await reviews.load(id)
+    await reviews.load(id)
+    expect(commands.listProviderAccounts).not.toHaveBeenCalled()
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
+    expect(reviews.records[id]?.unavailable?.kind).toBe('credentialPending')
+    expect(reviews.records[id]?.error).toBeNull()
+  })
+  it('waits for an in-flight account load before classifying a pending credential', async () => {
+    const providers = useProvidersStore()
+    providers.accounts = providers.accounts.filter(candidate => candidate.connectionId !== account.connectionId)
+    const pending = deferred<unknown>()
+    commands.listProviderAccounts.mockReturnValueOnce(pending.promise)
+    const accountLoad = providers.loadAccounts()
+    const id = open()
+    const reviews = useReviewTabsStore()
+    const loading = reviews.load(id)
+    await flushPromises()
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
+    expect(reviews.records[id]?.error).toBeNull()
+    expect(reviews.records[id]?.unavailable).toBeNull()
+    pending.resolve({ status: 'ok', data: { accounts: [], unavailable: [{ connectionId: account.connectionId,
+      detail: 'waiting for approval', errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }] } })
+    await accountLoad
+    expect(await loading).toBe(false)
+    expect(reviews.records[id]?.unavailable?.kind).toBe('credentialPending')
+    expect(reviews.records[id]?.error).toBeNull()
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
   })
   it('surfaces an account reload failure instead of the generic unavailable message', async () => {
     const reviews = useReviewTabsStore()

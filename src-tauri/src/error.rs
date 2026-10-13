@@ -524,6 +524,7 @@ define_ipc_error_codes! {
     shared_errors::Error::ExecutableFileAccessRefused { .. } => ExecutableFileAccessRefused,
     shared_errors::Error::WorkdirFileReplaced { .. } => WorkdirFileReplaced,
     shared_errors::Error::GraphCursorRejected { .. } => GraphCursor,
+    shared_errors::Error::GraphCursorExpired { .. } => GraphCursor,
     shared_errors::Error::JobCancelled { .. } => JobCancelled,
     shared_errors::Error::ReviewAnalysisCancelled => JobCancelled,
     shared_errors::Error::ReviewAnalysisStale { .. } => ReviewAnalysisStale,

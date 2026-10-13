@@ -401,6 +401,7 @@ define_error_codes! {
     Error::ExecutableFileAccessRefused { .. } => "executable_file_access_refused", Refused,
     Error::WorkdirFileReplaced { .. } => "workdir_file_replaced", Refused,
     Error::GraphCursorRejected { .. } => "graph_cursor_rejected", InvalidInput,
+    Error::GraphCursorExpired { .. } => "graph_cursor_expired", Unavailable,
     Error::JobCancelled { .. } => "job_cancelled", Refused,
     Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
     Error::ReviewAnalysisStale { .. } => "review_analysis_stale", Conflict,

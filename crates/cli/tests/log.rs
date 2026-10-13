@@ -1,13 +1,37 @@
 use crate::common;
 
+#[cfg(unix)]
+use agents::{LeaseService, SystemLeaseClock};
+#[cfg(unix)]
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in};
+#[cfg(unix)]
+use daemon_binding::DaemonReadBinding;
 use gitvane_cli::{Failure, GlobalArgs, Target, commands::log};
+#[cfg(unix)]
+use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
+#[cfg(unix)]
+use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
 use shared_types::{GraphPageRequest, GraphSeedFilter};
 use std::collections::{BTreeSet, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::sync::{Arc, Mutex};
+#[cfg(unix)]
+use tokio::net::UnixListener;
+#[cfg(unix)]
+use workspace_runtime::jobs::GitScheduler;
+#[cfg(unix)]
+use workspace_runtime::reads::ReadServices;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+#[cfg(unix)]
+use workspace_runtime::repository_operation::RepositoryOperation;
+#[cfg(unix)]
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const MERGED_HISTORY_COMMITS: usize = 4;
 const CONFIGURED_ABBREV: i32 = 12;
@@ -25,8 +49,41 @@ const LANE_HIDDEN: &str = "^old";
 const LANE_UNTIL: &str = "--until=2028-01-05";
 const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
 const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
+const NEAR_CAP_CLI_HIDDEN_REF: &str = "^HEAD~2";
+#[cfg(unix)]
+const LONG_REF_SEGMENT_BYTES: usize = 200;
+#[cfg(unix)]
+const LONG_REF_SEGMENTS: usize = 4;
+#[cfg(unix)]
+const LONG_REF_REPETITIONS: usize = 128;
+#[cfg(unix)]
+const SELECTION_DIGEST_HEX_BYTES: usize = 64;
+#[cfg(unix)]
+const SELECTION_CURSOR_SEPARATOR: char = '~';
+#[cfg(unix)]
+const LARGE_SELECTION_REFS: usize = 9_000;
+#[cfg(unix)]
+const REMOTE_LOG_SECRET: [u8; 32] = [83; 32];
+#[cfg(unix)]
+const REMOTE_LOG_GRANT: &str = "log fixture";
+#[cfg(unix)]
+const REMOTE_LOG_PRIVATE_MODE: u32 = 0o700;
+#[cfg(unix)]
+const REMOTE_LOG_LEASE_CAPACITY: usize = 4;
+#[cfg(unix)]
+const REDUCED_REMOTE_REQUEST_BYTES: usize = shared_types::remote_protocol::MIN_FRAME_BYTES * 4;
+#[cfg(unix)]
+const REDUCED_REMOTE_GRAPH_PARENTS: usize = 96;
+#[cfg(unix)]
+const MINIMUM_REMOTE_REQUEST_BYTES: usize = shared_types::remote_protocol::MIN_FRAME_BYTES;
+#[cfg(unix)]
+const MINIMUM_LIMIT_REFS: usize = 8;
 const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
 const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
+const LARGE_PAGE_HISTORY_COMMITS: usize = 5_001;
+const LARGE_PAGE_POPULATION_FLOOR: usize = 5_000;
+const LARGE_PAGE_SUMMARY_BYTES: usize = 200;
+const LARGE_PAGE_LIMIT: &str = "5000";
 const PICKAXE_SHORT_SHA_CHARS: usize = 7;
 const RENAMED_TRACKED: &str = "renamed.txt";
 const COPIED_TRACKED: &str = "copied.txt";
@@ -38,8 +95,18 @@ const PICKAXE_FILE_LIMIT: usize = 1024;
 const PICKAXE_UNRELATED_FILES: usize = PICKAXE_FILE_LIMIT + 1;
 const PICKAXE_BLOB_MODE: i32 = 0o100644;
 const PATH_LOG_LIMIT: &str = "1";
+const PATH_LOG_CURSOR_PAGE_POPULATION: usize = 1;
+const PATH_LOG_CURSOR_HISTORY_FLOOR: usize = 3;
+const PATH_LOG_CURSOR_REJECTED_EXIT: i32 = 2;
 const PATH_LOG_CURSOR_FIELD: &str = "nextCursor";
 const PATH_LOG_TIME_STEP: i64 = 10;
+#[cfg(unix)]
+const BASE64_INPUT_BLOCK_BYTES: usize = 3;
+#[cfg(unix)]
+const BASE64_OUTPUT_BLOCK_BYTES: usize = 4;
+#[cfg(unix)]
+const NEAR_BOUND_PATH_CURSOR_WINDOW_BYTES: usize =
+    shared_types::remote_protocol::MIN_FRAME_BYTES * 2;
 const FILTERED_PATH_HISTORY_COMMITS: usize = 2;
 const FILTERED_PATH_SINCE: &str = "--since=2023-12-01";
 const FILTERED_PATH_UNTIL: &str = "--until=2024-08-01";
@@ -234,6 +301,42 @@ fn path_log_filters_history_and_pages_with_json_request_echo() {
     let commits = reply["result"]["data"]["commits"].as_array().unwrap();
     assert_eq!(commits.len(), 1);
     assert_eq!(commits[0]["sha"], fixture.head.to_string());
+}
+
+#[test]
+fn path_log_cursor_rejects_foreign_repository_and_changed_history() {
+    let fixture = common::repository();
+    append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let population = git_log_shas(&fixture.path, &[]).len();
+    assert!(population >= PATH_LOG_CURSOR_HISTORY_FLOOR);
+
+    let (exit, first_page) =
+        json_in(&fixture.path, ["log", "--limit", PATH_LOG_LIMIT, "--", TRACKED]);
+    assert_eq!(exit, 0, "{first_page}");
+    assert_success(&first_page, "log", "log");
+    let page = &first_page["result"]["data"];
+    assert_eq!(page["commits"].as_array().unwrap().len(), PATH_LOG_CURSOR_PAGE_POPULATION);
+    let cursor = next_cursor(page).unwrap();
+
+    let foreign_root = tempfile::tempdir().unwrap();
+    let foreign_path = foreign_root.path().join("repository");
+    let foreign = git2::Repository::clone(fixture.path.to_str().unwrap(), &foreign_path).unwrap();
+    assert_eq!(foreign.head().unwrap().target(), fixture.repo.head().unwrap().target());
+    let (exit, foreign) = json_in(
+        &foreign_path,
+        ["log", "--limit", PATH_LOG_LIMIT, "--cursor", &cursor, "--", TRACKED],
+    );
+    assert_eq!(exit, PATH_LOG_CURSOR_REJECTED_EXIT, "{foreign}");
+    assert_failure(&foreign, "graph_cursor_rejected", "invalid_input");
+
+    append_commit(&fixture.repo, &fixture.path, "four\n", "fourth");
+    let (exit, stale) = json_in(
+        &fixture.path,
+        ["log", "--limit", PATH_LOG_LIMIT, "--cursor", &cursor, "--", TRACKED],
+    );
+    assert_eq!(exit, PATH_LOG_CURSOR_REJECTED_EXIT, "{stale}");
+    assert_failure(&stale, "graph_cursor_rejected", "invalid_input");
 }
 
 #[test]
@@ -791,6 +894,362 @@ fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
         cursor = page.next_cursor;
     }
     assert!(cursor.is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn long_ref_selection_emits_a_resumable_remote_cursor() {
+    let fixture = common::repository();
+    let first = append_commit(&fixture.repo, &fixture.path, "two\n", "first visible");
+    let second = append_commit(&fixture.repo, &fixture.path, "three\n", "second visible");
+    let name = format!(
+        "refs/heads/{}",
+        std::iter::repeat_n("x".repeat(LONG_REF_SEGMENT_BYTES), LONG_REF_SEGMENTS)
+            .collect::<Vec<_>>()
+            .join("/")
+    );
+    fixture.repo.reference(&name, fixture.head, true, "hidden tip").unwrap();
+    let hidden_ref = format!("^{name}");
+    let hidden = std::iter::repeat_n(hidden_ref.as_str(), LONG_REF_REPETITIONS).collect::<Vec<_>>();
+    assert_eq!(hidden.len(), LONG_REF_REPETITIONS);
+
+    let (runtime, client_data, serving) =
+        remote_log_server(&fixture.path, TransportLimits::default());
+
+    let mut args = vec!["log", "--graph", "--limit", "1", "HEAD"];
+    args.extend(hidden.iter().copied());
+    let (exit, first_page) = json_remote_log(runtime.path(), client_data.path(), args).await;
+    assert_eq!(exit, 0, "{first_page}");
+    let page = &first_page["result"]["data"];
+    assert_eq!(page["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(page["nodes"][0]["sha"], second.to_string());
+    let cursor = next_cursor(page).unwrap();
+    assert!(cursor.len() < hidden_ref.len() * hidden.len());
+    let selected = log::parse_cursor(&cursor).unwrap();
+    let digest = selected.position.rsplit_once(SELECTION_CURSOR_SEPARATOR).unwrap().1;
+    assert_eq!(digest.len(), SELECTION_DIGEST_HEX_BYTES);
+    let mut resume = vec!["log", "--graph", "--limit", "1", "--cursor", &cursor, "HEAD"];
+    resume.extend(hidden.iter().copied());
+    let (exit, second_page) = json_remote_log(runtime.path(), client_data.path(), resume).await;
+    assert_eq!(exit, 0, "{second_page}");
+    let page = &second_page["result"]["data"];
+    assert_eq!(page["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(page["nodes"][0]["sha"], first.to_string());
+    assert!(next_cursor(page).is_none());
+
+    let target = Target::open(&GlobalArgs {
+        remote: Some(runtime.path().to_path_buf()),
+        grant: Some(REMOTE_LOG_GRANT.to_owned()),
+        ..GlobalArgs::default()
+    })
+    .await
+    .unwrap();
+    let positives = vec![second.to_string(); LARGE_SELECTION_REFS];
+    let hidden_refs = vec![fixture.head.to_string(); LARGE_SELECTION_REFS];
+    assert_eq!(positives.len(), LARGE_SELECTION_REFS);
+    assert_eq!(hidden_refs.len(), LARGE_SELECTION_REFS);
+    let first_request = ReadOperation::LogPage {
+        request: GraphPageRequest {
+            seed_filter: Some(GraphSeedFilter { hidden_refs: hidden_refs.clone(), solo_ref: None }),
+            pinned_sha: None,
+            cursor: None,
+            limit: 1,
+        },
+        positive_refs: positives.clone(),
+        filter: git_engine::LogFilter::default(),
+        graph: false,
+        oneline: true,
+        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+    };
+    let first_bytes =
+        serde_json::to_vec(&RepositoryOperation::Read(first_request.clone())).unwrap().len();
+    let request_bound = shared_types::remote_protocol::MAX_REQUEST_BYTES
+        - shared_types::remote_protocol::MIN_FRAME_BYTES;
+    assert!(first_bytes <= request_bound);
+    let ReadResult::LogPage { page, .. } = target.read(first_request).await.unwrap() else {
+        panic!("expected first log page")
+    };
+    assert_eq!(page.nodes.len(), 1);
+    assert_eq!(page.nodes[0].sha, second.to_string());
+    let cursor = page.next_cursor.unwrap();
+    let captured = git_engine::capture_streamed_log_selection(&fixture.path, &cursor).unwrap();
+    assert_eq!(captured.0.unwrap().hidden_refs, hidden_refs);
+    assert_eq!(captured.1, positives);
+    let next_request = ReadOperation::LogPage {
+        request: GraphPageRequest {
+            seed_filter: None,
+            pinned_sha: None,
+            cursor: Some(cursor),
+            limit: 1,
+        },
+        positive_refs: Vec::new(),
+        filter: git_engine::LogFilter::default(),
+        graph: false,
+        oneline: true,
+        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+    };
+    let next_bytes =
+        serde_json::to_vec(&RepositoryOperation::Read(next_request.clone())).unwrap().len();
+    assert!(next_bytes <= first_bytes);
+    assert!(next_bytes <= request_bound);
+    let ReadResult::LogPage { page, .. } = target.read(next_request).await.unwrap() else {
+        panic!("expected continuation log page")
+    };
+    assert_eq!(page.nodes.len(), 1);
+    assert_eq!(page.nodes[0].sha, first.to_string());
+    assert!(page.next_cursor.is_none());
+    let bound = shared_types::remote_protocol::MAX_REQUEST_BYTES;
+    let padding = bound * BASE64_INPUT_BLOCK_BYTES / BASE64_OUTPUT_BLOCK_BYTES;
+    let near_path = format!(
+        ".{}{}",
+        "/".repeat(padding - shared_types::remote_protocol::MIN_FRAME_BYTES),
+        TRACKED
+    );
+    let first_page = log::run(
+        &target,
+        log::LogRequest {
+            limit: Some(1),
+            cursor: None,
+            graph: false,
+            filter: git_engine::LogFilter::default(),
+            oneline: true,
+            refs: Vec::new(),
+            paths: vec![near_path.clone()],
+        },
+    )
+    .await
+    .unwrap();
+    let page = &first_page.result["data"];
+    assert_eq!(page["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(page["commits"][0]["sha"], second.to_string());
+    let cursor = next_cursor(page).unwrap();
+    let parsed = log::parse_cursor(&cursor).unwrap();
+    assert!(parsed.position.len() <= bound);
+    assert!(parsed.position.len() >= bound - NEAR_BOUND_PATH_CURSOR_WINDOW_BYTES);
+    let resumed = log::run(
+        &target,
+        log::LogRequest {
+            limit: Some(1),
+            cursor: Some(parsed),
+            graph: false,
+            filter: git_engine::LogFilter::default(),
+            oneline: true,
+            refs: Vec::new(),
+            paths: vec![near_path],
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(resumed.result["data"]["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(resumed.result["data"]["commits"][0]["sha"], first.to_string());
+
+    let oversized_path = format!(".{}{}", "/".repeat(padding), TRACKED);
+    let selection = serde_json::json!({"refs": [], "paths": [&oversized_path]});
+    let bytes = serde_json::to_vec(&selection).unwrap();
+    assert!(bytes.len() <= bound);
+    assert!(URL_SAFE_NO_PAD.encode(bytes).len() > bound);
+    let result = log::run(
+        &target,
+        log::LogRequest {
+            limit: Some(1),
+            cursor: None,
+            graph: false,
+            filter: git_engine::LogFilter::default(),
+            oneline: true,
+            refs: Vec::new(),
+            paths: vec![oversized_path],
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Failure::Local(shared_errors::Error::Validation { reason }))
+            if reason == "path history cursor is malformed"
+    ));
+    target.close().await.unwrap();
+    serving.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_log_pages_with_reduced_limit_and_rejects_unresumable_minimum_limit() {
+    let fixture = common::repository();
+    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second visible");
+    let third = append_commit(&fixture.repo, &fixture.path, "three\n", "third visible");
+    let expected = [third.to_string(), second.to_string(), fixture.head.to_string()];
+
+    let reduced = TransportLimits {
+        request_bytes: REDUCED_REMOTE_REQUEST_BYTES,
+        ..TransportLimits::default()
+    };
+    let (runtime, client_data, serving) = remote_log_server(&fixture.path, reduced);
+    let mut cursor = None;
+    let mut seen = Vec::new();
+    loop {
+        let mut args = vec!["log", "--oneline", "--limit", "1"];
+        if let Some(value) = cursor.as_deref() {
+            args.extend(["--cursor", value]);
+        }
+        let (exit, reply) = json_remote_log(runtime.path(), client_data.path(), args).await;
+        assert_eq!(exit, 0, "{reply}");
+        let page = &reply["result"]["data"];
+        let nodes = page["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1);
+        seen.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+        cursor = next_cursor(page);
+        if let Some(value) = cursor.as_ref() {
+            assert!(value.len() < REDUCED_REMOTE_REQUEST_BYTES);
+        } else {
+            break;
+        }
+        assert!(seen.len() < expected.len());
+    }
+    assert_eq!(seen, expected);
+
+    let tree = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let roots = (0..REDUCED_REMOTE_GRAPH_PARENTS)
+        .map(|index| {
+            fixture
+                .repo
+                .commit(None, &signature, &signature, &format!("root {index}"), &tree, &[])
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(roots.len() > 1);
+    let mut parents = vec![fixture.repo.head().unwrap().peel_to_commit().unwrap()];
+    parents.extend(roots.iter().map(|oid| fixture.repo.find_commit(*oid).unwrap()));
+    let parent_refs = parents.iter().collect::<Vec<_>>();
+    let merge = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "wide merge", &tree, &parent_refs)
+        .unwrap();
+    let (exit, reply) = json_remote_log(
+        runtime.path(),
+        client_data.path(),
+        ["log", "--graph", "--oneline", "--limit", "1"],
+    )
+    .await;
+    assert_eq!(exit, 0, "{reply}");
+    let page = &reply["result"]["data"];
+    assert_eq!(page["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(page["nodes"][0]["sha"], merge.to_string());
+    let cursor = next_cursor(page).unwrap();
+    assert!(cursor.len() < REDUCED_REMOTE_REQUEST_BYTES);
+    let (exit, reply) = json_remote_log(
+        runtime.path(),
+        client_data.path(),
+        ["log", "--graph", "--oneline", "--limit", "1", "--cursor", &cursor],
+    )
+    .await;
+    assert_eq!(exit, 0, "{reply}");
+    let resumed = &reply["result"]["data"]["nodes"];
+    assert_eq!(resumed.as_array().unwrap().len(), 1);
+    assert!(parents.iter().any(|commit| resumed[0]["sha"] == commit.id().to_string()));
+    serving.abort();
+
+    let minimum = TransportLimits {
+        request_bytes: MINIMUM_REMOTE_REQUEST_BYTES,
+        ..TransportLimits::default()
+    };
+    let (runtime, client_data, serving) = remote_log_server(&fixture.path, minimum);
+    let mut args = vec!["log", "--oneline", "--limit", "1"];
+    args.extend(std::iter::repeat_n("HEAD", MINIMUM_LIMIT_REFS));
+    let (exit, reply) = json_remote_log(runtime.path(), client_data.path(), args).await;
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("input bound"));
+    serving.abort();
+}
+
+#[cfg(unix)]
+fn remote_log_server(
+    repository: &Path,
+    limits: TransportLimits,
+) -> (tempfile::TempDir, tempfile::TempDir, tokio::task::JoinHandle<()>) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        runtime.path(),
+        std::fs::Permissions::from_mode(REMOTE_LOG_PRIVATE_MODE),
+    )
+    .unwrap();
+    std::fs::write(runtime.path().join("token"), REMOTE_LOG_SECRET).unwrap();
+    let client_data = tempfile::tempdir().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(repository).unwrap(),
+            repository,
+            GrantSource::HostConfiguration,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(repository).unwrap());
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let leases = Arc::new(
+        LeaseService::new(REMOTE_LOG_LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
+            .unwrap(),
+    );
+    let pages = git_engine::GraphPageStore::new_portable(test_limits()).unwrap();
+    let services =
+        ReadServices { graph_pages: Some(Arc::new(Mutex::new(pages))), ..ReadServices::default() };
+    let binding = DaemonReadBinding::with_repositories(
+        scope,
+        scheduler,
+        services,
+        leases,
+        vec![(ProtocolText::try_from(REMOTE_LOG_GRANT.to_owned()).unwrap(), admission)],
+    )
+    .unwrap();
+    let server = Arc::new(
+        RemoteServer::new(
+            binding,
+            AuthSecret::from_bytes(REMOTE_LOG_SECRET),
+            RemoteIncarnationId::try_from("log-fixture".to_owned()).unwrap(),
+            ProtocolText::try_from("fixture".to_owned()).unwrap(),
+            limits,
+        )
+        .unwrap(),
+    );
+    let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).unwrap();
+    let serving = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move {
+                let _ = server.serve_private_stream(stream).await;
+            });
+        }
+    });
+    (runtime, client_data, serving)
+}
+
+#[cfg(unix)]
+async fn json_remote_log(
+    runtime: &Path,
+    client_data: &Path,
+    args: Vec<&str>,
+) -> (i32, serde_json::Value) {
+    let mut command = vec![
+        "--remote".to_owned(),
+        runtime.to_string_lossy().into_owned(),
+        "--grant".to_owned(),
+        REMOTE_LOG_GRANT.to_owned(),
+        "--json".to_owned(),
+    ];
+    command.extend(args.into_iter().map(str::to_owned));
+    let client_data = client_data.to_path_buf();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .args(command)
+            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, client_data)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
 }
 
 #[test]
@@ -1719,6 +2178,58 @@ fn plain_log_reports_response_budget_truncation() {
             .unwrap()
             .contains("truncated: response size budget exhausted\n")
     );
+}
+
+#[test]
+fn emitted_log_cursor_pages_large_history_to_the_unpaged_log() {
+    const NEXT_LINE_PREFIX: &str = "next ";
+    const TRUNCATED_LINE: &str = "truncated: response size budget exhausted\n";
+    let fixture = common::repository();
+    for index in 0..LARGE_PAGE_HISTORY_COMMITS {
+        let summary = format!("{index} {}", "x".repeat(LARGE_PAGE_SUMMARY_BYTES));
+        append_commit(&fixture.repo, &fixture.path, &summary, &summary);
+    }
+    let unpaged = gv_in(&fixture.path, ["log", "--oneline"]);
+    assert!(unpaged.status.success(), "{}", String::from_utf8_lossy(&unpaged.stderr));
+    let population = unpaged.stdout.iter().filter(|byte| **byte == b'\n').count();
+    assert!(population >= LARGE_PAGE_POPULATION_FLOOR);
+    assert_eq!(population, LARGE_PAGE_HISTORY_COMMITS + 1);
+
+    let mut combined = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut pages = 0;
+    let mut truncated_pages = 0;
+    loop {
+        let mut args = vec!["log", "--oneline", "--limit", LARGE_PAGE_LIMIT];
+        if let Some(value) = cursor.as_deref() {
+            args.extend(["--cursor", value]);
+        }
+        let output = gv_in(&fixture.path, args);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let rendered = String::from_utf8(output.stdout).unwrap();
+        cursor = None;
+        for line in rendered.split_inclusive('\n') {
+            match line.strip_prefix(NEXT_LINE_PREFIX) {
+                Some(value) => {
+                    let value = value.trim_end();
+                    let (_, position) = value.split_once(':').unwrap();
+                    let (position, _) = position.split_once('~').unwrap();
+                    assert!(position.len() <= git_engine::MAX_STREAMED_LOG_CURSOR_BYTES);
+                    cursor = Some(value.to_owned());
+                }
+                None if line == TRUNCATED_LINE => truncated_pages += 1,
+                None => combined.extend_from_slice(line.as_bytes()),
+            }
+        }
+        pages += 1;
+        assert!(pages <= population);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(pages > 1);
+    assert!(truncated_pages > 0);
+    assert_eq!(combined, unpaged.stdout);
 }
 
 #[cfg(unix)]

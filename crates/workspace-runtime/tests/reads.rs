@@ -22,6 +22,93 @@ const CANCEL_SNAPSHOT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const CANCEL_CHECKPOINT_CALL: usize = 8;
 const CANCELLED_SNAPSHOT: &str = "snapshot checkpoint cancelled";
 const HEAD_FILE: &str = "HEAD";
+const RETAINED_LOG_PAGE_LIMIT: u32 = 1;
+const RETAINED_LOG_HISTORY_FLOOR: usize = 2;
+
+#[tokio::test]
+async fn retained_plain_log_cursor_round_trips_through_admitted_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    let repo = git2::Repository::init(&path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let first = repo.commit(Some("HEAD"), &signature, &signature, "first", &tree, &[]).unwrap();
+    let parent = repo.find_commit(first).unwrap();
+    let second =
+        repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    let mut walk = repo.revwalk().unwrap();
+    walk.push_head().unwrap();
+    let population = walk.count();
+    assert!(population >= RETAINED_LOG_HISTORY_FLOOR);
+
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap();
+    assert!(!pages.is_portable());
+    let services = ReadServices {
+        graph_cache: None,
+        graph_pages: Some(Arc::new(Mutex::new(pages))),
+        history_index: None,
+    };
+    let first_page = execute_read(
+        Arc::clone(&scope),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::LogPage {
+            request: GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: RETAINED_LOG_PAGE_LIMIT,
+            },
+            positive_refs: vec![second.to_string()],
+            filter: git_engine::LogFilter::default(),
+            graph: false,
+            oneline: true,
+            cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+        },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap();
+    let ReadResult::LogPage { page, .. } = first_page else { panic!("expected plain log page") };
+    assert_eq!(page.nodes.len(), RETAINED_LOG_PAGE_LIMIT as usize);
+    assert_eq!(page.nodes[0].sha, second.to_string());
+    let cursor = page.next_cursor.expect("retained cursor");
+
+    let next_page = execute_read(
+        scope,
+        &scheduler,
+        services,
+        path,
+        ReadOperation::LogPage {
+            request: GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(cursor),
+                limit: RETAINED_LOG_PAGE_LIMIT,
+            },
+            positive_refs: Vec::new(),
+            filter: git_engine::LogFilter::default(),
+            graph: false,
+            oneline: true,
+            cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+        },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap();
+    let ReadResult::LogPage { page, .. } = next_page else { panic!("expected resumed log page") };
+    assert_eq!(page.nodes.len(), RETAINED_LOG_PAGE_LIMIT as usize);
+    assert_eq!(page.nodes[0].sha, first.to_string());
+    assert!(page.next_cursor.is_none());
+}
 
 #[tokio::test]
 async fn graph_refs_page_dispatches_through_runtime_for_a_captured_snapshot() {

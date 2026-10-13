@@ -153,10 +153,11 @@ pub use file_inspection::{file_at_revision, file_blame, file_history, file_histo
 pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
-    GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, LogFilter,
-    LogPageSelection, PinLaneWindow, RenderedGraphPage, StockLogOptions,
+    GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
+    LogFilter, LogPageSelection, MAX_STREAMED_LOG_CURSOR_BYTES, PinLaneWindow, RenderedGraphPage,
+    StockLogOptions, capture_graph_render_state, capture_streamed_log_selection,
     pin_requires_reserved_lane, render_graph_page, render_graph_page_with_details,
-    render_stock_log,
+    render_graph_page_with_input_state, render_stock_log,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use history_search::{

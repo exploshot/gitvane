@@ -37,7 +37,7 @@ const age = computed(() => props.entry.createdAt === null ? null : relativeShort
         @click="emit('select')"
       >
         <template #leading><GcIcon name="stash" size="nav" /></template>
-        <template #title><span :data-ui="`${NAMESPACE}.message`">{{ message }}</span></template>
+        <template #title><span :data-ui="`${NAMESPACE}.message`" class="block truncate">{{ message }}</span></template>
         <template #meta><span :data-ui="`${NAMESPACE}.detail`">{{ age ?? branch }}</span></template>
       </GcListRow>
       <div class="pointer-events-none absolute inset-y-0 right-gc-4 flex items-center gap-gc-2 bg-panel pl-gc-4 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">

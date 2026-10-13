@@ -53,7 +53,7 @@ export const useMessagesStore = defineStore('messages', {
           if (this.credentialStoreReportedAccounts.includes(input.identity.subject)) return 0
           this.credentialStoreReportedAccounts.push(input.identity.subject)
           this.credentialStoreReported = true
-        } else {
+        } else if (input.identity?.kind !== 'review-analysis') {
           if (this.credentialStoreReported) return 0
           this.credentialStoreReported = true
         }

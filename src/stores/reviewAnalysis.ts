@@ -595,11 +595,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const failedPages = reportableFailedPages(record)
       const failure = reportableFailure(record)
       const toast = toasts.items.find(item => item.key === activeToastKey)
-      if (record.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
-        if (toast !== undefined) toasts.remove(activeToastKey)
-        useMessagesStore().dismissKey(activeToastKey)
-        return
-      }
       if (failure === undefined && failedPages.length === 0) {
         if (toast !== undefined) toasts.remove(activeToastKey)
         useMessagesStore().dismissKey(activeToastKey)
@@ -627,7 +622,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         identity: { kind: 'review-analysis', subject: activeToastKey },
         failure: { kind: 'review-analysis', code: failure?.code ?? record.pageErrorCodes[failedPages[0]!] ?? 'ipc',
           provider: review.connectionId, repository: review.fullPath },
-        severity: 'error',
+        severity: failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? 'warning' : 'error',
         source: REVIEW_ANALYSIS_COPY.title,
         text: message,
         detail,

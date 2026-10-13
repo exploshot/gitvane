@@ -264,20 +264,18 @@ describe('GcReviewWorkspaceView', () => {
     expect(document.activeElement).toBe(summaries[1]?.element)
   })
 
-  it('shows keychain unavailability with retry and settles review analysis', async () => {
+  it('reports keychain unavailability with retry and settles review analysis', async () => {
     fixtureAnalysis.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
     } })
     const id = openReviewWorkspace()
     useReviewTabsStore().records[id]!.detail = review()
     const wrapper = mountWorkspace()
-    await vi.waitFor(() => expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(true))
-    const waiting = wrapper.get('[data-ui="review.credential-store-unavailable"]')
-    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
-    expect(waiting.classes()).toContain('gc-empty-state--stage')
-    expect(waiting.element.closest('[data-ui="review.card"]')).not.toBeNull()
-    expect(waiting.findAll('button')).toHaveLength(2)
-    expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item =>
+      item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toBe(true))
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items.find(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)?.action?.label)
+      .toBe(REVIEW_ANALYSIS_COPY.retry)
     expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(false)
   })
   it('opens preview explicitly without starting execution or changing file selection', async () => {

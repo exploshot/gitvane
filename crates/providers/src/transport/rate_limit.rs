@@ -148,6 +148,13 @@ struct RateLimitState {
     header_faults: Vec<RateLimitHeaderFault>,
 }
 
+struct RateLimitObservation {
+    remaining: Option<u64>,
+    limited: bool,
+    cool_off: u64,
+    header_faults: Vec<RateLimitHeaderFault>,
+}
+
 impl RateLimitState {
     fn is_expired(&self, now: &Timestamp) -> bool {
         match &self.limited_until {
@@ -247,7 +254,12 @@ impl RateLimitLedger {
             || (status == StatusCode::FORBIDDEN && exhausted)
             || is_secondary_rate_limit(status, headers);
         let cool_off = cool_off_seconds(headers, now, &mut header_faults)?;
-        self.record(scope, resource, remaining, limited, cool_off, header_faults, now)
+        self.record(
+            scope,
+            resource,
+            RateLimitObservation { remaining, limited, cool_off, header_faults },
+            now,
+        )
     }
 
     // see NGG-336: a body-only GitHub secondary limit gets the minimum cool-off.
@@ -282,19 +294,22 @@ impl RateLimitLedger {
             Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
             None => MIN_RATE_LIMIT_COOLOFF_SECONDS,
         };
-        self.record(scope, resource, remaining, true, cool_off, header_faults, now)
+        self.record(
+            scope,
+            resource,
+            RateLimitObservation { remaining, limited: true, cool_off, header_faults },
+            now,
+        )
     }
 
     fn record(
         &self,
         scope: &AccountScope,
         resource: &str,
-        remaining: Option<u64>,
-        limited: bool,
-        cool_off: u64,
-        header_faults: Vec<RateLimitHeaderFault>,
+        observation: RateLimitObservation,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
+        let RateLimitObservation { remaining, limited, cool_off, header_faults } = observation;
         let mut accounts = self.locked()?;
         let key = ledger_key(scope, resource);
         let in_force = accounts

@@ -65,7 +65,7 @@ describe('GcSettingsAccounts', () => {
     }
     commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [
       { ...account, kind: 'gitLab', compatibility },
-      account,
+      { ...account, connectionId: 'conn-2' },
     ], unavailable: [] } })
     const wrapper = mountAccounts()
     await flushPromises()

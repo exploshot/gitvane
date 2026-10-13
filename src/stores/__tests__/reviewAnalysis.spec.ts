@@ -38,7 +38,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ProviderReviewDetail, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
@@ -226,12 +226,23 @@ it('retries review analysis and clears resolved messages when a pending credenti
   const unavailable = { connectionId: review.connectionId, detail: 'waiting for approval',
     errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }
   providers.unavailable = [unavailable]
+  providers.accountStates = [{ kind: 'credentialPending', account: unavailable }]
   const messages = useMessagesStore()
-  messages.add({ key: `provider-account:${review.connectionId}`, severity: 'warning', source: 'Provider',
-    text: 'Keychain access is waiting for approval.' })
+  messages.add({ key: `provider-account:${review.connectionId}`,
+    identity: { kind: 'provider-account', subject: review.connectionId },
+    failure: { kind: 'provider-account', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: review.connectionId },
+    severity: 'warning', source: 'Provider', text: 'Keychain access is waiting for approval.' })
   const tabs = useReviewTabsStore()
   tabs.register('provider-tab', review)
   tabs.records['provider-tab']!.busy = true
+  tabs.records['provider-tab']!.detail = {
+    request: { id: review.remoteId, number: review.number, title: 'Provider review', body: '', state: 'open', draft: false,
+      author: 'reviewer', sourceBranch: 'topic', targetBranch: 'main', headOid, baseOid: null, fromFork: false,
+      webUrl: 'https://github.com/team/project/pull/4', updatedAt: '', changedFiles: null },
+    files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
+    checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null },
+    actions: [], diagnostics: [],
+  } satisfies ProviderReviewDetail
   mockCommands.fixtureAnalysis.mockRejectedValueOnce(new ReviewAnalysisApiError({
     code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'waiting for approval',
   }))
@@ -241,9 +252,10 @@ it('retries review analysis and clears resolved messages when a pending credenti
   const analysisStore = useReviewAnalysisStore()
   expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_UNAVAILABLE_CODE)
   const analysisMessageKey = `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
-  messages.add({ key: analysisMessageKey, identity: { kind: 'review-analysis', subject: analysisMessageKey },
-    severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: REVIEW_ANALYSIS_COPY.loadFailed })
-  expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(1)
+  expect(messages.items.filter(item => item.key === analysisMessageKey)).toMatchObject([{
+    failure: { kind: 'review-analysis', code: CREDENTIAL_STORE_UNAVAILABLE_CODE },
+    action: { label: REVIEW_ANALYSIS_COPY.retry },
+  }])
   expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
   const account: ProviderAccountView = { connectionId: review.connectionId, kind: 'gitHub', deployment: 'cloud',
     accountId: 'account-1', login: 'reviewer', apiOrigin: 'https://api.github.com:443',
@@ -1032,6 +1044,7 @@ describe('review analysis store', () => {
     expect(store.active.headRestartCount).toBe(1)
     expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
     expect(tasks.tasks.find(task => task.id === taskId)?.detail).toContain(REVIEW_ANALYSIS_COPY.headRestarted)
+    expect(useMessagesStore().items).toHaveLength(1)
 
     finishReplacement(ok(paged(nextPlan)))
     await flushPromises()
@@ -1043,7 +1056,7 @@ describe('review analysis store', () => {
     await Promise.all([retry, replacement])
     expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
     expect(tasks.tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('ignores late progress from a superseded capture attempt', async () => {

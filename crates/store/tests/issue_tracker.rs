@@ -79,8 +79,11 @@ fn insert_raw(root: &std::path::Path, table: &str, key: &str, payload: &[u8]) {
 fn sqlite_connections_enforce_canonical_origins_and_retargeting_identity() {
     let root = tempfile::tempdir().unwrap();
     let sql = sql_store(root.path());
-    let original = connection("work");
+    let mut original = connection("work");
+    original.base_url = "https://tracker.example/no-slash".into();
     put_tracker_connection(&sql, &original).unwrap();
+    original.base_url.push('/');
+    assert_eq!(get_tracker_connection(&sql, "work").unwrap(), Some(original.clone()));
     let mut renamed = original.clone();
     renamed.label = "Renamed tracker".into();
     put_tracker_connection(&sql, &renamed).unwrap();
@@ -88,16 +91,38 @@ fn sqlite_connections_enforce_canonical_origins_and_retargeting_identity() {
     retargeted.base_url = "https://other.example/".into();
     assert!(put_tracker_connection(&sql, &retargeted).is_err());
     assert_eq!(get_tracker_connection(&sql, "work").unwrap(), Some(renamed));
-    for base in [
+    let invalid_bases = [
         "http://tracker.example/",
         "https://user:secret@tracker.example/",
         "https://tracker.example/?token=x",
-        "https://tracker.example/no-slash",
         "https://tracker.example/a/../b/",
-    ] {
+    ];
+    let mut exercised = 0;
+    for base in invalid_bases {
         let mut invalid = connection("invalid");
         invalid.base_url = base.into();
         assert!(put_tracker_connection(&sql, &invalid).is_err());
+        exercised += 1;
+    }
+    assert_eq!(exercised, invalid_bases.len());
+}
+
+#[test]
+fn maximum_length_url_without_slash_is_consistent_on_write_and_read() {
+    const URL_LIMIT: usize = 2048;
+    let root = tempfile::tempdir().unwrap();
+    let sql = sql_store(root.path());
+    let prefix = "https://tracker.example/";
+    let path = "x".repeat(URL_LIMIT - prefix.len());
+    let mut value = connection("maximum-url");
+    value.base_url = format!("{prefix}{path}");
+    assert_eq!(value.base_url.len(), URL_LIMIT);
+    let write_result = put_tracker_connection(&sql, &value);
+    if write_result.is_err() {
+        assert!(get_tracker_connection(&sql, "maximum-url").unwrap().is_none());
+    } else {
+        value.base_url.push('/');
+        assert_eq!(get_tracker_connection(&sql, "maximum-url").unwrap(), Some(value));
     }
 }
 

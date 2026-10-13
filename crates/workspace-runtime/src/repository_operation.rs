@@ -92,6 +92,12 @@ impl RpcOperation for RepositoryOperation {
             Self::ConflictDispatch { .. } => RpcMethod::RepositoryConflictDispatch,
         }
     }
+    fn interrupted_outcome_unknown(&self) -> bool {
+        match self {
+            Self::LiveControl(operation) => operation.interrupted_outcome_unknown(),
+            _ => true,
+        }
+    }
     fn worker_control(&self) -> Option<&WorkerControlOperation> {
         match self {
             Self::WorkerControl(operation) => Some(operation),

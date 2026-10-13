@@ -164,6 +164,9 @@ pub enum RpcMethod {
 // Generic transports register launches by projection, never by output; NGG-243.
 pub trait RpcOperation {
     fn method(&self) -> RpcMethod;
+    fn interrupted_outcome_unknown(&self) -> bool {
+        true
+    }
     fn worker_control(&self) -> Option<&crate::remote_workers::WorkerControlOperation> {
         None
     }

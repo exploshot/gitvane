@@ -34,7 +34,7 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 29),
     'shared-types': ('shared_types_integration', 431),
     'workspace-runtime': ('workspace_runtime_integration', 1109),
-    'gitvane-cli': ('gitvane_cli_integration', 1261),
+    'gitvane-cli': ('gitvane_cli_integration', 1263),
 }
 MACOS_CONSOLIDATED_TESTS = {'ngg': 612, 'workspace-runtime': 1111}
 ADDITIONAL_TESTS = (
@@ -94,7 +94,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': 'c4734c072acb1c542a5821e2f735fab51c7c0beae5fae0659ec369fc23ccbe55',
     'workspace-runtime': 'fe2dc03cca0fe4bc74506aee90096258e9c72fd9c7dcff480b7b3ee9e592c02c',
     'workspace-runtime+lease-test-support': 'd4add0559c3086197c028925d4cf84de6145420520d8e143f221a245910c6666',
-    'gitvane-cli': '5a5a5d5a5e4a301b205ba87c18610c02a13f3378142968fa7b9aa6ec2d388aa1',
+    'gitvane-cli': 'e406a3032607b0c31f6463f388cf9490c767c0e02769053c3a2a3f9697a6f3d7',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {'ngg': 'db93ff565697d48fa184852fcd43f2516a0ed82f43f17a618d22444edcf4124e', 'workspace-runtime': '289e6e1456173f9749c38f5127745eda22cf60b5f0b8689917b1fce0e0773bbb'}

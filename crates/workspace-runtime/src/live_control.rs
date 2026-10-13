@@ -91,6 +91,19 @@ impl RpcOperation for LiveOperation {
     fn method(&self) -> RpcMethod {
         RpcMethod::HostLiveControl
     }
+
+    fn interrupted_outcome_unknown(&self) -> bool {
+        match self {
+            Self::CloneProgress { .. } | Self::WorkerOutput { .. } | Self::LayerStatus => false,
+            Self::StartLocal { .. }
+            | Self::StartRemote { .. }
+            | Self::CancelClone { .. }
+            | Self::LaunchWorker { .. }
+            | Self::AcknowledgeWorkerOutput { .. }
+            | Self::LayerFetch { .. }
+            | Self::LayerPrune => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -143,6 +143,28 @@ async fn local_host_controller_drop_after_hello_reports_process_state_unavailabl
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn remote_daemon_read_dropped_before_reply_reports_remote_session_unavailable() {
+    let reply = interrupted_live_request(
+        &["remote-host", "output", "--subscription", SUBSCRIPTION_ID],
+        DisconnectPoint::DuringRequest,
+        EXIT_UNAVAILABLE,
+    )
+    .await;
+    assert_failure(&reply, DAEMON_SESSION_CODE, UNAVAILABLE_CLASS);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn host_controller_read_dropped_before_reply_reports_process_state_unavailable() {
+    let reply = interrupted_live_request(
+        &["layer", "status"],
+        DisconnectPoint::DuringRequest,
+        EXIT_UNAVAILABLE,
+    )
+    .await;
+    assert_failure(&reply, HOST_CONTROLLER_CODE, UNAVAILABLE_CLASS);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn mutating_live_request_dropped_before_reply_reports_outcome_unknown() {
     let reply = interrupted_live_request(
         &["remote-host", "ack", "--subscription", SUBSCRIPTION_ID, "--delivered", DELIVERED_COUNT],

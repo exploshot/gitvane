@@ -636,10 +636,11 @@ fn unavailable_response<P: RpcOperation, R>(
         RpcMethod::RepositoryMutation
             | RpcMethod::RepositoryJobCancel
             | RpcMethod::HostClone
-            | RpcMethod::HostLiveControl
             | RpcMethod::RepositoryTransport
             | RpcMethod::RepositoryConflictDispatch
-    ) || launch(request).is_some()
+    ) || (request.method == RpcMethod::HostLiveControl
+        && request.params.interrupted_outcome_unknown())
+        || launch(request).is_some()
         || lease_break(request);
     if !attempted || !indeterminate {
         return Err(error);

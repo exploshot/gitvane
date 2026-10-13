@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "4e485360d215050f1c04f28b5c73cb1dbe364752",
-  "commandCount": 391,
+  "baselineCommit": "278fc215b6ce766cc526866832f028988db6c6bf",
+  "commandCount": 396,
   "commands": [
     "list_flows",
     "list_flow_executions",
@@ -85,6 +85,7 @@
     "replace_recent_repositories",
     "list_issue_tracker_connections",
     "connect_issue_tracker",
+    "connect_jira_issue_tracker",
     "disconnect_issue_tracker",
     "get_issue_tracker_bindings",
     "put_issue_tracker_binding",
@@ -94,6 +95,10 @@
     "list_open_issue_tracker_issues",
     "get_issue_tracker_asset",
     "open_issue_tracker_issue",
+    "get_jira_transitions",
+    "transition_jira_issue",
+    "comment_on_jira_issue",
+    "link_jira_pull_request",
     "connect_provider",
     "list_provider_accounts",
     "retry_credential_store",
@@ -395,6 +400,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 280408,
-  "sha256": "a304c9e010696f743ec3594aaa4aafc6e0d514ac4132a22f7eb599a62d217fd9"
+  "byteLength": 282507,
+  "sha256": "4e8c2c3c1baa3988aad2509771a0610c1a68716be640afba4a68148ce972639f"
 }

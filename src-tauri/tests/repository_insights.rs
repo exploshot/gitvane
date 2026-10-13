@@ -5,7 +5,9 @@ use ngg::ipc::{
     classify_file_hotspots_read, classify_graph_date_map_read, classify_graph_date_selection_read,
     classify_graph_heat_read, unavailable_message_insights,
 };
-use ngg::repository_insights_commands::{admission_failure, validate_coupling_read};
+use ngg::repository_insights_commands::{
+    admission_failure, coupling_selection_unavailable, validate_coupling_read,
+};
 use shared_types::repository_insights::{
     CouplingReport, CouplingUnavailableReason, GraphDateMapOutcome, GraphDateSelectionOutcome,
     GraphHeatRangeOutcome, GraphInsightUnavailableReason, HistorySizeOutcome,
@@ -14,6 +16,28 @@ use shared_types::repository_insights::{
 use shared_types::{CiInsights, CiInsightsUnavailableReason};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
+
+#[test]
+fn oversized_coupling_selection_is_typed_unavailable() {
+    let limit = workspace_runtime::repository_insights::COUPLING_SELECTION_LIMIT;
+    let paths: Vec<String> = (0..=limit).map(|index| format!("src/file-{index}.ts")).collect();
+    assert_eq!(paths.len(), limit + 1);
+    assert!(coupling_selection_unavailable(&paths[..limit]).expect("bounded selection").is_none());
+    assert_eq!(
+        coupling_selection_unavailable(&paths).expect("large selection"),
+        Some(CouplingReport::Unavailable {
+            reason: CouplingUnavailableReason::SelectionLimit { selected: paths.len(), limit },
+        })
+    );
+    let mut invalid_paths = paths;
+    invalid_paths[0] = "../outside.ts".to_owned();
+    assert_eq!(
+        coupling_selection_unavailable(&invalid_paths)
+            .expect_err("invalid path in large selection")
+            .code,
+        IpcErrorCode::Validation
+    );
+}
 
 async fn non_repository_read(path: &str) -> IpcError {
     ngg::ipc::dispatch::run_repository_read(

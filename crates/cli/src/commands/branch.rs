@@ -402,7 +402,7 @@ async fn classify_hygiene(
     target: &Target,
     base: Option<String>,
     stale_after_days: Option<u32>,
-    command: &str,
+    command: &'static str,
 ) -> Result<Output, Failure> {
     let base_ref = match base {
         Some(base) => base,

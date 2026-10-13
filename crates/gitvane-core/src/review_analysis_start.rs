@@ -361,21 +361,19 @@ fn file_status(kind: FileChangeKind) -> ProviderReviewFileStatus {
     }
 }
 
-fn review_capture(
-    target: &ReviewTarget,
-    connection: &Connection,
+pub fn map_review_capture(
     captured: &CapturedReview,
+    provider_account_id: &str,
+    provider_repository_id: &str,
+    pull_request_id: &str,
     prefer_local: bool,
+    captured_at: i64,
 ) -> Result<(ProviderReviewCapture, store::ReviewComparisonCapture), Error> {
-    captured_identity(target, connection, captured)?;
-    if captured.before.head_oid != target.pull_request.head_oid.as_str() {
-        return Err(rejected(ReviewCaptureRejection::HeadMoved));
-    }
     let scope = ReviewAnalysisScope {
         provider_kind: captured.identity.provider_kind,
-        provider_account_id: target.account.id.as_str().to_owned(),
-        provider_repository_id: target.repository.id.as_str().to_owned(),
-        pull_request_id: target.pull_request.id.as_str().to_owned(),
+        provider_account_id: provider_account_id.to_owned(),
+        provider_repository_id: provider_repository_id.to_owned(),
+        pull_request_id: pull_request_id.to_owned(),
         base_oid: captured.comparison_candidate.oid.clone(),
         head_oid: captured.before.head_oid.clone(),
     };
@@ -398,13 +396,13 @@ fn review_capture(
         candidate_base_oid: captured.comparison_candidate.oid.clone(),
         candidate_source: capture_source(captured.comparison_candidate.source),
         before: ProviderReviewFence {
-            target_repository_id: target.repository.id.as_str().to_owned(),
+            target_repository_id: provider_repository_id.to_owned(),
             target_ref: captured.before.target_ref.clone(),
             target_tip_oid: captured.before.target_tip.clone(),
             head_oid: captured.before.head_oid.clone(),
         },
         after: ProviderReviewFence {
-            target_repository_id: target.repository.id.as_str().to_owned(),
+            target_repository_id: provider_repository_id.to_owned(),
             target_ref: captured.after.target_ref.clone(),
             target_tip_oid: captured.after.target_tip.clone(),
             head_oid: captured.after.head_oid.clone(),
@@ -420,16 +418,36 @@ fn review_capture(
         files,
     };
     let comparison = store::ReviewComparisonCapture {
-        target_provider_repository_id: target.repository.id.as_str().to_owned(),
+        target_provider_repository_id: provider_repository_id.to_owned(),
         target_ref: captured.before.target_ref.clone(),
         target_tip_oid: captured.before.target_tip.clone(),
         head_oid: captured.before.head_oid.clone(),
         effective_base_oid: captured.comparison_candidate.oid.clone(),
         reconciliation_digest: String::new(),
         candidate_metadata: candidate_metadata(captured),
-        captured_at: SystemClock.unix_seconds()?,
+        captured_at,
     };
     Ok((capture, comparison))
+}
+
+fn review_capture(
+    target: &ReviewTarget,
+    connection: &Connection,
+    captured: &CapturedReview,
+    prefer_local: bool,
+) -> Result<(ProviderReviewCapture, store::ReviewComparisonCapture), Error> {
+    captured_identity(target, connection, captured)?;
+    if captured.before.head_oid != target.pull_request.head_oid.as_str() {
+        return Err(rejected(ReviewCaptureRejection::HeadMoved));
+    }
+    map_review_capture(
+        captured,
+        target.account.id.as_str(),
+        target.repository.id.as_str(),
+        target.pull_request.id.as_str(),
+        prefer_local,
+        SystemClock.unix_seconds()?,
+    )
 }
 
 struct ReviewPublication<'a> {

@@ -100,6 +100,33 @@ const FLOW_EXPECTED_FAILED_AUTHORS: usize = 1;
 const FLOW_AUTHOR_ATTEMPT: u32 = 1;
 const FLOW_DEFINITION_VERSION: u32 = 1;
 
+async fn flow_run_diagnostics(store: &store::SqlStore, repository_path: &str) -> String {
+    let repository_id = match git_engine::repository_identity(repository_path) {
+        Ok(path) => match path.to_str() {
+            Some(id) => id.to_owned(),
+            None => return format!("repository identity is not UTF-8: {path:?}"),
+        },
+        Err(error) => return format!("repository identity unavailable: {error:?}"),
+    };
+    format!("{:?}", store.list_agent_runs(repository_id, None, store::AGENT_RUN_PAGE_LIMIT).await)
+}
+
+async fn assert_waiting_review(review: &FlowExecution, store: &store::SqlStore) {
+    let runs = if review.state == FlowExecutionState::WaitingReview {
+        String::new()
+    } else {
+        flow_run_diagnostics(store, &review.package.repository_path).await
+    };
+    assert_eq!(
+        review.state,
+        FlowExecutionState::WaitingReview,
+        "current node: {}; nodes: {:#?}; events: {:#?}; runs: {runs}",
+        review.current_node_id,
+        review.nodes,
+        review.events,
+    );
+}
+
 struct UncancelledFlowProgress;
 
 impl FlowProgress for UncancelledFlowProgress {
@@ -1106,10 +1133,11 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             target_branch: FLOW_TEST_TARGET_BRANCH.to_owned(),
             plan: (phase != FlowNodeType::AgentsPlan).then(|| vec![INSTRUCTIONS.to_owned()]),
         };
+        let diagnostics_repository_path = package.repository_path.clone();
         let id = definition.id.clone();
         let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let review = service.start(id.clone(), 1, package).await.expect("review checkpoint");
-            assert_eq!(review.state, FlowExecutionState::WaitingReview);
+            assert_waiting_review(&review, store.as_ref()).await;
             let service = Arc::clone(&service);
             tokio::spawn(async move { service.approve(review.id, review.revision).await })
         } else {
@@ -1118,15 +1146,22 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             tokio::spawn(async move { service.start(flow_id, 1, package).await })
         };
         if phase == FlowNodeType::DeliveryIntegrate {
-            tokio::time::timeout(FLOW_DEADLINE, async {
+            let check_entered = tokio::time::timeout(FLOW_DEADLINE, async {
                 tokio::select! {
                     biased;
                     _ = check_guest.attempted_signal.notified() => {}
                     result = &mut driver => panic!("flow finished before live check: {result:?}"),
                 }
             })
-            .await
-            .expect("live check entered");
+            .await;
+            if check_entered.is_err() {
+                let flows = store.list_flow_executions(id.clone()).await;
+                let runs = flow_run_diagnostics(store.as_ref(), &diagnostics_repository_path).await;
+                panic!(
+                    "live check not entered; attempted: {}; flows: {flows:#?}; runs: {runs}",
+                    check_guest.attempted.load(Ordering::Acquire),
+                );
+            }
         } else {
             tokio::time::timeout(FLOW_DEADLINE, suspended.entered.notified())
                 .await
@@ -1614,7 +1649,7 @@ async fn deliver_three_independent_author_pull_requests() {
             .await
             .expect("flow start deadline")
             .expect("start live flow");
-    assert_eq!(review.state, FlowExecutionState::WaitingReview);
+    assert_waiting_review(&review, store.as_ref()).await;
     let authors =
         review.nodes.iter().find(|entry| entry.node_id == "implement").expect("author node");
     assert_eq!(review.plan.len(), FLOW_TASKS.len());

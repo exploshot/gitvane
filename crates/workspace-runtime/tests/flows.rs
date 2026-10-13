@@ -1100,6 +1100,13 @@ async fn completed_task_links_survive_a_later_task_failure() {
     let execution =
         service.start(built_in_definition().id, 1, input).await.expect("start execution");
     assert_eq!(execution.state, FlowExecutionState::Unavailable);
+    let failure = execution.events.last().expect("failed flow event");
+    assert_eq!(failure.node_id, "implement");
+    assert_eq!(failure.state, shared_types::flow::FlowNodeState::Failed);
+    assert_eq!(
+        failure.outcome.as_deref(),
+        Some(Error::Flow { reason: FlowRejection::ExecutionUnavailable }.to_string().as_str())
+    );
     let worker =
         execution.nodes.iter().find(|node| node.node_id == "implement").expect("worker node");
     assert_eq!(worker.agent_run_ids.len(), 1);
@@ -1113,6 +1120,7 @@ async fn completed_task_links_survive_a_later_task_failure() {
         .expect("linked execution");
     assert_eq!(linked.id, execution.id);
     assert_eq!(linked.state, FlowExecutionState::Unavailable);
+    assert_eq!(linked.events.last(), Some(failure));
 }
 
 struct RetryIntegrationRunner {
@@ -1222,6 +1230,12 @@ async fn failed_delivery_integration_becomes_typed_unavailable_state() {
     let integration =
         execution.nodes.iter().find(|node| node.node_id == "integrate").expect("integration node");
     assert_eq!(integration.state, shared_types::flow::FlowNodeState::Failed);
+    let failure = execution.events.last().expect("failed integration event");
+    assert_eq!(failure.node_id, integration.node_id);
+    assert_eq!(
+        failure.outcome.as_deref(),
+        Some(Error::RepositoryPathUnavailable { path: "/tmp/missing".into() }.to_string().as_str())
+    );
     assert!(execution.events.len() >= execution.definition.nodes.len());
 }
 

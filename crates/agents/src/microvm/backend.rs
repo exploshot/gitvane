@@ -406,6 +406,7 @@ impl DevicePlan {
     pub fn share_file(&self) -> &File {
         &self.share_file
     }
+    #[cfg(target_os = "macos")]
     pub(crate) fn artifact_digests(&self) -> ([u8; SHA256_BYTES], [u8; SHA256_BYTES]) {
         (self.kernel_sha256, self.base_disk_sha256)
     }

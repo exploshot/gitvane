@@ -200,7 +200,7 @@ function toggleRestorePoint(operationId: string) {
             <template #details="{ row }">
               <div v-if="row.node !== null" class="sp-row-details" :data-stack-row-details="row.branchName">
                 <div class="sp-row-meta">
-                  <span :title="rowSummary(row.branchName)?.tipOid ?? undefined">{{ STACK_VIEW_COPY.tip }} <GcOidToken v-if="rowSummary(row.branchName)?.tipOid" :oid="requiredSummaryTipOid(row.branchName)" mode="compact" /></span>
+                  <span>{{ STACK_VIEW_COPY.tip }} <GcOidToken v-if="rowSummary(row.branchName)?.tipOid" :oid="requiredSummaryTipOid(row.branchName)" mode="compact" /></span>
                   <GcStatusPill v-if="rowSummary(row.branchName)?.checkedOut" tone="success" :label="STACK_ROW_COPY.checkedOut" />
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-ahead-behind>{{ STACK_ROW_COPY.aheadBehind(rowSummary(row.branchName)!.ahead, rowSummary(row.branchName)!.behind) }}</span>
                   <span v-if="rowSummary(row.branchName) && rowSummary(row.branchName)?.unavailable === null" data-stack-change-size>{{ STACK_ROW_COPY.changeSize(rowSummary(row.branchName)!.filesChanged, rowSummary(row.branchName)!.additions, rowSummary(row.branchName)!.deletions) }}</span>
@@ -354,8 +354,8 @@ function toggleRestorePoint(operationId: string) {
             <GcStatusPill v-if="selectedGate !== null" :tone="STACK_JOIN_GATE_TONES[selectedGate]" :label="STACK_JOIN_GATE_LABELS[selectedGate]" />
             <dl>
               <dt>{{ STACK_VIEW_COPY.state }}</dt><dd><GcStatusPill :tone="rowOutcome(selectedNode.branchName) === 'inSync' ? 'success' : 'neutral'" :label="rowOutcome(selectedNode.branchName) === null ? STACK_COPY.nodeNotChecked : STACK_OUTCOME_LABELS[rowOutcome(selectedNode.branchName)!]" /></dd>
-              <template v-for="edge in selectedEdges" :key="edge.parentBranch"><dt>{{ STACK_VIEW_COPY.parent }}</dt><dd>{{ edge.parentBranch }}</dd><dt>{{ STACK_VIEW_COPY.fork }}</dt><dd :title="edge.forkOid"><GcOidToken :oid="edge.forkOid" mode="compact" /></dd></template>
-              <dt>{{ STACK_VIEW_COPY.tip }}</dt><dd :title="selectedNode.tipOid"><GcOidToken :oid="selectedNode.tipOid" mode="compact" /></dd>
+              <template v-for="edge in selectedEdges" :key="edge.parentBranch"><dt>{{ STACK_VIEW_COPY.parent }}</dt><dd><GcOidToken :oid="edge.forkOid" mode="compact" /></dd></template>
+              <dt>{{ STACK_VIEW_COPY.tip }}</dt><dd><GcOidToken :oid="selectedNode.tipOid" mode="compact" /></dd>
               <dt>{{ STACK_VIEW_COPY.children }}</dt><dd>{{ selectedChildren.join(', ') }}</dd>
               <dt>{{ STACK_VIEW_COPY.subtree }}</dt><dd>{{ selectedSubtreeSize }}</dd>
               <dt>{{ STACK_VIEW_COPY.pullRequest }}</dt><dd><GcStatusPill :tone="pullRequestDetail(selectedNode.branchName).tone" :label="pullRequestDetail(selectedNode.branchName).label" /></dd>

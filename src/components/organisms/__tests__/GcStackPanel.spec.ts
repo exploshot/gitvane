@@ -16,6 +16,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
@@ -599,6 +600,20 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('keeps native titles off mounted stack row and selected detail OID ancestors', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const row = wrapper.get('[data-stack-row-details="feature/a"]')
+    const detail = wrapper.get('[data-stack-selected-detail] dl')
+    expect(row.findAllComponents(GcOidToken)).toHaveLength(1)
+    expect(detail.findAllComponents(GcOidToken)).toHaveLength(2)
+    expect(row.findAll('[title]')).toHaveLength(0)
+    expect(detail.findAll('[title]')).toHaveLength(0)
+  })
+
   it('NGG-1721 uses shared islands, segmented modes, status chips and button hierarchy across stack surfaces', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))

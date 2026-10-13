@@ -31,7 +31,7 @@ async function copyHash(): Promise<void> {
     <GcTooltip v-slot="{ describedBy }" :text="[explanation, copy.reveal, sha].filter(Boolean).join('\n')">
       <GcButton size="text" variant="softLink" type="button" data-ui="commit-hash.reveal" class="decoration-dotted underline-offset-2 hover:text-tx"
         :aria-describedby="describedBy" :aria-label="`${copy.reveal}: ${sha}`" @click="emit('navigate', sha)">
-        <GcOidToken :oid="sha" mode="short" />
+        <GcOidToken :oid="sha" mode="short" :tooltip="false" />
       </GcButton>
     </GcTooltip>
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.copy}\n${sha}`">

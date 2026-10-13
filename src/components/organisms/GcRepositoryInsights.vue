@@ -422,7 +422,7 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         <GcEmptyState v-else-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="insights-largest-list">
           <li v-for="commit in visibleLargest" :key="commit.sha">
-            <GcListRow density="compact" :title="commit.summary" @click="emit('openCommit', commit.sha)">
+            <GcListRow density="compact" @click="emit('openCommit', commit.sha)">
               <template #leading><GcOidToken :oid="commit.sha" mode="short" /></template>
               <template #title><span class="insights-commit-subject" :title="commit.summary">{{ commit.summary }}</span></template>
               <template #subtitle>{{ commit.author }} · {{ relativeShort(commit.timestamp, Date.now()) }}</template>

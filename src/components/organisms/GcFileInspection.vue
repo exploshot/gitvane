@@ -121,7 +121,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
       <GcEmptyState v-if="blame?.lines.length === 0" icon="file" :line="COPY.noLines" />
       <div v-for="line in blame?.lines ?? []" :key="line.number" class="flex gap-gc-8 font-mono text-gc-11_5 whitespace-pre">
         <span class="text-tx3">{{ line.number }}</span>
-        <GcButton size="text" variant="link" type="button" :title="line.summary" @click="emit('navigate', line.sha)"><GcOidToken :oid="line.sha" mode="short" /></GcButton>
+        <GcButton size="text" variant="link" type="button" @click="emit('navigate', line.sha)"><GcOidToken :oid="line.sha" mode="short" /></GcButton>
         <time class="text-tx3">{{ new Date(line.timestamp * SECONDS_TO_MILLISECONDS).toLocaleDateString() }}</time>
         <span class="text-tx2">{{ line.summary }}</span>
         <span class="text-tx">{{ line.content }}</span>

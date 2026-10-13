@@ -45,6 +45,7 @@ import type { BranchRef } from '@/types/generated/bindings'
 const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
 const promptFormId = `branch-action-form-${useId()}`
 const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | null; worktrees?: ExplorerWorktree[]; divergence?: ExplorerDivergence | null; treeItem?: ExplorerTreeItemAttrs | null }>(), { label: null, worktrees: () => [], divergence: null, treeItem: null })
+const treeItemAttrs = computed(() => Object.fromEntries(Object.entries(props.treeItem ?? {}).filter(([name]) => name !== 'title')))
 
 const repository = useRepositoryStore()
 const hover = inject(ISSUE_HOVER_CONTEXT, null)
@@ -271,8 +272,7 @@ async function chooseContextAction(action: string): Promise<void> {
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
       <GcTooltip v-slot="{ describedBy }" :text="trackingDescription" trigger-class="h-full min-w-0 flex-1">
       <GcListRow
-        v-bind="treeItem ?? {}"
-        :title="label ?? branch.name"
+        v-bind="treeItemAttrs"
         density="compact"
         class="h-full min-w-0 flex-1 rounded-gc-4 border-0"
         :class="branch.isHead ? 'current-branch-action font-semibold' : ''"

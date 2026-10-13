@@ -1,5 +1,5 @@
 import { SHORT_OID_LENGTH } from '@/constants/oid'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import GcDiffComparisonLabels from '@/components/molecules/GcDiffComparisonLabels.vue'
@@ -19,7 +19,7 @@ const comparisons: { target: DiffTarget; before: string; after: string }[] = [
 ]
 
 describe('GcDiffComparisonLabels', () => {
-  it.each(comparisons)('labels the actual sides of $target.kind', ({ target, before, after }) => {
+  it.each(comparisons)('labels the actual sides of $target.kind', async ({ target, before, after }) => {
     const wrapper = mount(GcDiffComparisonLabels, { props: { target } })
     const sides = wrapper.findAll('[data-diff-side]')
     expect(sides).toHaveLength(2)
@@ -27,9 +27,13 @@ describe('GcDiffComparisonLabels', () => {
       const column = wrapper.get(`[data-diff-side="${side}"]`)
       expect(column.text()).toContain(DIFF_COMPARISON_COPY[side])
       const revision = column.get('code')
-      expect(revision.attributes('title')).toBe(identity)
+      expect(revision.attributes('title')).toBeUndefined()
       expect(revision.attributes('aria-label')).toBe(identity)
       expect(revision.text()).toBe(identity === oldSha || identity === newSha ? identity.slice(0, SHORT_OID_LENGTH) : identity)
+      await column.get('span:last-child').trigger('mouseenter')
+      await flushPromises()
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(identity)
+      await column.get('span:last-child').trigger('mouseleave')
     }
   })
 
@@ -45,7 +49,7 @@ describe('GcDiffComparisonLabels', () => {
     const wrapper = mount(GcDiffComparisonLabels, { props: { target: { kind: 'emptyTreeToTree', newSha } } })
     expect(wrapper.get('[data-diff-side="before"] code').text()).toBe(DIFF_COMPARISON_COPY.emptyTree)
     await wrapper.setProps({ target: { kind: 'treeToTree', oldSha, newSha: oldSha } })
-    expect(wrapper.get('[data-diff-side="before"] code').attributes('title')).toBe(oldSha)
-    expect(wrapper.get('[data-diff-side="after"] code').attributes('title')).toBe(oldSha)
+    expect(wrapper.get('[data-diff-side="before"] code').attributes('title')).toBeUndefined()
+    expect(wrapper.get('[data-diff-side="after"] code').attributes('title')).toBeUndefined()
   })
 })

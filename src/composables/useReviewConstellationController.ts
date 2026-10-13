@@ -1,6 +1,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import GcCanvasHost from '@/components/organisms/GcCanvasHost.vue'
 import { useReviewConstellationScene } from '@/composables/useReviewConstellationScene'
+import { canvasRectContains } from '@/composables/useCanvasViewport'
 import { reviewSelectionFallback } from '@/composables/useReviewConstellationLayout'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
@@ -407,6 +408,13 @@ function focusMeasuredCanvas(stackFocus: boolean): void {
   if (stackFocus && id !== null) {
     viewport.setZoom(1)
     focusNode(id, true, false)
+  } else if (id !== null) {
+    const node = layout.value.nodes.find(candidate => candidate.id === id)
+    if (node !== undefined && !canvasRectContains(
+      viewport.visibleRect.value, nodeRect(node), REVIEW_CANVAS_FOCUS_INSETS, viewport.zoom.value,
+    )) {
+      viewport.centerOn(nodeRect(node), false, false, REVIEW_CANVAS_FOCUS_INSETS)
+    }
   }
 }
 

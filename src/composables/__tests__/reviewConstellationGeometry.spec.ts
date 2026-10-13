@@ -11,12 +11,13 @@ import {
   visibleReviewRelationEdges,
 } from '@/composables/reviewConstellationGeometry'
 import type { ReviewCanvasLayout, ReviewCanvasNode } from '@/composables/useReviewConstellationLayout'
-import { REVIEW_CANVAS_MAX_RENDERED_NODES } from '@/constants/reviewCanvas'
+import { REVIEW_CANVAS_MAX_RENDERED_EDGES, REVIEW_CANVAS_MAX_RENDERED_NODES } from '@/constants/reviewCanvas'
 import { reviewFile } from '@/tests/support/reviewAnalysisFixtures'
 
 const VISIBLE_RECT = { left: 0, top: 0, width: 400, height: 300 }
 const OFFSCREEN_X = 2000
 const NODE_COUNT = REVIEW_CANVAS_MAX_RENDERED_NODES + 2
+const EDGE_COUNT = REVIEW_CANVAS_MAX_RENDERED_EDGES + 1
 
 function node(id: string, x: number, y: number): ReviewCanvasNode {
   return { id, parentId: null, order: 0, kind: 'section', width: 40, height: 20,
@@ -76,6 +77,26 @@ describe('review constellation geometry', () => {
     expect(scene.relationEdges.length).toBeGreaterThan(0)
     expect(visibleReviewEdges(scene, VISIBLE_RECT)).toEqual([])
     expect(visibleReviewRelationEdges(scene, VISIBLE_RECT, parent.id, new Set(['relation']))).toEqual([])
+  })
+
+  it('caps eligible visible tree connectors in geometry', () => {
+    const parent = node('parent', 10, 10)
+    const children = Array.from({ length: EDGE_COUNT }, (_, index) => node(`child-${index}`, 120, 60))
+    const scene: ReviewCanvasLayout = {
+      ...layout([parent, ...children]),
+      edges: children.map((child) => ({
+        id: `parent-${child.id}`, parentId: parent.id, childId: child.id,
+        path: '', straightPath: '', explanation: null, labelX: 80, labelY: 50, labelWidth: 0,
+      })),
+    }
+    expect(scene.edges.length).toBe(EDGE_COUNT)
+    expect(scene.nodes.every((entry) => entry.x >= VISIBLE_RECT.left && entry.y >= VISIBLE_RECT.top
+      && entry.x + entry.width <= VISIBLE_RECT.left + VISIBLE_RECT.width
+      && entry.y + entry.height <= VISIBLE_RECT.top + VISIBLE_RECT.height)).toBe(true)
+    const visible = visibleReviewEdges(scene, VISIBLE_RECT)
+    expect(visible).toHaveLength(REVIEW_CANVAS_MAX_RENDERED_EDGES)
+    expect(visible[0]?.id).toBe(scene.edges[0]?.id)
+    expect(visible.at(-1)?.id).toBe(scene.edges[REVIEW_CANVAS_MAX_RENDERED_EDGES - 1]?.id)
   })
 
   it('derives labels, overview paths, and node geometry from placed nodes', () => {

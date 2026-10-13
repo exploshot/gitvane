@@ -354,6 +354,82 @@ describe('GcFlowsView', () => {
     expect((wrapper.get('input[aria-label="Package title"]').element as HTMLInputElement).value).toBe('Implement issue')
   })
 
+  it('starts a flow with the target branch chosen in the modal', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.startFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('[data-ui="flow.target-branch"]').setValue('release/qa')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    await flushPromises()
+    expect(mocks.startFlowExecution).toHaveBeenCalledWith('example', 1, expect.objectContaining({
+      repositoryPath: '/tmp/example', targetBranch: 'release/qa',
+    }))
+  })
+
+  it('resets the chosen target branch when the repository changes', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.startFlowExecution.mockResolvedValue(executionFixture())
+    const firstRepository = '/tmp/first-repository'
+    const secondRepository = '/tmp/second-repository'
+    const checkedOutBranch = 'main'
+    const previousChoice = 'release/first-repository'
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
+      repositoryPath: firstRepository, targetBranch: checkedOutBranch,
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
+    await wrapper.get('[data-ui="flow.target-branch"]').setValue(previousChoice)
+    await wrapper.setProps({ repositoryPath: secondRepository, targetBranch: checkedOutBranch })
+    expect((wrapper.get('[data-ui="flow.target-branch"]').element as HTMLInputElement).value).toBe(checkedOutBranch)
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    await flushPromises()
+    expect(mocks.startFlowExecution).toHaveBeenCalledWith('example', 1, expect.objectContaining({
+      repositoryPath: secondRepository, targetBranch: checkedOutBranch,
+    }))
+  })
+
+  it('routes a failed flow node reason to the message centre', async () => {
+    const failed = executionFixture()
+    failed.state = 'unavailable'
+    failed.events.push({ sequence: 3, nodeId: 'worker', state: 'failed',
+      outcome: 'agent isolation unavailable', attempt: 1, atMs: 3_000 })
+    mocks.listFlowExecutions.mockResolvedValue([failed])
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example', targetBranch: 'main' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(useMessagesStore().items.some(item => item.text === 'agent isolation unavailable')).toBe(true)
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).not.toContain('agent isolation unavailable')
+  })
+
+  it('keeps a user-rejected flow out of the message centre', async () => {
+    const rejected = executionFixture()
+    rejected.state = 'rejected'
+    rejected.events.push({ sequence: 4, nodeId: 'worker', state: 'failed',
+      outcome: null, attempt: 2, atMs: 4_000 })
+    mocks.listFlowExecutions.mockResolvedValue([rejected])
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('drops the latest execution when its refresh becomes unavailable', async () => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]

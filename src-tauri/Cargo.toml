@@ -75,6 +75,7 @@ diesel = { workspace = true }
 gitvane-cli = { workspace = true }
 tauri = { workspace = true, features = ["test"] }
 store = { workspace = true, features = ["test-support", "test-fixtures"] }
+workspace-runtime = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 sha2 = { workspace = true }
 syn = { workspace = true }

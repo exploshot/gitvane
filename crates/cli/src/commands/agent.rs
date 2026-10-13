@@ -1497,7 +1497,7 @@ fn model_text(snapshot: &ModelProviderSnapshot) -> String {
             account.running
         )
     }));
-    lines.join("\n")
+    format!("{}\n", lines.join("\n"))
 }
 
 fn pool_text(pool: &ModelPoolObservability) -> String {

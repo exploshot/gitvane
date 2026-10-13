@@ -4,6 +4,7 @@ import { toIpcError } from '@/utils/ipcError'
 import { applyCloneUpdate, buildCloneRequest, TERMINAL_STATUSES } from '@/stores/cloneShared'
 import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import { commands } from '@/api/ipcCommands'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import type { CloneProgressJob } from '@/stores/remoteClone'
 import type { IpcError, LocalCloneProgressEvent } from '@/types/generated/bindings'
 
@@ -69,7 +70,10 @@ export const useLocalCloneStore = defineStore('localClone', {
             if (TERMINAL_STATUSES.includes(insertedJob.status)) break
             applyCloneUpdate(insertedJob, bufferedEvent.update)
           }
-          if (TERMINAL_STATUSES.includes(insertedJob.status)) this.pruneTerminalJobs()
+          if (TERMINAL_STATUSES.includes(insertedJob.status)) {
+            if (insertedJob.status === 'succeeded') useRecentRepositories().recordRepository(insertedJob.destination)
+            this.pruneTerminalJobs()
+          }
         }
         return jobId
       } catch (reason: unknown) {
@@ -115,7 +119,10 @@ export const useLocalCloneStore = defineStore('localClone', {
       }
       if (TERMINAL_STATUSES.includes(job.status)) return
       applyCloneUpdate(job, event.update)
-      if (TERMINAL_STATUSES.includes(job.status)) this.pruneTerminalJobs()
+      if (TERMINAL_STATUSES.includes(job.status)) {
+        if (job.status === 'succeeded') useRecentRepositories().recordRepository(job.destination)
+        this.pruneTerminalJobs()
+      }
     },
     pruneTerminalJobs(): void {
       const terminalJobIds = Object.values(this.jobs)

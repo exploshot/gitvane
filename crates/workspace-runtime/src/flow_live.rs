@@ -8,8 +8,8 @@ use futures_util::stream::{self, StreamExt};
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunKind, RunState, WorktreeDisposition,
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES, RunKind,
+    RunState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
@@ -388,7 +388,7 @@ impl LiveFlowRunner {
             execution.package.repository_path.clone(),
             kind,
             task_ref,
-            IsolationClass::MicroVm,
+            self.runs.effective_isolation()?,
             input,
         )
     }

@@ -1462,9 +1462,18 @@ impl RunServices {
         Ok(Arc::clone(&self.runner))
     }
 
-    pub fn local_reviewer_available(&self) -> bool {
-        self.select_runner(IsolationClass::MicroVm).is_ok()
+    pub fn effective_isolation(&self) -> Result<IsolationClass> {
+        if self.select_runner(IsolationClass::MicroVm).is_ok()
             && self.validate_guest_launch(IsolationClass::MicroVm).is_ok()
+        {
+            return Ok(IsolationClass::MicroVm);
+        }
+        self.select_runner(IsolationClass::OsSandbox)?;
+        Ok(IsolationClass::OsSandbox)
+    }
+
+    pub fn local_reviewer_available(&self) -> bool {
+        self.effective_isolation().is_ok()
             && self.launch.resolve(LOCAL_TASK_PROFILE).is_ok()
             && self.mcp_host.is_some()
             && (!self.require_account_pool || self.account_pool.is_some())
@@ -1635,10 +1644,8 @@ impl RunServices {
         }
         let required = if self.runner_configured
             && self.runner.isolation() == IsolationClass::OsSandbox
-            && matches!(
-                request.required_isolation,
-                IsolationClass::MicroVm | IsolationClass::OsSandbox
-            ) {
+            && request.required_isolation == IsolationClass::OsSandbox
+        {
             let admission = self.scope.admit(Path::new(&request.repository_path))?;
             self.require_os_sandbox_opt_in(admission.common())?;
             IsolationClass::OsSandbox

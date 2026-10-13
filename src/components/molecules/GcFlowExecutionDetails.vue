@@ -29,7 +29,7 @@ const selectedNode = computed(() => props.execution.nodes.find(node => node.node
     <ol class="flow-node-trail">
       <li v-for="event in execution.events" :key="event.sequence" :class="{ current: selectedNodeId === event.nodeId }">
         <GcButton size="content" variant="ghost" @click="emit('selectNode', event.nodeId)">
-          {{ event.sequence }} · {{ execution.definition.nodes.find(node => node.id === event.nodeId)?.label ?? event.nodeId }} · {{ event.outcome ?? event.state }}
+          {{ event.sequence }} · {{ execution.definition.nodes.find(node => node.id === event.nodeId)?.label ?? event.nodeId }} · {{ event.state === 'failed' ? event.state : event.outcome ?? event.state }}
         </GcButton>
       </li>
     </ol>

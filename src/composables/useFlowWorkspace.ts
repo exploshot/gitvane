@@ -98,6 +98,9 @@ const packageTitle = ref('')
 const runModalOpen = ref(false)
 const packageBrief = ref('')
 const packagePlan = ref('')
+const packageTargetBranch = ref(props.targetBranch ?? '')
+watch(() => props.targetBranch, branch => { if (!runModalOpen.value) packageTargetBranch.value = branch ?? '' })
+watch(() => props.repositoryPath, () => { packageTargetBranch.value = props.targetBranch ?? '' })
 const checkpointPending = ref(false)
 let executionPoll: ReturnType<typeof setInterval> | null = null
 const simulationStep = ref(0)
@@ -176,8 +179,13 @@ const availableExecutions = computed(() => executionList.value.phase === 'availa
   ? executionList.value.executions : [])
 watch(availableExecutions, executions => {
   for (const execution of executions) {
-    if (FLOW_FAILURE_STATES.has(execution.state)) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
-      subject: FLOW_COPY.execution, identityKey: execution.id }, FLOW_COPY.operationFailed)
+    if (execution.state === 'unavailable') {
+      const failed = [...execution.events].reverse().find(event => event.state === 'failed')
+      const reason = failed?.outcome ?? FLOW_COPY.operationFailed
+      const subject = failed === undefined ? FLOW_COPY.execution : `${FLOW_COPY.execution} · ${failed.nodeId}`
+      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: execution.package.repositoryPath,
+        subject, identityKey: execution.id }, reason, null)
+    }
   }
 })
 const filteredExecutions = computed(() => availableExecutions.value.filter(execution => {
@@ -312,11 +320,11 @@ function startExecution(): void {
   const flow = record.value
   const version = flow?.versions.at(-1)?.number
   const repositoryPath = props.repositoryPath
-  const targetBranch = props.targetBranch
+  const targetBranch = packageTargetBranch.value.trim()
   const title = packageTitle.value.trim()
   const brief = packageBrief.value.trim()
   if (flow === null || version === undefined || repositoryPath === null || repositoryPath === undefined
-    || targetBranch === null || targetBranch === undefined || !title || checkpointPending.value) return
+    || !targetBranch || !title || checkpointPending.value) return
   const plan = packagePlan.value.split('\n').map(line => line.trim()).filter(Boolean)
   checkpointPending.value = true
   operationError.value = null
@@ -543,7 +551,7 @@ onBeforeUnmount(() => {
     props, phase, record, draft, query, tab, inspectorOpenByTab, editor, selectedNodeId, labelInput,
     nameDialog, newName, importOpen, importText, yamlText, yamlErrorLine, pending,
     versionYaml, choices, simulation, selectedExecutionId,
-    packageTitle, runModalOpen, packageBrief, packagePlan, checkpointPending, simulationStep,
+    packageTitle, runModalOpen, packageBrief, packagePlan, packageTargetBranch, checkpointPending, simulationStep,
     past, future, dirty, busReceipts, busReceiptsPhase, recordedRun,
     runUnavailable, filteredSummaries, selectedNode, nodeType, branchingNodes, canSaveVersion,
     simulationEvents, currentEvent, availableExecutions, filteredExecutions, selectedExecution,

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use clap::Subcommand;
 use shared_errors::{Error, FlowRejection};
 use shared_types::agent_runtime::validate_agent_run_repository_path;
-use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode, FlowPackage};
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowPackage,
+};
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::FlowService;
@@ -272,11 +274,32 @@ fn parse_package(value: &str) -> Result<FlowPackage, Error> {
 }
 
 fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<Output, Failure> {
-    Output::new(
-        command,
-        execution,
-        format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision),
-    )
+    let mut text = format!("{}\t{:?}\tr{}", execution.id, execution.state, execution.revision);
+    if command == FLOW_RUN_STATUS && execution.state == FlowExecutionState::Unavailable {
+        if let Some(node) = execution.nodes.iter().find(|node| {
+            node.node_id == execution.current_node_id && node.state == FlowNodeState::Failed
+        }) {
+            let reason = execution
+                .events
+                .iter()
+                .rev()
+                .find(|event| {
+                    event.node_id == node.node_id
+                        && event.attempt == node.attempts
+                        && event.state == FlowNodeState::Failed
+                })
+                .and_then(|event| event.outcome.as_deref());
+            if let Some(reason) = reason {
+                text.push_str(&format!(
+                    "\t{}\t{}",
+                    crate::output::terminal_safe_field(&node.node_id),
+                    crate::output::terminal_safe_field(reason)
+                ));
+            }
+        }
+    }
+    text.push('\n');
+    Output::new(command, execution, text)
 }
 
 async fn live_runner(

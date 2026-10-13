@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
@@ -164,19 +164,41 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const task = find(id)
       if (task === undefined) return
       const sequence = ++task.pollSequence
-      const result = await commands.getJobProgress(job)
-      if (!jobTimers.has(id) || result.status === 'error'
-        || result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
-      const current = find(id)
-      if (current === undefined || sequence <= current.appliedPollSequence) return
+      let result: Awaited<ReturnType<typeof commands.getJobProgress>>
+      try {
+        result = await commands.getJobProgress(job)
+      } catch (reason: unknown) {
+        failJobPoll(id, sequence, reason, ipcErrorCode(reason))
+        return
+      }
+      const current = currentPoll(id, sequence)
+      if (current === undefined) return
+      if (result.status === 'error') {
+        failJobPoll(id, sequence, result.error, result.error.code)
+        return
+      }
+      if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
       current.appliedPollSequence = sequence
       if (result.data.phase.kind === 'queued' || result.data.phase.kind === 'running') {
         setPhase(id, result.data.phase.kind)
       }
       report(id, result.data.completedUnits, result.data.totalUnits)
     }
-    jobTimers.set(id, setInterval(() => { void poll().catch(() => undefined) }, BACKGROUND_TASK_JOB_POLL_MS))
-    void poll().catch(() => undefined)
+    jobTimers.set(id, setInterval(() => { void poll() }, BACKGROUND_TASK_JOB_POLL_MS))
+  }
+
+  function currentPoll(id: BackgroundTaskId, sequence: number): BackgroundTask | undefined {
+    const task = find(id)
+    if (task === undefined || !jobTimers.has(id) || sequence <= task.appliedPollSequence) return undefined
+    return task
+  }
+
+  function failJobPoll(id: BackgroundTaskId, sequence: number, reason: unknown, code?: string): void {
+    const task = find(id)
+    if (task === undefined || currentPoll(id, sequence) === undefined) return
+    task.appliedPollSequence = sequence
+    remove(task.id)
+    recordFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
 
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
@@ -202,7 +224,6 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const task = find(id)
       if (task !== undefined) task.revealed = true
     }, BACKGROUND_TASK_REVEAL_MS))
-    if (start.job !== undefined) watchJob(id, start.job)
     return id
   }
 
@@ -220,6 +241,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined) return
     task.job = job
+  }
+
+  function submitted(id: BackgroundTaskId, job: JobId): void {
+    const task = find(id)
+    if (task === undefined || jobTimers.has(id)) return
+    setJob(id, job)
     watchJob(id, job)
   }
 
@@ -275,7 +302,6 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function recordFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string): BackgroundFailureId {
-    if (code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code)) return 0
     if (publishMessage) useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey]),
       identity: { kind: start.kind,
         subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null]) },
@@ -344,6 +370,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     try {
       const value = await run()
       const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
+      if (outcome.kind === 'settled' && start.job !== undefined) submitted(id, start.job)
       if (outcome.kind === 'settled') settle(id)
       else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null, tracking.publishMessage !== false, outcome.code)
       else abandon(id)
@@ -356,5 +383,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, queued, begin, setPhase, setJob, report, describe, settle, abandon, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, queued, begin, setPhase, setJob, submitted, report, describe, settle, abandon, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
 })

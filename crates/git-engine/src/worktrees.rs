@@ -3415,7 +3415,7 @@ fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeS
     {
         return Ok(WorktreeState { worktree: record, is_current, status: unavailable_status() });
     }
-    let path = path_as_string(worktree_path, STATE_OPERATION)?;
+    let path = record.path.clone();
     let status =
         with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
 
@@ -3469,13 +3469,18 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         }
         Err(error) => return Err(error),
     };
+    let canonical = if prunable || missing {
+        worktree.path().to_path_buf()
+    } else {
+        canonicalize_path(worktree.path(), STATE_OPERATION)?
+    };
     let unavailable_reason = if missing {
         Some(WorktreeUnavailableReason::Missing)
     } else if lock_unavailable || metadata_unavailable || head_unavailable || prunable {
         Some(worktree_unavailable_reason(worktree.path()))
     } else {
-        let path = path_as_string(worktree.path(), STATE_OPERATION)?;
-        match open_admitted_linked_worktree(worktree.path(), STATE_OPERATION) {
+        let path = path_as_string(&canonical, STATE_OPERATION)?;
+        match open_admitted_linked_worktree(&canonical, STATE_OPERATION) {
             Ok(_) => None,
             Err(
                 error @ (Error::Repo { .. }
@@ -3490,14 +3495,8 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             Err(error) => return Err(error),
         }
     };
-    let path = if prunable || missing {
-        worktree.path().to_path_buf()
-    } else {
-        canonicalize_path(worktree.path(), STATE_OPERATION)?
-    };
-
     Ok(Worktree {
-        path: path_as_string(&path, STATE_OPERATION)?,
+        path: path_as_string(&canonical, STATE_OPERATION)?,
         branch_name,
         head_oid,
         locked,

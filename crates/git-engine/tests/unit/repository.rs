@@ -3,11 +3,14 @@
 #[cfg(target_os = "macos")]
 use super::pinned_repository_config_after_pin;
 use super::{
-    across_filesystem_enabled, observed_ref_target, open_repository, open_repository_directory,
-    open_repository_worktree, repository_directories, subprocess_git_directory,
-    with_repository_binding,
+    MetadataCause, across_filesystem_enabled, metadata_changed, observed_ref_target,
+    open_repository, open_repository_directory, open_repository_worktree, repository_directories,
+    subprocess_git_directory, with_repository_binding,
 };
+#[cfg(unix)]
+use super::{MetadataMismatchContext, repository_metadata_mismatch};
 use shared_errors::Error;
+use std::path::Path;
 
 const DIRECT_REF: &str = "refs/heads/direct";
 const SYMBOLIC_REF: &str = "refs/heads/symbolic";
@@ -36,6 +39,384 @@ const GIT_DIR_SELECTION_TEST_NAME: &str =
 const ISOLATED_TEST_MARKER: &str = "1";
 const SELECTED_REMOTE_NAME: &str = "origin";
 const SELECTED_REMOTE_URL: &str = "https://example.test/selected.git";
+#[cfg(unix)]
+const EXPECTED_METADATA_MISMATCH_CONTEXTS: usize = 3;
+#[cfg(unix)]
+const EXPECTED_METADATA_MISMATCH_CHECKS_PER_CONTEXT: usize = 4;
+#[cfg(target_os = "macos")]
+const EXPECTED_METADATA_CAUSE_COUNT: usize = 61;
+#[cfg(all(unix, not(target_os = "macos")))]
+const EXPECTED_METADATA_CAUSE_COUNT: usize = 59;
+#[cfg(not(unix))]
+const EXPECTED_METADATA_CAUSE_COUNT: usize = 42;
+
+fn assert_metadata_mismatch_detail(
+    result: Result<(), Error>,
+    cause: &str,
+    role: &str,
+    path: &Path,
+) {
+    let reason = match result {
+        Err(Error::Validation { reason }) => reason,
+        other => panic!("expected metadata validation error, got {other:?}"),
+    };
+    assert_eq!(
+        reason,
+        format!("repository metadata changed: {cause} for {role} at {}", path.display())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn repository_metadata_mismatch_identifies_each_guard_and_path_role() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let expected = repository_directories(&repository).expect("repository metadata");
+    let changed_gitdir = root.path().join("changed-gitdir");
+    let changed_common = root.path().join("changed-common");
+    let observed_worktree = root.path().join("observed-worktree");
+    let contexts = [
+        (
+            MetadataMismatchContext::RegisteredWorktree,
+            [
+                "RegisteredWorktreeGitdirMetadataIdentity",
+                "RegisteredWorktreeCommonMetadataIdentity",
+                "RegisteredWorktreeWorktreeMetadataIdentity",
+            ],
+        ),
+        (
+            MetadataMismatchContext::WorktreeBinding,
+            [
+                "WorktreeBindingGitdirMetadataIdentity",
+                "WorktreeBindingCommonMetadataIdentity",
+                "WorktreeBindingWorktreeMetadataIdentity",
+            ],
+        ),
+        (
+            MetadataMismatchContext::Subprocess,
+            [
+                "SubprocessGitdirMetadataIdentity",
+                "SubprocessCommonMetadataIdentity",
+                "SubprocessWorktreeMetadataIdentity",
+            ],
+        ),
+    ];
+    assert_eq!(contexts.len(), EXPECTED_METADATA_MISMATCH_CONTEXTS);
+
+    let mut checked = 0;
+    for (context, [gitdir_cause, common_cause, worktree_cause]) in contexts {
+        let mut actual = expected.clone();
+        actual.gitdir = changed_gitdir.clone();
+        assert_metadata_mismatch_detail(
+            repository_metadata_mismatch(
+                context,
+                &actual,
+                &expected,
+                Some(&observed_worktree),
+                &checkout,
+            ),
+            gitdir_cause,
+            "Git directory",
+            &changed_gitdir,
+        );
+        checked += 1;
+
+        let mut actual = expected.clone();
+        actual.common = changed_common.clone();
+        assert_metadata_mismatch_detail(
+            repository_metadata_mismatch(
+                context,
+                &actual,
+                &expected,
+                Some(&observed_worktree),
+                &checkout,
+            ),
+            common_cause,
+            "common directory",
+            &changed_common,
+        );
+        checked += 1;
+
+        let mut actual = expected.clone();
+        actual.workdir_identity = None;
+        assert_metadata_mismatch_detail(
+            repository_metadata_mismatch(
+                context,
+                &actual,
+                &expected,
+                Some(&observed_worktree),
+                &checkout,
+            ),
+            worktree_cause,
+            "worktree",
+            &observed_worktree,
+        );
+        checked += 1;
+
+        assert_metadata_mismatch_detail(
+            repository_metadata_mismatch(context, &actual, &expected, None, &checkout),
+            worktree_cause,
+            "worktree",
+            &checkout,
+        );
+        checked += 1;
+    }
+    assert_eq!(
+        checked,
+        EXPECTED_METADATA_MISMATCH_CONTEXTS * EXPECTED_METADATA_MISMATCH_CHECKS_PER_CONTEXT
+    );
+}
+
+#[test]
+fn metadata_causes_identify_role_and_checked_path() {
+    let checked_path = Path::new("/checked/metadata/path");
+    let cases = [
+        #[cfg(unix)]
+        (MetadataCause::CacheObjectKind, "cache directory"),
+        #[cfg(not(unix))]
+        (MetadataCause::CacheObjectWritingPlatform, "cache directory"),
+        #[cfg(unix)]
+        (MetadataCause::CachePathDirectoryIdentity, "cache directory"),
+        #[cfg(not(unix))]
+        (MetadataCause::CacheVerificationPlatform, "cache directory"),
+        #[cfg(not(unix))]
+        (MetadataCause::CacheReadDatabasePlatform, "cache directory"),
+        #[cfg(not(unix))]
+        (MetadataCause::CacheReferenceWritingPlatform, "cache directory"),
+        #[cfg(unix)]
+        (MetadataCause::CacheReferenceName, "cache directory"),
+        #[cfg(unix)]
+        (MetadataCause::CacheReferenceComponents, "cache directory"),
+        #[cfg(not(unix))]
+        (MetadataCause::CacheRemoteWritingPlatform, "cache directory"),
+        #[cfg(unix)]
+        (MetadataCause::CacheRemoteUrl, "cache directory"),
+        #[cfg(not(unix))]
+        (MetadataCause::CacheOpenPlatform, "cache directory"),
+        #[cfg(not(unix))]
+        (MetadataCause::CacheCreatePlatform, "cache directory"),
+        #[cfg(unix)]
+        (MetadataCause::CreatedCacheDirectoryIdentity, "cache directory"),
+        #[cfg(unix)]
+        (MetadataCause::CacheRepositoryKind, "cache directory"),
+        #[cfg(unix)]
+        (MetadataCause::CacheObjectFanoutIdentity, "object fanout directory"),
+        #[cfg(unix)]
+        (MetadataCause::CacheObjectsDirectoryIdentity, "objects directory"),
+        #[cfg(unix)]
+        (MetadataCause::WriteGuardObjectsDirectoryIdentity, "objects directory"),
+        #[cfg(unix)]
+        (MetadataCause::CacheGitdirIdentity, "Git directory"),
+        #[cfg(unix)]
+        (MetadataCause::WriteGuardGitdirIdentity, "Git directory"),
+        (MetadataCause::BoundRepositoryGitdirIdentity, "Git directory"),
+        (MetadataCause::BoundBareCheckoutGitdirPath, "Git directory"),
+        (MetadataCause::BoundBareCheckoutGitdirIdentity, "Git directory"),
+        (MetadataCause::BoundCheckoutGitdirPath, "Git directory"),
+        (MetadataCause::BoundCheckoutGitdirIdentity, "Git directory"),
+        #[cfg(not(target_os = "macos"))]
+        (MetadataCause::PinnedRepositoryGitdirIdentity, "Git directory"),
+        #[cfg(unix)]
+        (MetadataCause::SelectedGitdirIdentity, "Git directory"),
+        #[cfg(unix)]
+        (MetadataCause::LinkedGitdirIdentity, "Git directory"),
+        #[cfg(unix)]
+        (MetadataCause::SequencerRepositoryGitdirPath, "Git directory"),
+        (MetadataCause::RegisteredWorktreeGitdirMetadataIdentity, "Git directory"),
+        (MetadataCause::WorktreeBindingGitdirMetadataIdentity, "Git directory"),
+        (MetadataCause::SubprocessGitdirMetadataIdentity, "Git directory"),
+        #[cfg(unix)]
+        (MetadataCause::CacheCommonDirectoryIdentity, "common directory"),
+        #[cfg(unix)]
+        (MetadataCause::WriteGuardCommonDirectoryIdentity, "common directory"),
+        (MetadataCause::BoundRepositoryCommonPath, "common directory"),
+        (MetadataCause::BoundRepositoryCommonIdentity, "common directory"),
+        #[cfg(not(target_os = "macos"))]
+        (MetadataCause::PinnedRepositoryCommonIdentity, "common directory"),
+        #[cfg(target_os = "macos")]
+        (MetadataCause::PinnedCommonDirectoryIdentity, "common directory"),
+        #[cfg(unix)]
+        (MetadataCause::SequencerRepositoryCommonPath, "common directory"),
+        (MetadataCause::RegisteredWorktreeCommonMetadataIdentity, "common directory"),
+        (MetadataCause::RegisteredWorktreeCommonIdentity, "common directory"),
+        (MetadataCause::WorktreeBindingCommonMetadataIdentity, "common directory"),
+        (MetadataCause::SubprocessCommonMetadataIdentity, "common directory"),
+        #[cfg(unix)]
+        (MetadataCause::WriteGuardCheckoutDirectoryIdentity, "worktree"),
+        (MetadataCause::BindingWorkdirMetadataIdentity, "worktree"),
+        (MetadataCause::BoundBareCheckoutKind, "worktree"),
+        (MetadataCause::BoundRepositoryWorkdirMissing, "worktree"),
+        (MetadataCause::BoundCheckoutWorkdirPath, "worktree"),
+        (MetadataCause::BoundCheckoutWorkdirIdentity, "worktree"),
+        (MetadataCause::BoundWorkdirPathIdentity, "worktree"),
+        (MetadataCause::BoundWorkdirInodeIdentity, "worktree"),
+        (MetadataCause::OpenedRepositoryBindingPath, "worktree"),
+        #[cfg(unix)]
+        (MetadataCause::PinnedInputWorkdirIdentity, "worktree"),
+        (MetadataCause::AdmittedCheckoutDirectoryIdentity, "worktree"),
+        (MetadataCause::AdmittedCheckoutSymlink, "worktree"),
+        (MetadataCause::AdmittedCheckoutPathIdentity, "worktree"),
+        #[cfg(unix)]
+        (MetadataCause::SequencerDirectoryIdentity, "worktree"),
+        #[cfg(unix)]
+        (MetadataCause::SequencerRepositoryWorktreeIdentity, "worktree"),
+        #[cfg(unix)]
+        (MetadataCause::SequencerDirectoryIdentityAfterOperation, "worktree"),
+        #[cfg(not(unix))]
+        (MetadataCause::SequencerPlatform, "worktree"),
+        (MetadataCause::RegisteredWorktreePathIdentity, "worktree"),
+        (MetadataCause::RegisteredWorktreeWorktreeMetadataIdentity, "worktree"),
+        #[cfg(unix)]
+        (MetadataCause::RegisteredWorktreeDirectoryIdentityAfterOperation, "worktree"),
+        (MetadataCause::WorktreeBindingWorktreeMetadataIdentity, "worktree"),
+        (MetadataCause::WorktreeBindingPath, "worktree"),
+        (MetadataCause::WorktreeBindingDirectoryIdentity, "worktree"),
+        (MetadataCause::SubprocessWorktreeMetadataIdentity, "worktree"),
+        #[cfg(unix)]
+        (MetadataCause::PinnedDescriptorDirectoryType, "pinned directory descriptor"),
+        #[cfg(not(unix))]
+        (MetadataCause::DirectoryIdentityPlatform, "directory"),
+        #[cfg(target_os = "macos")]
+        (MetadataCause::PinnedHeadSize, "HEAD file"),
+        #[cfg(target_os = "macos")]
+        (MetadataCause::PinnedConfigFileIdentity, "config file"),
+        #[cfg(unix)]
+        (MetadataCause::GitEntryType, "Git directory entry"),
+        #[cfg(target_os = "macos")]
+        (MetadataCause::PinnedDirectoryIdentity, "pinned directory"),
+    ];
+    assert_eq!(cases.len(), EXPECTED_METADATA_CAUSE_COUNT);
+    let mut observed = std::collections::HashSet::new();
+    for (cause, role) in cases {
+        let name = format!("{cause:?}");
+        assert!(observed.insert(name.clone()), "duplicate cause: {name}");
+        assert_metadata_mismatch_detail(
+            Err(metadata_changed(cause, checked_path)),
+            &name,
+            role,
+            checked_path,
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_input_rejects_unrelated_descriptor_as_worktree() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let metadata = repository_directories(&repository).expect("repository metadata");
+    let workdir_identity = metadata.workdir_identity.expect("worktree identity");
+    let binding = super::RepositoryBinding {
+        workdir: checkout.clone(),
+        resolved_workdir: checkout,
+        workdir_identity,
+        metadata,
+    };
+    let unrelated = std::fs::File::open(root.path()).expect("unrelated directory");
+    let checked_path = super::pinned_descriptor_path(&unrelated);
+    assert_metadata_mismatch_detail(
+        super::pinned_gitdir(&unrelated, &binding).map(|_| ()),
+        "PinnedInputWorkdirIdentity",
+        "worktree",
+        &checked_path,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_directory_type_reports_descriptor_path() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let file = std::fs::File::create(root.path().join("ordinary-file")).expect("file");
+    let checked_path = super::pinned_descriptor_path(&file);
+    assert_metadata_mismatch_detail(
+        super::file_identity(&file).map(|_| ()),
+        "PinnedDescriptorDirectoryType",
+        "pinned directory descriptor",
+        &checked_path,
+    );
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn pinned_repository_identity_checks_name_each_directory() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let expected = repository_directories(&repository).expect("repository metadata");
+    let unrelated_identity = super::directory_identity(root.path()).expect("unrelated identity");
+
+    let mut actual = expected.clone();
+    actual.gitdir_identity = unrelated_identity;
+    assert_metadata_mismatch_detail(
+        super::verify_pinned_repository_identity(&actual, &expected),
+        "PinnedRepositoryGitdirIdentity",
+        "Git directory",
+        actual.gitdir(),
+    );
+
+    let mut actual = expected.clone();
+    actual.common_identity = unrelated_identity;
+    assert_metadata_mismatch_detail(
+        super::verify_pinned_repository_identity(&actual, &expected),
+        "PinnedRepositoryCommonIdentity",
+        "common directory",
+        actual.common(),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sequencer_repository_metadata_checks_name_each_directory() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let expected = repository_directories(&repository).expect("repository metadata");
+    let workdir_identity = expected.workdir_identity.expect("worktree identity");
+    let checked_worktree = root.path().join("checked-worktree");
+    let mut actual = expected.clone();
+    actual.workdir_identity = None;
+    assert_metadata_mismatch_detail(
+        super::verify_sequencer_repository_metadata(
+            &actual,
+            Some(&checked_worktree),
+            &checkout,
+            workdir_identity,
+        ),
+        "SequencerRepositoryWorktreeIdentity",
+        "worktree",
+        &checked_worktree,
+    );
+
+    let mut actual = expected.clone();
+    actual.gitdir = root.path().join("checked-gitdir");
+    assert_metadata_mismatch_detail(
+        super::verify_sequencer_repository_metadata(
+            &actual,
+            Some(&checkout),
+            &checkout,
+            workdir_identity,
+        ),
+        "SequencerRepositoryGitdirPath",
+        "Git directory",
+        actual.gitdir(),
+    );
+
+    let mut actual = expected;
+    actual.common = root.path().join("checked-common");
+    assert_metadata_mismatch_detail(
+        super::verify_sequencer_repository_metadata(
+            &actual,
+            Some(&checkout),
+            &checkout,
+            workdir_identity,
+        ),
+        "SequencerRepositoryCommonPath",
+        "common directory",
+        actual.common(),
+    );
+}
 
 #[test]
 fn bound_open_accepts_git_dir_selection_with_different_inferred_workdir() {
@@ -292,7 +673,10 @@ fn local_check_cache_object_write_refuses_fanout_swap_after_pin() {
 
     assert!(matches!(
         result,
-        Err(Error::Repo { operation, .. }) if operation == super::LOCAL_CHECK_CACHE_OPERATION
+        Err(Error::Repo { operation, path: Some(path), detail })
+            if operation == super::LOCAL_CHECK_CACHE_OPERATION
+                && path == cache
+                && detail.contains(&fanout.display().to_string())
     ));
     assert!(displaced.join(suffix).is_file());
     assert!(!fanout.join(suffix).exists());
@@ -401,6 +785,50 @@ fn bound_repository_admits_registered_linked_worktree() {
         super::open_admitted_linked_worktree(&alias, OPERATION)
     });
     assert!(matches!(mismatch, Err(Error::Validation { .. })));
+}
+
+#[cfg(unix)]
+#[test]
+fn bound_repository_admits_canonical_linked_worktree_registered_through_parent_alias() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("main repository");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree id");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .expect("initial commit");
+    let actual = root.path().join("actual");
+    std::fs::create_dir(&actual).expect("actual parent");
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&actual, &alias).expect("parent alias");
+    let linked_alias = alias.join("linked");
+    repository.worktree("linked", &linked_alias, None).expect("linked worktree");
+    let linked = linked_alias.canonicalize().expect("canonical linked worktree");
+    let admitted = repository_directories(&repository).expect("main metadata");
+
+    with_repository_binding(&checkout, &admitted, || {
+        super::open_repository(linked.to_str().expect("linked path"))
+    })
+    .expect("canonical linked worktree opens");
+    let listed = with_repository_binding(&checkout, &admitted, || {
+        crate::worktrees::list_worktrees(checkout.to_str().expect("checkout path"))
+    })
+    .expect("registered worktrees list");
+    assert_eq!(listed.len(), EXPECTED_BOUND_WORKTREE_COUNT);
+    let linked_record =
+        listed.iter().find(|record| record.path == linked.to_str().expect("linked path"));
+    assert!(linked_record.is_some_and(|record| record.unavailable_reason.is_none()));
+    let alias_result = with_repository_binding(&checkout, &admitted, || {
+        super::open_repository(linked_alias.to_str().expect("alias path"))
+    });
+    assert!(matches!(
+        alias_result,
+        Err(Error::Validation { reason })
+            if reason.contains("RegisteredWorktreePathIdentity")
+                && reason.contains(linked_alias.to_str().expect("alias path"))
+    ));
 }
 
 #[cfg(unix)]
@@ -756,6 +1184,27 @@ fn bound_open_rejects_sibling_worktree_replaced_at_same_checkout_path() {
         Ok(())
     })
     .expect("bound replacement check");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_head_size_reports_checked_file() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let admitted = repository_directories(&repository).expect("admitted metadata");
+    let directory = std::fs::File::open(&checkout).expect("pinned checkout");
+    let head = admitted.gitdir().join(super::PINNED_HEAD_FILE);
+    std::fs::write(&head, vec![b'x'; super::MAX_PINNED_HEAD_BYTES + 1]).expect("oversized HEAD");
+
+    let result = with_repository_binding(&checkout, &admitted, || {
+        pinned_repository_config_after_pin(&directory, || Ok(()), |_| Ok(()))
+    });
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason })
+            if reason.contains("PinnedHeadSize") && reason.contains(&head.display().to_string())
+    ));
 }
 
 #[cfg(target_os = "macos")]

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 #[cfg(unix)]
 use std::io::Write;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -35,10 +35,375 @@ const INDEX_OPERATION: &str = "open_index";
 const STATUS_CONFIG_OPERATION: &str = "read_status_relative_paths";
 const STATUS_RELATIVE_PATHS: &str = "status.relativePaths";
 const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
-const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during the Git operation";
+#[derive(Debug, Clone, Copy)]
+enum MetadataCause {
+    #[cfg(unix)]
+    CacheObjectKind,
+    #[cfg(unix)]
+    CacheObjectFanoutIdentity,
+    #[cfg(not(unix))]
+    CacheObjectWritingPlatform,
+    #[cfg(unix)]
+    CachePathDirectoryIdentity,
+    #[cfg(unix)]
+    CacheGitdirIdentity,
+    #[cfg(unix)]
+    CacheCommonDirectoryIdentity,
+    #[cfg(unix)]
+    CacheObjectsDirectoryIdentity,
+    #[cfg(not(unix))]
+    CacheVerificationPlatform,
+    #[cfg(not(unix))]
+    CacheReadDatabasePlatform,
+    #[cfg(not(unix))]
+    CacheReferenceWritingPlatform,
+    #[cfg(unix)]
+    CacheReferenceName,
+    #[cfg(unix)]
+    CacheReferenceComponents,
+    #[cfg(not(unix))]
+    CacheRemoteWritingPlatform,
+    #[cfg(unix)]
+    CacheRemoteUrl,
+    #[cfg(unix)]
+    WriteGuardCheckoutDirectoryIdentity,
+    #[cfg(unix)]
+    WriteGuardGitdirIdentity,
+    #[cfg(unix)]
+    WriteGuardCommonDirectoryIdentity,
+    #[cfg(unix)]
+    WriteGuardObjectsDirectoryIdentity,
+    BindingWorkdirMetadataIdentity,
+    BoundRepositoryCommonPath,
+    BoundRepositoryCommonIdentity,
+    BoundRepositoryGitdirIdentity,
+    BoundBareCheckoutKind,
+    BoundBareCheckoutGitdirPath,
+    BoundBareCheckoutGitdirIdentity,
+    BoundRepositoryWorkdirMissing,
+    BoundCheckoutWorkdirPath,
+    BoundCheckoutWorkdirIdentity,
+    BoundCheckoutGitdirPath,
+    BoundCheckoutGitdirIdentity,
+    BoundWorkdirPathIdentity,
+    BoundWorkdirInodeIdentity,
+    #[cfg(unix)]
+    PinnedDescriptorDirectoryType,
+    #[cfg(not(unix))]
+    DirectoryIdentityPlatform,
+    OpenedRepositoryBindingPath,
+    #[cfg(not(target_os = "macos"))]
+    PinnedRepositoryGitdirIdentity,
+    #[cfg(not(target_os = "macos"))]
+    PinnedRepositoryCommonIdentity,
+    #[cfg(target_os = "macos")]
+    PinnedCommonDirectoryIdentity,
+    #[cfg(target_os = "macos")]
+    PinnedHeadSize,
+    #[cfg(target_os = "macos")]
+    PinnedConfigFileIdentity,
+    #[cfg(unix)]
+    PinnedInputWorkdirIdentity,
+    #[cfg(unix)]
+    SelectedGitdirIdentity,
+    #[cfg(unix)]
+    GitEntryType,
+    #[cfg(unix)]
+    LinkedGitdirIdentity,
+    #[cfg(target_os = "macos")]
+    PinnedDirectoryIdentity,
+    #[cfg(not(unix))]
+    CacheOpenPlatform,
+    #[cfg(not(unix))]
+    CacheCreatePlatform,
+    #[cfg(unix)]
+    CreatedCacheDirectoryIdentity,
+    #[cfg(unix)]
+    CacheRepositoryKind,
+    AdmittedCheckoutDirectoryIdentity,
+    AdmittedCheckoutSymlink,
+    AdmittedCheckoutPathIdentity,
+    #[cfg(unix)]
+    SequencerDirectoryIdentity,
+    #[cfg(unix)]
+    SequencerRepositoryWorktreeIdentity,
+    #[cfg(unix)]
+    SequencerRepositoryGitdirPath,
+    #[cfg(unix)]
+    SequencerRepositoryCommonPath,
+    #[cfg(unix)]
+    SequencerDirectoryIdentityAfterOperation,
+    #[cfg(not(unix))]
+    SequencerPlatform,
+    RegisteredWorktreePathIdentity,
+    RegisteredWorktreeGitdirMetadataIdentity,
+    RegisteredWorktreeCommonMetadataIdentity,
+    RegisteredWorktreeWorktreeMetadataIdentity,
+    RegisteredWorktreeCommonIdentity,
+    #[cfg(unix)]
+    RegisteredWorktreeDirectoryIdentityAfterOperation,
+    WorktreeBindingGitdirMetadataIdentity,
+    WorktreeBindingCommonMetadataIdentity,
+    WorktreeBindingWorktreeMetadataIdentity,
+    WorktreeBindingPath,
+    WorktreeBindingDirectoryIdentity,
+    SubprocessGitdirMetadataIdentity,
+    SubprocessCommonMetadataIdentity,
+    SubprocessWorktreeMetadataIdentity,
+}
+
+#[derive(Clone, Copy)]
+enum MetadataMismatchContext {
+    RegisteredWorktree,
+    WorktreeBinding,
+    Subprocess,
+}
+
+#[derive(Clone, Copy)]
+enum MetadataMismatchRole {
+    GitDirectory,
+    CommonDirectory,
+    Worktree,
+}
+
+#[derive(Clone, Copy)]
+enum MetadataPathRole {
+    GitDirectory,
+    CommonDirectory,
+    Worktree,
+    CacheDirectory,
+    #[cfg(unix)]
+    ObjectsDirectory,
+    #[cfg(unix)]
+    ObjectFanoutDirectory,
+    #[cfg(unix)]
+    GitDirectoryEntry,
+    #[cfg(target_os = "macos")]
+    HeadFile,
+    #[cfg(target_os = "macos")]
+    ConfigFile,
+    #[cfg(target_os = "macos")]
+    PinnedDirectory,
+    #[cfg(unix)]
+    PinnedDirectoryDescriptor,
+    #[cfg(not(unix))]
+    Directory,
+}
+
+impl MetadataPathRole {
+    fn description(self) -> &'static str {
+        match self {
+            Self::GitDirectory => "Git directory",
+            Self::CommonDirectory => "common directory",
+            Self::Worktree => "worktree",
+            Self::CacheDirectory => "cache directory",
+            #[cfg(unix)]
+            Self::ObjectsDirectory => "objects directory",
+            #[cfg(unix)]
+            Self::ObjectFanoutDirectory => "object fanout directory",
+            #[cfg(unix)]
+            Self::GitDirectoryEntry => "Git directory entry",
+            #[cfg(target_os = "macos")]
+            Self::HeadFile => "HEAD file",
+            #[cfg(target_os = "macos")]
+            Self::ConfigFile => "config file",
+            #[cfg(target_os = "macos")]
+            Self::PinnedDirectory => "pinned directory",
+            #[cfg(unix)]
+            Self::PinnedDirectoryDescriptor => "pinned directory descriptor",
+            #[cfg(not(unix))]
+            Self::Directory => "directory",
+        }
+    }
+}
+
+impl MetadataCause {
+    fn path_role(self) -> MetadataPathRole {
+        match self {
+            #[cfg(unix)]
+            Self::CacheObjectFanoutIdentity => MetadataPathRole::ObjectFanoutDirectory,
+            #[cfg(unix)]
+            Self::CacheObjectsDirectoryIdentity | Self::WriteGuardObjectsDirectoryIdentity => {
+                MetadataPathRole::ObjectsDirectory
+            }
+            Self::BoundRepositoryGitdirIdentity
+            | Self::BoundBareCheckoutGitdirPath
+            | Self::BoundBareCheckoutGitdirIdentity
+            | Self::BoundCheckoutGitdirPath
+            | Self::BoundCheckoutGitdirIdentity
+            | Self::RegisteredWorktreeGitdirMetadataIdentity
+            | Self::WorktreeBindingGitdirMetadataIdentity
+            | Self::SubprocessGitdirMetadataIdentity => MetadataPathRole::GitDirectory,
+            #[cfg(unix)]
+            Self::CacheGitdirIdentity
+            | Self::WriteGuardGitdirIdentity
+            | Self::SelectedGitdirIdentity
+            | Self::LinkedGitdirIdentity
+            | Self::SequencerRepositoryGitdirPath => MetadataPathRole::GitDirectory,
+            #[cfg(not(target_os = "macos"))]
+            Self::PinnedRepositoryGitdirIdentity => MetadataPathRole::GitDirectory,
+            Self::BoundRepositoryCommonPath
+            | Self::BoundRepositoryCommonIdentity
+            | Self::RegisteredWorktreeCommonMetadataIdentity
+            | Self::RegisteredWorktreeCommonIdentity
+            | Self::WorktreeBindingCommonMetadataIdentity
+            | Self::SubprocessCommonMetadataIdentity => MetadataPathRole::CommonDirectory,
+            #[cfg(unix)]
+            Self::CacheCommonDirectoryIdentity
+            | Self::WriteGuardCommonDirectoryIdentity
+            | Self::SequencerRepositoryCommonPath => MetadataPathRole::CommonDirectory,
+            #[cfg(target_os = "macos")]
+            Self::PinnedCommonDirectoryIdentity => MetadataPathRole::CommonDirectory,
+            #[cfg(not(target_os = "macos"))]
+            Self::PinnedRepositoryCommonIdentity => MetadataPathRole::CommonDirectory,
+            Self::BindingWorkdirMetadataIdentity
+            | Self::BoundBareCheckoutKind
+            | Self::BoundRepositoryWorkdirMissing
+            | Self::BoundCheckoutWorkdirPath
+            | Self::BoundCheckoutWorkdirIdentity
+            | Self::BoundWorkdirPathIdentity
+            | Self::BoundWorkdirInodeIdentity
+            | Self::OpenedRepositoryBindingPath
+            | Self::AdmittedCheckoutDirectoryIdentity
+            | Self::AdmittedCheckoutSymlink
+            | Self::AdmittedCheckoutPathIdentity
+            | Self::RegisteredWorktreePathIdentity
+            | Self::RegisteredWorktreeWorktreeMetadataIdentity
+            | Self::WorktreeBindingWorktreeMetadataIdentity
+            | Self::WorktreeBindingPath
+            | Self::WorktreeBindingDirectoryIdentity
+            | Self::SubprocessWorktreeMetadataIdentity => MetadataPathRole::Worktree,
+            #[cfg(unix)]
+            Self::WriteGuardCheckoutDirectoryIdentity
+            | Self::PinnedInputWorkdirIdentity
+            | Self::SequencerDirectoryIdentity
+            | Self::SequencerRepositoryWorktreeIdentity
+            | Self::SequencerDirectoryIdentityAfterOperation
+            | Self::RegisteredWorktreeDirectoryIdentityAfterOperation => MetadataPathRole::Worktree,
+            #[cfg(not(unix))]
+            Self::SequencerPlatform => MetadataPathRole::Worktree,
+            #[cfg(unix)]
+            Self::PinnedDescriptorDirectoryType => MetadataPathRole::PinnedDirectoryDescriptor,
+            #[cfg(not(unix))]
+            Self::DirectoryIdentityPlatform => MetadataPathRole::Directory,
+            #[cfg(target_os = "macos")]
+            Self::PinnedHeadSize => MetadataPathRole::HeadFile,
+            #[cfg(target_os = "macos")]
+            Self::PinnedConfigFileIdentity => MetadataPathRole::ConfigFile,
+            #[cfg(unix)]
+            Self::GitEntryType => MetadataPathRole::GitDirectoryEntry,
+            #[cfg(target_os = "macos")]
+            Self::PinnedDirectoryIdentity => MetadataPathRole::PinnedDirectory,
+            #[cfg(unix)]
+            Self::CacheObjectKind
+            | Self::CachePathDirectoryIdentity
+            | Self::CacheReferenceName
+            | Self::CacheReferenceComponents
+            | Self::CacheRemoteUrl
+            | Self::CreatedCacheDirectoryIdentity
+            | Self::CacheRepositoryKind => MetadataPathRole::CacheDirectory,
+            #[cfg(not(unix))]
+            Self::CacheObjectWritingPlatform
+            | Self::CacheVerificationPlatform
+            | Self::CacheReadDatabasePlatform
+            | Self::CacheReferenceWritingPlatform
+            | Self::CacheRemoteWritingPlatform
+            | Self::CacheOpenPlatform
+            | Self::CacheCreatePlatform => MetadataPathRole::CacheDirectory,
+        }
+    }
+}
+
+fn metadata_change_detail(cause: MetadataCause, path: &Path) -> String {
+    format!(
+        "repository metadata changed: {cause:?} for {} at {}",
+        cause.path_role().description(),
+        path.display()
+    )
+}
+
+fn metadata_changed(cause: MetadataCause, path: &Path) -> Error {
+    Error::Validation { reason: metadata_change_detail(cause, path) }
+}
+
+fn metadata_mismatch_changed(
+    context: MetadataMismatchContext,
+    role: MetadataMismatchRole,
+    path: &Path,
+) -> Error {
+    let cause = match (context, role) {
+        (MetadataMismatchContext::RegisteredWorktree, MetadataMismatchRole::GitDirectory) => {
+            MetadataCause::RegisteredWorktreeGitdirMetadataIdentity
+        }
+        (MetadataMismatchContext::RegisteredWorktree, MetadataMismatchRole::CommonDirectory) => {
+            MetadataCause::RegisteredWorktreeCommonMetadataIdentity
+        }
+        (MetadataMismatchContext::RegisteredWorktree, MetadataMismatchRole::Worktree) => {
+            MetadataCause::RegisteredWorktreeWorktreeMetadataIdentity
+        }
+        (MetadataMismatchContext::WorktreeBinding, MetadataMismatchRole::GitDirectory) => {
+            MetadataCause::WorktreeBindingGitdirMetadataIdentity
+        }
+        (MetadataMismatchContext::WorktreeBinding, MetadataMismatchRole::CommonDirectory) => {
+            MetadataCause::WorktreeBindingCommonMetadataIdentity
+        }
+        (MetadataMismatchContext::WorktreeBinding, MetadataMismatchRole::Worktree) => {
+            MetadataCause::WorktreeBindingWorktreeMetadataIdentity
+        }
+        (MetadataMismatchContext::Subprocess, MetadataMismatchRole::GitDirectory) => {
+            MetadataCause::SubprocessGitdirMetadataIdentity
+        }
+        (MetadataMismatchContext::Subprocess, MetadataMismatchRole::CommonDirectory) => {
+            MetadataCause::SubprocessCommonMetadataIdentity
+        }
+        (MetadataMismatchContext::Subprocess, MetadataMismatchRole::Worktree) => {
+            MetadataCause::SubprocessWorktreeMetadataIdentity
+        }
+    };
+    metadata_changed(cause, path)
+}
+
+fn repository_metadata_mismatch(
+    context: MetadataMismatchContext,
+    actual: &RepositoryMetadata,
+    expected: &RepositoryMetadata,
+    workdir: Option<&Path>,
+    expected_workdir: &Path,
+) -> Result<(), Error> {
+    if actual.gitdir != expected.gitdir || actual.gitdir_identity != expected.gitdir_identity {
+        return Err(metadata_mismatch_changed(
+            context,
+            MetadataMismatchRole::GitDirectory,
+            actual.gitdir(),
+        ));
+    }
+    if actual.common != expected.common || actual.common_identity != expected.common_identity {
+        return Err(metadata_mismatch_changed(
+            context,
+            MetadataMismatchRole::CommonDirectory,
+            actual.common(),
+        ));
+    }
+    if actual.workdir_identity != expected.workdir_identity {
+        let checked_workdir = match workdir {
+            Some(path) => path,
+            None => expected_workdir,
+        };
+        return Err(metadata_mismatch_changed(
+            context,
+            MetadataMismatchRole::Worktree,
+            checked_workdir,
+        ));
+    }
+    Ok(())
+}
+
+fn cache_metadata_changed(cause: MetadataCause, cache: &Path, checked: &Path) -> Error {
+    local_check_cache_error(cache, metadata_change_detail(cause, checked))
+}
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const OPEN_OPERATION: &str = "open";
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
 #[cfg(unix)]
@@ -106,7 +471,11 @@ impl LocalCheckCacheRepository {
 
             self.verify()?;
             if !kind.is_loose() {
-                return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+                return Err(cache_metadata_changed(
+                    MetadataCause::CacheObjectKind,
+                    &self.path,
+                    &self.path,
+                ));
             }
             let oid = Oid::hash_object_ext(kind, data, self.repository.object_format())
                 .map_err(|error| self.cache_io(error))?;
@@ -170,7 +539,11 @@ impl LocalCheckCacheRepository {
                 .map_err(|error| self.cache_io(error))?,
             );
             if file_identity(&current)? != file_identity(&fanout)? {
-                return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+                return Err(cache_metadata_changed(
+                    MetadataCause::CacheObjectFanoutIdentity,
+                    &self.path,
+                    &self.path.join(OBJECTS_DIRECTORY_NAME).join(prefix),
+                ));
             }
             self.verify()?;
             Ok(oid)
@@ -178,7 +551,11 @@ impl LocalCheckCacheRepository {
         #[cfg(not(unix))]
         {
             let _ = after_pin;
-            Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+            Err(cache_metadata_changed(
+                MetadataCause::CacheObjectWritingPlatform,
+                &self.path,
+                &self.path,
+            ))
         }
     }
 
@@ -190,23 +567,33 @@ impl LocalCheckCacheRepository {
                     .map_err(|error| local_check_cache_error(&self.path, error.to_string()))
             };
             let expected = identity(&self.pin)?;
-            for directory in
-                [self.path.as_path(), self.repository.path(), self.repository.commondir()]
-            {
+            for (directory, cause) in [
+                (self.path.as_path(), MetadataCause::CachePathDirectoryIdentity),
+                (self.repository.path(), MetadataCause::CacheGitdirIdentity),
+                (self.repository.commondir(), MetadataCause::CacheCommonDirectoryIdentity),
+            ] {
                 let actual = open_local_check_cache_directory(directory)?;
                 if identity(&actual)? != expected {
-                    return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+                    return Err(cache_metadata_changed(cause, &self.path, directory));
                 }
             }
             let objects =
                 open_local_check_cache_directory(&self.path.join(OBJECTS_DIRECTORY_NAME))?;
             if identity(&objects)? != identity(&self.objects_pin)? {
-                return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+                return Err(cache_metadata_changed(
+                    MetadataCause::CacheObjectsDirectoryIdentity,
+                    &self.path,
+                    &self.path.join(OBJECTS_DIRECTORY_NAME),
+                ));
             }
             Ok(())
         }
         #[cfg(not(unix))]
-        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+        Err(cache_metadata_changed(
+            MetadataCause::CacheVerificationPlatform,
+            &self.path,
+            &self.path,
+        ))
     }
 
     pub(crate) fn attach_pinned_read_database(&self) -> Result<(), Error> {
@@ -228,7 +615,11 @@ impl LocalCheckCacheRepository {
             self.verify()
         }
         #[cfg(not(unix))]
-        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+        Err(cache_metadata_changed(
+            MetadataCause::CacheReadDatabasePlatform,
+            &self.path,
+            &self.path,
+        ))
     }
 
     pub(crate) fn update_reference(&self, name: &str, oid: Oid) -> Result<(), Error> {
@@ -236,7 +627,11 @@ impl LocalCheckCacheRepository {
         #[cfg(unix)]
         self.write_pinned_reference(name, oid)?;
         #[cfg(not(unix))]
-        return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+        return Err(cache_metadata_changed(
+            MetadataCause::CacheReferenceWritingPlatform,
+            &self.path,
+            &self.path,
+        ));
         self.verify()
     }
 
@@ -245,7 +640,11 @@ impl LocalCheckCacheRepository {
         use rustix::fs::{Mode, OFlags, mkdirat, openat};
 
         if !name.starts_with("refs/") || !git2::Reference::is_valid_name(name) {
-            return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+            return Err(cache_metadata_changed(
+                MetadataCause::CacheReferenceName,
+                &self.path,
+                &self.path,
+            ));
         }
         let mut directory = self.pin.try_clone().map_err(|error| self.cache_io(error))?;
         let mut parts = name.split('/').peekable();
@@ -270,7 +669,7 @@ impl LocalCheckCacheRepository {
                 .map_err(|error| self.cache_io(error))?,
             );
         }
-        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+        Err(cache_metadata_changed(MetadataCause::CacheReferenceComponents, &self.path, &self.path))
     }
 
     pub(crate) fn add_remote(&self, url: &str) -> Result<(), Error> {
@@ -278,7 +677,11 @@ impl LocalCheckCacheRepository {
         #[cfg(unix)]
         self.write_pinned_remote(url)?;
         #[cfg(not(unix))]
-        return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+        return Err(cache_metadata_changed(
+            MetadataCause::CacheRemoteWritingPlatform,
+            &self.path,
+            &self.path,
+        ));
         self.verify()
     }
 
@@ -287,7 +690,11 @@ impl LocalCheckCacheRepository {
         use rustix::fs::{Mode, OFlags, openat};
 
         if url.chars().any(char::is_control) {
-            return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+            return Err(cache_metadata_changed(
+                MetadataCause::CacheRemoteUrl,
+                &self.path,
+                &self.path,
+            ));
         }
         let quoted_url = url.replace('\\', "\\\\").replace('"', "\\\"");
         let mut original = std::fs::File::from(
@@ -407,14 +814,14 @@ impl LinkedWorktreeWriteGuard {
     }
 
     pub(crate) fn verify(&self) -> Result<(), Error> {
-        for (path, pin) in [
-            (&self.workdir, &self.workdir_pin),
-            (&self.gitdir, &self.gitdir_pin),
-            (&self.common, &self.common_pin),
-            (&self.objects, &self.objects_pin),
+        for (path, pin, cause) in [
+            (&self.workdir, &self.workdir_pin, MetadataCause::WriteGuardCheckoutDirectoryIdentity),
+            (&self.gitdir, &self.gitdir_pin, MetadataCause::WriteGuardGitdirIdentity),
+            (&self.common, &self.common_pin, MetadataCause::WriteGuardCommonDirectoryIdentity),
+            (&self.objects, &self.objects_pin, MetadataCause::WriteGuardObjectsDirectoryIdentity),
         ] {
             if directory_identity(path)? != file_identity(pin)? {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+                return Err(metadata_changed(cause, path.as_path()));
             }
         }
         Ok(())
@@ -536,7 +943,7 @@ pub fn with_repository_binding<T>(
     if metadata.workdir_identity != Some(workdir_identity)
         && !(metadata.workdir_identity.is_none() && metadata.gitdir == resolved_workdir)
     {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::BindingWorkdirMetadataIdentity, workdir));
     }
     let current = RepositoryBinding {
         workdir: workdir.to_path_buf(),
@@ -557,41 +964,75 @@ fn validate_bound_repository(
 ) -> Result<(), Error> {
     validate_bound_workdir(binding)?;
     let metadata = repository_directories(repository)?;
-    if metadata.common != binding.metadata.common
-        || metadata.common_identity != binding.metadata.common_identity
-        || (metadata.gitdir == binding.metadata.gitdir
-            && metadata.gitdir_identity != binding.metadata.gitdir_identity)
+    if metadata.common != binding.metadata.common {
+        return Err(metadata_changed(MetadataCause::BoundRepositoryCommonPath, metadata.common()));
+    }
+    if metadata.common_identity != binding.metadata.common_identity {
+        return Err(metadata_changed(
+            MetadataCause::BoundRepositoryCommonIdentity,
+            metadata.common(),
+        ));
+    }
+    if metadata.gitdir == binding.metadata.gitdir
+        && metadata.gitdir_identity != binding.metadata.gitdir_identity
     {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(
+            MetadataCause::BoundRepositoryGitdirIdentity,
+            metadata.gitdir(),
+        ));
     }
     let requested_checkout = requested_path
         .canonicalize()
         .map_err(|error| repository_directory_error(requested_path, error))?
         == binding.resolved_workdir;
     if requested_checkout && binding.metadata.workdir_identity.is_none() {
-        if !repository.is_bare()
-            || repository.workdir().is_some()
-            || metadata.gitdir != binding.metadata.gitdir
-            || metadata.gitdir_identity != binding.metadata.gitdir_identity
-        {
-            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        if !repository.is_bare() || repository.workdir().is_some() {
+            return Err(metadata_changed(MetadataCause::BoundBareCheckoutKind, requested_path));
+        }
+        if metadata.gitdir != binding.metadata.gitdir {
+            return Err(metadata_changed(
+                MetadataCause::BoundBareCheckoutGitdirPath,
+                metadata.gitdir(),
+            ));
+        }
+        if metadata.gitdir_identity != binding.metadata.gitdir_identity {
+            return Err(metadata_changed(
+                MetadataCause::BoundBareCheckoutGitdirIdentity,
+                metadata.gitdir(),
+            ));
         }
         return Ok(());
     }
     if requested_checkout || metadata.workdir_identity == Some(binding.workdir_identity) {
         let opened_workdir = repository
             .workdir()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?
+            .ok_or_else(|| {
+                metadata_changed(MetadataCause::BoundRepositoryWorkdirMissing, requested_path)
+            })?
             .canonicalize()
             .map_err(|error| {
                 repository_directory_error(binding.resolved_workdir.as_path(), error)
             })?;
-        if opened_workdir != binding.resolved_workdir
-            || metadata.workdir_identity != Some(binding.workdir_identity)
-            || metadata.gitdir != binding.metadata.gitdir
-            || metadata.gitdir_identity != binding.metadata.gitdir_identity
-        {
-            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        if opened_workdir != binding.resolved_workdir {
+            return Err(metadata_changed(MetadataCause::BoundCheckoutWorkdirPath, &opened_workdir));
+        }
+        if metadata.workdir_identity != Some(binding.workdir_identity) {
+            return Err(metadata_changed(
+                MetadataCause::BoundCheckoutWorkdirIdentity,
+                &opened_workdir,
+            ));
+        }
+        if metadata.gitdir != binding.metadata.gitdir {
+            return Err(metadata_changed(
+                MetadataCause::BoundCheckoutGitdirPath,
+                metadata.gitdir(),
+            ));
+        }
+        if metadata.gitdir_identity != binding.metadata.gitdir_identity {
+            return Err(metadata_changed(
+                MetadataCause::BoundCheckoutGitdirIdentity,
+                metadata.gitdir(),
+            ));
         }
     }
     Ok(())
@@ -603,10 +1044,10 @@ fn validate_bound_workdir(binding: &RepositoryBinding) -> Result<(), Error> {
         .canonicalize()
         .map_err(|error| repository_directory_error(&binding.workdir, error))?;
     if resolved != binding.resolved_workdir {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::BoundWorkdirPathIdentity, &binding.workdir));
     }
     if directory_identity(&binding.workdir)? != binding.workdir_identity {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::BoundWorkdirInodeIdentity, &binding.workdir));
     }
     Ok(())
 }
@@ -709,14 +1150,22 @@ fn file_identity(file: &std::fs::File) -> Result<RepositoryFileIdentity, Error> 
         detail: error.to_string(),
     })?;
     if !metadata.is_dir() {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(
+            MetadataCause::PinnedDescriptorDirectoryType,
+            &pinned_descriptor_path(file),
+        ));
     }
     Ok(RepositoryFileIdentity { device: metadata.dev(), inode: metadata.ino() })
 }
 
+#[cfg(unix)]
+fn pinned_descriptor_path(file: &std::fs::File) -> PathBuf {
+    Path::new(FD_DIRECTORY_PREFIX).join(file.as_raw_fd().to_string())
+}
+
 #[cfg(not(unix))]
 fn directory_identity(_path: &Path) -> Result<RepositoryFileIdentity, Error> {
-    Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })
+    Err(metadata_changed(MetadataCause::DirectoryIdentityPlatform, _path))
 }
 
 pub fn discover_repository_root(
@@ -942,7 +1391,7 @@ pub fn take_read_open_time() -> Duration {
 fn open_repository_at_inner(path: &Path) -> Result<Repository, Error> {
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         if binding.borrow().as_ref().is_some_and(|bound| bound.resolved_workdir != path) {
-            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            return Err(metadata_changed(MetadataCause::OpenedRepositoryBindingPath, path));
         }
         Ok(())
     })?;
@@ -1068,12 +1517,28 @@ pub(crate) fn open_pinned_repository(directory: &std::fs::File) -> Result<Reposi
     )
     .map_err(|_| Error::RepositoryPathUnavailable { path: expected.workdir.clone() })?;
     let actual = repository_directories(&repository)?;
-    if actual.gitdir_identity != expected.metadata.gitdir_identity
-        || actual.common_identity != expected.metadata.common_identity
-    {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-    }
+    verify_pinned_repository_identity(&actual, &expected.metadata)?;
     Ok(repository)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn verify_pinned_repository_identity(
+    actual: &RepositoryMetadata,
+    expected: &RepositoryMetadata,
+) -> Result<(), Error> {
+    if actual.gitdir_identity != expected.gitdir_identity {
+        return Err(metadata_changed(
+            MetadataCause::PinnedRepositoryGitdirIdentity,
+            actual.gitdir(),
+        ));
+    }
+    if actual.common_identity != expected.common_identity {
+        return Err(metadata_changed(
+            MetadataCause::PinnedRepositoryCommonIdentity,
+            actual.common(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1106,7 +1571,10 @@ fn pinned_repository_config_after_pin<T>(
         let common = std::fs::File::open(expected.metadata.common())
             .map_err(|error| repository_directory_error(expected.metadata.common(), error))?;
         if file_identity(&common)? != expected.metadata.common_identity {
-            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            return Err(metadata_changed(
+                MetadataCause::PinnedCommonDirectoryIdentity,
+                expected.metadata.common(),
+            ));
         }
         common
     };
@@ -1133,7 +1601,10 @@ fn pinned_repository_config_after_pin<T>(
         .read_to_string(&mut head)
         .map_err(repository_metadata_io)?;
     if head.len() > MAX_PINNED_HEAD_BYTES {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(
+            MetadataCause::PinnedHeadSize,
+            &expected.metadata.gitdir().join(PINNED_HEAD_FILE),
+        ));
     }
     after_pin()?;
     let repository = Repository::config_context(expected.metadata.gitdir(), &head)
@@ -1223,7 +1694,7 @@ fn confirm_pinned_config_file_path(file: &std::fs::File, path: &Path) -> Result<
         || pinned.dev() != current.dev()
         || pinned.ino() != current.ino()
     {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::PinnedConfigFileIdentity, path));
     }
     Ok(())
 }
@@ -1257,7 +1728,10 @@ fn pinned_gitdir(
         return directory.try_clone().map_err(repository_metadata_io);
     }
     if metadata.workdir_identity != Some(identity) {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(
+            MetadataCause::PinnedInputWorkdirIdentity,
+            &pinned_descriptor_path(directory),
+        ));
     }
     let selected = REPOSITORY_SELECTION.get().is_some_and(|selection| {
         selection.root == binding.resolved_workdir
@@ -1267,7 +1741,7 @@ fn pinned_gitdir(
         let gitdir = std::fs::File::open(metadata.gitdir())
             .map_err(|error| repository_directory_error(metadata.gitdir(), error))?;
         if file_identity(&gitdir)? != metadata.gitdir_identity {
-            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            return Err(metadata_changed(MetadataCause::SelectedGitdirIdentity, metadata.gitdir()));
         }
         return Ok(gitdir);
     }
@@ -1292,10 +1766,13 @@ fn pinned_gitdir(
         std::fs::File::open(metadata.gitdir())
             .map_err(|error| repository_directory_error(metadata.gitdir(), error))?
     } else {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(
+            MetadataCause::GitEntryType,
+            &binding.resolved_workdir.join(GIT_DIRECTORY_ENTRY),
+        ));
     };
     if file_identity(&gitdir)? != metadata.gitdir_identity {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::LinkedGitdirIdentity, metadata.gitdir()));
     }
     Ok(gitdir)
 }
@@ -1323,7 +1800,7 @@ pub fn confirm_pinned_directory_path(_pin: &std::fs::File, _path: &Path) -> Resu
 #[cfg(target_os = "macos")]
 pub fn confirm_pinned_directory_path(pin: &std::fs::File, path: &Path) -> Result<(), Error> {
     if directory_identity(path)? != file_identity(pin)? {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::PinnedDirectoryIdentity, path));
     }
     Ok(())
 }
@@ -1374,7 +1851,7 @@ pub(crate) fn open_local_check_cache_repository(
         Repository::open_bare(candidate)
     });
     #[cfg(not(unix))]
-    Err(local_check_cache_error(path, REPOSITORY_METADATA_CHANGED))
+    Err(cache_metadata_changed(MetadataCause::CacheOpenPlatform, path, path))
 }
 
 pub(crate) fn open_or_create_local_check_cache_repository(
@@ -1384,7 +1861,7 @@ pub(crate) fn open_or_create_local_check_cache_repository(
     #[cfg(unix)]
     return open_or_create_local_check_cache_repository_with(destination, name, || {});
     #[cfg(not(unix))]
-    Err(local_check_cache_error(destination, REPOSITORY_METADATA_CHANGED))
+    Err(cache_metadata_changed(MetadataCause::CacheCreatePlatform, destination, destination))
 }
 
 #[cfg(unix)]
@@ -1419,7 +1896,11 @@ fn open_or_create_local_check_cache_repository_with(
     }
     let guarded = open_local_check_cache_repository(&target)?;
     if file_identity(&pin)? != file_identity(&guarded.pin)? {
-        return Err(local_check_cache_error(&target, REPOSITORY_METADATA_CHANGED));
+        return Err(cache_metadata_changed(
+            MetadataCause::CreatedCacheDirectoryIdentity,
+            &target,
+            &target,
+        ));
     }
     guarded.verify()?;
     Ok(guarded)
@@ -1476,7 +1957,7 @@ fn open_local_check_cache_repository_with(
     let repository =
         open(path).map_err(|error| local_check_cache_error(path, error.to_string()))?;
     if !repository.is_bare() || repository.workdir().is_some() {
-        return Err(local_check_cache_error(path, REPOSITORY_METADATA_CHANGED));
+        return Err(cache_metadata_changed(MetadataCause::CacheRepositoryKind, path, path));
     }
     let pinned_path = pinned_directory_path(&pinned)?;
     let objects_pin = open_local_check_cache_directory(&pinned_path.join(OBJECTS_DIRECTORY_NAME))?;
@@ -1552,15 +2033,16 @@ pub(crate) fn with_admitted_worktree<T>(
     if requested == outer.resolved_workdir {
         let path_metadata =
             path.symlink_metadata().map_err(|error| repository_directory_error(path, error))?;
-        if path_metadata.file_type().is_symlink()
-            || directory_identity(&requested)? != outer.workdir_identity
-        {
-            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        if path_metadata.file_type().is_symlink() {
+            return Err(metadata_changed(MetadataCause::AdmittedCheckoutSymlink, path));
+        }
+        if directory_identity(&requested)? != outer.workdir_identity {
+            return Err(metadata_changed(MetadataCause::AdmittedCheckoutDirectoryIdentity, path));
         }
         return action();
     }
     if path == outer.workdir.as_path() {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::AdmittedCheckoutPathIdentity, path));
     }
     if crate::is_retained_rebase_sequencer_path(&outer.metadata.gitdir, &requested) {
         #[cfg(unix)]
@@ -1579,16 +2061,19 @@ pub(crate) fn with_admitted_worktree<T>(
                 &requested,
                 &directory,
             )? {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+                return Err(metadata_changed(
+                    MetadataCause::SequencerDirectoryIdentity,
+                    &requested,
+                ));
             }
             let repository = crate::rebase::open_sequencer_repository(&requested, operation)?;
             let metadata = repository_directories(&repository)?;
-            if metadata.workdir_identity != Some(requested_identity)
-                || metadata.gitdir != requested.join(GIT_DIRECTORY_ENTRY)
-                || metadata.common != metadata.gitdir
-            {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-            }
+            verify_sequencer_repository_metadata(
+                &metadata,
+                repository.workdir(),
+                &requested,
+                requested_identity,
+            )?;
             let result = with_repository_binding(&requested, &metadata, action);
             if directory_identity(&requested)? != requested_identity
                 || !crate::verify_retained_rebase_sequencer_identity(
@@ -1597,12 +2082,15 @@ pub(crate) fn with_admitted_worktree<T>(
                     &directory,
                 )?
             {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+                return Err(metadata_changed(
+                    MetadataCause::SequencerDirectoryIdentityAfterOperation,
+                    &requested,
+                ));
             }
             return result;
         }
         #[cfg(not(unix))]
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::SequencerPlatform, &requested));
     }
     let parent = open_repository_directory(&outer.metadata.common, operation)?;
     let registered_metadata = if parent
@@ -1632,7 +2120,7 @@ pub(crate) fn with_admitted_worktree<T>(
                     });
                 }
             };
-            if worktree.path() == path && registered == requested {
+            if path == registered && registered == requested {
                 let repository = Repository::open_from_worktree(&worktree).map_err(|_| {
                     Error::RepositoryPathUnavailable { path: worktree.path().to_path_buf() }
                 })?;
@@ -1643,24 +2131,68 @@ pub(crate) fn with_admitted_worktree<T>(
         metadata
     };
     let Some(registered_metadata) = registered_metadata else {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(MetadataCause::RegisteredWorktreePathIdentity, path));
     };
     let repository = open_repository_path(&requested)?;
     let metadata = repository_directories(&repository)?;
-    if metadata != registered_metadata
-        || metadata.common_identity != outer.metadata.common_identity
+    repository_metadata_mismatch(
+        MetadataMismatchContext::RegisteredWorktree,
+        &metadata,
+        &registered_metadata,
+        repository.workdir(),
+        &requested,
+    )?;
+    if metadata.common_identity != outer.metadata.common_identity
         || metadata.common != outer.metadata.common
     {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        return Err(metadata_changed(
+            MetadataCause::RegisteredWorktreeCommonIdentity,
+            metadata.common(),
+        ));
     }
     with_repository_binding(&requested, &metadata, || {
         let result = action()?;
         #[cfg(unix)]
         if directory_identity(&requested)? != requested_identity {
-            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            return Err(metadata_changed(
+                MetadataCause::RegisteredWorktreeDirectoryIdentityAfterOperation,
+                &requested,
+            ));
         }
         Ok(result)
     })
+}
+
+#[cfg(unix)]
+fn verify_sequencer_repository_metadata(
+    metadata: &RepositoryMetadata,
+    workdir: Option<&Path>,
+    requested: &Path,
+    requested_identity: RepositoryFileIdentity,
+) -> Result<(), Error> {
+    if metadata.workdir_identity != Some(requested_identity) {
+        let checked_worktree = match workdir {
+            Some(path) => path,
+            None => requested,
+        };
+        return Err(metadata_changed(
+            MetadataCause::SequencerRepositoryWorktreeIdentity,
+            checked_worktree,
+        ));
+    }
+    if metadata.gitdir != requested.join(GIT_DIRECTORY_ENTRY) {
+        return Err(metadata_changed(
+            MetadataCause::SequencerRepositoryGitdirPath,
+            metadata.gitdir(),
+        ));
+    }
+    if metadata.common != metadata.gitdir {
+        return Err(metadata_changed(
+            MetadataCause::SequencerRepositoryCommonPath,
+            metadata.common(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn open_repository_from_worktree(
@@ -1682,12 +2214,22 @@ fn verify_worktree_binding(path: &Path, repository: &Repository) -> Result<(), E
         if let Some(binding) = binding.as_ref() {
             let requested =
                 path.canonicalize().map_err(|error| repository_directory_error(path, error))?;
-            if requested != binding.resolved_workdir
-                || directory_identity(path)? != binding.workdir_identity
-                || repository_directories(repository)? != binding.metadata
-            {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            if requested != binding.resolved_workdir {
+                return Err(metadata_changed(MetadataCause::WorktreeBindingPath, path));
             }
+            if directory_identity(path)? != binding.workdir_identity {
+                return Err(metadata_changed(
+                    MetadataCause::WorktreeBindingDirectoryIdentity,
+                    path,
+                ));
+            }
+            repository_metadata_mismatch(
+                MetadataMismatchContext::WorktreeBinding,
+                &repository_directories(repository)?,
+                &binding.metadata,
+                repository.workdir(),
+                path,
+            )?;
             validate_bound_repository(repository, binding, path)?;
         }
         Ok(())
@@ -1727,7 +2269,7 @@ pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBu
                     })
                     .transpose()?;
                 if workdir.as_deref() == Some(binding.resolved_workdir.as_path()) {
-                    Ok(Some(binding.metadata.clone()))
+                    Ok(Some((binding.metadata.clone(), binding.workdir.clone())))
                 } else {
                     Ok(None)
                 }
@@ -1736,10 +2278,14 @@ pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBu
         }
     })?;
     match bound {
-        Some(metadata) => {
-            if repository_directories(repository)? != metadata {
-                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-            }
+        Some((metadata, workdir)) => {
+            repository_metadata_mismatch(
+                MetadataMismatchContext::Subprocess,
+                &repository_directories(repository)?,
+                &metadata,
+                repository.workdir(),
+                &workdir,
+            )?;
             Ok(metadata.gitdir)
         }
         None => repository.path().canonicalize().map_err(|error| Error::Repo {

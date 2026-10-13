@@ -27,6 +27,7 @@ const ORIGIN_DISPLAY_NAME = 'Ada Reviewer'
 const ORIGIN_PROVIDER = 'OpenAI'
 const ORIGIN_TICKET_REF = 'NGG-1729'
 const SECOND_RUN_ID = '12345678000000000000000000000002'
+const AUTHOR_RUN_UUID = '00000000-0000-0000-0000-000000000001'
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
@@ -678,7 +679,7 @@ describe('GcAgentsView', () => {
   })
 
   it('starts an isolated author run at the checked out commit', async () => {
-    vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-0000-0000-000000000001' })
+    vi.stubGlobal('crypto', { randomUUID: () => AUTHOR_RUN_UUID })
     const { wrapper, repository } = mountView()
     repository.branches = [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
       remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 }]
@@ -730,6 +731,35 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(mocks.startAgentRun).not.toHaveBeenCalled()
     expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.authorIsolationUnavailable)).toBe(true)
+  })
+
+  it('reports the author start step with detail and a retry in Background jobs', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => AUTHOR_RUN_UUID })
+    const { wrapper, repository } = mountView()
+    repository.branches = [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
+      remoteName: null, targetSha: commitSha, isHead: true, upstream: null, ahead: 0, behind: 0 }]
+    const detail = `validation rejected input: repository metadata changed: RegisteredWorktreePathIdentity for worktree at ${AGENT_TEST_REPOSITORY}`
+    mocks.startAgentRun.mockRejectedValueOnce(new Error(detail))
+      .mockResolvedValueOnce(agentRun({ kind: 'author' }))
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
+    await wrapper.get('[data-ui="agent-author.title"]').setValue('Agent change')
+    await wrapper.get('[data-ui="agent-author.instructions"]').setValue('Create docs/qa/flow-probe.md')
+    await wrapper.get('[data-ui="agent-author.start"]').trigger('click')
+    await flushPromises()
+
+    const failures = useBackgroundTasksStore().failures.filter(failure => failure.identityKey === 'start')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ message: 'Starting the author run failed.', detail })
+    expect(failures[0]?.retry).not.toBeNull()
+    const messages = useMessagesStore().items.filter(message => message.text === 'Starting the author run failed.')
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.detail).toBe(detail)
+    expect(wrapper.get('[data-ui="agent-author.form"]').text()).not.toContain(detail)
+
+    failures[0]?.retry?.run()
+    await flushPromises()
+    expect(mocks.startAgentRun).toHaveBeenCalledTimes(2)
   })
 
   it('selects a searched run from the workbench rail', async () => {

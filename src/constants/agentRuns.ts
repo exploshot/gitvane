@@ -294,7 +294,7 @@ export const AGENT_RUN_COPY = {
   osSandboxFallbackWarning: 'This repository permits an OS sandbox fallback when a microVM is unavailable. OS sandbox isolation is weaker.',
   authorStarted: 'Author run started. A committed result will open a local pull request.',
   authorUnavailable: 'An available repository and checked out branch are required.',
-  authorFailed: 'The author run could not start.',
+  authorFailed: 'Starting the author run failed.',
   authorIsolationUnavailable: 'No agent isolation is available on this host.',
   authorInstructionsTooLong: 'Task instructions are too long.',
   authorTitleTooLong: 'The pull request title is too long.',

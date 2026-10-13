@@ -26,6 +26,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { errorMessage } from '@/utils/ipcError'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -479,7 +480,12 @@ async function startAuthor(): Promise<void> {
     taskModalOpen.value = false
   } catch (error) {
     backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
-      subject: AGENT_RUN_COPY.authorTitle, identityKey: 'start' }, errorMessage(error, AGENT_RUN_COPY.authorFailed), null)
+      subject: AGENT_RUN_COPY.authorTitle, identityKey: 'start',
+      detail: errorMessage(error, AGENT_RUN_COPY.authorFailed) }, AGENT_RUN_COPY.authorFailed, {
+      available: () => repository.repoPath === path && repository.localBranches.some(candidate => candidate.isHead)
+        && authorTitle.value.trim().length > 0 && instructions.value.trim().length > 0 && !authorPending.value,
+      run: () => { void startAuthor() },
+    })
   } finally {
     authorPending.value = false
   }

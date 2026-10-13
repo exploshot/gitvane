@@ -10,6 +10,7 @@ use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
     RemoteRepositoryEventKind,
 };
+use shared_types::remote_consent::ResourceBundleStatus;
 use shared_types::{JobCancelRequest, JobId, JobProgress};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -135,6 +136,7 @@ struct Service {
     registry: Arc<RemoteConnections>,
     runtime: Handle,
     connector: Connector,
+    config: Option<Arc<RemoteTransportConfig>>,
     windows: Mutex<Vec<Arc<WindowScope>>>,
     closed: AtomicBool,
     observer: AsyncMutex<Option<Cleanup>>,
@@ -154,6 +156,7 @@ struct WindowScope {
     stop: Cancellation,
     attempts: Mutex<Vec<Arc<Attempt>>>,
     intents: Arc<Mutex<HashMap<(String, String), RemoteConnectIntent>>>,
+    provisioned: AsyncMutex<HashSet<SessionKey>>,
     closing: AtomicBool,
     observer: AsyncMutex<Option<Cleanup>>,
 }
@@ -221,20 +224,23 @@ impl RemoteConnectionService {
         let owned_registry = Arc::clone(&registry);
         let owned_runtime = runtime.clone();
         let owned_config = Arc::new(config);
+        let provision_config = Arc::clone(&owned_config);
         let connector: Connector = Arc::new(move |owner, intent| {
             let config = Arc::clone(&owned_config);
             let registry = Arc::clone(&owned_registry);
             let runtime = owned_runtime.clone();
             Box::pin(async move {
-                let owned = gitvane_core::remote_connections::connect_headless(
+                let owned = gitvane_core::remote_connections::connect_headless_with_resources(
                     config.resolve()?,
                     intent,
-                    Some(config.resource_dir.clone()),
+                    config.resource_dir.clone(),
                 )
                 .await?;
+                let resource_bundle_status = owned.catalog().resource_bundle_status();
+                let connected_destination = owned.connected_destination().clone();
                 let parts = owned.into_parts()?;
                 registry
-                    .prepare(
+                    .prepare_with_resource_status(
                         &runtime,
                         &owner,
                         OwnedConnection {
@@ -242,23 +248,36 @@ impl RemoteConnectionService {
                             tunnel: parts.tunnel,
                             daemon: parts.daemon,
                         },
+                        resource_bundle_status,
+                        Some(connected_destination),
                     )
                     .await
             })
         });
-        Self::with_connector(runtime, registry, connector)
+        Self::with_connector_and_config(runtime, registry, connector, Some(provision_config))
     }
 
+    #[cfg(test)]
     pub(super) fn with_connector(
         runtime: Handle,
         registry: Arc<RemoteConnections>,
         connector: Connector,
+    ) -> Self {
+        Self::with_connector_and_config(runtime, registry, connector, None)
+    }
+
+    pub(super) fn with_connector_and_config(
+        runtime: Handle,
+        registry: Arc<RemoteConnections>,
+        connector: Connector,
+        config: Option<Arc<RemoteTransportConfig>>,
     ) -> Self {
         Self(Arc::new(Service {
             identity: Arc::new(()),
             registry,
             runtime,
             connector,
+            config,
             windows: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
             observer: AsyncMutex::new(None),
@@ -361,6 +380,7 @@ impl RemoteConnectionService {
             stop,
             attempts: Mutex::new(Vec::new()),
             intents,
+            provisioned: AsyncMutex::new(HashSet::new()),
             closing: AtomicBool::new(false),
             observer: AsyncMutex::new(None),
         }));
@@ -587,6 +607,68 @@ impl RemoteConnectionService {
     ) -> shared_errors::Result<shared_types::remote_protocol::RpcResponse<RepositoryResult>> {
         self.authorize(window)?;
         self.0.registry.request(&window.0.owner, endpoint, operation).await
+    }
+
+    pub async fn provision_worker_resources(
+        &self,
+        window: &RegisteredRemoteWindow,
+        endpoint: &str,
+    ) -> ConnectResult<ResourceBundleStatus> {
+        self.authority(window)?;
+        let key = self
+            .0
+            .registry
+            .session_key_for_endpoint(&window.0.owner, endpoint)
+            .map_err(|_| RemoteConnectError::InvalidCatalog)?;
+        let config = self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?;
+        let mut provisioned = window.0.provisioned.lock().await;
+        let intents = lock(&window.0.intents)?;
+        provisioned.retain(|session| intents.contains_key(session));
+        if provisioned.contains(&key) {
+            return Ok(ResourceBundleStatus::Available);
+        }
+        let intent = intents.get(&key).cloned().ok_or(RemoteConnectError::InvalidCatalog)?;
+        drop(intents);
+        let connected_destination = self
+            .0
+            .registry
+            .connected_destination_for_endpoint(&window.0.owner, endpoint)
+            .map_err(|_| RemoteConnectError::InvalidCatalog)?;
+        let status = gitvane_core::remote_connections::provision_remote_resources(
+            config,
+            &intent,
+            &connected_destination,
+        )
+        .await?;
+        if status == ResourceBundleStatus::Available {
+            let current = self
+                .0
+                .registry
+                .session_key_for_endpoint(&window.0.owner, endpoint)
+                .map_err(|_| RemoteConnectError::InvalidCatalog)?;
+            if current != key {
+                return Err(RemoteConnectError::InvalidCatalog);
+            }
+            provisioned.insert(key);
+        }
+        Ok(status)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn mark_provisioned(
+        &self,
+        window: &RegisteredRemoteWindow,
+        endpoint: &str,
+    ) -> ConnectResult<()> {
+        self.authority(window)?;
+        self.0.config.as_ref().ok_or(RemoteConnectError::ResourceBundleUnavailable)?;
+        let key = self
+            .0
+            .registry
+            .session_key_for_endpoint(&window.0.owner, endpoint)
+            .map_err(|_| RemoteConnectError::InvalidCatalog)?;
+        window.0.provisioned.lock().await.insert(key);
+        Ok(())
     }
 
     pub async fn request_bound(

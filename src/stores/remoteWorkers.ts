@@ -6,6 +6,7 @@ import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
 
@@ -51,6 +52,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
     ready: false, generation: 0, connectionError: null as string | null,
     profiles: {} as Record<string, ProfileState>, pending: {} as Record<string, PendingLaunch>,
     runs: {} as Record<string, WorkerRun>, launchErrors: {} as Record<string, string | null>,
+    consentRequired: {} as Record<string, boolean>, bundleUnavailable: {} as Record<string, boolean>,
     taskIds: {} as Record<string, BackgroundTaskId>,
   }),
   actions: {
@@ -81,6 +83,8 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       this.profiles = {}
       this.runs = {}
       this.launchErrors = {}
+      this.consentRequired = {}
+      this.bundleUnavailable = {}
     },
     retireEndpoint(endpoint: string): void {
       this.abandonTask(endpoint)
@@ -88,6 +92,8 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       delete this.profiles[endpoint]
       delete this.runs[endpoint]
       delete this.launchErrors[endpoint]
+      delete this.consentRequired[endpoint]
+      delete this.bundleUnavailable[endpoint]
     },
     async loadProfiles(endpoint: string): Promise<void> {
       const connection = connected(endpoint)
@@ -155,6 +161,8 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         || profiles.sessionId !== connection.sessionId || profiles.incarnation !== connection.incarnation
         || !profiles.profiles.some(profile => profile.profileId === profileId)) return false
       this.launchErrors[endpoint] = null
+      this.consentRequired[endpoint] = false
+      this.bundleUnavailable[endpoint] = false
       if (!input.trim() || workerBytes(input) > WORKER_LIMITS.inputBytes) {
         this.launchErrors[endpoint] = WORKER_COPY.inputInvalid
         return false
@@ -167,6 +175,8 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       const pending = this.pending[endpoint]!
       const current = () => this.pending[endpoint] === pending && pending.generation === this.generation
         && connected(endpoint)?.sessionId === pending.sessionId && connected(endpoint)?.incarnation === pending.incarnation
+      let provisioning: BackgroundTaskId | null = null
+      let starting: BackgroundTaskId | null = null
       try {
         const repository = useRepositoryStore()
         const tabId = repository.activeTabId
@@ -180,20 +190,104 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
           return false
         }
         const taskId = crypto.randomUUID()
+        const tasks = useBackgroundTasksStore()
+        provisioning = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+          kind: 'component-progress', repoPath: worktreePath, subject: WORKER_COPY.provisioning, identityKey: endpoint })
+        const provisioned = await commands.provisionRemoteWorkerResources(endpoint)
+        if (!current()) {
+          tasks.abandon(provisioning)
+          provisioning = null
+          return false
+        }
+        if (provisioned.status === 'error') {
+          const code = provisioned.error.remoteConnect?.code
+          if (code === 'consentMissing' || code === 'consentArtifactUnapproved') {
+            tasks.abandon(provisioning)
+            provisioning = null
+            this.consentRequired[endpoint] = true
+            return false
+          }
+          if (code === 'resourceBundleUnavailable') {
+            tasks.abandon(provisioning)
+            provisioning = null
+            this.bundleUnavailable[endpoint] = true
+            return false
+          }
+          tasks.fail(provisioning, provisioned.error.message, null, false)
+          provisioning = null
+          if (code === 'resourceBundleFailedVerification') {
+            const live = useRemoteConnectionsStore().recordFor(endpoint)
+            if (live !== null) live.resourceBundleStatus = 'failedVerification'
+            useMessagesStore().add({ key: `remote-worker:bundle:${endpoint}`, severity: 'error',
+              source: WORKER_COPY.heading, text: provisioned.error.message })
+            return false
+          }
+          this.launchErrors[endpoint] = provisioned.error.message
+          useMessagesStore().add({ key: `remote-worker:launch:${endpoint}`, severity: 'error',
+            source: WORKER_COPY.heading, text: provisioned.error.message })
+          return false
+        }
+        if (provisioned.data === 'missing') {
+          tasks.abandon(provisioning)
+          provisioning = null
+          this.bundleUnavailable[endpoint] = true
+          return false
+        }
+        if (provisioned.data !== 'available') {
+          const message = provisioned.data === 'failedVerification'
+            ? WORKER_COPY.bundleFailedVerification : WORKER_COPY.invalid
+          tasks.fail(provisioning, message, null, false)
+          provisioning = null
+          if (provisioned.data === 'failedVerification') {
+            const live = useRemoteConnectionsStore().recordFor(endpoint)
+            if (live !== null) live.resourceBundleStatus = 'failedVerification'
+          }
+          this.launchErrors[endpoint] = message
+          useMessagesStore().add({ key: `remote-worker:bundle:${endpoint}`, severity: 'error',
+            source: WORKER_COPY.heading, text: message })
+          return false
+        }
+        tasks.settle(provisioning)
+        provisioning = null
+        const live = useRemoteConnectionsStore().recordFor(endpoint)
+        if (live !== null) live.resourceBundleStatus = 'available'
+        starting = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+          kind: 'component-progress', repoPath: worktreePath, subject: WORKER_COPY.starting, identityKey: endpoint })
         const result = await commands.launchRemoteWorker(endpoint, profileId, taskId, input)
-        if (!current()) return false
-        if (result.status === 'error') { this.launchErrors[endpoint] = result.error.message; return false }
+        if (!current()) {
+          tasks.abandon(starting)
+          starting = null
+          return false
+        }
+        if (result.status === 'error') {
+          tasks.fail(starting, result.error.message, null, false)
+          starting = null
+          this.launchErrors[endpoint] = result.error.message
+          useMessagesStore().add({ key: `remote-worker:launch:${endpoint}`, severity: 'error',
+            source: WORKER_COPY.heading, text: result.error.message })
+          return false
+        }
         const value = result.data
         if (!isWorkerLaunch(value) || value.origin.endpoint !== endpoint || value.origin.sessionId !== pending.sessionId
           || value.origin.incarnation !== pending.incarnation || value.taskId !== taskId || value.profileId !== profileId) {
+          tasks.fail(starting, WORKER_COPY.invalid, null, false)
+          starting = null
           this.launchErrors[endpoint] = WORKER_COPY.invalid
+          useMessagesStore().add({ key: `remote-worker:launch:${endpoint}`, severity: 'error',
+            source: WORKER_COPY.heading, text: WORKER_COPY.invalid })
           return false
         }
         const early = pending.early[value.leaseId]
         if (early !== undefined && !sameWorkerOrigin(early.origin, value.origin)) {
+          tasks.fail(starting, WORKER_COPY.invalid, null, false)
+          starting = null
           this.launchErrors[endpoint] = WORKER_COPY.invalid
+          useMessagesStore().add({ key: `remote-worker:launch:${endpoint}`, severity: 'error',
+            source: WORKER_COPY.heading, text: WORKER_COPY.invalid })
           return false
         }
+        tasks.settle(starting)
+        starting = null
         const run = early ?? { origin: value.origin, leaseId: value.leaseId, sequence: 0, logs: [], bytes: 0, truncated: false, outcome: null, error: null }
         this.runs[endpoint] = run
         const insertedRun = this.runs[endpoint]
@@ -204,7 +298,22 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         this.finishTask(endpoint, insertedRun)
         this.refreshLeases(endpoint)
         return true
-      } catch { if (current()) this.launchErrors[endpoint] = WORKER_COPY.failed; return false }
+      } catch {
+        if (provisioning !== null) {
+          if (current()) useBackgroundTasksStore().fail(provisioning, WORKER_COPY.failed, null, false)
+          else useBackgroundTasksStore().abandon(provisioning)
+        }
+        if (starting !== null) {
+          if (current()) useBackgroundTasksStore().fail(starting, WORKER_COPY.failed, null, false)
+          else useBackgroundTasksStore().abandon(starting)
+        }
+        if (current()) {
+          this.launchErrors[endpoint] = WORKER_COPY.failed
+          useMessagesStore().add({ key: `remote-worker:launch:${endpoint}`, severity: 'error',
+            source: WORKER_COPY.heading, text: WORKER_COPY.failed })
+        }
+        return false
+      }
       finally { if (this.pending[endpoint] === pending) delete this.pending[endpoint] }
     },
   },

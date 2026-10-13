@@ -31,7 +31,7 @@ const REVIEW_TAB: ReviewWorkspaceTab = {
 function record(health: RemoteConnectionHealth): RemoteConnectionRecord {
   return {
     endpoint: ENDPOINT, host: HOST, user: null, port: 22, path: '/home/ada/project', label: 'gitvane',
-    sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health,
+    sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health,
   }
 }
 

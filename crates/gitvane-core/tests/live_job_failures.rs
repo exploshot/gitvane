@@ -16,6 +16,23 @@ use std::task::Poll;
 use tokio::sync::oneshot;
 use workspace_runtime::live_control::{LiveCapacity, MAX_LIVE_JOBS};
 
+#[test]
+fn live_connect_forwards_its_resource_directory() {
+    let source = include_str!("../src/live_jobs.rs");
+    let connect = source
+        .split("async fn connect(")
+        .nth(1)
+        .unwrap()
+        .split("pub fn clone_failure(")
+        .next()
+        .unwrap();
+    let compact = connect.split_whitespace().collect::<String>();
+    assert!(compact.contains("connection.resource_dir.clone()"));
+    assert!(compact.contains(
+        "connect_headless_with_resources(config,connection.intent,connection.resource_dir,)"
+    ));
+}
+
 const REMOTE_MESSAGE: &str = "remote destination refused the clone";
 const TRANSPORT_MESSAGE: &str = "remote host disconnected";
 

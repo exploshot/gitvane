@@ -2,6 +2,7 @@ digest_hex_bytes=64
 nonce_hex_bytes=32
 private_file_mode=384
 private_executable_mode=448
+app_data_directory=gitvane-data
 [ "$#" = 9 ] || fail
 [ "$1" = "$arch" ] && [ "$2" = "$uid" ] && [ "$3" = "$home" ] && [ "$4" = "$runtime" ] || fail
 [ "${#5}" = "$digest_hex_bytes" ] || fail
@@ -21,12 +22,24 @@ private_directory "$home/.gitvane"
 private_directory "$home/.gitvane/bin"
 private_directory "$installed"
 case "$6" in guest-image/*) kind=guest-image ;; sidecars/*) kind=sidecars ;; esac
-directory="$installed/$kind"
+case "$kind" in
+    guest-image)
+        private_directory "$runtime"
+        data="$runtime/$app_data_directory"
+        if [ ! -e "$data" ] && [ ! -L "$data" ]; then
+            if mkdir -m 700 -- "$data"; then :; else private_directory "$data"; fi
+        fi
+        private_directory "$data"
+        parent="$data"
+        ;;
+    sidecars) parent="$installed" ;;
+esac
+directory="$parent/$kind"
 if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
     if mkdir -m 700 -- "$directory"; then :; else private_directory "$directory"; fi
 fi
 private_directory "$directory"
-temporary="$installed/.resource-$9"
+temporary="$parent/.resource-$9"
 (set -C; : > "$temporary") || fail
 trap 'rm -f -- "$temporary"' EXIT
 cat > "$temporary" || fail
@@ -38,7 +51,7 @@ case "$os" in
 esac
 [ "$checksum" = "$8  -" ] || fail
 case "$6" in sidecars/cloud-hypervisor|sidecars/virtiofsd) chmod 700 -- "$temporary" || fail ;; esac
-destination="$installed/$6"
+destination="$parent/$6"
 if [ -e "$destination" ] || [ -L "$destination" ]; then
     [ -f "$destination" ] || fail
     metadata "$destination"

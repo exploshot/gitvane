@@ -457,6 +457,10 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         (RemoteConnectError::ConsentUnreadable, Code::ConsentUnreadable),
         (RemoteConnectError::ResourceBundleUnavailable, Code::ResourceBundleUnavailable),
         (
+            RemoteConnectError::ResourceBundleFailedVerification,
+            Code::ResourceBundleFailedVerification,
+        ),
+        (
             RemoteConnectError::InvalidSshPort { source: "invalid".parse::<u16>().unwrap_err() },
             Code::InvalidSshPort,
         ),

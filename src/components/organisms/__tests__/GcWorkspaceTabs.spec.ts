@@ -228,7 +228,7 @@ describe('GcWorkspaceTabs', () => {
     connections.connections[REMOTE_ENDPOINT] = {
       endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: null, port: 22, path: '/home/ada/project',
       label: REMOTE_LABEL, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-      daemonVersion: 'daemon-1', health: { status: 'connected' },
+      daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health: { status: 'connected' },
     }
     const localTab = workspace.tabs[0]
     if (localTab === undefined) throw new Error('Missing local tab fixture')

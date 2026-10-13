@@ -2509,6 +2509,9 @@ const REQUEST: u64 = 1;
 const PROFILE_REQUEST: u64 = 2;
 const BLOCKED_MUTATION_FILE: &str = "ignored.txt";
 const SINGLE_WORKER_COUNT: usize = 1;
+const STAGED_REQUEST: u64 = PROFILE_REQUEST + 1;
+const STAGED_MANIFEST: &[u8] = b"staged guest manifest";
+const APP_DATA_DIRECTORY: &str = "gitvane-data";
 
 struct Fixture {
     _root: TempDir,
@@ -2639,13 +2642,17 @@ impl Fixture {
     }
 
     fn launch(&self) -> TestResult<RpcRequest<RepositoryOperation>> {
+        self.launch_with_id(REQUEST)
+    }
+
+    fn launch_with_id(&self, id: u64) -> TestResult<RpcRequest<RepositoryOperation>> {
         self.request(
             WorkerControlOperation::Launch {
                 profile_id: WorkerProfileId::try_from(PROFILE.to_owned())?,
                 task_id: WorkerTaskId::try_from(TASK.to_owned())?,
                 input: WorkerTaskInput::try_from(INPUT.to_owned())?,
             },
-            REQUEST,
+            id,
         )
     }
 
@@ -2661,6 +2668,7 @@ impl Fixture {
 struct TestBackend {
     session: Mutex<Option<TestSession>>,
     started: Arc<AtomicBool>,
+    staged_manifest: Option<PathBuf>,
 }
 
 struct TestSession {
@@ -2682,6 +2690,18 @@ impl TestBackend {
     }
 
     fn with_stream(clean: bool, stream: bool) -> TestResult<BackendHandles> {
+        Self::with_stream_and_manifest(clean, stream, None)
+    }
+
+    fn with_staged_manifest(path: PathBuf) -> TestResult<BackendHandles> {
+        Self::with_stream_and_manifest(true, false, Some(path))
+    }
+
+    fn with_stream_and_manifest(
+        clean: bool,
+        stream: bool,
+        staged_manifest: Option<PathBuf>,
+    ) -> TestResult<BackendHandles> {
         let started = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
         let stop_gate = Arc::new(Notify::new());
@@ -2699,6 +2719,7 @@ impl TestBackend {
                 request: Vec::new(),
             })),
             started: Arc::clone(&started),
+            staged_manifest,
         });
         Ok((backend, started, stopping, stop_gate))
     }
@@ -2711,6 +2732,29 @@ impl ContainedWorkerBackend for TestBackend {
                 stage: MicroVmStage::Preflight,
                 reason: MicroVmRefusal::InvalidGuestProtocol,
             }));
+        }
+        if let Some(path) = &self.staged_manifest {
+            match std::fs::read(path) {
+                Ok(bytes) if bytes == STAGED_MANIFEST => {}
+                Ok(_) => {
+                    return Err(WorkerError::Operation(Error::MicroVmRefused {
+                        stage: MicroVmStage::Artifact,
+                        reason: MicroVmRefusal::InvalidGuestDigest,
+                    }));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(WorkerError::Operation(Error::MicroVmRefused {
+                        stage: MicroVmStage::Artifact,
+                        reason: MicroVmRefusal::GuestLayerUnavailable,
+                    }));
+                }
+                Err(_) => {
+                    return Err(WorkerError::Operation(Error::MicroVmRefused {
+                        stage: MicroVmStage::Artifact,
+                        reason: MicroVmRefusal::InvalidGuestDigest,
+                    }));
+                }
+            }
         }
         Ok(())
     }
@@ -2823,7 +2867,7 @@ async fn missing_vm_refuses_without_worker_lease() -> TestResult {
     let request = fixture.request(WorkerControlOperation::ListProfiles {}, PROFILE_REQUEST)?;
     let listed = fixture.binding.execute(request, Cancellation::default()).await?;
     assert!(
-        matches!(listed, RepositoryResult::WorkerControl(WorkerControlResult::ProfilesListed { profiles }) if profiles.profiles().is_empty())
+        matches!(listed, RepositoryResult::WorkerControl(WorkerControlResult::ProfilesListed { profiles }) if profiles.profiles().len() == 1)
     );
     let result = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await;
     assert!(matches!(
@@ -2844,6 +2888,55 @@ async fn missing_vm_refuses_without_worker_lease() -> TestResult {
     );
     fixture.binding.close_session(&fixture.welcome.session_id)?;
     timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn contained_worker_launches_after_guest_manifest_is_staged_late() -> TestResult {
+    let staged = tempfile::tempdir()?;
+    let guest = staged.path().join(APP_DATA_DIRECTORY).join("guest-image");
+    let manifest = guest.join("manifest.json");
+    let (backend, started, stopping, stop_gate) =
+        TestBackend::with_staged_manifest(manifest.clone())?;
+    let fixture = fixture(backend)?;
+    let missing = fixture.binding.execute(fixture.launch()?, Cancellation::default()).await;
+    assert!(matches!(
+        missing,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
+        })
+    ));
+    assert!(!started.load(Ordering::Acquire));
+    assert!(fixture.leases.snapshot()?.is_empty());
+
+    std::fs::create_dir_all(&guest)?;
+    std::fs::write(&manifest, STAGED_MANIFEST)?;
+    let mut frames =
+        fixture.binding.take_worker_output(&fixture.welcome)?.ok_or("missing output")?;
+    let launched = fixture
+        .binding
+        .execute(fixture.launch_with_id(STAGED_REQUEST)?, Cancellation::default())
+        .await?;
+    assert!(matches!(
+        launched,
+        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
+    ));
+    fixture.binding.response_delivered(
+        &fixture.welcome.session_id,
+        RequestId::new(STAGED_REQUEST)?,
+        true,
+    )?;
+    let ready = timeout(WAIT, frames.next()).await??;
+    assert!(
+        matches!(ready.update(), WorkerOutputUpdate::Chunk { text, .. } if text.as_str() == GUEST_READY)
+    );
+    assert!(started.load(Ordering::Acquire));
+    fixture.binding.close_session(&fixture.welcome.session_id)?;
+    stopped(&stopping).await?;
+    stop_gate.notify_one();
+    timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;
+    assert!(fixture.leases.snapshot()?.is_empty());
     Ok(())
 }
 

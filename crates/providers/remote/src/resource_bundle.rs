@@ -1,14 +1,22 @@
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, statat};
+use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::guest_manifest::decode_guest_manifest;
-use shared_types::remote_consent::RemoteConsentResource;
+use shared_types::microvm::GuestArchitecture;
+use shared_types::remote_consent::{RemoteConsentResource, ResourceBundleStatus};
 use shared_types::sidecar_manifest::{SidecarArchitecture, decode_sidecar_manifest};
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
+#[cfg(feature = "test-support")]
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 const GUEST_DIRECTORY: &str = "guest-image";
 const SIDECAR_DIRECTORY: &str = "sidecars";
@@ -23,6 +31,10 @@ const MAX_ROOTFS: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_SIDECAR: u64 = 1024 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
 const SINGLE_LINK: u64 = 1;
+const BASE_ARTIFACT: &str = "base";
+
+#[cfg(feature = "test-support")]
+static TEST_PINS: OnceLock<Mutex<HashMap<PathBuf, (String, u64)>>> = OnceLock::new();
 
 pub struct VerifiedResourceFile {
     pub(crate) name: &'static str,
@@ -36,11 +48,31 @@ pub struct VerifiedResourceBundle {
 }
 
 impl VerifiedResourceBundle {
+    pub fn status(path: &Path, target: DaemonArtifactTarget) -> ResourceBundleStatus {
+        let root = match directory(path) {
+            Ok(root) => root,
+            Err(_) => return ResourceBundleStatus::FailedVerification,
+        };
+        let guest = statat(&root, GUEST_DIRECTORY, AtFlags::SYMLINK_NOFOLLOW);
+        let sidecars = statat(&root, SIDECAR_DIRECTORY, AtFlags::SYMLINK_NOFOLLOW);
+        if matches!(guest, Err(Errno::NOENT)) && matches!(sidecars, Err(Errno::NOENT)) {
+            return ResourceBundleStatus::Missing;
+        }
+        match Self::open(path, target) {
+            Ok(_) => ResourceBundleStatus::Available,
+            Err(_) => ResourceBundleStatus::FailedVerification,
+        }
+    }
+
     pub fn open(path: &Path, target: DaemonArtifactTarget) -> Result<Self, RemoteConnectError> {
         let root = directory(path)?;
         let guest = child_directory(&root, GUEST_DIRECTORY)?;
         let guest_manifest =
             verified_file(&guest, MANIFEST, "guest-image/manifest.json", MAX_MANIFEST)?;
+        let (manifest_digest, manifest_length) = manifest_pin(path, target)?;
+        if guest_manifest.digest != manifest_digest || guest_manifest.length != manifest_length {
+            return Err(unavailable());
+        }
         let architecture = match target.arch() {
             "aarch64" => ("aarch64-linux", SidecarArchitecture::Aarch64Linux),
             "x86_64" => ("x86_64-linux", SidecarArchitecture::X86_64Linux),
@@ -100,6 +132,53 @@ impl VerifiedResourceBundle {
             })
             .collect()
     }
+}
+
+fn manifest_pin(
+    path: &Path,
+    target: DaemonArtifactTarget,
+) -> Result<(String, u64), RemoteConnectError> {
+    #[cfg(feature = "test-support")]
+    if let Some(pin) = TEST_PINS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| unavailable())?
+        .get(path)
+        .cloned()
+    {
+        return Ok(pin);
+    }
+    let architecture = match target.arch() {
+        "aarch64" => GuestArchitecture::Aarch64,
+        "x86_64" => GuestArchitecture::X86_64,
+        _ => return Err(unavailable()),
+    };
+    let pin = workspace_runtime::guest_layers::pinned_artifact(architecture, BASE_ARTIFACT)
+        .map_err(|_| unavailable())?;
+    Ok((pin.manifest_sha256().to_owned(), pin.manifest_bytes()))
+}
+
+#[cfg(feature = "test-support")]
+pub fn register_resource_bundle_test_pin(path: &Path) -> Result<(), RemoteConnectError> {
+    let bytes =
+        std::fs::read(path.join(GUEST_DIRECTORY).join(MANIFEST)).map_err(|_| unavailable())?;
+    let pin = (format!("{:x}", Sha256::digest(&bytes)), bytes.len() as u64);
+    TEST_PINS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| unavailable())?
+        .insert(path.to_owned(), pin);
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub fn clear_resource_bundle_test_pin(path: &Path) -> Result<(), RemoteConnectError> {
+    TEST_PINS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| unavailable())?
+        .remove(path);
+    Ok(())
 }
 
 fn unavailable() -> RemoteConnectError {

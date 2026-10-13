@@ -1,10 +1,12 @@
 use gitvane_core::remote_connections::{
     RemoteWorkerFailure, launch_worker_impl, list_worker_profiles_impl,
 };
-use shared_errors::Error;
+use shared_errors::{Error, RemoteConnectError};
 use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
+use shared_types::remote_consent::ResourceBundleStatus;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::RpcResponse;
+use shared_types::remote_workers::{WorkerProfileId, WorkerTaskId, WorkerTaskInput};
 use shared_types::{AgentWorktreeLease, JobCancelRequest, JobId, JobProgress, RepositoryEndpoint};
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -195,11 +197,37 @@ pub(crate) async fn launch_worker(
 ) -> Result<RemoteWorkerLaunch, IpcError> {
     let route = route.ok_or_else(unsupported)?;
     let window = route.window()?;
+    WorkerProfileId::try_from(profile_id.clone())?;
+    WorkerTaskId::try_from(task_id.clone())?;
+    WorkerTaskInput::try_from(input.clone())?;
+    match route
+        .service
+        .provision_worker_resources(&window, repo_path)
+        .await
+        .map_err(super::ipc_error)?
+    {
+        ResourceBundleStatus::Available => {}
+        ResourceBundleStatus::FailedVerification => {
+            return Err(super::ipc_error(RemoteConnectError::ResourceBundleFailedVerification));
+        }
+        ResourceBundleStatus::Missing | ResourceBundleStatus::Unknown => {
+            return Err(super::ipc_error(RemoteConnectError::ResourceBundleUnavailable));
+        }
+    }
     launch_worker_impl(profile_id, task_id, input, |operation| {
         route.service.request_bound(&window, repo_path, operation)
     })
     .await
     .map_err(worker_failure)
+}
+
+pub(crate) async fn provision_worker_resources(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: &str,
+) -> Result<ResourceBundleStatus, IpcError> {
+    let route = route.ok_or_else(unsupported)?;
+    let window = route.window()?;
+    route.service.provision_worker_resources(&window, repo_path).await.map_err(super::ipc_error)
 }
 
 fn worker_failure(failure: RemoteWorkerFailure) -> IpcError {

@@ -471,7 +471,7 @@ describe('GcRepositoryView', () => {
       error: { code: 'repository_not_in_session', message: REPOSITORY_COPY.unavailableDetail } })
     remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
       endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
-      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
       health: { status: 'disconnected', reason: 'transportLost', cause: null },
     } } })
     await nextTick()
@@ -489,7 +489,7 @@ describe('GcRepositoryView', () => {
       error: { code: 'repository_not_in_session', message: REPOSITORY_COPY.unavailableDetail } })
     remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
       endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
-      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+      sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
       health: { status: 'connected' },
     } } })
     await nextTick()
@@ -2314,12 +2314,12 @@ describe('remote worktree inspection and submodule coherence', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
         [CHILD_ENDPOINT]: {
           endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
           label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
       },
     })
@@ -2361,7 +2361,7 @@ describe('remote worktree inspection and submodule coherence', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
       },
     })
@@ -2401,7 +2401,7 @@ describe('remote worktree inspection and submodule coherence', () => {
         [PARENT_ENDPOINT]: {
           endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
           label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-          daemonVersion: '1', health: { status: 'connected' },
+          daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
         },
       },
     })

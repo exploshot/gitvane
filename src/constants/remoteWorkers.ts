@@ -16,6 +16,8 @@ export const WORKER_COPY = {
   running: 'Running', starting: 'Starting…', finished: 'Finished', logs: 'Worker output',
   truncated: 'Earlier output was truncated.', interrupted: 'The connection ended; worker status is unknown.',
   capacity: 'The worker output limit was reached.', inputInvalid: 'Enter a task within the permitted size.',
+  provisioning: 'Preparing contained worker resources…',
+  bundleFailedVerification: 'The guest resource bundle failed verification.',
   awaitingRelease: 'Waiting for the authoritative lease state before restoring worktree controls.',
   earlyRunInsertMissing: 'The early worker run was not readable immediately after insertion.',
 } as const

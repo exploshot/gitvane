@@ -522,9 +522,13 @@ async fn connect(
         limits: TransportLimits::default(),
         consent,
     };
-    remote_connections::connect_headless(config, connection.intent, connection.resource_dir)
-        .await
-        .map_err(connection_failure)
+    remote_connections::connect_headless_with_resources(
+        config,
+        connection.intent,
+        connection.resource_dir,
+    )
+    .await
+    .map_err(connection_failure)
 }
 
 pub fn clone_failure(error: RemoteCloneFailure) -> Error {

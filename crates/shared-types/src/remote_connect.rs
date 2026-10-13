@@ -1,4 +1,5 @@
 use crate::remote_catalog::RepositoryGrants;
+use crate::remote_consent::ResourceBundleStatus;
 use crate::remote_events::{InvalidationKind, RepositoryInvalidation};
 use crate::remote_path::{MAX_SSH_ABSOLUTE_PATH_BYTES, is_valid_ssh_absolute_path};
 use crate::remote_protocol::{
@@ -165,6 +166,7 @@ pub struct RemoteConnectionCatalog {
     #[specta(type = String)]
     daemon_version: ProtocolText,
     repositories: Vec<RemoteRepositoryBinding>,
+    resource_bundle_status: ResourceBundleStatus,
 }
 impl RemoteConnectionCatalog {
     pub fn from_authenticated(
@@ -210,7 +212,15 @@ impl RemoteConnectionCatalog {
             incarnation: catalog.incarnation.clone(),
             daemon_version: welcome.daemon_version.clone(),
             repositories,
+            resource_bundle_status: ResourceBundleStatus::Unknown,
         })
+    }
+    pub fn with_resource_bundle_status(mut self, status: ResourceBundleStatus) -> Self {
+        self.resource_bundle_status = status;
+        self
+    }
+    pub fn resource_bundle_status(&self) -> ResourceBundleStatus {
+        self.resource_bundle_status
     }
     pub fn session_id(&self) -> &RemoteSessionId {
         &self.session_id
@@ -390,6 +400,7 @@ pub enum RemoteConnectFailureCode {
     ArtifactRejected,
     ArtifactUnavailable,
     ResourceBundleUnavailable,
+    ResourceBundleFailedVerification,
     PreparationFailed,
     TunnelFailed,
     ProtocolFailed,
@@ -464,6 +475,9 @@ impl RemoteConnectFailure {
             Error::ConsentUnreadable => (Code::ConsentUnreadable, None),
             Error::ResourceBundleUnavailable => {
                 (Code::ResourceBundleUnavailable, Some(Phase::Upload))
+            }
+            Error::ResourceBundleFailedVerification => {
+                (Code::ResourceBundleFailedVerification, Some(Phase::Upload))
             }
             Error::InvalidSshPort { .. } => (Code::InvalidSshPort, Some(Phase::Capability)),
             Error::Artifact(_) => (Code::ArtifactRejected, None),

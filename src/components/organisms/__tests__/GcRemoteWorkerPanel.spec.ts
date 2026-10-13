@@ -5,10 +5,18 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import GcRemoteWorkerPanel from '@/components/organisms/GcRemoteWorkerPanel.vue'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { WORKER_COPY } from '@/constants/remoteWorkers'
 import type { RemoteWorkerOutcome } from '@/types/generated/bindings'
 
-beforeEach(() => { setActivePinia(createPinia()) })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  useRemoteConnectionsStore().connections.repo = {
+    endpoint: 'repo', host: 'host', user: null, port: 22, path: '/repo', label: 'Repo',
+    sessionId: 'session', incarnation: 'incarnation', daemonVersion: 'version',
+    resourceBundleStatus: 'available', health: { status: 'connected' },
+  }
+})
 it('tracks one private channel wait without inline progress', async () => {
   const workers = useRemoteWorkersStore()
   vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
@@ -93,6 +101,39 @@ it('keeps launch disabled before channel readiness and renders worker text witho
   expect(store.runs.repo?.logs).toHaveLength(1)
 })
 
+it.each(['missing', 'failedVerification'] as const)('labels contained tasks unavailable after %s approval', async status => {
+  useRemoteConnectionsStore().connections.repo = {
+    endpoint: 'repo', host: 'host', user: null, port: 22, path: '/repo', label: 'Repo',
+    sessionId: 'session', incarnation: 'incarnation', daemonVersion: 'version',
+    resourceBundleStatus: status, health: { status: 'connected' },
+  }
+  const workers = useRemoteWorkersStore()
+  const loadProfiles = vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  workers.subscriptionReady()
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  expect(wrapper.get('[data-ui="remote-worker.unavailable"]').text()).toContain('unavailable')
+  if (status === 'missing') expect(loadProfiles).toHaveBeenCalledWith('repo')
+  else expect(loadProfiles).not.toHaveBeenCalled()
+  expect(wrapper.find('form').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+it('offers a contained task request with a missing local bundle so provisioning can retry', async () => {
+  const connection = useRemoteConnectionsStore().connections.repo
+  if (connection === undefined) throw new Error('connection fixture missing')
+  connection.resourceBundleStatus = 'missing'
+  const workers = useRemoteWorkersStore()
+  vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  workers.profiles.repo = { sessionId: 'session', incarnation: 'incarnation', loading: false,
+    error: null, profiles: [{ profileId: 'worker', label: 'Worker' }] }
+  workers.subscriptionReady()
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  await flushPromises()
+  await wrapper.get('select').setValue('worker')
+  await wrapper.get('textarea').setValue('task')
+  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+})
+
 it('retains task text after refusal and clears only the successfully accepted unchanged draft', async () => {
   const store = useRemoteWorkersStore()
   vi.spyOn(store, 'loadProfiles').mockResolvedValue(undefined)
@@ -108,6 +149,8 @@ it('retains task text after refusal and clears only the successfully accepted un
   await flushPromises()
   expect(launch).toHaveBeenCalledTimes(1)
   expect(launch).toHaveBeenLastCalledWith('repo', '/repo', 'worker', 'keep this task after refusal')
+  store.bundleUnavailable.repo = true
+  await flushPromises()
   expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('keep this task after refusal')
   await wrapper.get('form').trigger('submit')
   await flushPromises()

@@ -78,7 +78,7 @@ vi.mock('@/types/generated/bindings', () => ({
         schemaVersion: 1,
         sessionId: fixtureData.SESSION,
         incarnation: fixtureData.INCARNATION,
-        daemonVersion: 'daemon-1',
+        daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [
           {
             endpoint: fixtureData.ENDPOINT,

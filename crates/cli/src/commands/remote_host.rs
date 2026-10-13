@@ -349,7 +349,7 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
         limits: TransportLimits::default(),
         consent,
     };
-    remote_connections::connect_headless(config, intent, args.resource_dir)
+    remote_connections::connect_headless_with_resources(config, intent, args.resource_dir)
         .await
         .map_err(connect_failure)
 }

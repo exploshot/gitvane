@@ -354,25 +354,8 @@ impl WorkerHost {
         self
     }
 
-    fn supported_profiles(&self) -> Result<WorkerProfileList> {
-        let Some(backend) = &self.backend else { return Ok(self.profiles.clone()) };
-        let mut profiles = Vec::new();
-        for profile in self.profiles.profiles() {
-            let process =
-                self.processes.get(&profile.profile_id).ok_or_else(guest_profile_unavailable)?;
-            let task = GuestTask::new(WorkerProcessLaunch {
-                profile: Arc::clone(process),
-                input: None,
-                limits: self.limits,
-            })
-            .map_err(worker_error)?;
-            match backend.preflight(&task) {
-                Ok(()) => profiles.push(profile.clone()),
-                Err(WorkerError::Operation(Error::MicroVmRefused { .. })) => {}
-                Err(error) => return Err(worker_error(error)),
-            }
-        }
-        WorkerProfileList::try_from(profiles)
+    fn configured_profiles(&self) -> Result<WorkerProfileList> {
+        Ok(self.profiles.clone())
     }
 }
 
@@ -1570,7 +1553,7 @@ impl DaemonReadBinding {
             WorkerControlOperation::ListProfiles {} => {
                 authority.bound.checkpoint()?;
                 let profiles = match &self.workers {
-                    Some(host) => host.supported_profiles()?,
+                    Some(host) => host.configured_profiles()?,
                     None => WorkerProfileList::try_from(Vec::new())?,
                 };
                 Ok(WorkerControlResult::ProfilesListed { profiles })

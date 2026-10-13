@@ -41,7 +41,7 @@ export function useRemoteDeploymentConsent() {
     return target !== null && request.value !== null && activeTargetKey === targetKey(target)
   }
 
-  async function prepare(target: RemoteDeploymentTarget): Promise<RemoteDeploymentConsentRequest | null> {
+  async function prepare(target: RemoteDeploymentTarget, contained = false): Promise<RemoteDeploymentConsentRequest | null> {
     const generation = ++prepareGeneration
     const key = targetKey(target)
     activeTargetKey = key
@@ -49,7 +49,9 @@ export function useRemoteDeploymentConsent() {
     prepareError.value = null
     request.value = null
     try {
-      const result = await commands.prepareRemoteDeploymentConsent(target)
+      const result = contained
+        ? await commands.prepareRemoteWorkerConsent(target)
+        : await commands.prepareRemoteDeploymentConsent(target)
       if (generation !== prepareGeneration || activeTargetKey !== key) return null
       if (result.status === 'error') { prepareError.value = result.error; return null }
       request.value = result.data

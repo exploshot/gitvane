@@ -1,6 +1,7 @@
 use super::*;
 use crate::remote_connections::tests::{
-    isolated_arc_registry, service_connector, service_window, window,
+    isolated_arc_registry, service_connector, service_connector_with_destination, service_window,
+    window,
 };
 use providers_remote::{DaemonDeploymentConsent, TransportLimits};
 use shared_types::remote_connect::decode_remote_connect_intent;
@@ -20,6 +21,8 @@ const FIRST_QUEUE_VALUE: usize = 1;
 const OVERFLOW_QUEUE_VALUE: usize = 99;
 const GROUP_EXECUTE_ONLY: u32 = 0o010;
 const OWNER_EXECUTE_ONLY: u32 = 0o100;
+const FIXTURE_USER: &str = "fixture";
+const UNREGISTERED_ENDPOINT: &str = "/unregistered";
 
 type SharedEmit = Arc<dyn Fn(&str) -> ConnectResult<()> + Send + Sync>;
 
@@ -239,12 +242,61 @@ impl DaemonDeploymentConsent for GrantingDeploymentConsent {
 fn unpackaged_transport_config() -> RemoteTransportConfig {
     RemoteTransportConfig {
         known_hosts: PathBuf::from("/nonexistent/gitvane/remote_known_hosts"),
-        resource_dir: PathBuf::from("/nonexistent/gitvane/resources"),
         artifacts: Vec::new(),
+        resource_dir: None,
         client_version: ProtocolText::try_from("0.1.0".to_owned()).unwrap(),
         limits: TransportLimits::default(),
         consent: Arc::new(GrantingDeploymentConsent),
     }
+}
+
+#[tokio::test]
+async fn connected_service_provisions_missing_resources_only_for_its_live_session() {
+    let (_app_data, registry) = isolated_arc_registry();
+    let destination = shared_types::remote_consent::RemoteDeploymentTarget::new(
+        intent().host().to_owned(),
+        Some(FIXTURE_USER.to_owned()),
+        intent().port(),
+    )
+    .unwrap();
+    let (connector, fixture) =
+        service_connector_with_destination(Arc::clone(&registry), destination).await;
+    let service = RemoteConnectionService::with_connector_and_config(
+        Handle::current(),
+        registry,
+        connector,
+        Some(Arc::new(unpackaged_transport_config())),
+    );
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    let (_foreign_app_data, foreign_registry) = isolated_arc_registry();
+    let foreign = RemoteConnectionService::with_connector(
+        Handle::current(),
+        foreign_registry,
+        refusing_connector(),
+    );
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    assert_eq!(catalog.repositories().len(), 1);
+    let endpoint = catalog.repositories()[0].endpoint();
+    assert!(matches!(
+        foreign.provision_worker_resources(&registered, endpoint).await,
+        Err(RemoteConnectError::Protocol(_))
+    ));
+    assert!(matches!(
+        service.provision_worker_resources(&registered, UNREGISTERED_ENDPOINT).await,
+        Err(RemoteConnectError::InvalidCatalog)
+    ));
+    assert_eq!(
+        service.provision_worker_resources(&registered, endpoint).await.unwrap(),
+        ResourceBundleStatus::Missing
+    );
+    assert!(registered.0.provisioned.lock().await.is_empty());
+    service.shutdown().await.unwrap();
+    assert!(matches!(
+        service.provision_worker_resources(&registered, endpoint).await,
+        Err(RemoteConnectError::InvalidCatalog)
+    ));
+    foreign.shutdown().await.unwrap();
+    fixture.joined().await;
 }
 async fn read(service: &RemoteConnectionService, window: &RegisteredRemoteWindow, endpoint: &str) {
     let result = service

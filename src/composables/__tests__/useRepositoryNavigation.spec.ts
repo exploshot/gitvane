@@ -1480,12 +1480,12 @@ describe('child repository tabs', () => {
           [REMOTE_PARENT]: {
             endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
             label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
           },
           [REMOTE_WT_ENDPOINT]: {
             endpoint: REMOTE_WT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
             label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
           },
         },
       })
@@ -1520,7 +1520,7 @@ describe('child repository tabs', () => {
           [REMOTE_PARENT]: {
             endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
             label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
           },
         },
       })
@@ -1564,12 +1564,12 @@ describe('child repository tabs', () => {
           [REMOTE_PARENT]: {
             endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
             label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
           },
           [SUBMODULE_ENDPOINT]: {
             endpoint: SUBMODULE_ENDPOINT, host: 'box', user: 'ada', port: 22, path: SUBMODULE_PATH,
             label: 'sub', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
           },
         },
       })
@@ -1595,7 +1595,7 @@ describe('child repository tabs', () => {
           [REMOTE_PARENT]: {
             endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
             label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-            daemonVersion: '1', health: { status: 'connected' },
+            daemonVersion: '1', resourceBundleStatus: 'available', health: { status: 'connected' },
           },
         },
       })

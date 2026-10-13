@@ -8,7 +8,9 @@ use std::sync::Arc;
 use providers_remote::{
     ClientCloneProgress, ClientWorkerOutput, DaemonDeploymentConsent, OwnedRemoteConnection,
     REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, SshConnectConfig,
-    SshDirectoryConfig, SshHostSpecsConfig, TransportLimits, VerifiedDaemonArtifact,
+    SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_deployment_consent_request,
+    discover_ssh_host_for_consent, resolve_ssh_deployment_target, stage_remote_resources,
 };
 use shared_errors::{
     Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
@@ -18,6 +20,7 @@ use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing, RemoteDirectoryRequest,
     SshConfigHosts,
 };
+use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_protocol::{
     ProtocolText, RemoteCloneJobId, RpcErrorResponse, RpcFailureCode, RpcResponse,
@@ -42,8 +45,8 @@ const REMOTE_RESULT_MISMATCH: &str = "remote result mismatch";
 
 pub struct RemoteTransportConfig {
     pub known_hosts: PathBuf,
-    pub resource_dir: PathBuf,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub resource_dir: Option<PathBuf>,
     pub client_version: ProtocolText,
     pub limits: TransportLimits,
     pub consent: Arc<dyn DaemonDeploymentConsent>,
@@ -63,6 +66,86 @@ impl RemoteTransportConfig {
             consent: Arc::clone(&self.consent),
         })
     }
+}
+
+pub async fn provision_remote_resources(
+    config: &RemoteTransportConfig,
+    intent: &RemoteConnectIntent,
+    connected_destination: &RemoteDeploymentTarget,
+) -> Result<ResourceBundleStatus, RemoteConnectError> {
+    let resource_dir = match &config.resource_dir {
+        Some(directory) => directory.clone(),
+        None => return Ok(ResourceBundleStatus::Missing),
+    };
+    let ssh = config.resolve()?;
+    let target = RemoteDeploymentTarget::new(
+        intent.host().to_owned(),
+        intent.user().map(str::to_owned),
+        intent.port(),
+    )?;
+    let ssh_binary = ssh.ssh_binary.clone();
+    let resolution_target = target.clone();
+    let resolved = tokio::task::spawn_blocking(move || {
+        resolve_ssh_deployment_target(&ssh_binary, &resolution_target)
+    })
+    .await
+    .map_err(|_| RemoteConnectError::SupervisorStopped)??;
+    if &resolved != connected_destination {
+        return Err(RemoteConnectError::InvalidCatalog);
+    }
+    let capabilities = discover_ssh_host_for_consent(
+        &target,
+        &resolved,
+        ssh.ssh_binary.clone(),
+        ssh.known_hosts.clone(),
+    )
+    .await?;
+    let artifact = ssh
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.manifest().target() == capabilities.target())
+        .cloned()
+        .ok_or(RemoteConnectError::UnsupportedHost)?;
+    let bundle_target = capabilities.target();
+    let bundle = tokio::task::spawn_blocking(move || {
+        match VerifiedResourceBundle::status(&resource_dir, bundle_target) {
+            ResourceBundleStatus::Available => {
+                VerifiedResourceBundle::open(&resource_dir, bundle_target)
+                    .map_err(|_| ResourceBundleStatus::FailedVerification)
+            }
+            status => Err(status),
+        }
+    })
+    .await
+    .map_err(|_| RemoteConnectError::SupervisorStopped)?;
+    let bundle = match bundle {
+        Ok(bundle) => bundle,
+        Err(status) => return Ok(status),
+    };
+    let request = daemon_deployment_consent_request(connected_destination.clone(), &ssh.artifacts)?
+        .for_discovered_host(
+            capabilities.target(),
+            capabilities.uid(),
+            capabilities.runtime_base(),
+        )?
+        .with_resource_bundle_status(ResourceBundleStatus::Available)
+        .with_resources(bundle.consent_resources())?;
+    let consent = ssh.consent.authorize(&request)?;
+    let deployment_intent = intent.with_destination(
+        intent.host().to_owned(),
+        connected_destination.user().ok_or(RemoteConnectError::ConsentUnreadable)?.to_owned(),
+        connected_destination.port(),
+    )?;
+    let staging = SshStagingConfig {
+        ssh_binary: ssh.ssh_binary,
+        known_hosts: ssh.known_hosts,
+        intent: deployment_intent,
+        pinned_host: Some(connected_destination.host().to_owned()),
+        pinned_proxy_command: connected_destination.proxy_command().map(str::to_owned),
+        pinned_proxy_jump: connected_destination.proxy_jump().map(str::to_owned),
+    };
+    stage_remote_resources(staging, capabilities, artifact, bundle, &consent).await?;
+    Ok(ResourceBundleStatus::Available)
 }
 
 pub struct HeadlessRemoteConnection {
@@ -243,17 +326,17 @@ fn matched(
     Ok(response)
 }
 
-pub async fn connect_headless(
+pub async fn connect_headless_with_resources(
     config: SshConnectConfig,
     intent: RemoteConnectIntent,
     resource_dir: Option<PathBuf>,
 ) -> Result<HeadlessRemoteConnection, RemoteConnectError> {
     let owned = match resource_dir {
-        Some(resource_dir) => {
+        Some(directory) => {
             providers_remote::connect_owned_remote_with_resources::<
                 RepositoryOperation,
                 RepositoryResult,
-            >(config, intent, resource_dir)
+            >(config, intent, directory)
             .await?
         }
         None => {

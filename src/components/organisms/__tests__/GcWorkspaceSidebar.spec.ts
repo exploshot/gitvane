@@ -1865,7 +1865,7 @@ describe('GcWorkspaceSidebar remote host section', () => {
   function remoteRecord(endpoint: string, sessionId: string, label: string) {
     return {
       endpoint, host: 'box-96core', user: 'marc', port: 22, path: `/srv/${label}`, label,
-      sessionId, incarnation: 'inc-1', daemonVersion: '0.9.3', health: { status: 'connected' as const },
+      sessionId, incarnation: 'inc-1', daemonVersion: '0.9.3', resourceBundleStatus: 'available', health: { status: 'connected' as const },
     }
   }
 
@@ -1975,7 +1975,7 @@ describe('GcWorkspaceSidebar header label presentation', () => {
       connections: {
         [ENDPOINT]: {
           endpoint: ENDPOINT, host: 'box-96core', user: 'marc', port: 22, path: '/srv/repo',
-          label: 'Worker QA', sessionId: 'session-1', incarnation: 'inc-1', daemonVersion: '0.9.3',
+          label: 'Worker QA', sessionId: 'session-1', incarnation: 'inc-1', daemonVersion: '0.9.3', resourceBundleStatus: 'available',
           health: { status: 'connected' },
         },
       },

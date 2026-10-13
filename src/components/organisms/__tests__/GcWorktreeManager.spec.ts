@@ -980,7 +980,7 @@ it('keeps remote task fields disabled for every retained state and releases only
   const connections = useRemoteConnectionsStore(pinia)
   connections.connections[endpoint] = {
     endpoint, host: 'worker-host', user: null, port: 22, path: current.path, label: 'Worker QA',
-    sessionId: 'session-123456789', incarnation: 'incarnation-123456', daemonVersion: '0.9.3',
+    sessionId: 'session-123456789', incarnation: 'incarnation-123456', daemonVersion: '0.9.3', resourceBundleStatus: 'available',
     health: { status: 'connected' },
   }
   const workers = useRemoteWorkersStore(pinia)

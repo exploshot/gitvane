@@ -1122,6 +1122,17 @@ pub async fn list_remote_worker_profiles(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn provision_remote_worker_resources(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<shared_types::remote_consent::ResourceBundleStatus, IpcError> {
+    remote_routing::provision_worker_resources(route(&window, &remote, &windows), &repo_path).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn launch_remote_worker(
     repo_path: String,
     profile_id: String,

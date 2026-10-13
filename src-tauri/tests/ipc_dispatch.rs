@@ -226,8 +226,9 @@ const REMOTE_CONNECTION_COMMANDS: [&str; 10] = [
     "cancel_remote_clone",
 ];
 const REMOTE_CONNECTION_EXPORT_NAMES: [&str; 3] = ["registerWindow", "connect", "closeWindow"];
-const REMOTE_WORKER_EXPORT_NAMES: [&str; 5] = [
+const REMOTE_WORKER_EXPORT_NAMES: [&str; 6] = [
     "listRemoteWorkerProfiles",
+    "provisionRemoteWorkerResources",
     "launchRemoteWorker",
     "breakAgentWorktreeLease",
     "subscribeRemoteWorkerOutput",

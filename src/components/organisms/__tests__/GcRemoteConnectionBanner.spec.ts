@@ -28,7 +28,7 @@ beforeEach(() => {
 function record(health: RemoteConnectionHealth): RemoteConnectionRecord {
   return {
     endpoint: ENDPOINT, host: HOST, user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
-    sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health,
+    sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', resourceBundleStatus: 'available', health,
   }
 }
 
@@ -92,7 +92,7 @@ describe('GcRemoteConnectionBanner', () => {
     commands.connect.mockResolvedValue({
       status: 'ok',
       data: {
-        schemaVersion: 1, sessionId: 'session_b_1234567', incarnation: 'incarnation_67890', daemonVersion: 'daemon-1',
+        schemaVersion: 1, sessionId: 'session_b_1234567', incarnation: 'incarnation_67890', daemonVersion: 'daemon-1', resourceBundleStatus: 'available',
         repositories: [{ endpoint: 'remote://16-session_b_1234567-incarnation_67890/grant_12345678901', grantId: 'grant_12345678901', label: 'gitvane' }],
       },
     })

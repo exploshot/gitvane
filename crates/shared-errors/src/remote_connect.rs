@@ -23,8 +23,10 @@ pub enum RemoteConnectError {
     ConsentArtifactUnapproved,
     #[error("recorded deployment consent could not be read")]
     ConsentUnreadable,
-    #[error("remote guest resource bundle is unavailable or failed digest verification")]
+    #[error("remote guest resource bundle is unavailable")]
     ResourceBundleUnavailable,
+    #[error("remote guest resource bundle failed digest verification")]
+    ResourceBundleFailedVerification,
     #[error("SSH configuration reported an invalid destination port: {source}")]
     InvalidSshPort {
         #[source]
@@ -92,6 +94,9 @@ impl RemoteConnectError {
             Self::ConsentUnreadable => ("remote_connect_consent_unreadable", Class::Unavailable),
             Self::ResourceBundleUnavailable => {
                 ("remote_connect_resource_bundle_unavailable", Class::Unavailable)
+            }
+            Self::ResourceBundleFailedVerification => {
+                ("remote_connect_resource_bundle_failed_verification", Class::Refused)
             }
             Self::InvalidSshPort { .. } => ("remote_connect_invalid_ssh_port", Class::InvalidInput),
             Self::Artifact(_) => ("remote_connect_artifact_rejected", Class::Refused),

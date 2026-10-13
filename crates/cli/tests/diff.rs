@@ -165,6 +165,364 @@ fn single_path_diff_reports_only_that_file() {
 }
 
 #[test]
+fn staged_diff_accepts_a_tracked_path_missing_from_the_working_tree() {
+    let fixture = common::repository();
+    std::fs::remove_file(fixture.path.join(TRACKED)).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--staged", TRACKED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    assert_eq!(reply["result"]["data"], serde_json::json!([]));
+}
+
+#[test]
+fn path_with_two_dots_is_not_misclassified_as_a_revision_range() {
+    let fixture = common::repository();
+    let path = "name..text.txt";
+    std::fs::write(fixture.path.join(path), "tracked\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    std::fs::write(fixture.path.join(path), "changed\n").unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["diff", path]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["newPath"], path);
+}
+
+#[test]
+fn nested_parent_path_with_two_dots_is_resolved_before_range_classification() {
+    let fixture = common::repository();
+    let path = "name..text.txt";
+    let nested = fixture.path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(fixture.path.join(path), "tracked\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    std::fs::write(fixture.path.join(path), "changed\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .args(["diff", "../name..text.txt", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["newPath"], path);
+}
+
+#[test]
+fn deleted_tracked_path_with_two_dots_is_not_a_revision_range() {
+    let fixture = common::repository();
+    let path = "name..text.txt";
+    std::fs::write(fixture.path.join(path), "tracked\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    std::fs::remove_file(fixture.path.join(path)).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["diff", path]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["oldPath"], path);
+}
+
+#[test]
+fn malformed_positional_range_returns_a_typed_error() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["diff", "HEAD...HEAD"]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("OLD..NEW"));
+}
+
+#[test]
+fn revision_and_existing_path_ambiguity_requires_separator() {
+    let fixture = common::repository();
+    let path = "HEAD..HEAD";
+    std::fs::write(fixture.path.join(path), "path\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    std::fs::write(fixture.path.join(path), "changed\n").unwrap();
+    let ambiguous = json_in(&fixture.path, ["diff", path]);
+    assert_eq!(ambiguous.0, 2);
+    assert_failure(&ambiguous.1, "validation", "invalid_input");
+    assert!(ambiguous.1["message"].as_str().unwrap().contains("use -- to separate paths"));
+
+    let separated = json_in(&fixture.path, ["diff", "--", path]);
+    assert_eq!(separated.0, 0);
+    assert_success(&separated.1, "diff", "diffFile");
+    assert_eq!(separated.1["result"]["data"]["newPath"], path);
+}
+
+#[test]
+fn positional_range_is_ambiguous_when_its_literal_path_exists_in_head() {
+    let fixture = common::repository();
+    let path = "HEAD..HEAD";
+    std::fs::write(fixture.path.join(path), "path\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "add range path", &tree, &[&parent])
+        .unwrap();
+    std::fs::remove_file(fixture.path.join(path)).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", path]);
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains(path), "{message}");
+    assert!(message.contains("use -- to separate paths"), "{message}");
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--", path]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["oldPath"], path);
+}
+
+#[test]
+fn positional_range_is_ambiguous_when_its_path_is_staged_and_modified() {
+    let fixture = common::repository();
+    let path = "HEAD..HEAD";
+    std::fs::write(fixture.path.join(path), "staged\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    std::fs::write(fixture.path.join(path), "modified\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", path]);
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains(path), "{message}");
+    assert!(message.contains("use -- to separate paths"), "{message}");
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--", path]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["newPath"], path);
+}
+
+#[test]
+fn positional_range_is_ambiguous_when_its_path_is_untracked() {
+    let fixture = common::repository();
+    let path = "HEAD..HEAD";
+    std::fs::write(fixture.path.join(path), "untracked\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", path]);
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains(path), "{message}");
+    assert!(message.contains("use -- to separate paths"), "{message}");
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["diff", "--name-only", "--include-untracked", "--", path]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFiles");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], path);
+}
+
+#[test]
+fn positional_revision_pair_rejects_a_path_in_the_compared_tree() {
+    let fixture = common::repository();
+    let path = "HEAD";
+    std::fs::write(fixture.path.join(path), "path\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "add HEAD path", &tree, &[&parent])
+        .unwrap();
+
+    for arguments in
+        [vec!["diff", "HEAD~1", "HEAD"], vec!["diff", "--range", "HEAD~1..HEAD", "HEAD"]]
+    {
+        let (exit, reply) = json_in(&fixture.path, &arguments);
+        assert_eq!(exit, 2, "{arguments:?}: {reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+        let message = reply["message"].as_str().unwrap();
+        assert!(message.contains(path), "{message}");
+        assert!(message.contains("use -- to separate paths"), "{message}");
+    }
+}
+
+#[test]
+fn every_argument_after_separator_is_a_path() {
+    let fixture = common::repository();
+    let paths = ["HEAD", "HEAD~1"];
+    let mut index = fixture.repo.index().unwrap();
+    for path in paths {
+        std::fs::write(fixture.path.join(path), "before\n").unwrap();
+        index.add_path(Path::new(path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "add revision paths", &tree, &[&parent])
+        .unwrap();
+    for path in paths {
+        std::fs::write(fixture.path.join(path), "after\n").unwrap();
+    }
+    std::fs::write(fixture.path.join(TRACKED), "after\n").unwrap();
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["diff", "--name-only", TRACKED, "--", "HEAD", "HEAD~1"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFiles");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), paths.len() + 1);
+    assert!(files.iter().any(|file| file["newPath"] == paths[0]));
+    assert!(files.iter().any(|file| file["newPath"] == paths[1]));
+    assert!(files.iter().any(|file| file["newPath"] == TRACKED));
+}
+
+#[test]
+fn range_path_validation_uses_both_trees_after_deletion() {
+    let fixture = common::repository();
+    let old = fixture.head.to_string();
+    std::fs::remove_file(fixture.path.join(TRACKED)).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.remove_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "remove tracked path", &tree, &[&parent])
+        .unwrap();
+    let range = format!("{old}..HEAD");
+
+    for arguments in [
+        vec!["diff", "--range", &range, "--name-only", TRACKED],
+        vec!["diff", &old, "HEAD", "--name-only", TRACKED],
+    ] {
+        let (exit, reply) = json_in(&fixture.path, &arguments);
+        assert_eq!(exit, 0, "{arguments:?}: {reply}");
+        assert_success(&reply, "diff", "diffFiles");
+        let files = reply["result"]["data"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["oldPath"], TRACKED);
+    }
+}
+
+#[test]
+fn range_accepts_an_untracked_path_with_no_tree_changes() {
+    let fixture = common::repository();
+    let path = "new.txt";
+    std::fs::write(fixture.path.join(path), "untracked\n").unwrap();
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["diff", "--range", "HEAD..HEAD", "--name-only", path]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFiles");
+    assert_eq!(reply["result"]["data"], serde_json::json!([]));
+}
+
+#[test]
+fn range_accepts_an_index_only_path_with_no_tree_changes() {
+    let fixture = common::repository();
+    let path = "new.txt";
+    std::fs::write(fixture.path.join(path), "staged\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    std::fs::remove_file(fixture.path.join(path)).unwrap();
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["diff", "--range", "HEAD..HEAD", "--name-only", path]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFiles");
+    assert_eq!(reply["result"]["data"], serde_json::json!([]));
+}
+
+#[test]
+fn unknown_path_diff_fails_with_a_range_suggestion() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["diff", "missing.txt"]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains("missing.txt"), "{message}");
+    assert!(message.contains("--range <old>..<new>"), "{message}");
+}
+
+#[test]
+fn path_below_a_regular_file_fails_with_a_range_suggestion() {
+    let fixture = common::repository();
+    let argument = format!("{TRACKED}/missing.txt");
+    let (exit, reply) = json_in(&fixture.path, ["diff", &argument]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains(&argument), "{message}");
+    assert!(message.contains("--range <old>..<new>"), "{message}");
+}
+
+#[test]
+fn empty_directory_is_an_existing_diff_path() {
+    let fixture = common::repository();
+    let directory = "empty-directory";
+    std::fs::create_dir(fixture.path.join(directory)).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", directory]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diff");
+}
+
+#[cfg(unix)]
+#[test]
+fn include_untracked_accepts_a_broken_symlink_filter() {
+    let fixture = common::repository();
+    let link = "broken-link";
+    std::os::unix::fs::symlink("absent-target", fixture.path.join(link)).unwrap();
+    let (exit, reply) =
+        json_in(&fixture.path, ["diff", "--name-only", "--include-untracked", link]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFiles");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], link);
+}
+
+#[test]
+fn positional_revisions_select_an_unambiguous_range() {
+    let fixture = common::repository();
+    let old = fixture.head.to_string();
+    let new = fixture.head.to_string();
+    let (exit, reply) = json_in(&fixture.path, ["diff", &old, &new]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diff");
+}
+
+#[test]
 fn single_path_diff_resolves_from_the_invocation_directory() {
     let fixture = common::repository();
     let nested = fixture.path.join("docs");
@@ -353,7 +711,13 @@ fn diff_help_describes_stat_selection() {
     let output = common::gv(["diff", "--help"]);
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(help.contains("selected changes or paths"));
+    assert!(help.contains("Positional OLD..NEW or two revisions select a range"));
+    assert!(help.contains("A revision that also names a path"));
+    assert!(help.contains("-- to force path interpretation"));
+    assert!(help.contains("--range a..b"));
+    assert!(help.contains("Paths after -- are always paths"));
 }
 
 #[test]

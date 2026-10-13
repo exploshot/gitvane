@@ -83,7 +83,7 @@ describe('stack panel review regressions', () => {
     expect(entry.text()).toContain('Undo')
     await entry.findAll('button')[1]!.trigger('click')
     expect(stacks.stateFor(repoPath).operation?.id).toBe(completed.id)
-    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
+    expect(document.body.querySelector('[data-ui="stacks.undo.confirm"]')).not.toBeNull()
     await stacks.loadRecoveries(repoPath)
     await stacks.loadRestorePoints(repoPath)
     await flushPromises()

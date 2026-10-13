@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -7,6 +8,7 @@ import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
+import { STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI } from '@/constants/stackView'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_COPY,
@@ -237,12 +239,11 @@ function dismissHandoff(): void {
           </ul>
         </template>
 
-        <div class="flex gap-gc-8">
-          <GcButton data-stack-confirm-import variant="primary" :disabled="state?.importBusy === true" @click="confirm">
-            {{ state?.importBusy === true ? STACK_COPY.importing : STACK_COPY.importConfirm }}
-          </GcButton>
-          <GcButton data-stack-cancel-import-preview @click="showPreview = false">{{ STACK_COPY.importOfferDismiss }}</GcButton>
-        </div>
+        <GcConfirmationDialog
+          :busy="state?.importBusy === true" :cancel-label="STACK_COPY.importOfferDismiss"
+          :confirm-label="state?.importBusy === true ? STACK_COPY.importing : STACK_COPY.importConfirm"
+          :ui="STACK_CONFIRMATION_UI.import" :hooks="STACK_CONFIRMATION_HOOKS.import" @confirm="confirm" @cancel="showPreview = false"
+        />
       </section>
     </Teleport>
   </div>

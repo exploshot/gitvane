@@ -435,14 +435,21 @@ it('names a saved stack overlap and adopts the candidate into it', async () => {
   expect(mockCommands.adoptStackCandidate).toHaveBeenCalledWith(repoPath, candidate.id, saved.id)
 })
 
-it('shows only the typed load error when the repository becomes unavailable', async () => {
-  mockCommands.listStacksForRepository.mockResolvedValue({
-    status: 'error', error: { code: 'ipc', message: 'repository unavailable' },
-  })
-  const { wrapper } = panel()
-  await flushPromises()
+  it('shows only the typed load error when the repository becomes unavailable', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue({
+      status: 'error', error: { code: 'ipc', message: 'repository unavailable' },
+    })
+    const { wrapper, messages } = panel()
+    const messageCount = messages.items.length
+    await flushPromises()
 
-  expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain('repository unavailable')
+    const failureEntry = messages.items.at(-1)
+    expect(messages.items).toHaveLength(messageCount + 1)
+    expect(failureEntry?.severity).toBe('error')
+    expect(failureEntry?.text).toContain('repository unavailable')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('repository unavailable')
+    expect(wrapper.text()).not.toContain(failureEntry?.text)
   expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
   expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
 })
@@ -551,7 +558,7 @@ function panel(tips: ReadonlyMap<string, string> = liveTips()) {
     props: { repoPath },
     global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
   })
-  return { wrapper, store: stacks, tasks: useBackgroundTasksStore(pinia), toasts: useToastStore(pinia), providers: useProvidersStore(pinia), repository: useRepositoryStore(pinia) }
+  return { wrapper, store: stacks, messages: useMessagesStore(pinia), tasks: useBackgroundTasksStore(pinia), toasts: useToastStore(pinia), providers: useProvidersStore(pinia), repository: useRepositoryStore(pinia) }
 }
 
 function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {
@@ -573,10 +580,10 @@ async function appliedRestack(operation: StackOperation = stackOperationFixture(
   await flushPromises()
   await mounted.wrapper.get('[data-stack-build-preview]').trigger('click')
   await flushPromises()
-  await mounted.wrapper.get('[data-stack-apply-restack]').trigger('click')
+  await mounted.wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
   await vi.waitFor(() => {
     expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
-    expect(mounted.wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(mounted.wrapper.find('[data-ui="stacks.restack.confirm"]').exists()).toBe(false)
     expect(mounted.store.stateFor(repoPath).applyBusy).toBe(false)
   })
   return { ...mounted, operation }
@@ -1818,35 +1825,99 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel()
     await flushPromises()
     await wrapper.get('[data-stack-restore-action]').trigger('click')
+    expect(wrapper.find('[data-stack-restore-confirm]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-restore-confirm-action]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-restore-cancel]').exists()).toBe(true)
+    await wrapper.get('[data-ui="stacks.restore-point.cancel"]').trigger('click')
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
-    await wrapper.get('[data-stack-restore-confirm-action]').trigger('click')
+    await wrapper.get('[data-stack-restore-action]').trigger('click')
+    expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="stacks.restore-point.confirm"]').trigger('click')
     await flushPromises()
     expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(1)
     expect(mockCommands.restoreStackBackup.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
   })
 
-  it('refreshes the checkout for the listed restore point after a stale refusal', async () => {
+  it('routes restore point confirmation failures to the message centre', async () => {
     const operation = stackOperationFixture()
     const point = {
-      operationId: FOREIGN_OPERATION_ID, stackId: operation.stackId,
+      operationId: operation.id, stackId: operation.stackId,
       branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
       writtenAtUnixMs: operation.updatedAtUnixMs,
       status: { kind: 'restorable' },
     }
     mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok([point]))
-    mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
+    mockCommands.restoreStackBackup.mockResolvedValue(ipcFailure())
+    const { wrapper } = panel()
+    const messageCount = useMessagesStore().items.length
+    await flushPromises()
+    await wrapper.get('[data-stack-restore-action]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restore-point.confirm"]').trigger('click')
+    await flushPromises()
+
+    const failure = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(failure).toBeDefined()
+    expect(failure?.severity).toBe('error')
+    expect(failure?.text).toBe(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(failure?.text)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('refreshes the checkout for a restore point with a stale checkout refusal', async () => {
+    const operation = stackOperationFixture()
+    const point = {
+      operationId: FOREIGN_OPERATION_ID, stackId: operation.stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs,
+      status: { kind: 'refused', reason: STACK_RESTORE_POINT_CHECKOUT_STALE },
+    }
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([point]))
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(stackCheckoutRefreshFixture(FOREIGN_OPERATION_ID, ['feature/b'])))
     const { wrapper } = panel()
     await flushPromises()
-    await wrapper.get('[data-stack-restore-action]').trigger('click')
-    await wrapper.get('[data-stack-restore-confirm-action]').trigger('click')
-    await flushPromises()
-    await wrapper.get('[data-stack-refresh-checkout]').trigger('click')
-    await wrapper.get('[data-stack-refresh-checkout-confirm]').trigger('click')
+    await wrapper.get('[data-stack-restore-point-refresh]').trigger('click')
+    expect(wrapper.find('[data-stack-restore-point-refresh-confirm]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-restore-point-refresh-confirm-action]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-restore-point-refresh-cancel]').exists()).toBe(true)
+    await wrapper.get('[data-ui="stacks.restore-point-refresh.cancel"]').trigger('click')
+    expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
+    await wrapper.get('[data-stack-restore-point-refresh]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restore-point-refresh.confirm"]').trigger('click')
     await flushPromises()
     expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
     expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, FOREIGN_OPERATION_ID])
+  })
+
+  it('routes restore point checkout refresh failures to the message centre', async () => {
+    const operation = stackOperationFixture()
+    const point = {
+      operationId: FOREIGN_OPERATION_ID, stackId: operation.stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs,
+      status: { kind: 'refused', reason: STACK_RESTORE_POINT_CHECKOUT_STALE },
+    }
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([point]))
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ipcFailure())
+    const { wrapper } = panel()
+    const messageCount = useMessagesStore().items.length
+    await flushPromises()
+    await wrapper.get('[data-stack-restore-point-refresh]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restore-point-refresh.confirm"]').trigger('click')
+    await flushPromises()
+
+    const failure = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(failure).toBeDefined()
+    expect(failure?.severity).toBe('error')
+    expect(failure?.text).toBe(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(failure?.text)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('offers no refresh for a stale checkout in the main or current worktree and shows a hint instead', async () => {
@@ -1902,7 +1973,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.findAll('[data-stack-restore-point-refresh]')).toHaveLength(1)
     await wrapper.get('[data-stack-restore-point-refresh]').trigger('click')
     expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
-    await wrapper.get('[data-stack-restore-point-refresh-confirm-action]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restore-point-refresh.confirm"]').trigger('click')
     await flushPromises()
     expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
     expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, FOREIGN_OPERATION_ID])
@@ -1923,7 +1994,7 @@ describe('GcStackPanel', () => {
     expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
     expect(mutatingCalls()).toBe(0)
 
-    await wrapper.get('[data-stack-submission-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.submission.confirm"]').trigger('click')
     await flushPromises()
     expect(mockCommands.confirmStackSubmission).toHaveBeenCalledTimes(1)
     expect(mutatingCalls()).toBe(1)
@@ -1940,11 +2011,36 @@ describe('GcStackPanel', () => {
 
     await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-stack-submission-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.submission.confirm"]').trigger('click')
     await flushPromises()
 
     expect(mockCommands.confirmStackSubmission).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-stack-submission-completed]').text()).toContain(STACK_COPY.submissionCompleted)
+  })
+
+  it('routes submission confirmation failures to the message centre', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
+    mockCommands.confirmStackSubmission.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: RAW_IPC_MESSAGE },
+    })
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
+    await flushPromises()
+    const messageCount = useMessagesStore().items.length
+    await wrapper.get('[data-ui="stacks.submission.confirm"]').trigger('click')
+    await flushPromises()
+
+    const failures = useMessagesStore().items.filter(item => item.source === STACK_COPY.submissionConfirm)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.severity).toBe('error')
+    expect(failures[0]?.text).toBe(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(failures[0]?.text)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('cancel clears the submission preview through the store action', async () => {
@@ -1957,7 +2053,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(store.stateFor(repoPath).submissionPreviewState).toBe('ready')
 
-    await wrapper.get('[data-stack-submission-cancel]').trigger('click')
+    await wrapper.get('[data-ui="stacks.submission.cancel"]').trigger('click')
 
     expect(store.stateFor(repoPath).submissionPreview).toBeNull()
     expect(store.stateFor(repoPath).submissionPreviewState).toBe('idle')
@@ -1971,7 +2067,7 @@ describe('GcStackPanel', () => {
     expect(mockCommands.previewStackSubmission).not.toHaveBeenCalled()
     expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
     expect(wrapper.find('[data-stack-submission-preview]').exists()).toBe(false)
-    expect(wrapper.find('[data-stack-submission-confirm]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.submission.confirm"]').exists()).toBe(false)
   })
 
   it('renders every verdict and a before/after oid column for the diamond, mutating nothing until the single apply confirmation', async () => {
@@ -2027,13 +2123,13 @@ describe('GcStackPanel', () => {
       expect(wrapper.find(`[data-stack-merge-base-collapse="${branchName}"]`).exists()).toBe(false)
     })
 
-    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
     await flushPromises()
     expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
     expect(mutatingCalls()).toBe(1)
-    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.restack.confirm"]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-undo]').exists()).toBe(true)
-    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
   })
 
   it('shows the live branch tip in the Before column when the preview omits an affected ref for an unchanged node', async () => {
@@ -2210,7 +2306,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
     await flushPromises()
 
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('paused')
@@ -2254,7 +2350,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
     await flushPromises()
     expect(wrapper.get(`[data-stack-merge-base-collapse="${collapsedBranch}"]`).attributes('title')).toBe(expectedTitle)
 
@@ -2314,7 +2410,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
     await flushPromises()
 
     const pauses = store.pausesFor(store.stateFor(repoPath).operation)
@@ -2356,19 +2452,26 @@ describe('GcStackPanel', () => {
     await flushPromises()
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.get('[data-stack-operation-state="running"]').text()).toContain(STACK_OPERATION_STATE_LABELS.running)
     expect(wrapper.find('[data-stack-continue]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-abort]').exists()).toBe(true)
 
+    const messageCount = useMessagesStore().items.length
     await wrapper.get('[data-stack-abort]').trigger('click')
     await flushPromises()
     expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
     expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, running.id, { queryKey: expect.any(String), sequence: expect.any(Number) })
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('running')
-    expect(useMessagesStore().items.at(-1)?.text).toContain(RAW_IPC_MESSAGE)
+    const failureEntry = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(failureEntry?.severity).toBe('error')
+    expect(failureEntry?.text).toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(failureEntry?.text)
     expect(wrapper.find('[data-stack-abort]').exists()).toBe(true)
 
     await wrapper.get('[data-stack-abort]').trigger('click')
@@ -2402,11 +2505,18 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(wrapper.get('[data-stack-cleanup]').text()).toBe(STACK_COPY.cleanUp)
 
+    const messageCount = useMessagesStore().items.length
     await wrapper.get('[data-stack-cleanup]').trigger('click')
     await flushPromises()
     expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
     expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, aborted.id, { queryKey: expect.any(String), sequence: expect.any(Number) })
-    expect(useMessagesStore().items.at(-1)?.text).toContain(RAW_IPC_MESSAGE)
+    const failureEntry = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(failureEntry?.severity).toBe('error')
+    expect(failureEntry?.text).toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(failureEntry?.text)
     expect(wrapper.find('[data-stack-cleanup]').exists()).toBe(true)
 
     await wrapper.get('[data-stack-cleanup]').trigger('click')
@@ -2429,7 +2539,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-stack-continue]').exists()).toBe(false)
@@ -2470,13 +2580,20 @@ describe('GcStackPanel', () => {
     await flushPromises()
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    const messageCount = useMessagesStore().items.length
+    await wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
     await flushPromises()
 
-    const error = (useMessagesStore().items.at(-1)?.text ?? '')
+    const failure = useMessagesStore().items.at(-1)
+    const error = failure?.text ?? ''
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(failure?.severity).toBe('error')
     expect(error).toContain(STACK_REFUSAL_COPY.restackPreviewStale)
     expect(error).not.toContain(RAW_IPC_MESSAGE)
-    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.restack.confirm"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(error)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('restores the backup only after a single confirmation, and keeps the restack when the confirmation is declined', async () => {
@@ -2485,28 +2602,38 @@ describe('GcStackPanel', () => {
 
     await wrapper.get('[data-stack-undo]').trigger('click')
     expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-undo-confirm]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-undo-cancel]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(true)
     expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
     expect(mutatingCalls()).toBe(1)
 
-    await wrapper.get('[data-stack-undo-cancel]').trigger('click')
-    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="stacks.undo.cancel"]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-undo]').exists()).toBe(true)
     expect(wrapper.find('[data-stack-undo-restored]').exists()).toBe(false)
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
     expect(mutatingCalls()).toBe(1)
   })
 
-  it('keeps undo confirmation open when restoring the backup fails', async () => {
+  it('keeps undo confirmation open for retry after a restore failure', async () => {
     const { wrapper } = await appliedRestack()
     mockCommands.restoreStackBackup.mockResolvedValue(restoreRefusal('restackRestorePointMissing'))
+    const messageCount = useMessagesStore().items.length
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(true)
     expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
+    expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain(STACK_REFUSAL_COPY.restackRestorePointMissing)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(useMessagesStore().items.filter(item => item.source === STACK_COPY.undo)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(useMessagesStore().items.at(-1)?.text ?? '')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   // see NGG-426
@@ -2515,20 +2642,32 @@ describe('GcStackPanel', () => {
     mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
     const refresh = stackCheckoutRefreshFixture(operation.id, STALE_CHECKOUT_BRANCHES)
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(refresh))
+    const messageCount = useMessagesStore().items.length
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
-    const refusal = (useMessagesStore().items.at(-1)?.text ?? '')
+    const refusalEntry = useMessagesStore().items.at(-1)
+    const refusal = refusalEntry?.text ?? ''
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(refusalEntry?.severity).toBe('error')
     expect(refusal).toContain(STACK_REFUSAL_COPY[STACK_STALE_CHECKOUT_REFUSAL])
     expect(refusal).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(refusal)
 
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(true)
+    expect(wrapper.get<HTMLButtonElement>('[data-stack-refresh-checkout]').element.disabled).toBe(false)
     await wrapper.get('[data-stack-refresh-checkout]').trigger('click')
     expect(wrapper.find('[data-ui="stacks.refresh-checkout-confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-refresh-checkout-confirm]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-refresh-checkout-cancel]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.refresh-checkout.body"]').exists()).toBe(true)
     expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
 
-    await wrapper.get('[data-stack-refresh-checkout-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.refresh-checkout.confirm"]').trigger('click')
     await flushPromises()
 
     expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
@@ -2543,8 +2682,8 @@ describe('GcStackPanel', () => {
       MOVED_UNDO_BRANCHES,
       UNMOVED_UNDO_BRANCHES,
     )))
-    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
     expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
@@ -2555,21 +2694,29 @@ describe('GcStackPanel', () => {
   it('leaves the worktree alone when the refresh confirmation is declined', async () => {
     const { wrapper } = await appliedRestack()
     mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
+    const messageCount = useMessagesStore().items.length
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
+    const refusalEntry = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(refusalEntry?.severity).toBe('error')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(refusalEntry?.text)
     await wrapper.get('[data-stack-refresh-checkout]').trigger('click')
-    await wrapper.get('[data-stack-refresh-checkout-cancel]').trigger('click')
+    await wrapper.get('[data-ui="stacks.refresh-checkout.cancel"]').trigger('click')
 
-    expect(wrapper.find('[data-ui="stacks.refresh-checkout-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.refresh-checkout.body"]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-refresh-checkout]').exists()).toBe(true)
     expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
   })
 
   it('shows every checkout outcome when a refresh stops after a partial write', async () => {
-    const { wrapper } = await appliedRestack()
+    const { wrapper, operation } = await appliedRestack()
     mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
+    const messageCount = useMessagesStore().items.length
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue({
       status: 'error',
       error: {
@@ -2585,29 +2732,49 @@ describe('GcStackPanel', () => {
     })
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-stack-refresh-checkout]').trigger('click')
-    await wrapper.get('[data-stack-refresh-checkout-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.refresh-checkout.confirm"]').trigger('click')
     await flushPromises()
 
-    const alert = useMessagesStore().items.at(-1)?.text
-    expect(alert).toContain('/worktrees/first')
-    expect(alert).toContain('/worktrees/second')
-    expect(alert).toContain('/worktrees/third')
-    expect(alert).toContain('may have changed')
-    expect(alert).not.toContain('unstructured engine message')
+    const failures = useMessagesStore().items.slice(messageCount)
+    const refreshFailure = failures[1]?.text
+    expect(failures).toHaveLength(2)
+    expect(failures.map(item => item.key)).toEqual([
+      `stack-restore:${repoPath}:${operation.id}`,
+      `stack:${repoPath}:checkout-refresh:${operation.id}`,
+    ])
+    expect(failures.map(item => item.severity)).toEqual(['error', 'error'])
+    expect(failures[0]?.text).toBe(STACK_REFUSAL_COPY[STACK_STALE_CHECKOUT_REFUSAL])
+    expect(refreshFailure).toContain('/worktrees/first')
+    expect(refreshFailure).toContain('/worktrees/second')
+    expect(refreshFailure).toContain('/worktrees/third')
+    expect(refreshFailure).toContain('may have changed')
+    expect(refreshFailure).not.toContain('unstructured engine message')
+    expect(wrapper.find('[data-stack-refresh-checkout-error]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain('unstructured engine message')
+    for (const failure of failures) expect(wrapper.text()).not.toContain(failure.text)
   })
 
   it('offers no worktree refresh for an undo refusal that is not a stale checkout', async () => {
     const { wrapper } = await appliedRestack()
     mockCommands.restoreStackBackup.mockResolvedValue(restoreRefusal('restackRestorePointMissing'))
+    const messageCount = useMessagesStore().items.length
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
-    expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain(STACK_REFUSAL_COPY.restackRestorePointMissing)
+    const refusalEntry = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(refusalEntry?.severity).toBe('error')
+    expect(refusalEntry?.text).toContain(STACK_REFUSAL_COPY.restackRestorePointMissing)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(refusalEntry?.text)
     expect(wrapper.find('[data-stack-refresh-checkout]').exists()).toBe(false)
   })
 
@@ -2621,7 +2788,7 @@ describe('GcStackPanel', () => {
     mockCommands.restoreStackBackup.mockResolvedValue(ok(restore))
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
     expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(1)
@@ -2631,7 +2798,7 @@ describe('GcStackPanel', () => {
     expect(notice).toBe(STACK_COPY.undoRestored(moved))
     expect(notice).not.toBe(STACK_COPY.undoRestored(restore.restoredRefs.length))
     expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
-    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-undo-error]').exists()).toBe(false)
   })
 
@@ -2643,7 +2810,7 @@ describe('GcStackPanel', () => {
     mockCommands.restoreStackBackup.mockResolvedValue(ok(restore))
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
     expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_COPY.undoRestoredNone)
@@ -2656,14 +2823,25 @@ describe('GcStackPanel', () => {
     expect(movedRefCount(restore)).toBe(restore.restoredRefs.length)
     mockCommands.restoreStackBackup.mockResolvedValue(ok(restore))
     mockCommands.listStacksForRepository.mockResolvedValue(ipcFailure())
+    const messageCount = useMessagesStore().items.length
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
-    expect(useMessagesStore().items.at(-1)?.severity).toBe('error')
-    expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_COPY.undoRestored(restore.restoredRefs.length))
+    const failures = useMessagesStore().items.slice(messageCount)
+    const loadFailure = failures.find(item => item.key === JSON.stringify(['component-progress', repoPath, STACK_COPY.loading, null]))
+    const restoreOutcome = failures.find(item => item.key === `stack-restore:${repoPath}:${operation.id}`)
+    expect(failures).toHaveLength(2)
+    expect(loadFailure?.severity).toBe('error')
+    expect(loadFailure?.text).toBe(RAW_IPC_MESSAGE)
+    expect(restoreOutcome?.severity).toBe('error')
+    expect(restoreOutcome?.text).toBe(STACK_COPY.undoRestored(restore.restoredRefs.length))
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(loadFailure?.text)
+    expect(wrapper.text()).not.toContain(restoreOutcome?.text)
   })
 
   it('blocks a new preview and a new apply while the undo is still in flight', async () => {
@@ -2680,29 +2858,29 @@ describe('GcStackPanel', () => {
     }))
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.restack.confirm"]').exists()).toBe(false)
 
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
     expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(1)
     releasePreview()
     await flushPromises()
 
     expect(wrapper.get('[data-stack-build-preview]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-stack-apply-restack]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="stacks.restack.confirm"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-stack-build-preview]').trigger('click')
-    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await wrapper.get('[data-ui="stacks.restack.confirm"]').trigger('click')
     expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(2)
     expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
 
     releaseRestore()
     await flushPromises()
-    expect(wrapper.get('[data-stack-build-preview]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get<HTMLButtonElement>('[data-stack-build-preview]').element.disabled).toBe(false)
     expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
   })
 
-  it('names every restore refusal in the panel instead of the raw IPC message', async () => {
+  it('routes every restore refusal to the message centre instead of the panel', async () => {
     const reasons = restoreRefusalReasons()
     const messages = reasons.map((reason) => STACK_RESTORE_REFUSAL_COPY[reason])
     expect(reasons).toHaveLength(EXPECTED_RESTORE_REFUSAL_COUNT)
@@ -2714,17 +2892,25 @@ describe('GcStackPanel', () => {
 
     for (const reason of reasons) {
       mockCommands.restoreStackBackup.mockResolvedValue(restoreRefusal(reason))
-      if (!wrapper.find('[data-ui="stacks.undo-confirm"]').exists()) {
+      if (!wrapper.find('[data-ui="stacks.undo.body"]').exists()) {
         await wrapper.get('[data-stack-undo]').trigger('click')
       }
-      await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+      useMessagesStore().clear()
+      const messageCount = useMessagesStore().items.length
+      await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
       await flushPromises()
 
-      const failure = (useMessagesStore().items.at(-1)?.text ?? '')
+      const failureEntry = useMessagesStore().items.at(-1)
+      const failure = failureEntry?.text ?? ''
+      expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+      expect(failureEntry?.severity).toBe('error')
       expect(failure).toContain(STACK_RESTORE_REFUSAL_COPY[reason])
       expect(failure).not.toContain(RAW_IPC_MESSAGE)
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+      expect(wrapper.text()).not.toContain(failure)
       expect(wrapper.find('[data-stack-undo-restored]').exists()).toBe(false)
-      expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
+      expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(true)
       expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
     }
 
@@ -2742,7 +2928,7 @@ describe('GcStackPanel', () => {
       const { wrapper } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
       expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
       if (wrapper.find('[data-stack-undo]').exists()) offered.push(kind)
-      expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(false)
+      expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
       wrapper.unmount()
     }
 
@@ -2909,15 +3095,22 @@ describe('GcStackPanel', () => {
 
       const { wrapper } = panel(tips)
       await flushPromises()
+      useMessagesStore().clear()
+      const messageCount = useMessagesStore().items.length
       await wrapper.get('[data-stack-reparent-upstream-merge]').trigger('click')
       await flushPromises()
 
+      expect(useMessagesStore().items).toHaveLength(messageCount + 1)
       expect(wrapper.find('[data-stack-reparent-upstream-merge-error]').exists()).toBe(false)
       const entry = useMessagesStore().items.find(item => item.detail === STACK_REFUSAL_COPY[reason])
+      expect(entry?.severity).toBe('error')
       const message = `${entry?.text ?? ''} ${entry?.detail ?? ''}`
       expect(message).toContain(STACK_COPY.upstreamMergeReparentFailed)
       expect(message).toContain(STACK_REFUSAL_COPY[reason])
       expect(message).not.toContain(RAW_IPC_MESSAGE)
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+      expect(wrapper.text()).not.toContain(entry?.text)
       expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(true)
       rendered.add(message)
       wrapper.unmount()
@@ -3051,10 +3244,17 @@ describe('GcStackPanel', () => {
       error: { code: 'ipc' as const, message: 'repository is locked' } as IpcError,
     })
 
-    const { wrapper } = panel()
+    const { wrapper, messages } = panel()
+    const messageCount = messages.items.length
     await flushPromises()
 
-    expect((useMessagesStore().items.at(-1)?.text ?? '')).toContain('repository is locked')
+    const failureEntry = messages.items.at(-1)
+    expect(messages.items).toHaveLength(messageCount + 1)
+    expect(failureEntry?.severity).toBe('error')
+    expect(failureEntry?.text).toContain('repository is locked')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('repository is locked')
+    expect(wrapper.text()).not.toContain(failureEntry?.text)
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-build-preview]').exists()).toBe(false)
   })
@@ -3080,7 +3280,7 @@ describe('GcStackPanel', () => {
     for (const choice of preview.membershipChoices) {
       await wrapper.get(`[data-stack-import-membership-option="${choice.branchName}:existing"]`).trigger('click')
     }
-    await wrapper.get('[data-stack-confirm-import]').trigger('click')
+    await wrapper.get('[data-ui="stacks.import.confirm"]').trigger('click')
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
@@ -3103,7 +3303,7 @@ describe('GcStackPanel', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(listing(preview.stacks.map((stack) => ({
       ...stack, provenance: { kind: 'imported' as const, record: outcome.record },
     }))))
-    await wrapper.get('[data-stack-confirm-import]').trigger('click')
+    await wrapper.get('[data-ui="stacks.import.confirm"]').trigger('click')
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
@@ -3123,13 +3323,21 @@ describe('GcStackPanel', () => {
     })
 
     const { wrapper } = await importPreviewPanel(preview)
-    await wrapper.get('[data-stack-confirm-import]').trigger('click')
+    const messageCount = useMessagesStore().items.length
+    await wrapper.get('[data-ui="stacks.import.confirm"]').trigger('click')
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
-    const refusalText = useMessagesStore().items.at(-1)?.text ?? ''
+    const refusalEntry = useMessagesStore().items.at(-1)
+    const refusalText = refusalEntry?.text ?? ''
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(refusalEntry?.severity).toBe('error')
     expect(refusalText).toContain(STACK_REFUSAL_COPY.foreignMembershipChoiceUnoffered)
     expect(refusalText).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(refusalText)
+    expect(useMessagesStore().items.filter(item => item.source === STACK_COPY.importPreviewHeading)).toHaveLength(1)
     expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-stack-import-membership-option]').length).toBeGreaterThan(0)
   })
@@ -3175,10 +3383,17 @@ describe('GcStackPanel', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.getStackNavigationView.mockResolvedValue(ipcFailure())
 
-    const { wrapper } = panel(liveTips([stack]))
+    const { wrapper, messages } = panel(liveTips([stack]))
+    const messageCount = messages.items.length
     await flushPromises()
 
-    expect(useMessagesStore().items.some(item => item.text === STACK_COPY.joinNavigationFailed && item.severity === 'error')).toBe(true)
+    const failureEntry = messages.items.at(-1)
+    expect(messages.items).toHaveLength(messageCount + 1)
+    expect(failureEntry?.severity).toBe('error')
+    expect(failureEntry?.text).toBe(STACK_COPY.joinNavigationFailed)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(failureEntry?.text)
     expect(stackRows(wrapper)).toHaveLength(stack.nodes.length)
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
   })
@@ -3225,15 +3440,22 @@ describe('stack QA regressions', () => {
     expect(wrapper.get('[data-stack-operation-state="completed"]').text()).toContain('feature/b')
     expect(wrapper.find('[data-stack-operation-history]').exists()).toBe(true)
     mockCommands.restoreStackBackup.mockResolvedValueOnce(ipcFailure())
+    const messageCount = useMessagesStore().items.length
     await wrapper.get('[data-stack-undo]').trigger('click')
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
+    const failureEntry = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(failureEntry?.severity).toBe('error')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(failureEntry?.text)
     expect(wrapper.find('[data-stack-operation-history]').exists()).toBe(true)
     expect(wrapper.get('[data-stack-operation-state="completed"]').text()).toContain('feature/b')
 
     mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, MOVED_UNDO_BRANCHES)))
-    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
     expect(useMessagesStore().items.at(-1)?.text).toBe(STACK_COPY.undoRestored(MOVED_UNDO_BRANCHES.length))
     expect(wrapper.find('[data-stack-operation-history]').exists()).toBe(false)
@@ -3277,7 +3499,7 @@ describe('stack QA regressions', () => {
     expect(wrapper.get('[data-stack-operation-state="completed"]').text()).toContain('feature/b')
     await wrapper.get('[data-stack-undo]').trigger('click')
     mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, ['feature/b'])))
-    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
     expect(mockCommands.restoreStackBackup.mock.calls[0]?.[1]).toBe(operation.id)
   })
@@ -3590,17 +3812,17 @@ describe('stack QA regressions', () => {
     await flushPromises()
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.restack.confirm"]').exists()).toBe(true)
     await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-stack-submission-confirm]').exists()).toBe(true)
-    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.submission.confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.restack.confirm"]').exists()).toBe(false)
     await wrapper.get('[data-stack-build-preview]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(true)
-    expect(wrapper.find('[data-stack-submission-confirm]').exists()).toBe(false)
-    await wrapper.get('[data-stack-cancel-restack]').trigger('click')
-    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.restack.confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.submission.confirm"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="stacks.restack.cancel"]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.restack.confirm"]').exists()).toBe(false)
   })
 
   it('shows branch commits, parent counts, change size, and cached PR facts in its row', async () => {
@@ -3746,9 +3968,16 @@ describe('stack QA regressions', () => {
     const { wrapper, repository } = panel(liveTips([stack]))
     await flushPromises()
     vi.spyOn(repository, 'checkoutBranch').mockResolvedValue(false)
+    const messageCount = useMessagesStore().items.length
     await wrapper.get('[data-stack-checkout="feature/a"]').trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === STACK_ROW_COPY.checkoutFailed)).toBe(true)
+    const failureEntry = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(failureEntry?.severity).toBe('error')
+    expect(failureEntry?.text).toBe(STACK_ROW_COPY.checkoutFailed)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.text()).not.toContain(failureEntry?.text)
   })
 
   it('opens the conflict resolver from the conflicted branch row', async () => {

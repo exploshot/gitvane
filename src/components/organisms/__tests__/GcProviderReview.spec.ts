@@ -129,6 +129,31 @@ describe('GcProviderReview comments tab grouping', () => {
 })
 
 describe('GcProviderReview CI log', () => {
+  it('shows failed check conclusions and statuses beside their names', () => {
+    const detail: ProviderReviewDetail = { ...baseDetail,
+      checks: { items: [
+        { id: 'check-1', name: 'cargo-deny', status: 'completed', conclusion: 'failure',
+          headOid: baseDetail.request.headOid, webUrl: null },
+        { id: 'check-2', name: 'build', status: 'completed', conclusion: 'success',
+          headOid: baseDetail.request.headOid, webUrl: null },
+      ], nextCursor: null },
+      statuses: { items: [
+        { id: 'status-1', name: 'integration', status: 'failed', conclusion: null,
+          headOid: baseDetail.request.headOid, webUrl: null },
+      ], nextCursor: null },
+    }
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'checks',
+    } })
+    const rows = wrapper.findAll('.review-checks article')
+    expect(rows).toHaveLength(3)
+    expect(rows.map(row => [row.get('strong').text(), row.get('span').text()])).toEqual([
+      ['cargo-deny', 'failure'], ['build', 'success'], ['integration', 'failed'],
+    ])
+    wrapper.unmount()
+  })
+
   it('opens repository CI trends from the checks section', async () => {
     useReviewTabsStore().register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })
     commands.getCiInsights.mockResolvedValue({ status: 'ok', data: {

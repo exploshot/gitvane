@@ -68,6 +68,21 @@ pub struct CachedValidator {
 }
 
 impl CachedValidator {
+    pub fn from_headers(headers: &HeaderMap, stored_at: i64) -> Option<Self> {
+        let etag = match read_etag(headers) {
+            ValidatorReading::Valid(value) => Some(value),
+            ValidatorReading::Absent | ValidatorReading::Malformed => None,
+        };
+        let last_modified = match read_last_modified(headers) {
+            ValidatorReading::Valid(value) => Some(value),
+            ValidatorReading::Absent | ValidatorReading::Malformed => None,
+        };
+        if etag.is_none() && last_modified.is_none() {
+            return None;
+        }
+        Some(Self { etag, last_modified, stored_at })
+    }
+
     pub fn etag(&self) -> Option<&str> {
         self.etag.as_deref()
     }

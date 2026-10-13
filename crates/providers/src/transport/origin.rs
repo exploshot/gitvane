@@ -73,6 +73,10 @@ impl InstanceOrigin {
         self.port
     }
 
+    pub fn base_path(&self) -> &str {
+        &self.base_path
+    }
+
     pub fn canonical(&self) -> String {
         format!("{HTTPS_SCHEME}://{}:{}{}", self.host, self.port, self.base_path)
     }

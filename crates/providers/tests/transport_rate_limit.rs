@@ -471,11 +471,11 @@ fn conflicting_duplicate_remaining_headers_are_rejected() {
         .append(HeaderName::from_static("x-ratelimit-remaining"), HeaderValue::from_static("0"));
     let verdict = ledger.observe(&account, StatusCode::FORBIDDEN, &duplicated, &now()).unwrap();
     assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
-    assert!(matches!(verdict.status, RateLimitStatus::Limited { .. }));
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
 }
 
 #[test]
-fn conflicting_remaining_header_aliases_cool_off_a_forbidden_account() {
+fn conflicting_remaining_header_aliases_do_not_cool_off_a_forbidden_account() {
     let ledger = RateLimitLedger::new().unwrap();
     let account = scope("conflicting-aliases");
     let conflicted = headers(&[("x-ratelimit-remaining", "10"), ("ratelimit-remaining", "0")]);
@@ -483,7 +483,50 @@ fn conflicting_remaining_header_aliases_cool_off_a_forbidden_account() {
     let verdict = ledger.observe(&account, StatusCode::FORBIDDEN, &conflicted, &now()).unwrap();
 
     assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
-    assert!(matches!(verdict.status, RateLimitStatus::Limited { .. }));
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
+}
+
+#[test]
+fn a_search_budget_cool_off_does_not_refuse_core() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let account = scope("separate-buckets");
+    let search = headers(&[("x-ratelimit-resource", "search"), ("x-ratelimit-remaining", "0")]);
+    let limited = ledger.observe(&account, StatusCode::FORBIDDEN, &search, &now()).unwrap();
+    assert!(matches!(limited.status, RateLimitStatus::Limited { .. }));
+    assert!(matches!(
+        ledger.verdict_for(&account, "search", &now()).unwrap().status,
+        RateLimitStatus::Limited { .. }
+    ));
+    assert_eq!(
+        ledger.verdict_for(&account, "core", &now()).unwrap().status,
+        RateLimitStatus::Available { remaining: None }
+    );
+    let core = ledger
+        .observe(
+            &account,
+            StatusCode::OK,
+            &headers(&[("x-ratelimit-resource", "core"), ("x-ratelimit-remaining", "4999")]),
+            &now(),
+        )
+        .unwrap();
+    assert_eq!(core.status, RateLimitStatus::Available { remaining: Some(4999) });
+}
+
+#[test]
+fn malformed_remaining_on_forbidden_is_only_a_header_fault() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let account = scope("malformed-forbidden");
+    let verdict = ledger
+        .observe(
+            &account,
+            StatusCode::FORBIDDEN,
+            &headers(&[("x-ratelimit-remaining", "invalid")]),
+            &now(),
+        )
+        .unwrap();
+    assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
+    assert_eq!(ledger.verdict(&account, &now()).unwrap().status, verdict.status);
 }
 
 fn remaining_for(ledger: &RateLimitLedger, account: &str) -> Option<u64> {

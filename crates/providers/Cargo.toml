@@ -30,6 +30,7 @@ getrandom = { workspace = true }
 base64 = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
+tracing = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "time", "process"] }
 
 [dev-dependencies]

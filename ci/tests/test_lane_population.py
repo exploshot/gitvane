@@ -5,6 +5,7 @@ import io
 import json
 import re
 import tempfile
+import tomllib
 from pathlib import Path
 import unittest
 
@@ -20,6 +21,7 @@ GATED_SOURCE = ROOT / 'crates/daemon/tests/ssh_owned_process.rs'
 MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
 LANE_TEST_DIRECTORIES = (('CI_TEST_SOURCE', 'ci/tests'),
                          ('HOOK_SOURCE', '.claude/hooks/tests'))
+MIN_EXPLICIT_TEST_PAIRS = 30
 
 
 def repository_anchors(tree, depth):
@@ -126,6 +128,29 @@ def ts_constant_array(text, name):
 
 def ts_constant_string(text, name):
     return re.search(rf"^const {name} = '([^']*)'$", text, re.MULTILINE).group(1)
+
+
+def ts_string_value(text, token):
+    literal = re.fullmatch(r"(['\"])(.*?)\1", token)
+    if literal is not None:
+        return literal.group(2)
+    if re.fullmatch(r'[A-Za-z_$][\w$]*', token) is None:
+        raise AssertionError(f'{token} is not a string literal or constant in ci/src/index.ts')
+    declaration = re.search(rf'^const {re.escape(token)} = (.+)$', text, re.MULTILINE)
+    if declaration is None:
+        raise AssertionError(f'{token} is not a string constant in ci/src/index.ts')
+    literal = re.fullmatch(r"(['\"])(.*?)\1", declaration.group(1))
+    if literal is None:
+        raise AssertionError(f'{token} is not a string constant in ci/src/index.ts')
+    return literal.group(2)
+
+
+def ts_test_targets(text, arguments):
+    tokens = re.findall(r"['\"]--test['\"]\s*,\s*([^,\]\s]+)", arguments)
+    selections = re.findall(r"['\"]--test['\"]", arguments)
+    if len(tokens) != len(selections):
+        raise AssertionError('a --test selection has no value in ci/src/index.ts')
+    return [ts_string_value(text, token) for token in tokens]
 
 
 def running_output(path, names):
@@ -306,6 +331,62 @@ class LaneWiring(unittest.TestCase):
     def lane(self, name):
         return ts_source.method_body(self.text, name)
 
+    def test_unresolved_test_target_identifier_fails(self):
+        with self.assertRaisesRegex(AssertionError, 'MISSING_DAEMON_ARTIFACT_TEST'):
+            ts_test_targets(self.text, "['--test', MISSING_DAEMON_ARTIFACT_TEST]")
+
+    def test_invalid_daemon_artifact_target_fails(self):
+        declaration = "const DAEMON_ARTIFACT_TEST = 'daemon_artifact'"
+        self.assertIn(declaration, self.text)
+        self.text = self.text.replace(declaration, "const DAEMON_ARTIFACT_TEST = 'absent_daemon_artifact'")
+        with self.assertRaisesRegex(AssertionError, 'absent_daemon_artifact'):
+            self.test_explicit_lane_test_targets_exist_in_package_manifests()
+
+    def test_explicit_lane_test_targets_exist_in_package_manifests(self):
+        targets = {}
+        manifests = [ROOT / 'src-tauri/Cargo.toml', *ROOT.glob('crates/**/Cargo.toml')]
+        for manifest in manifests:
+            data = tomllib.loads(manifest.read_text())
+            package = data['package']
+            names = {test['name'] for test in data.get('test', [])}
+            if package.get('autotests', True):
+                directory = manifest.parent / 'tests'
+                if directory.is_dir():
+                    names.update(path.stem for path in directory.glob('*.rs'))
+                    names.update(path.name for path in directory.iterdir()
+                                 if path.is_dir() and (path / 'main.rs').is_file())
+            targets[package['name']] = names
+
+        pairs = []
+        for arguments in re.findall(r'\[([^\[\]]*)\]', self.text, re.DOTALL):
+            package = re.search(r"'-p', '([^']+)'", arguments)
+            if package is None:
+                continue
+            pairs.extend((package.group(1), name)
+                         for name in ts_test_targets(self.text, arguments))
+
+        artifact = re.search(r'private daemonArtifactTestArguments\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(artifact)
+        branches = re.search(r'const testArgs = name === (\w+)\s*\?\s*(\[[^\]]*\])\s*:\s*(\[[^\]]*\])', artifact.group(1))
+        self.assertIsNotNone(branches)
+        selected_package = ts_string_value(self.text, branches.group(1))
+        callers = re.findall(r'this\.daemonArtifactTestArguments\(\s*([^,\s()]+)\s*,', self.text)
+        self.assertGreater(len(callers), 0)
+        packages = [ts_string_value(self.text, caller) for caller in callers]
+        self.assertIn(selected_package, packages)
+        self.assertTrue(any(package != selected_package for package in packages))
+        artifact_pairs = []
+        for package in packages:
+            arguments = branches.group(2) if package == selected_package else branches.group(3)
+            artifact_pairs.extend((package, name)
+                                  for name in ts_test_targets(self.text, arguments))
+        self.assertGreater(len(artifact_pairs), 0)
+        pairs.extend(artifact_pairs)
+
+        self.assertGreaterEqual(len(pairs), MIN_EXPLICIT_TEST_PAIRS)
+        missing = [(package, name) for package, name in pairs if name not in targets[package]]
+        self.assertEqual(missing, [])
+
     def test_ci_lane_runs_fast_and_scale_e2e_tests(self):
         mounted = re.search(r'const CI_TEST_SOURCE = (\[[^\]]*\])', self.text)
         lane = re.search(r'async ciTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
@@ -363,7 +444,8 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('this.rustToolchainContainer(source,', lane)
         self.assertIn('this.gitCredentialBinary()', lane)
         self.assertIn('git --version', lane)
-        self.assertIn("LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST", lane)
+        self.assertIn("LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_integration'", lane)
+        self.assertIn('`${GIT_CREDENTIAL_TEST}::`', lane)
         self.assertIn('gitCredentialAttributes', ts_source.lane_names(ROOT))
         runners = ts_source.lane_runners(ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE))
         self.assertEqual(runners.get('gitCredentialAttributes'),
@@ -474,7 +556,9 @@ class LaneWiring(unittest.TestCase):
                 self.assertGreater(len(parser.target_tests(source, 'x86_64-unknown-linux-musl')), 0)
                 self.assertNotIn('target_env', source.read_text())
         self.assertEqual(packages, ['shared-types', 'providers-remote'])
-        self.assertIn("'-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST", self.text)
+        self.assertIn("['--test', 'shared_types_integration'", self.text)
+        self.assertIn("['--test', DAEMON_ARTIFACT_TEST", self.text)
+        self.assertIn("'-p', name, '--target', target, ...testArgs", self.text)
 
     def test_daemon_lifecycle_runs_the_unignored_fencing_fixture(self):
         native = self.lane('daemonLifecycleTests')
@@ -502,10 +586,9 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn('daemonBundle', self.text)
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
-        targets = re.findall(r"'--test', '(\w+)'", self.lane('storeSqlTests'))
-        self.assertGreater(len(targets), 1)
-        self.assertEqual(len(targets), len(set(targets)))
-        self.assertIn('sql_schema_conformance', targets)
+        body = self.lane('storeSqlTests')
+        self.assertIn("'--test', 'store_integration'", body)
+        self.assertIn("'sql_schema_conformance::'", body)
 
     def test_review_contracts_builds_then_runs_each_contract_harness_once(self):
         body = self.lane('reviewContracts')
@@ -517,16 +600,14 @@ class LaneWiring(unittest.TestCase):
         self.assertEqual(
             targets,
             [
-                'local_review',
-                'repository_provider_link',
-                'lease_settlement',
-                'lease_settlement_error',
-                'pull_request_sync',
+                'shared_types_integration',
+                'shared_errors_integration',
+                'ngg_integration',
             ],
         )
-        self.assertIn("'-p', 'shared-errors', '--test', 'lease_settlement'", body)
-        self.assertIn("'-p', 'ngg', '--test', 'lease_settlement_error'", body)
-        self.assertIn("'-p', 'ngg', '--test', 'lease_settlement_error', '--test', 'pull_request_sync'", body)
+        for module in ('local_review', 'repository_provider_link', 'lease_settlement',
+                       'lease_settlement_error', 'pull_request_sync'):
+            self.assertIn(f"'{module}::'", body)
         makefile = (ROOT / 'Makefile').read_text()
         target = re.search(r'\ntest-review-contracts: gate-lock-acquire\n((?:\t[^\n]*\n)+)', makefile)
         self.assertIsNotNone(target)
@@ -536,20 +617,21 @@ class LaneWiring(unittest.TestCase):
     def test_review_integration_lane_runs_each_failed_binary_with_population_guard(self):
         body = self.lane('reviewIntegrationTests')
         selected = re.findall(r"'--test', '(\w+)'", body)
-        self.assertEqual(len(selected) + body.count("'--lib'"), 16)
-        self.assertEqual(body.count('LANE_POPULATION_HEADERS'), 5)
-        self.assertEqual(body.count("'--no-fail-fast'"), 5)
-        self.assertEqual(body.count("'--locked'"), 5)
-        for target in [
+        self.assertEqual(selected, ['git_engine_integration', 'providers_integration',
+                                    'reconciliation', 'ngg_integration', 'store_integration'])
+        self.assertEqual(body.count('LANE_POPULATION_HEADERS'), 6)
+        self.assertEqual(body.count("'--no-fail-fast'"), 6)
+        self.assertEqual(body.count("'--locked'"), 6)
+        for module in [
             'local_pull_request', 'review_diff_evidence', 'providers_stack_retarget',
-            'review_capture', 'reconciliation', 'repository_scope_coverage',
+            'review_capture', 'repository_scope_coverage',
             'sql_migration_login_case', 'sql_migration_pull_request_inbox',
             'sql_migration_stack_operation_collapse', 'sql_migration_stack_persistence',
             'sql_migration_stack_step_resolution', 'sql_migration_stack_submission_actions',
             'sql_saved_pr_view_scope', 'sql_review_analysis', 'sql_migration_review_analysis',
         ]:
-            with self.subTest(target=target):
-                self.assertIn(f"'--test', '{target}'", body)
+            with self.subTest(module=module):
+                self.assertIn(f"'{module}::'", body)
         self.assertIn("'-p', 'ngg', '--lib'", body)
         makefile = (ROOT / 'Makefile').read_text()
         self.assertIn('test-review-integration: gate-lock-acquire', makefile)

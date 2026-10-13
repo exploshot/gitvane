@@ -3,7 +3,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcModal from '@/components/atoms/GcModal.vue'
+import GcGrantRevocationConfirmation from '@/components/molecules/GcGrantRevocationConfirmation.vue'
 import GcGrantRow from '@/components/molecules/GcGrantRow.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -90,14 +90,16 @@ async function confirmRevoke(): Promise<void> {
       </GcGrantRow>
     </ul>
 
-    <GcModal v-if="pendingRevoke !== null" open role="alertdialog" :title="copy.confirmTitle(pendingRevoke.host)" @close="cancelRevoke">
-      <div class="flex flex-col gap-gc-12">
-        <p data-ui="remote-consent-grants.confirm.body" class="text-gc-13 text-tx">{{ copy.confirmBody }}</p>
-      </div>
-      <template #actions>
-        <GcButton data-ui="remote-consent-grants.confirm.cancel" variant="secondary" autofocus :disabled="revocationPending" @click="cancelRevoke">{{ copy.confirmCancel }}</GcButton>
-        <GcButton data-ui="remote-consent-grants.confirm.confirm" variant="primary" :disabled="revocationPending" @click="confirmRevoke">{{ copy.confirmConfirm }}</GcButton>
-      </template>
-    </GcModal>
+    <GcGrantRevocationConfirmation
+      v-if="pendingRevoke !== null"
+      :title="copy.confirmTitle(pendingRevoke.host)"
+      :body="copy.confirmBody"
+      :busy="revocationPending"
+      :cancel-label="copy.confirmCancel"
+      :confirm-label="copy.confirmConfirm"
+      ui="remote-consent-grants.confirm"
+      @cancel="cancelRevoke"
+      @confirm="confirmRevoke"
+    />
   </section>
 </template>

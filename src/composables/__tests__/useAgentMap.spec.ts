@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { deriveAgentMap } from '@/composables/useAgentMap'
 import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT } from '@/constants/agentRuns'
+import { FLOW_CANVAS } from '@/constants/flows'
+import { flowNodeHeight, routeFlow } from '@/composables/flowLayout'
 import { agentRun } from '@/tests/support/agentRunFixtures'
 import type { AgentWorktreeOwnership } from '@/types/generated/bindings'
 
@@ -42,6 +44,34 @@ describe('deriveAgentMap', () => {
       from: AGENT_MAP_LAYOUT.rootId,
       to: `${AGENT_MAP_LAYOUT.worktreePrefix}/work/free`,
     }))
+  })
+
+  it.each([1, 4])('keeps %i worktree rects outside the orchestrator and connects their edges', count => {
+    const owners = Array.from({ length: count }, (_, index) => ({
+      worktree: { path: `/work/${index}`, branchName: `branch-${index}` }, owner: null,
+    })) as unknown as AgentWorktreeOwnership[]
+    const graph = deriveAgentMap([], [], owners)
+    const root = graph.nodes.find(node => node.id === AGENT_MAP_LAYOUT.rootId)
+    const worktrees = graph.nodes.filter(node => node.id.startsWith(AGENT_MAP_LAYOUT.worktreePrefix))
+    expect(root).toBeDefined()
+    expect(worktrees).toHaveLength(count)
+    expect(graph.edges).toHaveLength(count)
+    const rootRect = { left: root!.x, top: root!.y,
+      right: root!.x + FLOW_CANVAS.nodeWidth, bottom: root!.y + flowNodeHeight(root!) }
+    const routes = routeFlow(graph).routes
+    expect(routes).toHaveLength(count)
+    for (const node of worktrees) {
+      const rect = { left: node.x, top: node.y,
+        right: node.x + FLOW_CANVAS.nodeWidth, bottom: node.y + flowNodeHeight(node) }
+      const intersects = rect.left < rootRect.right && rect.right > rootRect.left
+        && rect.top < rootRect.bottom && rect.bottom > rootRect.top
+      expect(intersects).toBe(false)
+      const edge = graph.edges.find(candidate => candidate.to === node.id)
+      expect(edge?.from).toBe(root!.id)
+      const route = routes.find(candidate => candidate.id === edge?.id)
+      expect(route?.points[0]?.x).toBe(rootRect.right)
+      expect(route?.points.at(-1)?.x).toBe(rect.left)
+    }
   })
 
   it('uses the stored run display name on the map', () => {

@@ -103,19 +103,22 @@ function selectNode(id: string): void {
                   </li>
                 </ul>
               </li>
-              <li v-for="group in groupedNodes" :key="group.id">
-                <GcSectionHeader variant="eyebrow" as="h4" :title="group.label" class="mb-gc-8" />
-                <ul>
-                  <li v-for="node in group.nodes" :key="node.id">
-                    <GcButton unstyled type="button" class="agents-map-node run" :data-node-id="node.id"
-                      :data-state="node.state" :aria-pressed="selectedId === node.id" @click="selectNode(node.id)">
-                      <strong>{{ node.label }}</strong>
-                      <span>{{ node.subtitle }}</span>
-                    </GcButton>
-                  </li>
-                </ul>
-              </li>
-              <li v-if="owners.length > 0" class="agents-map-worktrees">
+              <template v-for="group in groupedNodes" :key="group.id">
+                <li v-if="group.nodes.length > 0">
+                  <GcSectionHeader variant="eyebrow" as="h4" :title="group.label" class="mb-gc-8" />
+                  <ul>
+                    <li v-for="node in group.nodes" :key="node.id">
+                      <GcButton unstyled type="button" class="agents-map-node run" :data-node-id="node.id"
+                        :data-state="node.state" :aria-pressed="selectedId === node.id" @click="selectNode(node.id)">
+                        <strong>{{ node.label }}</strong>
+                        <span>{{ node.subtitle }}</span>
+                      </GcButton>
+                    </li>
+                  </ul>
+                </li>
+              </template>
+              <li v-if="owners.length > 0" class="agents-map-worktrees"
+                :class="{ 'agents-map-worktrees-direct': runs.length === 0 && flowNodes.length === 0 }">
                 <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_MAP_COPY.worktree" class="mb-gc-8" />
                 <ul>
                   <li v-for="owner in owners" :key="owner.worktree.path">
@@ -163,7 +166,7 @@ function selectNode(id: string): void {
 .agents-map-list > ul { display: grid; grid-template-columns: repeat(6, minmax(var(--gc-size-168), 1fr)); gap: var(--gc-size-24); align-items: flex-start; min-width: max-content; }
 .agents-map-list li { list-style: none; }
 .agents-map-list ul ul { display: grid; gap: var(--gc-size-8); }
-.agents-map-node { position: absolute; display: grid; gap: var(--gc-size-4); width: 100%; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; pointer-events: auto; }
+.agents-map-node { position: relative; display: grid; gap: var(--gc-size-4); width: 100%; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; pointer-events: auto; }
 .agents-map-node strong, .agents-map-node span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-map-node span { color: var(--gc-tx3); }
 .agents-map-node[aria-pressed="true"] { border-color: var(--gc-ac); box-shadow: 0 0 0 var(--gc-size-2) var(--gc-ac); }
@@ -171,7 +174,7 @@ function selectNode(id: string): void {
 .agents-map-node.flow { border-color: var(--gc-ac); }
 .agents-map-node[data-state="done"] { border-left: var(--gc-size-4) solid var(--gc-green); }
 .agents-map-node[data-state="failed"], .agents-map-node[data-state="attention"] { border-left: var(--gc-size-4) solid var(--gc-red); }
-.agents-map-worktrees { border-left: var(--gc-size-2) solid var(--gc-ac); padding-left: var(--gc-size-12); }
-.agents-map-worktrees .agents-map-node { position: relative; }
+.agents-map-worktrees { position: relative; border-left: var(--gc-size-2) solid var(--gc-ac); padding-left: var(--gc-size-12); }
+.agents-map-worktrees-direct::before { content: ""; position: absolute; right: 100%; top: var(--gc-size-36); width: var(--gc-size-24); border-top: var(--gc-size-2) solid var(--gc-ac); }
 .agents-map-worktrees .agents-map-node::before { content: ""; position: absolute; right: 100%; top: 50%; width: var(--gc-size-12); border-top: var(--gc-size-2) solid var(--gc-ac); }
 </style>

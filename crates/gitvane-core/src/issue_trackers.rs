@@ -1172,14 +1172,14 @@ async fn fetch_issue_list(
         };
         return settle_issue_list_fetch(
             service,
-            key,
-            generation,
-            request_version,
-            connection,
-            project_key,
-            offset,
-            scope,
-            lookup_failures,
+            IssueListSettlement {
+                key,
+                generation,
+                request_version,
+                connection,
+                offset,
+                lookup_failures,
+            },
             fetched,
         )
         .await;
@@ -1200,31 +1200,41 @@ async fn fetch_issue_list(
     };
     settle_issue_list_fetch(
         service,
-        key,
-        generation,
-        request_version,
-        connection,
-        project_key,
-        offset,
-        scope,
-        lookup_failures,
+        IssueListSettlement {
+            key,
+            generation,
+            request_version,
+            connection,
+            offset,
+            lookup_failures,
+        },
         fetched,
     )
     .await
 }
 
-async fn settle_issue_list_fetch(
-    service: &TrackerService,
+struct IssueListSettlement {
     key: IssueListKey,
     generation: u64,
     request_version: u64,
     connection: TrackerConnection,
-    _project_key: String,
     offset: u32,
-    _scope: TrackerIssueQuery,
     lookup_failures: Vec<TrackerProjectLookupFailure>,
+}
+
+async fn settle_issue_list_fetch(
+    service: &TrackerService,
+    settlement: IssueListSettlement,
     fetched: TrackerIssueFetch,
 ) -> Result<TrackerIssueListOutcome, Error> {
+    let IssueListSettlement {
+        key,
+        generation,
+        request_version,
+        connection,
+        offset,
+        lookup_failures,
+    } = settlement;
     match fetched {
         TrackerIssueFetch::Page { issues, has_more } => {
             let records = issues

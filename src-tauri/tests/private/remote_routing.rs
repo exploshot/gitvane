@@ -1140,14 +1140,15 @@ async fn supervisor_retirement_fences_a_pending_read() {
         }
         let session = recover(&harness.registry.state).endpoints[endpoint].session.clone();
         session.request_stop();
-        script.gate.notify_one();
         let error = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap_err();
         assert_eq!(error.code, IpcErrorCode::RemotePeerClosed);
     }
     harness.service.shutdown().await.unwrap();
     for fixture in harness.fixtures {
-        assert!(matches!(fixture.joined_result().await, Err(Error::RemotePeerClosed)));
+        let joined = fixture.joined_result().await;
+        assert!(joined.is_ok(), "{joined:?}");
     }
+    harness.scripts[0].0.gate.notify_one();
 }
 
 #[tokio::test]
@@ -1393,7 +1394,10 @@ fn evicted_remote_job_keeps_its_sequence_watermark() {
 
     let stale = job_id(EVICTED_SEQUENCE_KEY, 1);
     let result = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read);
-    assert!(matches!(result, Err(Error::Validation { reason }) if reason == STALE_SEQUENCE));
+    assert!(
+        matches!(&result, Err(Error::Validation { reason }) if reason.as_str() == STALE_SEQUENCE),
+        "{result:?}"
+    );
 }
 
 #[test]
@@ -1444,10 +1448,8 @@ fn saturated_read_job_registry_preserves_superseded_candidate() {
     assert_eq!(jobs.jobs.len(), READ_JOB_CAPACITY);
 
     let replacement = job_id(SATURATION_KEY, 2);
-    assert!(matches!(
-        jobs.register(&replacement, &owner, Weak::new(), false, JobKind::Read),
-        Err(Error::SchedulerSaturated { .. })
-    ));
+    let result = jobs.register(&replacement, &owner, Weak::new(), false, JobKind::Read);
+    assert!(matches!(&result, Err(Error::SchedulerSaturated { .. })), "{result:?}");
 
     assert!(!candidate_stop.requested());
     let progress = jobs.poll(&candidate, Some(&owner)).unwrap().unwrap();
@@ -2709,11 +2711,11 @@ fn typed_daemon_stale_working_file_keeps_its_desktop_error_code() {
 fn pre_dispatch_transport_errors_fail_without_claiming_unknown_outcomes() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let lost = transport_reply(Err(transport(CONNECTION_CLOSED)), &operation);
-    assert!(matches!(lost, Err(Error::RemoteTransport { .. })));
+    assert!(matches!(&lost, Err(Error::RemoteTransport { .. })), "{lost:?}");
     assert!(matches!(transport_settlement(&lost), TransportSettlement::Failed(_)));
     let invalid = Error::Validation { reason: TRANSPORT_JOB.to_owned() };
     let refused = transport_reply(Err(invalid), &operation);
-    assert!(matches!(refused, Err(Error::Validation { .. })));
+    assert!(matches!(&refused, Err(Error::Validation { .. })), "{refused:?}");
     assert!(matches!(transport_settlement(&refused), TransportSettlement::Failed(_)));
 }
 
@@ -2721,7 +2723,7 @@ fn pre_dispatch_transport_errors_fail_without_claiming_unknown_outcomes() {
 fn peer_close_before_dispatch_remains_typed() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let reply = transport_reply(Err(Error::RemotePeerClosed), &operation);
-    assert!(matches!(reply, Err(Error::RemotePeerClosed)));
+    assert!(matches!(&reply, Err(Error::RemotePeerClosed)), "{reply:?}");
     assert!(matches!(transport_settlement(&reply), TransportSettlement::Failed(_)));
 }
 

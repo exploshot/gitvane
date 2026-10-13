@@ -24,6 +24,7 @@ const ISOLATED_ADMISSION_CAPACITY: usize = 1;
 const ISOLATED_RECORD_CAPACITY: usize = 2;
 const ISOLATED_RESULT_BYTES: usize = 32 * 1024 * 1024;
 const CONCURRENT_ADMISSION_CAPACITY: usize = 2;
+const LINKED_REFRESH_EXCLUSION_POLLS: usize = 32;
 
 type Held = (
     tokio::task::JoinHandle<Result<(), Error>>,
@@ -585,6 +586,72 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
     let token = tokio::time::timeout(DEADLINE, token)
         .await
         .expect("change token must run once the mutation releases the repository")
+        .unwrap()
+        .into_change_token()
+        .unwrap();
+    assert_eq!(token.len(), CHANGE_TOKEN_HEX_LEN);
+}
+
+#[tokio::test]
+async fn linked_worktree_change_token_waits_for_common_directory_mutation() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main");
+    let linked = root.path().join("linked");
+    fixture_repository(&main);
+    git2::Repository::open(&main).unwrap().worktree("linked", &linked, None).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&main).unwrap();
+    scope.grant_repository_identity(identity, &main, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&main).unwrap().common().to_path_buf();
+    scope.grant_linked_worktree(&common, &linked).unwrap();
+    assert_ne!(linked, common);
+    assert_eq!(scope.admit(&linked).unwrap().common(), common);
+
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let (mutation, release) =
+        hold_started(&scheduler, GitOperationKind::Mutation, Some(common.to_str().unwrap())).await;
+    let actual = job("linked-change-token");
+    let mut token = Box::pin(execute_read(
+        scope,
+        &scheduler,
+        ReadServices::default(),
+        linked,
+        ReadOperation::ChangeToken {},
+        Some(actual.clone()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    ));
+    let queued = tokio::time::timeout(
+        DEADLINE,
+        poll_fn(|context| {
+            match token.as_mut().poll(context) {
+                Poll::Pending => {}
+                Poll::Ready(value) => panic!("linked change token ran during mutation: {value:?}"),
+            }
+            match scheduler.poll(&actual) {
+                Ok(progress) => Poll::Ready(progress.phase),
+                Err(Error::JobNotFound { .. }) => {
+                    context.waker().wake_by_ref();
+                    Poll::Pending
+                }
+                Err(error) => panic!("unexpected poll failure: {error:?}"),
+            }
+        }),
+    )
+    .await
+    .expect("linked change token must reach the scheduler while mutation is held");
+    assert!(matches!(queued, JobPhase::Queued));
+
+    for _ in 0..LINKED_REFRESH_EXCLUSION_POLLS {
+        assert_pending(token.as_mut()).await;
+        assert!(matches!(scheduler.poll(&actual).unwrap().phase, JobPhase::Queued));
+        tokio::task::yield_now().await;
+    }
+
+    release.send(()).unwrap();
+    mutation.await.unwrap().unwrap();
+    let token = tokio::time::timeout(DEADLINE, token)
+        .await
+        .expect("linked change token must complete after mutation releases")
         .unwrap()
         .into_change_token()
         .unwrap();

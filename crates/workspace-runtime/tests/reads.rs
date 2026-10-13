@@ -414,6 +414,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::FileBlame(_)
             | ReadResult::Changelog(_)
             | ReadResult::HistorySearch(_)
+            | ReadResult::GraphRefsPage(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);

@@ -576,6 +576,7 @@ async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_publ
         stop: Cancellation::default(),
         attempts: Mutex::new(Vec::new()),
         intents: Arc::new(Mutex::new(HashMap::new())),
+        provisioned: AsyncMutex::new(HashSet::new()),
         closing: AtomicBool::new(false),
         observer: AsyncMutex::new(None),
     });

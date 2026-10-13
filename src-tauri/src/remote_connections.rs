@@ -281,6 +281,11 @@ fn remember_grant(owners: &mut Vec<Weak<()>>, owner: &Arc<()>) {
     }
 }
 #[derive(Default)]
+struct ConnectedResources {
+    resource_bundle_status: ResourceBundleStatus,
+    connected_destination: Option<RemoteDeploymentTarget>,
+}
+
 pub struct RemoteConnections {
     state: Arc<Mutex<Connections>>,
     observer: AsyncMutex<Option<JoinHandle<ConnectResult<()>>>>,
@@ -375,8 +380,7 @@ impl RemoteConnections {
             client,
             tunnel,
             daemon,
-            resource_bundle_status,
-            connected_destination,
+            ConnectedResources { resource_bundle_status, connected_destination },
         )
         .await
     }
@@ -388,9 +392,9 @@ impl RemoteConnections {
         mut client: Client,
         tunnel: SshTunnel,
         daemon: DaemonOwner,
-        resource_bundle_status: ResourceBundleStatus,
-        connected_destination: Option<RemoteDeploymentTarget>,
+        resources: ConnectedResources,
     ) -> ConnectResult<RemotePublication> {
+        let ConnectedResources { resource_bundle_status, connected_destination } = resources;
         let catalog = ProtocolText::try_from(daemon.expected_version().to_owned())
             .map_err(ConnectError::Protocol)
             .and_then(|version| {

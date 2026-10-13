@@ -1793,8 +1793,7 @@ impl RemoteConnections {
             client,
             tunnel,
             DaemonOwner::Fixture { launcher, expected_version },
-            resource_bundle_status,
-            None,
+            ConnectedResources { resource_bundle_status, connected_destination: None },
         )
         .await
     }
@@ -1813,8 +1812,10 @@ impl RemoteConnections {
             client,
             tunnel,
             DaemonOwner::Fixture { launcher, expected_version },
-            ResourceBundleStatus::Missing,
-            Some(destination),
+            ConnectedResources {
+                resource_bundle_status: ResourceBundleStatus::Missing,
+                connected_destination: Some(destination),
+            },
         )
         .await
     }
@@ -1917,6 +1918,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::ConsentArtifactUnapproved => "ConsentArtifactUnapproved",
         ConnectError::ConsentUnreadable => "ConsentUnreadable",
         ConnectError::ResourceBundleUnavailable => "ResourceBundleUnavailable",
+        ConnectError::ResourceBundleFailedVerification => "ResourceBundleFailedVerification",
         ConnectError::InvalidSshPort { .. } => "InvalidSshPort",
         ConnectError::Artifact(_) => "Artifact",
         ConnectError::Preparation(_) => "Preparation",

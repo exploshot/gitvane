@@ -3337,7 +3337,12 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(RAW_IPC_MESSAGE)
     expect(wrapper.text()).not.toContain(refusalText)
-    expect(useMessagesStore().items.filter(item => item.source === STACK_COPY.importPreviewHeading)).toHaveLength(1)
+    expect(preview.unimportable.length).toBeGreaterThan(0)
+    expect(useMessagesStore().items.filter(item => item.source === STACK_COPY.importPreviewHeading).map(item => item.key).sort())
+      .toEqual([
+        ...preview.unimportable.map(item => `stack-import:${repoPath}:${GRAPHITE_TOOL}:${item.branchName}:${item.parentBranch ?? ''}`),
+        `stack:${repoPath}:import`,
+      ].sort())
     expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-stack-import-membership-option]').length).toBeGreaterThan(0)
   })
@@ -3380,6 +3385,10 @@ describe('GcStackPanel', () => {
 
   it('surfaces a refused join navigation read without dropping the node list', async () => {
     const stack = diamondStackFixture()
+    const joinBranches = stackJoinBranchNames(stack)
+    const boundBranches = stack.nodes.filter(node => node.providerBinding !== null).map(node => node.branchName)
+    expect(joinBranches).toHaveLength(1)
+    expect(boundBranches.length).toBeGreaterThan(0)
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.getStackNavigationView.mockResolvedValue(ipcFailure())
 
@@ -3387,8 +3396,12 @@ describe('GcStackPanel', () => {
     const messageCount = messages.items.length
     await flushPromises()
 
-    const failureEntry = messages.items.at(-1)
-    expect(messages.items).toHaveLength(messageCount + 1)
+    const failureEntry = messages.items.find(item => item.key === `stack-join:${repoPath}:${joinBranches[0]}`)
+    const expectedKeys = [
+      ...boundBranches.map(branchName => `stack-branch-summary:${repoPath}:${stack.id}:${branchName}`),
+      `stack-join:${repoPath}:${joinBranches[0]}`,
+    ]
+    expect(messages.items.slice(messageCount).map(item => item.key).sort()).toEqual(expectedKeys.sort())
     expect(failureEntry?.severity).toBe('error')
     expect(failureEntry?.text).toBe(STACK_COPY.joinNavigationFailed)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)

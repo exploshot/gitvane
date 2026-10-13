@@ -87,7 +87,6 @@ const FLOW_DEADLINE: Duration = Duration::from_secs(30);
 const FLOW_CHECK_NAME: &str = "fixture-check";
 const FLOW_CHECK_PROGRAM: &str = "sh";
 const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
-const FLOW_STOP_POLL: Duration = Duration::from_millis(20);
 const FLOW_AWAIT_SETTLE: Duration = Duration::from_millis(100);
 const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
 const FLOW_AGENT_WORKERS: usize = 3;
@@ -1108,7 +1107,7 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
             plan: (phase != FlowNodeType::AgentsPlan).then(|| vec![INSTRUCTIONS.to_owned()]),
         };
         let id = definition.id.clone();
-        let driver = if phase == FlowNodeType::DeliveryIntegrate {
+        let mut driver = if phase == FlowNodeType::DeliveryIntegrate {
             let review = service.start(id.clone(), 1, package).await.expect("review checkpoint");
             assert_eq!(review.state, FlowExecutionState::WaitingReview);
             let service = Arc::clone(&service);
@@ -1120,8 +1119,10 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         };
         if phase == FlowNodeType::DeliveryIntegrate {
             tokio::time::timeout(FLOW_DEADLINE, async {
-                while !check_guest.attempted.load(Ordering::Acquire) {
-                    tokio::time::sleep(FLOW_STOP_POLL).await;
+                tokio::select! {
+                    biased;
+                    _ = check_guest.attempted_signal.notified() => {}
+                    result = &mut driver => panic!("flow finished before live check: {result:?}"),
                 }
             })
             .await
@@ -1139,11 +1140,14 @@ async fn stopping_live_flow_cancels_planning_author_review_and_checks_inner() {
         let stop_service = Arc::clone(&service);
         let execution_id = active.id.clone();
         let revision = active.revision;
-        let stop = tokio::spawn(async move { stop_service.stop(execution_id, revision).await });
+        let mut stop = tokio::spawn(async move { stop_service.stop(execution_id, revision).await });
         if phase == FlowNodeType::DeliveryIntegrate {
             tokio::time::timeout(FLOW_DEADLINE, async {
-                while !check_guest.stopping.load(Ordering::Acquire) {
-                    tokio::time::sleep(FLOW_STOP_POLL).await;
+                tokio::select! {
+                    biased;
+                    _ = check_guest.stopping_signal.notified() => {}
+                    result = &mut driver => panic!("flow finished before check teardown: {result:?}"),
+                    result = &mut stop => panic!("stop finished before check teardown: {result:?}"),
                 }
             })
             .await

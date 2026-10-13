@@ -1295,8 +1295,10 @@ pub(super) struct FakeGuest {
     mode: Mode,
     launches: Arc<Mutex<Vec<Vec<OsString>>>>,
     pub(super) stopping: Arc<AtomicBool>,
+    pub(super) stopping_signal: Arc<Notify>,
     pub(super) stop_gate: Arc<Notify>,
     pub(super) attempted: Arc<AtomicBool>,
+    pub(super) attempted_signal: Arc<Notify>,
     staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
     staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
@@ -1330,8 +1332,10 @@ impl FakeGuest {
             mode,
             launches: Arc::new(Mutex::new(Vec::new())),
             stopping: Arc::new(AtomicBool::new(false)),
+            stopping_signal: Arc::new(Notify::new()),
             stop_gate: Arc::new(Notify::new()),
             attempted: Arc::new(AtomicBool::new(false)),
+            attempted_signal: Arc::new(Notify::new()),
             staged_cargo: Arc::new(Mutex::new(Vec::new())),
             staged_npm: Arc::new(Mutex::new(Vec::new())),
         }
@@ -1356,8 +1360,10 @@ impl LocalCheckGuest for FakeGuest {
             mode: self.mode,
             launches: Arc::clone(&self.launches),
             stopping: Arc::clone(&self.stopping),
+            stopping_signal: Arc::clone(&self.stopping_signal),
             stop_gate: Arc::clone(&self.stop_gate),
             attempted: Arc::clone(&self.attempted),
+            attempted_signal: Arc::clone(&self.attempted_signal),
             staged_cargo: Arc::clone(&self.staged_cargo),
             staged_npm: Arc::clone(&self.staged_npm),
         }))
@@ -1368,8 +1374,10 @@ struct FakeBackend {
     mode: Mode,
     launches: Arc<Mutex<Vec<Vec<OsString>>>>,
     stopping: Arc<AtomicBool>,
+    stopping_signal: Arc<Notify>,
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
+    attempted_signal: Arc<Notify>,
     staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
     staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
@@ -1414,9 +1422,11 @@ impl ContainedWorkerBackend for FakeBackend {
         let session = FakeSession {
             mode: self.mode,
             stopping: Arc::clone(&self.stopping),
+            stopping_signal: Arc::clone(&self.stopping_signal),
             stop_gate: Arc::clone(&self.stop_gate),
             request: Vec::new(),
             attempted: Arc::clone(&self.attempted),
+            attempted_signal: Arc::clone(&self.attempted_signal),
             sequence: 0,
             fail: false,
             exit_code: SUCCESS_EXIT_CODE,
@@ -1449,9 +1459,11 @@ fn collect_cache_paths(root: &Path, directory: &Path, paths: &mut BTreeSet<PathB
 struct FakeSession {
     mode: Mode,
     stopping: Arc<AtomicBool>,
+    stopping_signal: Arc<Notify>,
     stop_gate: Arc<Notify>,
     request: Vec<u8>,
     attempted: Arc<AtomicBool>,
+    attempted_signal: Arc<Notify>,
     sequence: usize,
     fail: bool,
     exit_code: i32,
@@ -1517,6 +1529,7 @@ impl ContainedWorkerSession for FakeSession {
         }
         if matches!(self.mode, Mode::StreamRefusal) {
             self.attempted.store(true, Ordering::Release);
+            self.attempted_signal.notify_one();
             return Box::pin(async move {
                 written?;
                 Err(Error::MicroVmRefused {
@@ -1593,6 +1606,7 @@ impl ContainedWorkerSession for FakeSession {
             }
             Mode::Hang => {
                 self.attempted.store(true, Ordering::Release);
+                self.attempted_signal.notify_one();
                 Box::pin(async { std::future::pending().await })
             }
             Mode::FailedOutput
@@ -1604,6 +1618,7 @@ impl ContainedWorkerSession for FakeSession {
 
     fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
         self.stopping.store(true, Ordering::Release);
+        self.stopping_signal.notify_one();
         let mode = self.mode;
         let gate = Arc::clone(&self.stop_gate);
         Box::pin(async move {

@@ -1,37 +1,97 @@
-use gitvane_core::model_providers::{allowed_login_url, login_environment};
+use gitvane_core::model_providers::{
+    allowed_login_url, automatic_login_url, login_environment, printed_login_url,
+};
 use shared_types::account_registry::AccountToolKind;
 use std::path::Path;
 
 #[test]
 fn sign_in_url_allowlist_rejects_other_origins_and_credentials() {
-    let allowed = [
-        "https://claude.ai/oauth/authorize",
-        "https://console.anthropic.com/login",
-        "https://auth.openai.com/authorize",
-        "https://chatgpt.com/auth/login",
-    ];
-    assert_eq!(allowed.len(), 4);
-    assert!(allowed.iter().all(|url| allowed_login_url(url)));
-    let rejected = [
-        "http://claude.ai/login",
-        "https://claude.ai.evil.example/login",
-        "https://user@auth.openai.com/login",
-        "https://auth.openai.com:444/login",
-        "javascript:alert(1)",
-    ];
-    assert_eq!(rejected.len(), 5);
-    assert!(rejected.iter().all(|url| !allowed_login_url(url)));
+    assert!(allowed_login_url("https://claude.ai/oauth/authorize"));
+    assert!(allowed_login_url("https://claude.com/cai/oauth/authorize"));
+    assert!(allowed_login_url("https://console.anthropic.com/login"));
+    assert!(allowed_login_url("https://platform.claude.com/oauth/code/callback"));
+    assert!(allowed_login_url("https://auth.openai.com/authorize"));
+    assert!(allowed_login_url("https://chatgpt.com/auth/login"));
+    assert!(!allowed_login_url("http://claude.com/login"));
+    assert!(!allowed_login_url("https://claude.com.evil.example/login"));
+    assert!(!allowed_login_url("https://user@claude.com/login"));
+    assert!(!allowed_login_url("https://claude.com:444/login"));
+    assert!(!allowed_login_url("javascript:alert(1)"));
 }
 
 #[test]
-fn login_environment_contains_only_path_and_profile_scoped_values() {
+fn claude_printed_manual_url_is_recognized_but_not_opened() {
+    let url = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback";
+    let output = format!("If the browser didn't open, visit: {url}\nPaste code here if prompted >");
+    assert_eq!(printed_login_url(&output).as_deref(), Some(url));
+    assert!(!automatic_login_url(AccountToolKind::ClaudeCode, url));
+}
+
+#[test]
+fn claude_browser_handoff_requires_exact_local_callback() {
+    let valid = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A32123%2Fcallback";
+    assert!(automatic_login_url(AccountToolKind::ClaudeCode, valid));
+    assert!(!automatic_login_url(
+        AccountToolKind::ClaudeCode,
+        "https://claude.com.evil.example/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A32123%2Fcallback"
+    ));
+    assert!(!automatic_login_url(
+        AccountToolKind::ClaudeCode,
+        "https://claude.com/other?redirect_uri=http%3A%2F%2Flocalhost%3A32123%2Fcallback"
+    ));
+    assert!(!automatic_login_url(
+        AccountToolKind::ClaudeCode,
+        "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A32123%2Fcallback"
+    ));
+    assert!(!automatic_login_url(
+        AccountToolKind::ClaudeCode,
+        "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A32123%2Fevil"
+    ));
+    assert!(!automatic_login_url(
+        AccountToolKind::ClaudeCode,
+        "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A32123%2Fcallback&redirect_uri=http%3A%2F%2Flocalhost%3A32124%2Fcallback"
+    ));
+}
+
+#[test]
+fn codex_browser_url_stays_on_openai_hosts() {
+    assert!(automatic_login_url(
+        AccountToolKind::Codex,
+        "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
+    ));
+    assert!(automatic_login_url(AccountToolKind::Codex, "https://chatgpt.com/auth/login"));
+    assert!(!automatic_login_url(AccountToolKind::Codex, "https://claude.com/cai/oauth/authorize"));
+    assert!(!automatic_login_url(
+        AccountToolKind::Codex,
+        "https://auth.openai.com/oauth/authorize?redirect_uri=https%3A%2F%2Fevil.example%2Fcallback"
+    ));
+    assert!(!automatic_login_url(
+        AccountToolKind::Codex,
+        "https://auth.openai.com/other?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
+    ));
+    assert!(!automatic_login_url(
+        AccountToolKind::Codex,
+        "https://auth.openai.com.evil.example/oauth/authorize"
+    ));
+}
+
+#[test]
+fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
     let profile = Path::new("/tmp/model-provider-profiles/account-1");
+    let browser_script = profile.join("browser/open-browser");
+    let browser_url_file = profile.join("browser/browser-url");
     for (tool, config_key) in
         [(AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR"), (AccountToolKind::Codex, "CODEX_HOME")]
     {
-        let environment =
-            login_environment(tool, profile, Path::new("/bin/sh")).expect("login environment");
-        assert_eq!(environment.len(), 4);
+        let environment = login_environment(
+            tool,
+            profile,
+            Path::new("/bin/sh"),
+            &browser_script,
+            &browser_url_file,
+        )
+        .expect("login environment");
+        assert_eq!(environment.len(), 6);
         let keys = environment.iter().map(|(key, _)| key.as_os_str()).collect::<Vec<_>>();
         assert_eq!(
             keys,
@@ -40,6 +100,8 @@ fn login_environment_contains_only_path_and_profile_scoped_values() {
                 std::ffi::OsStr::new("HOME"),
                 std::ffi::OsStr::new("XDG_CONFIG_HOME"),
                 std::ffi::OsStr::new(config_key),
+                std::ffi::OsStr::new("BROWSER"),
+                std::ffi::OsStr::new("GITVANE_BROWSER_URL_FILE"),
             ]
         );
         for (key, value) in environment {
@@ -48,6 +110,10 @@ fn login_environment_contains_only_path_and_profile_scoped_values() {
                     std::env::split_paths(&value).next(),
                     Some(Path::new("/bin").to_path_buf())
                 );
+            } else if key == "BROWSER" {
+                assert_eq!(value.as_os_str(), browser_script.as_os_str());
+            } else if key == "GITVANE_BROWSER_URL_FILE" {
+                assert_eq!(value.as_os_str(), browser_url_file.as_os_str());
             } else {
                 assert_eq!(value.as_os_str(), profile.as_os_str());
             }

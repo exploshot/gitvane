@@ -12,8 +12,9 @@ use shared_types::model_pool_history::ModelPoolObservability;
 use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
@@ -33,6 +34,7 @@ const LOGIN_SHELL_PATH_COMMAND: &str = "printf %s \"$PATH\"";
 const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(2);
 const LOGIN_SHELL_PATH_MAX_BYTES: usize = 16_384;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
+const LOGIN_BROWSER_SCRIPT_PERMISSIONS: u32 = 0o700;
 const WELL_KNOWN_CLI_DIRECTORIES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 const HOME_CLI_DIRECTORIES: [&str; 5] =
     [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
@@ -40,8 +42,25 @@ const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
-const LOGIN_HOSTS: [&str; 4] =
-    ["claude.ai", "console.anthropic.com", "auth.openai.com", "chatgpt.com"];
+const LOGIN_BROWSER_POLL: Duration = Duration::from_millis(100);
+const LOGIN_BROWSER_URL_MAX_BYTES: usize = 8_192;
+const LOGIN_BROWSER_SCRIPT: &str = "#!/bin/sh\nset -eu\nprintf '%s' \"$1\" > \"$GITVANE_BROWSER_URL_FILE.pending\"\nmv \"$GITVANE_BROWSER_URL_FILE.pending\" \"$GITVANE_BROWSER_URL_FILE\"\n";
+const LOGIN_BROWSER_SCRIPT_NAME: &str = "open-browser";
+const LOGIN_BROWSER_URL_NAME: &str = "browser-url";
+const LOGIN_HOSTS: [&str; 6] = [
+    "claude.ai",
+    "claude.com",
+    "console.anthropic.com",
+    "platform.claude.com",
+    "auth.openai.com",
+    "chatgpt.com",
+];
+const CLAUDE_AUTHORIZE_PATH: &str = "/cai/oauth/authorize";
+const CLAUDE_CALLBACK_PATH: &str = "/callback";
+const CODEX_AUTHORIZE_PATH: &str = "/oauth/authorize";
+const CODEX_CALLBACK_PATH: &str = "/auth/callback";
+const CODEX_LOGIN_PATH: &str = "/auth/login";
+const LOCAL_CALLBACK_ORIGIN: &str = "http://localhost:";
 const DEFAULT_CLAUDE_LABEL: &str = "Claude Code";
 const DEFAULT_CODEX_LABEL: &str = "Codex";
 
@@ -595,6 +614,8 @@ pub fn login_environment(
     tool: AccountToolKind,
     profile: &Path,
     program: &Path,
+    browser_script: &Path,
+    browser_url_file: &Path,
 ) -> Result<Vec<(OsString, OsString)>> {
     let (_, _, config_key) = login_program(tool);
     if !executable_file(program) {
@@ -617,7 +638,55 @@ pub fn login_environment(
         (OsString::from("HOME"), profile.clone()),
         (OsString::from("XDG_CONFIG_HOME"), profile.clone()),
         (OsString::from(config_key), profile),
+        (OsString::from("BROWSER"), browser_script.as_os_str().to_os_string()),
+        (OsString::from("GITVANE_BROWSER_URL_FILE"), browser_url_file.as_os_str().to_os_string()),
     ])
+}
+
+struct LoginBrowserHandoff {
+    _directory: tempfile::TempDir,
+    script: PathBuf,
+    url_file: PathBuf,
+}
+
+impl LoginBrowserHandoff {
+    fn new(profile: &Path) -> Result<Self> {
+        let directory = tempfile::tempdir_in(profile).map_err(|_| login_error())?;
+        let script = directory.path().join(LOGIN_BROWSER_SCRIPT_NAME);
+        let url_file = directory.path().join(LOGIN_BROWSER_URL_NAME);
+        std::fs::write(&script, LOGIN_BROWSER_SCRIPT).map_err(|_| login_error())?;
+        std::fs::set_permissions(
+            &script,
+            std::fs::Permissions::from_mode(LOGIN_BROWSER_SCRIPT_PERMISSIONS),
+        )
+        .map_err(|_| login_error())?;
+        Ok(Self { _directory: directory, script, url_file })
+    }
+
+    fn take_url(&self) -> Result<Option<String>> {
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&self.url_file)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(login_error()),
+        };
+        let metadata = file.metadata().map_err(|_| login_error())?;
+        if !metadata.is_file() || metadata.len() > LOGIN_BROWSER_URL_MAX_BYTES as u64 {
+            return Err(login_error());
+        }
+        let mut raw = String::new();
+        file.take((LOGIN_BROWSER_URL_MAX_BYTES + 1) as u64)
+            .read_to_string(&mut raw)
+            .map_err(|_| login_error())?;
+        if raw.len() > LOGIN_BROWSER_URL_MAX_BYTES {
+            return Err(login_error());
+        }
+        std::fs::remove_file(&self.url_file).map_err(|_| login_error())?;
+        Ok(Some(raw))
+    }
 }
 
 pub fn allowed_login_url(raw: &str) -> bool {
@@ -629,7 +698,38 @@ pub fn allowed_login_url(raw: &str) -> bool {
         && url.host_str().is_some_and(|host| LOGIN_HOSTS.contains(&host))
 }
 
-fn printed_login_url(output: &str) -> Option<String> {
+pub fn automatic_login_url(tool: AccountToolKind, raw: &str) -> bool {
+    if !allowed_login_url(raw) || raw.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(raw) else { return false };
+    match tool {
+        AccountToolKind::ClaudeCode => {
+            url.host_str() == Some("claude.com")
+                && url.path() == CLAUDE_AUTHORIZE_PATH
+                && local_callback(&url, CLAUDE_CALLBACK_PATH)
+        }
+        AccountToolKind::Codex => {
+            (url.host_str() == Some("auth.openai.com")
+                && url.path() == CODEX_AUTHORIZE_PATH
+                && local_callback(&url, CODEX_CALLBACK_PATH))
+                || (url.host_str() == Some("chatgpt.com") && url.path() == CODEX_LOGIN_PATH)
+        }
+    }
+}
+
+fn local_callback(url: &url::Url, path: &str) -> bool {
+    let mut redirects = url.query_pairs().filter(|(name, _)| name == "redirect_uri");
+    let Some((_, redirect)) = redirects.next() else { return false };
+    if redirects.next().is_some() {
+        return false;
+    }
+    let Ok(callback) = url::Url::parse(&redirect) else { return false };
+    let Some(port) = callback.port() else { return false };
+    redirect == format!("{LOCAL_CALLBACK_ORIGIN}{port}{path}")
+}
+
+pub fn printed_login_url(output: &str) -> Option<String> {
     output.split_whitespace().find_map(|word| {
         let raw = word.trim_matches(|character: char| {
             matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
@@ -638,12 +738,13 @@ fn printed_login_url(output: &str) -> Option<String> {
     })
 }
 
-fn printed_untrusted_url(output: &str) -> bool {
+fn printed_untrusted_url(tool: AccountToolKind, output: &str) -> bool {
     output.split_whitespace().any(|word| {
         let raw = word.trim_matches(|character: char| {
             matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
         });
-        (raw.starts_with("https://") || raw.starts_with("http://")) && !allowed_login_url(raw)
+        (raw.starts_with("https://") || raw.starts_with("http://"))
+            && !automatic_login_url(tool, raw)
     })
 }
 
@@ -887,11 +988,12 @@ async fn run_login(
 ) -> Result<LoginExit> {
     let (_, args, _) = login_program(tool);
     let program = tool_executable(tool).ok_or(Error::ModelProviderLoginUnavailable)?;
+    let browser = LoginBrowserHandoff::new(profile)?;
     let process = agents::start_bounded_host_process(
         &program,
         args,
         profile,
-        login_environment(tool, profile, &program)?,
+        login_environment(tool, profile, &program, &browser.script, &browser.url_file)?,
     )?;
     let mut child = process.child;
     let mut output = process.output;
@@ -899,10 +1001,33 @@ async fn run_login(
     let mut opened = false;
     let mut fallback = false;
     let mut output_open = true;
+    let mut browser_poll = tokio::time::interval(LOGIN_BROWSER_POLL);
     let deadline = tokio::time::sleep(LOGIN_TIMEOUT);
     tokio::pin!(deadline);
     loop {
         tokio::select! {
+            _ = browser_poll.tick() => {
+                if let Some(url) = browser.take_url()? {
+                    if automatic_login_url(tool, &url) {
+                        if !opened {
+                            opened = true;
+                            if fallback {
+                                fallback = false;
+                                let mut jobs = login_lock()?;
+                                let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
+                                job.status.terminal_fallback = false;
+                            }
+                            tokio::task::spawn_blocking(move || open::that(url)).await
+                                .map_err(|_| login_error())?.map_err(|_| login_error())?;
+                        }
+                    } else if !opened {
+                        fallback = true;
+                        let mut jobs = login_lock()?;
+                        let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
+                        job.status.terminal_fallback = true;
+                    }
+                }
+            }
             changed = cancel.changed() => {
                 changed.map_err(|_| login_error())?;
                 if *cancel.borrow() {
@@ -920,13 +1045,14 @@ async fn run_login(
                     if captured.len() < LOGIN_OUTPUT_LIMIT {
                         let remaining = LOGIN_OUTPUT_LIMIT - captured.len();
                         captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
-                        if !fallback && printed_untrusted_url(&captured) {
+                        if !opened && !fallback && printed_untrusted_url(tool, &captured) {
                             fallback = true;
                             let mut jobs = login_lock()?;
                             let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
                             job.status.terminal_fallback = true;
                         }
-                        if !opened && let Some(url) = printed_login_url(&captured) {
+                        if !opened && let Some(url) = printed_login_url(&captured)
+                            && automatic_login_url(tool, &url) {
                             opened = true;
                             tokio::task::spawn_blocking(move || open::that(url)).await
                                 .map_err(|_| login_error())?.map_err(|_| login_error())?;

@@ -19,8 +19,20 @@ LAYER_CEILINGS = {
     'rust-toolchain': (RUST_TOOLCHAIN_UNCOMPRESSED_BYTES_CEILING, RUST_TOOLCHAIN_SHIPPED_BYTES_CEILING),
 }
 ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
-BASE_FILES = {'kernel', 'rootfs.squashfs', 'manifest.json', 'size-report.json'}
+BASE_FILES = {'kernel', 'kernel.config', 'rootfs.squashfs', 'manifest.json', 'size-report.json'}
 LAYER_FILES = {'layer.squashfs', 'manifest.json', 'size-report.json'}
+KERNEL_COMMON_OPTIONS = {
+    'CGROUPS', 'CGROUP_PIDS', 'MEMCG', 'DEVTMPFS', 'EXT4_FS', 'FUSE_FS',
+    'HW_RANDOM', 'HW_RANDOM_VIRTIO', 'MISC_FILESYSTEMS', 'OVERLAY_FS',
+    'PCI', 'PROC_FS', 'SQUASHFS', 'SQUASHFS_XZ', 'SYSFS', 'TMPFS',
+    'VIRTIO', 'VIRTIO_BLK', 'VIRTIO_CONSOLE', 'VIRTIO_FS', 'VIRTIO_MENU',
+    'VIRTIO_MMIO', 'VIRTIO_PCI', 'VSOCKETS', 'VIRTIO_VSOCKETS',
+}
+KERNEL_ARCH_OPTIONS = {
+    'x86_64-linux': {'HYPERVISOR_GUEST', 'PVH', 'SERIAL_8250', 'SERIAL_8250_CONSOLE'},
+    'aarch64-linux': {'OF', 'ARM_GIC', 'ARM_GIC_V3', 'ARM_PSCI_FW',
+                      'PCI_HOST_GENERIC', 'SERIAL_AMBA_PL011', 'SERIAL_AMBA_PL011_CONSOLE'},
+}
 SQUASHFS_MAGIC = b'hsqs'
 SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
 CONTRIBUTOR_SIZE_FIELDS = ('narBytes', 'closureBytes')
@@ -63,6 +75,17 @@ def validate_image(path, expected_digest, expected_bytes):
         raise ValueError(f'{path.name} size mismatch')
 
 
+def validate_kernel_config(path, architecture):
+    lines = set(path.read_text().splitlines())
+    required = KERNEL_COMMON_OPTIONS | KERNEL_ARCH_OPTIONS[architecture]
+    missing = sorted(option for option in required if f'CONFIG_{option}=y' not in lines)
+    if missing:
+        raise ValueError(f'kernel config missing enabled options: {", ".join(missing)}')
+    if '# CONFIG_MODULES is not set' not in lines or any(
+            line.startswith('CONFIG_MODULES=') for line in lines):
+        raise ValueError('kernel config enables modules')
+
+
 def validate(image, architecture):
     if architecture not in ARCHITECTURES:
         raise ValueError(f'unsupported guest architecture: {architecture}')
@@ -77,6 +100,7 @@ def validate(image, architecture):
         raise ValueError('guest architecture or format mismatch')
     if digest(base / 'kernel') != manifest['kernelSha256']:
         raise ValueError('kernel digest mismatch')
+    validate_kernel_config(base / 'kernel.config', architecture)
     base_bytes = positive_integer(manifest, 'rootfsUncompressedBytes')
     shipped = positive_integer(manifest, 'rootfsShippedBytes')
     validate_image(base / 'rootfs.squashfs', manifest['rootfsSha256'], shipped)

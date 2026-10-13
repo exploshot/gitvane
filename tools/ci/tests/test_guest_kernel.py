@@ -1,3 +1,4 @@
+import importlib.util
 import re
 import unittest
 from pathlib import Path
@@ -5,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 IMAGE = ROOT / 'nix/agent-guest-image.nix'
+VALIDATOR = ROOT / 'tools/ci/validate_guest_image.py'
 
 
 class GuestKernelTests(unittest.TestCase):
@@ -48,6 +50,27 @@ class GuestKernelTests(unittest.TestCase):
         self.assertIn("printf 'kernel config dropped %s; resolved entry: '", self.image)
         self.assertIn("grep -E \"^$name=|^# $name is not set$\"", self.image)
         self.assertIn("# CONFIG_MODULES is not set", self.image)
+
+    def test_exported_image_keeps_resolved_kernel_config(self):
+        self.assertIn('cp ${kernel.configfile} "$out/base/kernel.config"', self.image)
+
+    def test_exported_config_checks_match_image_assertions(self):
+        spec = importlib.util.spec_from_file_location('validate_guest_image', VALIDATOR)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        validator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(validator)
+        options = re.search(r'for option in ([A-Z0-9_ ]+); do', self.image)
+        self.assertIsNotNone(options)
+        self.assertGreater(len(options.group(1).split()), 0)
+        self.assertEqual(set(options.group(1).split()), validator.KERNEL_COMMON_OPTIONS)
+        self.assertGreater(len(validator.KERNEL_ARCH_OPTIONS), 0)
+        self.assertEqual(set(validator.KERNEL_ARCH_OPTIONS), validator.ARCHITECTURES)
+        x86, arm = self.arch.split("'' else ''", 1)
+        for architecture, fragment in (('x86_64-linux', x86), ('aarch64-linux', arm)):
+            selected = set(re.findall(r'CONFIG_(\w+)=y', fragment))
+            self.assertGreater(len(selected), 0)
+            self.assertEqual(selected, validator.KERNEL_ARCH_OPTIONS[architecture])
 
 
 if __name__ == '__main__':

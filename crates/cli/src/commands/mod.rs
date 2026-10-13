@@ -90,6 +90,7 @@ const BLAME_PATH_HELP: &str = "File path relative to the repository root";
 const BLAME_REV_HELP: &str = "Revision to blame instead of the current commit";
 const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
+const DIFF_LONG_ABOUT: &str = "Show a diff. Positional OLD..NEW or two revisions select a range when unambiguous. A revision that also names a path in the compared sides is ambiguous; use -- to force path interpretation or --range a..b to select revisions explicitly. Paths after -- are always paths.";
 const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
 const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
 const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
@@ -332,10 +333,10 @@ pub enum Command {
         #[command(subcommand)]
         command: insights::InsightsCommand,
     },
-    #[command(about = DIFF_ABOUT)]
+    #[command(about = DIFF_ABOUT, long_about = DIFF_LONG_ABOUT)]
     Diff {
         #[arg(skip)]
-        literal_first_path: bool,
+        literal_path_count: usize,
         #[arg(long, visible_alias = "cached", help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
         staged: bool,
         #[arg(
@@ -946,8 +947,8 @@ async fn dispatch(
             insights::prs(global).await
         }
         Command::Insights { command } => insights::run(command, target).await,
-        Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
-            diff::hunks(target, staged, commit, range, paths, literal_first_path).await
+        Command::Diff { staged, commit, range, hunks: true, paths, literal_path_count, .. } => {
+            diff::hunks(target, staged, commit, range, paths, literal_path_count).await
         }
         Command::Diff {
             staged,
@@ -958,7 +959,7 @@ async fn dispatch(
             include_untracked,
             hunks: false,
             paths,
-            literal_first_path,
+            literal_path_count,
         } => {
             diff::run(
                 target,
@@ -970,7 +971,7 @@ async fn dispatch(
                     name_only,
                     include_untracked,
                     paths,
-                    literal_first_path,
+                    literal_path_count,
                 },
             )
             .await

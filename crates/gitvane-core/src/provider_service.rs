@@ -16,7 +16,7 @@ use providers::transport::{
     HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, TransportConfig,
     conditional::ValidatorCapture, pagination::PageCursor,
 };
-use shared_errors::Error;
+use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::provider::*;
 use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewResolution, WorkspaceReview,
@@ -221,6 +221,14 @@ pub struct ProviderConnections {
     pub connections: HashMap<String, Arc<Connection>>,
     pub account_ids: HashMap<String, String>,
     pub unavailable: Vec<ProviderAccountUnavailable>,
+    credential_unavailable: HashMap<String, CredentialStoreUnavailableReason>,
+}
+
+fn connection_unavailable_error(state: &ProviderConnections, connection_id: &str) -> Error {
+    match state.credential_unavailable.get(connection_id) {
+        Some(reason) => Error::CredentialStoreUnavailable { reason: *reason },
+        None => invalid(PROVIDER_ACCOUNT_NOT_CONNECTED),
+    }
 }
 
 async fn register_account(
@@ -251,6 +259,10 @@ fn is_current_connection(state: &ProviderConnections, connection: &Arc<Connectio
 fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error: &Error) {
     state.connections.remove(connection_id);
     state.account_ids.remove(connection_id);
+    state.credential_unavailable.remove(connection_id);
+    if let Error::CredentialStoreUnavailable { reason } = error {
+        state.credential_unavailable.insert(connection_id.to_owned(), *reason);
+    }
     state.unavailable.retain(|entry| entry.connection_id != connection_id);
     state.unavailable.push(ProviderAccountUnavailable {
         connection_id: connection_id.to_owned(),
@@ -404,6 +416,7 @@ impl ProviderService {
                 connections: HashMap::new(),
                 account_ids: HashMap::new(),
                 unavailable: Vec::new(),
+                credential_unavailable: HashMap::new(),
             }),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
@@ -586,14 +599,14 @@ impl ProviderService {
     }
 
     pub async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
-        let connection = self
-            .state
-            .lock()
-            .await
-            .connections
-            .get(id)
-            .cloned()
-            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
+        let connection = {
+            let state = self.state.lock().await;
+            state
+                .connections
+                .get(id)
+                .cloned()
+                .ok_or_else(|| connection_unavailable_error(&state, id))?
+        };
         {
             let mut verified = connection.verified.lock().await;
             if !*verified {
@@ -629,7 +642,7 @@ impl ProviderService {
         let connection = state
             .connections
             .get(connection_id)
-            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
+            .ok_or_else(|| connection_unavailable_error(&state, connection_id))?;
         let provider_account_id = state
             .account_ids
             .get(connection_id)
@@ -649,11 +662,31 @@ impl ProviderService {
         &self,
         provider_account_id: &str,
     ) -> Result<store::RecordId, Error> {
+        let account_id = store::RecordId::parse(provider_account_id)?;
+        {
+            let state = self.state.lock().await;
+            if state.account_ids.iter().any(|(connection_id, stored)| {
+                stored == provider_account_id && state.connections.contains_key(connection_id)
+            }) {
+                return Ok(account_id);
+            }
+            if state.credential_unavailable.is_empty() {
+                return Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED));
+            }
+        }
+        let reconnect = self.reconnect_required().await?;
         let state = self.state.lock().await;
         if state.account_ids.iter().any(|(connection_id, stored)| {
             stored == provider_account_id && state.connections.contains_key(connection_id)
         }) {
-            return store::RecordId::parse(provider_account_id);
+            return Ok(account_id);
+        }
+        for candidate in reconnect {
+            if candidate.provider_account_id.as_ref() == Some(&account_id)
+                && let Some(reason) = state.credential_unavailable.get(&candidate.connection_id)
+            {
+                return Err(Error::CredentialStoreUnavailable { reason: *reason });
+            }
         }
         Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))
     }
@@ -666,7 +699,7 @@ impl ProviderService {
         let state = self.state.lock().await;
         match state.account_ids.get(connection_id) {
             Some(registered) if registered == provider_account_id.as_str() => Ok(()),
-            _ => Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED)),
+            _ => Err(connection_unavailable_error(&state, connection_id)),
         }
     }
 
@@ -825,13 +858,12 @@ impl ProviderService {
         &self,
         connection_id: &str,
     ) -> Result<Arc<Connection>, Error> {
-        self.state
-            .lock()
-            .await
+        let state = self.state.lock().await;
+        state
             .connections
             .get(connection_id)
             .cloned()
-            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))
+            .ok_or_else(|| connection_unavailable_error(&state, connection_id))
     }
 
     pub async fn install_test_connection(
@@ -1087,6 +1119,7 @@ impl ProviderService {
         .map_err(|_| invalid("Provider disconnect task failed; retry to inspect saved state"))?;
         state.connections.remove(id);
         state.account_ids.remove(id);
+        state.credential_unavailable.remove(id);
         if let Some(account_id) = &provider_account_id {
             self.fact_refresh.cancel(account_id).await;
         }
@@ -1231,6 +1264,7 @@ fn retained_account_ids(
 fn install_connection(state: &mut ProviderConnections, connection: Arc<Connection>) {
     let connection_id = connection.account.connection_id.clone();
     state.unavailable.retain(|entry| entry.connection_id != connection_id);
+    state.credential_unavailable.remove(&connection_id);
     state.account_ids.remove(&connection_id);
     state.connections.insert(connection_id, connection);
 }
@@ -1285,6 +1319,7 @@ fn restore_connections(
     let mut state = ProviderConnections {
         connections: HashMap::new(),
         account_ids: HashMap::new(),
+        credential_unavailable: HashMap::new(),
         unavailable: loaded
             .unavailable
             .into_iter()
@@ -1306,12 +1341,17 @@ fn restore_connections(
             Ok(connection) => {
                 state.connections.insert(profile.account.connection_id.clone(), connection);
             }
-            Err(error) => state.unavailable.push(ProviderAccountUnavailable {
-                connection_id: profile.account.connection_id,
-                detail: error.to_string(),
-                error_code: error.code().to_owned(),
-                can_disconnect: true,
-            }),
+            Err(error) => {
+                if let Error::CredentialStoreUnavailable { reason } = &error {
+                    state.credential_unavailable.insert(connection_id, *reason);
+                }
+                state.unavailable.push(ProviderAccountUnavailable {
+                    connection_id: profile.account.connection_id,
+                    detail: error.to_string(),
+                    error_code: error.code().to_owned(),
+                    can_disconnect: true,
+                });
+            }
         }
     }
     state.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));

@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
 } from '@/constants/providers'
@@ -15,6 +16,7 @@ import type {
 } from '@/types/generated/bindings'
 
 interface ProviderState {
+  accountStates: AccountState[]
   accounts: ProviderAccountView[]
   accountsLoading: boolean
   accountsLoaded: boolean
@@ -32,6 +34,20 @@ interface ProviderState {
   signInGeneration: number
   signInStarting: number | null
   signInCancelling: boolean
+}
+
+type AccountState =
+  | { kind: 'available'; account: ProviderAccountView }
+  | { kind: 'credentialPending'; account: ProviderAccountUnavailable }
+  | { kind: 'unavailable'; account: ProviderAccountUnavailable; code: string }
+
+function unavailableAccountState(account: ProviderAccountUnavailable): AccountState {
+  if (account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) return { kind: 'credentialPending', account }
+  return { kind: 'unavailable', account, code: account.errorCode }
+}
+
+function accountMessageKey(connectionId: string): string {
+  return `provider-account:${connectionId}`
 }
 
 function active(state: ProviderSignInState): boolean {
@@ -53,6 +69,7 @@ function pause(milliseconds: number): Promise<void> {
 
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
+    accountStates: [],
     accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0,
     unavailable: [], error: null, accountLoadDetails: null, accountLoadCode: null,
     busy: false, connecting: false,
@@ -68,6 +85,41 @@ export const useProvidersStore = defineStore('providers', {
     },
   },
   actions: {
+    transitionAccount(connectionId: string, next: AccountState | null): void {
+      const previous = this.accountStates.find(state => state.account.connectionId === connectionId)
+      const sameFailure = previous !== undefined && next !== null && next.kind !== 'available' && previous.kind === next.kind
+        && (previous.kind !== 'unavailable' || next.kind !== 'unavailable' || previous.code === next.code)
+      const messages = useMessagesStore()
+      const key = accountMessageKey(connectionId)
+      if (!sameFailure) {
+        messages.dismissKey(key)
+        useToastStore().remove(key)
+        const restoreKey = `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${connectionId}`
+        messages.dismissKey(restoreKey)
+        useToastStore().remove(restoreKey)
+        if (previous?.kind === 'credentialPending') messages.resetCredentialStoreReportedAccount(connectionId)
+      }
+      this.accountStates = this.accountStates.filter(state => state.account.connectionId !== connectionId)
+      this.accounts = this.accounts.filter(account => account.connectionId !== connectionId)
+      this.unavailable = this.unavailable.filter(account => account.connectionId !== connectionId)
+      if (next !== null) {
+        this.accountStates.push(next)
+        if (next.kind === 'available') this.accounts.push(next.account)
+        else this.unavailable.push(next.account)
+      }
+      if (previous?.kind === 'credentialPending' && !this.accountStates.some(state => state.kind === 'credentialPending')) {
+        messages.credentialStoreReported = false
+      }
+      if (next !== null && next.kind !== 'available') messages.add({
+        key,
+        identity: { kind: 'provider-account', subject: connectionId },
+        failure: { kind: 'provider-account', code: next.kind === 'credentialPending' ? CREDENTIAL_STORE_UNAVAILABLE_CODE : next.code,
+          provider: connectionId },
+        severity: 'warning', source: PROVIDER_COPY.operationFailed,
+        text: next.kind === 'credentialPending' ? CREDENTIAL_STORE_COPY.unavailable : PROVIDER_COPY.operationFailed,
+        detail: next.account.detail,
+      })
+    },
     async loadAccounts(): Promise<void> {
       const request = ++this.accountLoadGeneration
       this.accountsLoading = true
@@ -88,7 +140,14 @@ export const useProvidersStore = defineStore('providers', {
         }
         const previousAccounts = JSON.stringify(this.accounts)
         const hadLoadedAccounts = this.accountsLoaded
-        this.accounts = result.data.accounts
+        const listedIds = new Set([...result.data.accounts, ...result.data.unavailable].map(account => account.connectionId))
+        const previousIds = new Set([...this.accountStates.map(state => state.account.connectionId),
+          ...this.accounts.map(account => account.connectionId), ...this.unavailable.map(account => account.connectionId)])
+        for (const connectionId of previousIds) {
+          if (!listedIds.has(connectionId)) this.transitionAccount(connectionId, null)
+        }
+        for (const account of result.data.accounts) this.transitionAccount(account.connectionId, { kind: 'available', account })
+        for (const account of result.data.unavailable) this.transitionAccount(account.connectionId, unavailableAccountState(account))
         for (const account of result.data.accounts) for (const capability of account.compatibility?.unavailableCapabilities ?? []) useMessagesStore().add({
           key: `provider-account:${account.connectionId}:${capability}`,
           identity: { kind: 'provider-account', subject: `${account.connectionId}:capability:${capability}` },
@@ -104,16 +163,6 @@ export const useProvidersStore = defineStore('providers', {
         })
         if (hadLoadedAccounts && previousAccounts !== JSON.stringify(this.accounts)) invalidateProviderMapping()
         this.accountsLoaded = true
-        this.unavailable = result.data.unavailable
-        for (const account of result.data.unavailable) useMessagesStore().add({
-          key: `provider-account:${account.connectionId}`,
-          identity: { kind: 'provider-account', subject: account.connectionId },
-          failure: { kind: 'provider-account', code: 'errorCode' in account && typeof account.errorCode === 'string' ? account.errorCode : undefined,
-            provider: account.connectionId },
-          severity: 'warning', source: PROVIDER_COPY.operationFailed,
-          text: 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
-            ? CREDENTIAL_STORE_COPY.unavailable : PROVIDER_COPY.operationFailed, detail: account.detail,
-        })
         this.accountLoadDetails = null
         this.accountLoadCode = null
         this.error = null
@@ -149,8 +198,7 @@ export const useProvidersStore = defineStore('providers', {
         }
         if (result.status === 'error') { this.error = result.error.message; return false }
         ++this.accountLoadGeneration
-        this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== result.data.connectionId)
-        this.accounts = [...this.accounts.filter((account) => account.connectionId !== result.data.connectionId), result.data]
+        this.transitionAccount(result.data.connectionId, { kind: 'available', account: result.data })
         this.accountChangeRevision += 1
         invalidateProviderMapping()
         return true
@@ -234,8 +282,7 @@ export const useProvidersStore = defineStore('providers', {
       }
     },
     adoptSignedInAccount(account: ProviderAccountView): void {
-      this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== account.connectionId)
-      this.accounts = [...this.accounts.filter((entry) => entry.connectionId !== account.connectionId), account]
+      this.transitionAccount(account.connectionId, { kind: 'available', account })
       this.accountChangeRevision += 1
       invalidateProviderMapping()
     },
@@ -300,8 +347,7 @@ export const useProvidersStore = defineStore('providers', {
           return
         }
         ++this.accountLoadGeneration
-        this.accounts = this.accounts.filter((account) => account.connectionId !== connectionId)
-        this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== connectionId)
+        this.transitionAccount(connectionId, null)
         this.accountChangeRevision += 1
         invalidateProviderMapping()
       } catch (reason: unknown) {

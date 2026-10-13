@@ -577,8 +577,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const record = this.active
       const failedPages = Object.keys(record.pageErrors).map(Number)
       const toast = toasts.items.find(item => item.key === activeToastKey)
+      if (record.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+        if (toast !== undefined) toasts.remove(activeToastKey)
+        useMessagesStore().dismissKey(activeToastKey)
+        return
+      }
       if (record.error === null && failedPages.length === 0) {
         if (toast !== undefined) toasts.remove(activeToastKey)
+        useMessagesStore().dismissKey(activeToastKey)
         return
       }
       const headOid = record.manifest?.scope.headOid ?? this.activeHeadOid

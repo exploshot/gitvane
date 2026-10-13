@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_FAILURE_TOAST_PREFIX,
   REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
   REVIEW_CAPTURE_COPY,
@@ -47,6 +49,7 @@ const mockCommands = vi.hoisted(() => ({
   setReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
   setReviewNodeExpanded: vi.fn(),
+  listProviderAccounts: vi.fn(),
   rankPullRequestInbox: vi.fn(),
   getReviewFileDiff: vi.fn(),
   issueJobSequence: vi.fn(),
@@ -198,6 +201,53 @@ it('publishes a missing review account explanation to the message centre', async
   await flushPromises()
   expect(wrapper.find('.recovery[role="alert"]').exists()).toBe(false)
   expect(useMessagesStore().items).toHaveLength(1)
+  wrapper.unmount()
+})
+
+it('retries review analysis and clears resolved messages when a pending credential becomes available', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'provider-tab', kind: 'review', reviewSource: 'provider', repoPath: null,
+    review, localReview: null, label: 'Provider review', available: true }]
+  workspace.activeTabId = 'provider-tab'
+  const providers = useProvidersStore()
+  providers.accountsLoading = true
+  const unavailable = { connectionId: review.connectionId, detail: 'waiting for approval',
+    errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }
+  providers.unavailable = [unavailable]
+  const messages = useMessagesStore()
+  messages.add({ key: `provider-account:${review.connectionId}`, severity: 'warning', source: 'Provider',
+    text: 'Keychain access is waiting for approval.' })
+  const tabs = useReviewTabsStore()
+  tabs.register('provider-tab', review)
+  tabs.records['provider-tab']!.busy = true
+  mockCommands.fixtureAnalysis.mockRejectedValueOnce(new ReviewAnalysisApiError({
+    code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'waiting for approval',
+  }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+  const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+  await flushPromises()
+  const analysisStore = useReviewAnalysisStore()
+  expect(analysisStore.active.errorCode).toBe(CREDENTIAL_STORE_UNAVAILABLE_CODE)
+  const analysisMessageKey = `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
+  messages.add({ key: analysisMessageKey, identity: { kind: 'review-analysis', subject: analysisMessageKey },
+    severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: REVIEW_ANALYSIS_COPY.loadFailed })
+  expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
+  const account: ProviderAccountView = { connectionId: review.connectionId, kind: 'gitHub', deployment: 'cloud',
+    accountId: 'account-1', login: 'reviewer', apiOrigin: 'https://api.github.com:443',
+    webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
+  mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [account], unavailable: [] }))
+  await providers.loadAccounts()
+  await flushPromises()
+  expect(mockCommands.fixtureAnalysis).toHaveBeenCalledTimes(2)
+  expect(analysisStore.active.error).toBeNull()
+  expect(analysisStore.active.manifest).not.toBeNull()
+  expect(messages.items.filter(item => item.key === analysisMessageKey)).toHaveLength(0)
+  expect(messages.items.some(item => item.key === `provider-account:${review.connectionId}`
+    || item.identity.kind === 'review-analysis')).toBe(false)
+  expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
   wrapper.unmount()
 })
 

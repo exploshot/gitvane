@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
+import { watch } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_RATE_LIMIT_MS_PER_SECOND, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
@@ -38,7 +40,7 @@ export interface ReviewTabState {
   busy: boolean
   submitting: boolean
   error: string | null
-  unavailable: { kind: 'rateLimited'; retryAt: number | null } | { kind: 'error' } | null
+  unavailable: { kind: 'rateLimited'; retryAt: number | null } | { kind: 'error' } | { kind: 'credentialPending' } | null
   generation: number
   pageCounts: Record<ProviderReviewSection, number>
   drafts: Record<string, ReviewDraft>
@@ -240,9 +242,23 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.invalidateTasks(record, false, PR_LOAD_TASK_KINDS)
       if (!this.available(record)) {
         const providers = useProvidersStore()
-        if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }
+        const credentialPending = () => providers.unavailable.some(account => account.connectionId === record.context.connectionId
+          && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)
+        if (providers.accountsLoading) {
+          await new Promise<void>(resolve => {
+            const stop = watch(() => providers.accountsLoading, loading => {
+              if (!loading) { stop(); resolve() }
+            })
+          })
+        } else if (!credentialPending()) { providers.error = null; await providers.loadAccounts() }
         if (!this.current(id, record, generation)) return false
         if (!this.available(record)) {
+          if (credentialPending()) {
+            record.unavailable = { kind: 'credentialPending' }
+            record.error = null
+            record.busy = false
+            return false
+          }
           const message = providers.error ?? REVIEW_TAB_COPY.unavailable
           reportCachedLoadFailure(record, message, () => this.load(id))
           record.busy = false

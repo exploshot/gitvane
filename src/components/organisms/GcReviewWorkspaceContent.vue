@@ -77,10 +77,11 @@ const shell = useShellStore()
 const reviews = useReviewTabsStore()
 const drafts = useReviewDraftsStore()
 const analysis = useReviewAnalysisStore()
-const providerCredentialUnavailable = computed(() => providers.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
-  || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE))
-useCredentialStoreFocusRetry(() => props.providerTab !== null
-  && (analysis.active.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE || providerCredentialUnavailable.value),
+const providerCredentialUnavailable = computed(() => props.providerTab !== null && props.account === null
+  && (analysis.active.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+    || providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
+      && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)))
+useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value,
 () => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))
 const showAnalysis = computed(() => analysis.active.analysis !== null)
@@ -118,7 +119,7 @@ defineExpose({
       v-if="tab"
       class="review-content"
     >
-      <GcIsland v-if="providerTab && (analysis.active.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE || providerCredentialUnavailable)" class="flex min-h-0 flex-1 flex-col" data-ui="review.card">
+      <GcIsland v-if="providerCredentialUnavailable" class="flex min-h-0 flex-1 flex-col" data-ui="review.card">
         <GcCredentialWaitingState data-ui="review.credential-store-unavailable" show-account-settings
           @retry="retryCredentialStore(async () => { await providers.loadAccounts(); emit('loadAnalysis') })"
           @open-settings="shell.openSettings('accounts')" />

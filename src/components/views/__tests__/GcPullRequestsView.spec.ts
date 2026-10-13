@@ -13,6 +13,8 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { useProvidersStore } from '@/stores/providers'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import type { ProviderAccountView } from '@/types/generated/bindings'
@@ -55,6 +57,67 @@ beforeEach(() => {
 })
 
 describe('GcPullRequestsView', () => {
+  it('reuses pending account state on mount until an explicit retry', async () => {
+    const providers = useProvidersStore()
+    mockCommands.listProviderAccounts.mockResolvedValueOnce(ok({ accounts: [], unavailable: [{
+      connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,
+      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+    }] }))
+    await providers.loadAccounts()
+    expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
+
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
+    expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"] button').trigger('click')
+    await flushPromises()
+    expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps pending credentials out of generic errors and clears resolved account messages', async () => {
+    const providers = useProvidersStore()
+    mockCommands.listProviderAccounts.mockResolvedValueOnce(ok({ accounts: [], unavailable: [{
+      connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,
+      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+    }] }))
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    const restoreKey = `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`
+    expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(false)
+    expect(useMessagesStore().items.some(item => item.key === `provider-account:${account.connectionId}`
+      && item.severity === 'warning')).toBe(true)
+
+    await providers.loadAccounts()
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.key === `provider-account:${account.connectionId}`)).toBe(false)
+    expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(false)
+  })
+
+  it('dismisses a saved-account failure when that account reconnects after unmount', async () => {
+    const providers = useProvidersStore()
+    mockCommands.listProviderAccounts.mockResolvedValueOnce(ok({ accounts: [], unavailable: [{
+      connectionId: account.connectionId, detail: 'credential keychain entry is unavailable', canDisconnect: true,
+    }] }))
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    const restoreKey = `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`
+    expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(true)
+    expect(useToastStore().items.some(item => item.key === restoreKey)).toBe(true)
+
+    wrapper.unmount()
+
+    await providers.loadAccounts()
+    await flushPromises()
+
+    expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(false)
+    expect(useToastStore().items.some(item => item.key === restoreKey)).toBe(false)
+  })
+
   it('shows one keychain state in the inbox and retries saved accounts from its action', async () => {
     mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [{
       connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,

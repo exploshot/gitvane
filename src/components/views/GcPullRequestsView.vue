@@ -7,6 +7,7 @@ import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { PR_INBOX_COPY } from '@/constants/pullRequestInbox'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_MIN_BRANCHES } from '@/constants/localPullRequests'
@@ -50,6 +51,9 @@ watch(() => providers.error, (error) => {
 
 watch(() => providers.unavailable, (accounts) => {
   for (const account of accounts) {
+    if ('errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+      continue
+    }
     toasts.show({
       key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`,
       kind: 'error',
@@ -57,9 +61,15 @@ watch(() => providers.unavailable, (accounts) => {
       details: account.detail,
     })
   }
-})
+}, { immediate: true })
 
-onMounted(() => { void providers.loadAccounts() })
+onMounted(() => {
+  if (!providers.accountsLoaded && !providers.accountsLoading
+    && providers.accountLoadCode !== CREDENTIAL_STORE_UNAVAILABLE_CODE
+    && !providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
+    void providers.loadAccounts()
+  }
+})
 </script>
 
 <template>

@@ -1,4 +1,6 @@
+import os
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -57,3 +59,75 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertIn("'--target', CLI_MACOS_TARGET", method)
         self.assertIn("'Mach-O 64-bit (arm64|aarch64) executable'", method)
         self.assertIn("return bundle.file(bundlePath)", method)
+
+    def test_build_selects_host_target_and_exports_types(self):
+        cases = (
+            ('Darwin', 'arm64', 'aarch64-apple-darwin', 'tauri-macos-experimental-build'),
+            ('Linux', 'x86_64', 'x86_64-unknown-linux-gnu', 'tauri-build'),
+            ('Linux', 'aarch64', 'aarch64-unknown-linux-gnu', 'tauri-build'),
+        )
+        self.assertEqual(len(cases), 3)
+        for host_os, host_arch, target, builder in cases:
+            with self.subTest(host_os=host_os, host_arch=host_arch):
+                result = self.dry_build(f'CLI_HOST_OS={host_os}', f'CLI_HOST_ARCH={host_arch}')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count('generate-types --source=.'), 1)
+                self.assertEqual(result.stdout.count('export --path=src/types/generated'), 1)
+                self.assertEqual(result.stdout.count(f' {builder} --source=.'), 1)
+                self.assertEqual(result.stdout.count('gate.py owner'), 1)
+                self.assertEqual(result.stdout.count('gate.py release'), 1)
+                self.assertIn('--qa-mcp="false"', result.stdout)
+                if builder == 'tauri-build':
+                    self.assertIn(f'--target="{target}"', result.stdout)
+                else:
+                    self.assertIn('dist/tauri-experimental/aarch64-apple-darwin/', result.stdout)
+
+    def test_build_honors_explicit_target_and_rejects_unsupported_host(self):
+        overridden = self.dry_build('CLI_HOST_OS=FreeBSD', 'CLI_HOST_ARCH=riscv64',
+                                    'TAURI_TARGET=x86_64-unknown-linux-gnu')
+        self.assertEqual(overridden.returncode, 0, overridden.stderr)
+        self.assertIn(' tauri-build --source=.', overridden.stdout)
+        self.assertIn('--target="x86_64-unknown-linux-gnu"', overridden.stdout)
+
+        macos_override = self.dry_build('CLI_HOST_OS=Linux', 'CLI_HOST_ARCH=x86_64',
+                                        'TAURI_TARGET=aarch64-apple-darwin',
+                                        'TAURI_QA_MCP=true')
+        self.assertEqual(macos_override.returncode, 0, macos_override.stderr)
+        self.assertIn(' tauri-macos-experimental-build --source=.', macos_override.stdout)
+        self.assertIn('--qa-mcp="true"', macos_override.stdout)
+
+        unsupported = self.dry_build('CLI_HOST_OS=FreeBSD', 'CLI_HOST_ARCH=riscv64')
+        self.assertNotEqual(unsupported.returncode, 0)
+        self.assertIn('build: unsupported host FreeBSD/riscv64', unsupported.stderr)
+
+        unsupported_targets = (
+            'riscv64-unknown-linux-gnu',
+            'aarch64-unknown-linux-gnu extra',
+            'extra x86_64-unknown-linux-gnu',
+        )
+        self.assertEqual(len(unsupported_targets), 3)
+        for target in unsupported_targets:
+            with self.subTest(target=target):
+                unsupported_target = self.dry_build(f'TAURI_TARGET={target}')
+                self.assertNotEqual(unsupported_target.returncode, 0)
+                self.assertIn(f"TAURI_TARGET '{target}'", unsupported_target.stderr)
+                self.assertNotIn('generate-types --source=.', unsupported_target.stdout)
+
+    def test_tauri_build_retains_linux_default_on_darwin(self):
+        result = self.dry_make('tauri-build', 'CLI_HOST_OS=Darwin', 'CLI_HOST_ARCH=arm64')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--target="aarch64-unknown-linux-gnu"', result.stdout)
+        self.assertNotIn('--target="aarch64-apple-darwin"', result.stdout)
+
+    def dry_build(self, *variables):
+        return self.dry_make('build', *variables)
+
+    def dry_make(self, goal, *variables):
+        environment = os.environ.copy()
+        environment.pop('TAURI_TARGET', None)
+        environment.pop('TAURI_QA_MCP', None)
+        return subprocess.run(
+            ('make', '-n', goal, 'GATE_LOCK=/private/tmp/ngg-build-test.lock',
+             'GATE_RAW_LOG=/private/tmp/ngg-build-test.log', 'DAGGER_RUN=echo', *variables),
+            cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+        )

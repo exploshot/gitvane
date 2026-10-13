@@ -66,7 +66,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-.PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases
+.PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases build _tauri-build _tauri-macos-experimental-build
 
 .PHONY: repin
 repin:
@@ -602,20 +602,62 @@ remote-vm-down:
 remote-vm-status:
 	tools/remote-vm/vm status
 
-TAURI_TARGET ?= aarch64-unknown-linux-gnu
+TAURI_LINUX_AARCH64_TARGET := aarch64-unknown-linux-gnu
+TAURI_LINUX_X86_64_TARGET := x86_64-unknown-linux-gnu
+TAURI_LINUX_TARGETS := $(TAURI_LINUX_AARCH64_TARGET) $(TAURI_LINUX_X86_64_TARGET)
+TAURI_MACOS_EXPERIMENTAL_TARGET := aarch64-apple-darwin
+
+ifeq ($(CLI_HOST_OS),Darwin)
+ifneq ($(filter arm64 aarch64,$(CLI_HOST_ARCH)),)
+TAURI_HOST_TARGET := $(TAURI_MACOS_EXPERIMENTAL_TARGET)
+endif
+else ifeq ($(CLI_HOST_OS),Linux)
+ifneq ($(filter x86_64 amd64,$(CLI_HOST_ARCH)),)
+TAURI_HOST_TARGET := $(TAURI_LINUX_X86_64_TARGET)
+else ifneq ($(filter aarch64 arm64,$(CLI_HOST_ARCH)),)
+TAURI_HOST_TARGET := $(TAURI_LINUX_AARCH64_TARGET)
+endif
+endif
+BUILD_TAURI_TARGET := $(if $(filter undefined,$(origin TAURI_TARGET)),$(TAURI_HOST_TARGET),$(TAURI_TARGET))
+TAURI_TARGET ?= $(TAURI_LINUX_AARCH64_TARGET)
 TAURI_QA_MCP ?= false
 export TAURI_TARGET TAURI_QA_MCP
+ifeq ($(BUILD_TAURI_TARGET),$(TAURI_MACOS_EXPERIMENTAL_TARGET))
+BUILD_TAURI_GOAL := _tauri-macos-experimental-build
+else ifeq ($(BUILD_TAURI_TARGET),$(TAURI_LINUX_AARCH64_TARGET))
+BUILD_TAURI_GOAL := _tauri-build
+else ifeq ($(BUILD_TAURI_TARGET),$(TAURI_LINUX_X86_64_TARGET))
+BUILD_TAURI_GOAL := _tauri-build
+endif
+ifneq ($(filter build,$(MAKECMDGOALS)),)
+ifeq ($(BUILD_TAURI_GOAL),)
+$(error build: unsupported host $(CLI_HOST_OS)/$(CLI_HOST_ARCH) or TAURI_TARGET '$(BUILD_TAURI_TARGET)')
+endif
+endif
+.PHONY: build
+build: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+		$(MAKE) --no-print-directory generate-types; \
+		$(MAKE) --no-print-directory $(BUILD_TAURI_GOAL) TAURI_TARGET="$(BUILD_TAURI_TARGET)"
+
 .PHONY: tauri-build
 tauri-build: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	case "$$TAURI_TARGET" in aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu) ;; *) echo "Unsupported native Tauri target" >&2; exit 2;; esac; \
+		$(MAKE) --no-print-directory _tauri-build
+
+_tauri-build:
+	@set -eu; \
+	case " $(TAURI_LINUX_TARGETS) " in *" $$TAURI_TARGET "*) ;; *) echo "Unsupported native Tauri target" >&2; exit 2;; esac; \
 	case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
 	variant=release; if [ "$$TAURI_QA_MCP" = true ]; then variant=qa-mcp; fi; \
-	$(DAGGER_RUN) tauri-build --source=. --target="$$TAURI_TARGET" --qa-mcp="$$TAURI_QA_MCP" export --path="dist/tauri/$$TAURI_TARGET/$$variant"
+	$(DAGGER_RUN) tauri-build --source=. --target="$(TAURI_TARGET)" --qa-mcp="$(TAURI_QA_MCP)" export --path="dist/tauri/$$TAURI_TARGET/$$variant"
 
-TAURI_MACOS_EXPERIMENTAL_TARGET := aarch64-apple-darwin
 .PHONY: tauri-macos-experimental-build
 tauri-macos-experimental-build: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+		$(MAKE) --no-print-directory _tauri-macos-experimental-build
+
+_tauri-macos-experimental-build:
 	@set -eu; temporary=; destination=; \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
 		preserve=0; \
@@ -628,7 +670,7 @@ tauri-macos-experimental-build: gate-lock-acquire
 			if [ "$$preserve" -eq 1 ]; then echo "tauri-macos-experimental-build: recovery artifact preserved at $$temporary/previous; restore it before retrying" >&2; \
 			else rm -rf "$$temporary" || status=1; fi; \
 		fi; \
-		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+		exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
 	sdk="$${MACOS_SDK:-}"; \
@@ -642,7 +684,7 @@ tauri-macos-experimental-build: gate-lock-acquire
 	destination="dist/tauri-experimental/$(TAURI_MACOS_EXPERIMENTAL_TARGET)/$$variant"; \
 	mkdir -p "$$(dirname "$$destination")"; \
 	temporary=$$(mktemp -d "$$(dirname "$$destination")/.export.XXXXXX"); \
-	$(DAGGER_RUN) tauri-macos-experimental-build --source=. --macos-sdk="$$sdk" --qa-mcp="$$TAURI_QA_MCP" --source-revision="$$revision" export --path="$$temporary/bundle"; \
+	$(DAGGER_RUN) tauri-macos-experimental-build --source=. --macos-sdk="$$sdk" --qa-mcp="$(TAURI_QA_MCP)" --source-revision="$$revision" export --path="$$temporary/bundle"; \
 	test -s "$$temporary/bundle/ngg"; \
 	test -x "$$temporary/bundle/ngg"; \
 	test "$$(cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \

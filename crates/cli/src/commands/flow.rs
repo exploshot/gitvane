@@ -275,27 +275,28 @@ fn parse_package(value: &str) -> Result<FlowPackage, Error> {
 
 fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<Output, Failure> {
     let mut text = format!("{}\t{:?}\tr{}", execution.id, execution.state, execution.revision);
-    if command == FLOW_RUN_STATUS && execution.state == FlowExecutionState::Unavailable {
-        if let Some(node) = execution.nodes.iter().find(|node| {
+    if command == FLOW_RUN_STATUS
+        && execution.state == FlowExecutionState::Unavailable
+        && let Some(node) = execution.nodes.iter().find(|node| {
             node.node_id == execution.current_node_id && node.state == FlowNodeState::Failed
-        }) {
-            let reason = execution
-                .events
-                .iter()
-                .rev()
-                .find(|event| {
-                    event.node_id == node.node_id
-                        && event.attempt == node.attempts
-                        && event.state == FlowNodeState::Failed
-                })
-                .and_then(|event| event.outcome.as_deref());
-            if let Some(reason) = reason {
-                text.push_str(&format!(
-                    "\t{}\t{}",
-                    crate::output::terminal_safe_field(&node.node_id),
-                    crate::output::terminal_safe_field(reason)
-                ));
-            }
+        })
+    {
+        let reason = execution
+            .events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.node_id == node.node_id
+                    && event.attempt == node.attempts
+                    && event.state == FlowNodeState::Failed
+            })
+            .and_then(|event| event.outcome.as_deref());
+        if let Some(reason) = reason {
+            text.push_str(&format!(
+                "\t{}\t{}",
+                crate::output::terminal_safe_field(&node.node_id),
+                crate::output::terminal_safe_field(reason)
+            ));
         }
     }
     text.push('\n');

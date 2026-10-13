@@ -648,7 +648,7 @@ async fn graphql_cool_off_refuses_repeat_graphql_and_permits_core() {
     assert!(api.get(&["search", "issues"]).await.is_ok());
     assert!(api.get(&["repos", "owner", "repository"]).await.is_ok());
     let captured = fields.lock().unwrap();
-    assert!(captured.len() >= 1);
+    assert!(!captured.is_empty());
     assert!(captured.iter().any(|field| field == "resource=\"graphql\""));
     transport.assert_exhausted(3);
 }
@@ -670,7 +670,7 @@ async fn code_search_cool_off_refuses_repeat_code_search_and_permits_core() {
     assert!(api.get(&["search", "issues"]).await.is_ok());
     assert!(api.get(&["repos", "owner", "repository"]).await.is_ok());
     let captured = fields.lock().unwrap();
-    assert!(captured.len() >= 1);
+    assert!(!captured.is_empty());
     assert!(captured.iter().any(|field| field == "resource=\"code_search\""));
     transport.assert_exhausted(3);
 }
@@ -706,7 +706,7 @@ async fn canonical_repository_route_is_preserved_in_observation_endpoint() {
     let _guard = tracing::subscriber::set_default(ObservationSubscriber(fields.clone()));
     api.get(&["repositories", "42", "pulls", "59", "files"]).await.unwrap();
     let captured = fields.lock().unwrap();
-    assert!(captured.len() >= 1);
+    assert!(!captured.is_empty());
     assert!(
         captured.iter().any(|field| field.contains("/repositories/{value}/pulls/{value}/files"))
     );

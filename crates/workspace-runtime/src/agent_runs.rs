@@ -1822,7 +1822,7 @@ impl RunServices {
                 Err(error) => return Err(error),
             }
         }
-        match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
+        match Box::pin(self.dispatch(run.clone(), launch, account_lease, lane_launch)).await {
             Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                 Err(error)
             }

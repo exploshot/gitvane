@@ -89,7 +89,7 @@ const chartRows = computed(() => {
   const result: typeof rows = []
   for (let day = periodStart(displayFromDay.value); day <= displayThroughDay.value; day = nextPeriod(day)) {
     const row = byPeriod.get(day)
-    result.push(row ?? { startDay: day, commits: 0, additions: 0, deletions: 0 })
+    result.push(row === undefined ? { startDay: day, commits: 0, additions: 0, deletions: 0 } : { ...row, startDay: day })
   }
   return result
 })

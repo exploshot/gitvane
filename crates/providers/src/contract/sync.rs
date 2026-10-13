@@ -5,6 +5,7 @@ use shared_errors::Result;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::contract::{
+    cursor_history::advance_cursor_history,
     identity::{AccountScope, RemoteRepositoryId},
     time::Timestamp,
 };
@@ -287,15 +288,16 @@ impl PullRequestSyncCursor {
             Self::Next(token) => token,
             Self::First { .. } => return Err(invalid(INVALID_CURSOR)),
         };
-        if let Self::Next(token) = self {
-            if token.seen_cursors.contains(end_cursor) {
-                return Err(invalid(REPEATED_CURSOR));
-            }
-            if token.seen_cursors.len() >= MAX_SYNC_CURSOR_HISTORY {
-                return Err(invalid(CURSOR_HISTORY_LIMIT));
-            }
-            next_token.seen_cursors.extend(token.seen_cursors.iter().cloned());
-        }
+        next_token.seen_cursors = match self {
+            Self::First { .. } => next_token.seen_cursors.clone(),
+            Self::Next(token) => advance_cursor_history(
+                &token.seen_cursors,
+                end_cursor,
+                MAX_SYNC_CURSOR_HISTORY,
+                REPEATED_CURSOR,
+                CURSOR_HISTORY_LIMIT,
+            )?,
+        };
         Ok(next)
     }
 

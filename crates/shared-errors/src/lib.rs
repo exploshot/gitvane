@@ -585,8 +585,11 @@ pub enum Error {
     #[error("access to '{path}' refused: the working tree entry changed after it was validated")]
     WorkdirFileReplaced { path: String },
 
-    #[error("graph page cursor for snapshot '{snapshot_id}' is invalid or expired: {detail}")]
+    #[error("graph page cursor for snapshot '{snapshot_id}' is invalid: {detail}")]
     GraphCursorRejected { snapshot_id: String, detail: String },
+
+    #[error("graph page cursor for snapshot '{snapshot_id}' expired; rerun without --cursor")]
+    GraphCursorExpired { snapshot_id: String },
 
     #[error("job '{query_key}' sequence {sequence} was cancelled: {reason}")]
     JobCancelled { query_key: String, sequence: u32, reason: String },

@@ -13,7 +13,8 @@ use shared_types::parse_repository_endpoint;
 use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
+    ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION,
+    RemoteGrantId, RequestId, RpcOperation, RpcRequest, RpcResponse,
 };
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
@@ -237,6 +238,37 @@ impl PathDisplay {
 }
 
 impl Target {
+    pub(crate) fn request_limit(&self) -> usize {
+        match self {
+            Self::Local(_) => shared_types::remote_protocol::MAX_REQUEST_BYTES,
+            Self::Remote(remote) => remote.client.welcome().request_bytes,
+        }
+    }
+
+    pub(crate) fn request_frame_len(
+        &self,
+        operation: &RepositoryOperation,
+    ) -> Result<Option<usize>, Failure> {
+        let Self::Remote(remote) = self else {
+            return Ok(None);
+        };
+        let welcome = remote.client.welcome();
+        let request = RpcRequest {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            id: RequestId::new(u64::MAX)?,
+            grant_id: remote.grant.clone(),
+            method: operation.method(),
+            params: operation,
+        };
+        let bytes = serde_json::to_vec(&request).map_err(|error| Error::Validation {
+            reason: format!("log request serialization failed: {error}"),
+        })?;
+        Ok(Some(bytes.len()))
+    }
+
     pub async fn preview_mapping(&self) -> Result<PreviewMappingOutcome, Failure> {
         match self {
             Self::Local(local) => {

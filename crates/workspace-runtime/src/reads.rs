@@ -260,6 +260,7 @@ pub enum ReadOperation {
         filter: git_engine::LogFilter,
         graph: bool,
         oneline: bool,
+        cursor_budget_bytes: usize,
     },
     Changelog {
         from_ref: String,
@@ -1288,11 +1289,44 @@ fn dispatch_read(
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
             graph_page(path, &request, pages, environment, checkpoint).map(ReadResult::GraphPage)
         }
-        ReadOperation::LogPage { request, positive_refs, filter, graph, oneline } => {
+        ReadOperation::LogPage {
+            request,
+            positive_refs,
+            filter,
+            graph,
+            oneline,
+            cursor_budget_bytes,
+        } => {
             let pages = services
                 .graph_pages
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            let (request, positive_refs) = if let Some(cursor) = request
+                .cursor
+                .as_ref()
+                .filter(|_| request.seed_filter.is_none() && positive_refs.is_empty())
+            {
+                let (seed_filter, positive_refs) = if graph {
+                    git_engine::capture_streamed_log_selection(path, cursor)?
+                } else {
+                    let pages = pages
+                        .lock()
+                        .map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
+                    if pages.is_portable() {
+                        git_engine::capture_streamed_log_selection(path, cursor)?
+                    } else {
+                        pages.retained_log_selection(cursor)?
+                    }
+                };
+                (GraphPageRequest { seed_filter, ..request }, positive_refs)
+            } else {
+                (request, positive_refs)
+            };
+            let render_input = if graph && (filter.paths.is_empty() || positive_refs.is_empty()) {
+                git_engine::capture_graph_render_state(path, request.cursor.as_ref())?
+            } else {
+                None
+            };
             let page = log_page(
                 path,
                 &request,
@@ -1302,6 +1336,7 @@ fn dispatch_read(
                     graph,
                 },
                 pages,
+                cursor_budget_bytes,
                 environment,
                 checkpoint,
             )?;
@@ -1311,9 +1346,9 @@ fn dispatch_read(
                     .as_ref()
                     .map_or(&[][..], |selection| selection.hidden_refs.as_slice());
                 if filter.paths.is_empty() || positive_refs.is_empty() {
-                    Some(git_engine::render_graph_page(
+                    Some(git_engine::render_graph_page_with_input_state(
                         path,
-                        request.cursor.as_ref(),
+                        render_input.as_ref(),
                         &page,
                         oneline,
                         hidden,
@@ -1468,6 +1503,7 @@ fn log_page(
     request: &GraphPageRequest,
     selection: git_engine::LogPageSelection<'_>,
     pages: &Mutex<git_engine::GraphPageStore>,
+    cursor_budget_bytes: usize,
     environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
@@ -1475,10 +1511,11 @@ fn log_page(
     if graph {
         let portable =
             git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
-        return portable.streamed_log_page(
+        return portable.streamed_log_page_with_cursor_budget(
             path,
             request,
             git_engine::LogPageSelection { positive_refs, filter, graph: true },
+            cursor_budget_bytes,
             environment,
             checkpoint,
         );
@@ -1487,10 +1524,11 @@ fn log_page(
         let pages =
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
         if pages.is_portable() {
-            return pages.streamed_log_page(
+            return pages.streamed_log_page_with_cursor_budget(
                 path,
                 request,
                 git_engine::LogPageSelection { positive_refs, filter, graph },
+                cursor_budget_bytes,
                 environment,
                 checkpoint,
             );

@@ -17,6 +17,13 @@ const NEGATIVE_ONLY_LOG_CHECKPOINTS: usize = 2;
 const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
 const WIDE_GRAPH_BRANCHES: usize = 600;
 const WIDE_GRAPH_PAGE_NODES: u32 = 300;
+const STREAMED_WIDE_GRAPH_PARENTS: usize = 800;
+const STREAMED_NEGOTIATED_GRAPH_PARENTS: usize = 96;
+const STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES: usize =
+    shared_types::remote_protocol::MIN_FRAME_BYTES * 4;
+const STREAMED_CURSOR_STATE_EXPIRY_SECONDS: u64 = 600;
+const STREAMED_CURSOR_STATE_DIR: &str = "gitvane-log-cursor-state";
+const STREAMED_OLD_CURSOR_RESERVE_DIVISOR: usize = 8;
 const GRAPH_RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const OVERSIZED_LOG_COMMITS: usize = 50;
 const OVERSIZED_LOG_MESSAGE_BYTES: usize = 800 * 1024;
@@ -1908,6 +1915,241 @@ fn streamed_log_oversized_first_commit_returns_an_empty_truncated_page() {
     assert!(!page.has_more);
     assert!(page.next_cursor.is_none());
     assert!(matches!(page.truncation, Some(GraphTruncation::ResponseSizeBudgetExhausted)));
+}
+
+#[test]
+fn streamed_log_terminal_commit_uses_the_full_response_budget() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], &"m".repeat(RESPONSE_BOUND_FIRST_MESSAGE_BYTES));
+    let tip = fixture.commit(2, &[root], "tip");
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let reference = GraphPageStore::new_portable(test_limits()).unwrap();
+    let first =
+        streamed_page(&reference, &fixture, &positive, &LogFilter::default(), false, None, 1);
+    let terminal = streamed_page(
+        &reference,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        first.next_cursor,
+        1,
+    );
+    assert_eq!(page_shas(&terminal), vec![root.to_string()]);
+    let terminal_bytes = serde_json::to_vec(&terminal).unwrap().len();
+    let budget = terminal_bytes + GRAPH_RESPONSE_ENVELOPE_BYTES;
+    assert!(terminal_bytes > budget - budget / STREAMED_OLD_CURSOR_RESERVE_DIVISOR);
+    let limits = GraphPageLimits { max_response_bytes: budget, ..test_limits() };
+    let store = GraphPageStore::new_portable(limits).unwrap();
+    let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, 1);
+    assert_eq!(page_shas(&first), vec![tip.to_string()]);
+    let terminal = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        first.next_cursor,
+        1,
+    );
+    assert_eq!(page_shas(&terminal), vec![root.to_string()]);
+    assert!(!terminal.has_more);
+    assert!(terminal.next_cursor.is_none());
+    assert!(serde_json::to_vec(&terminal).unwrap().len() <= budget);
+}
+
+#[test]
+fn streamed_graph_externalizes_state_at_the_negotiated_cursor_budget() {
+    let fixture = Fixture::new();
+    let parents = (0..STREAMED_NEGOTIATED_GRAPH_PARENTS)
+        .map(|index| fixture.commit(index as i64, &[], &format!("root {index}")))
+        .collect::<Vec<_>>();
+    assert!(parents.len() > 1);
+    let tip = fixture.commit(STREAMED_NEGOTIATED_GRAPH_PARENTS as i64, &parents, "wide merge");
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let store = GraphPageStore::new_portable(test_limits()).unwrap();
+    let unbounded =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, 1);
+    let unbounded_cursor = unbounded.next_cursor.as_ref().unwrap();
+    assert!(unbounded_cursor.position.len() > STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES);
+    assert!(unbounded_cursor.position.len() < git_engine::MAX_STREAMED_LOG_CURSOR_BYTES);
+    let bounded = store
+        .streamed_log_page_with_cursor_budget(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: true,
+            },
+            STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page_shas(&bounded), vec![tip.to_string()]);
+    let cursor = bounded.next_cursor.unwrap();
+    assert!(cursor.position.len() <= STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES);
+    assert!(cursor_state(&cursor)["state_file"].is_string());
+    let resumed = store
+        .streamed_log_page_with_cursor_budget(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(cursor),
+                limit: 1,
+            },
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: true,
+            },
+            STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(()),
+        )
+        .unwrap();
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), true);
+    assert!(expected.len() > 2);
+    assert_eq!(page_shas(&resumed), vec![expected[1].clone()]);
+}
+
+#[test]
+fn streamed_wide_graph_externalizes_state_and_renders_across_pages() {
+    let fixture = Fixture::new();
+    let parents = (0..STREAMED_WIDE_GRAPH_PARENTS)
+        .map(|index| fixture.commit(index as i64, &[], &format!("root {index}")))
+        .collect::<Vec<_>>();
+    assert_eq!(parents.len(), STREAMED_WIDE_GRAPH_PARENTS);
+    let tip = fixture.commit(STREAMED_WIDE_GRAPH_PARENTS as i64, &parents, "wide merge");
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), true);
+    assert_eq!(expected.len(), STREAMED_WIDE_GRAPH_PARENTS + 1);
+    let store = GraphPageStore::new_portable(test_limits()).unwrap();
+    let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, 1);
+    assert_eq!(page_shas(&first), vec![tip.to_string()]);
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor_state(cursor)["state_file"].is_string());
+    let first_text = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &first,
+        true,
+        &[],
+        &LogFilter::default(),
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert!(first_text.contains("wide merge"));
+    let resumed = GraphPageStore::new_portable(test_limits()).unwrap();
+    let second = streamed_page(
+        &resumed,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        true,
+        first.next_cursor.clone(),
+        WIDE_GRAPH_PAGE_NODES,
+    );
+    assert!(!second.nodes.is_empty());
+    let second_text = git_engine::render_graph_page(
+        fixture.path(),
+        first.next_cursor.as_ref(),
+        &second,
+        true,
+        &[],
+        &LogFilter::default(),
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert!(second_text.contains("root"));
+    let mut actual = page_shas(&first);
+    actual.extend(page_shas(&second));
+    actual.extend(collect_filtered_from_cursor(
+        &resumed,
+        &fixture,
+        &LogCase {
+            positive,
+            hidden: Vec::new(),
+            filter: LogFilter::default(),
+            commits: expected.len(),
+        },
+        true,
+        second.next_cursor,
+        WIDE_GRAPH_PAGE_NODES,
+    ));
+    assert_eq!(actual.len(), STREAMED_WIDE_GRAPH_PARENTS + 1);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn delayed_streamed_graph_render_retains_state_and_resume_reports_expiry() {
+    let fixture = Fixture::new();
+    let parents = (0..STREAMED_WIDE_GRAPH_PARENTS)
+        .map(|index| fixture.commit(index as i64, &[], &format!("root {index}")))
+        .collect::<Vec<_>>();
+    assert_eq!(parents.len(), STREAMED_WIDE_GRAPH_PARENTS);
+    let tip = fixture.commit(STREAMED_WIDE_GRAPH_PARENTS as i64, &parents, "wide merge");
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let store = GraphPageStore::new_portable(test_limits()).unwrap();
+    let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, 1);
+    let cursor = first.next_cursor.unwrap();
+    let name = cursor_state(&cursor)["state_file"].as_str().unwrap().to_owned();
+    let state_file = fixture.repo.commondir().join(STREAMED_CURSOR_STATE_DIR).join(name);
+    assert!(state_file.is_file());
+    let input = git_engine::capture_graph_render_state(fixture.path(), Some(&cursor)).unwrap();
+    let second = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        true,
+        Some(cursor.clone()),
+        1,
+    );
+    let modified = std::time::SystemTime::now()
+        - Duration::from_secs(STREAMED_CURSOR_STATE_EXPIRY_SECONDS + 1);
+    std::fs::File::open(&state_file)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    let other_selection = vec![tip.to_string(), tip.to_string()];
+    let other =
+        streamed_page(&store, &fixture, &other_selection, &LogFilter::default(), true, None, 1);
+    assert!(other.next_cursor.is_some());
+    assert!(!state_file.exists());
+    let text = git_engine::render_graph_page_with_input_state(
+        fixture.path(),
+        input.as_ref(),
+        &second,
+        true,
+        &[],
+        &LogFilter::default(),
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert!(text.contains("root"));
+    let selection = git_engine::capture_streamed_log_selection(fixture.path(), &cursor);
+    let Err(expiry) = selection else { panic!("expected expired selection") };
+    assert!(matches!(&expiry, Error::GraphCursorExpired { .. }));
+    assert_eq!(expiry.code(), "graph_cursor_expired");
+    assert_eq!(expiry.class(), shared_errors::ErrorClass::Unavailable);
+    assert!(expiry.to_string().contains("rerun without --cursor"));
+    let render = git_engine::capture_graph_render_state(fixture.path(), Some(&cursor));
+    assert!(matches!(render, Err(Error::GraphCursorExpired { .. })));
+    let resumed = store.streamed_log_page(
+        fixture.path(),
+        &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: Some(cursor), limit: 1 },
+        LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: true },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
+    );
+    assert!(matches!(resumed, Err(Error::GraphCursorExpired { .. })));
 }
 
 #[test]

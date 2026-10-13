@@ -2206,6 +2206,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("executable_file_access_refused", IpcErrorCode::ExecutableFileAccessRefused),
         ("workdir_file_replaced", IpcErrorCode::WorkdirFileReplaced),
         ("graph_cursor_rejected", IpcErrorCode::GraphCursor),
+        ("graph_cursor_expired", IpcErrorCode::GraphCursor),
         ("job_cancelled", IpcErrorCode::JobCancelled),
         ("review_analysis_cancelled", IpcErrorCode::JobCancelled),
         ("review_analysis_inventory_limit_exceeded", IpcErrorCode::Refused),

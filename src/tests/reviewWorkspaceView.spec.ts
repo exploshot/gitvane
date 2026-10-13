@@ -213,6 +213,25 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('loads one plan after the review detail supplies its head', async () => {
+    const plan = analysis()
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: plan })
+    let finishReview!: (value: { status: 'ok'; data: ProviderReviewDetail }) => void
+    commands.getProviderReview.mockReturnValue(new Promise(resolve => { finishReview = resolve }))
+    openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    expect(commands.getReviewAnalysisManifest).not.toHaveBeenCalled()
+    expect(commands.analyzePullRequest).not.toHaveBeenCalled()
+
+    finishReview({ status: 'ok', data: review() })
+    await flushPromises()
+    expect(commands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
+    expect(commands.analyzePullRequest).not.toHaveBeenCalled()
+    expect(useReviewAnalysisStore().active.analysis?.scope.headOid).toBe(HEAD)
+    wrapper.unmount()
+  })
+
   it('opens a Constellation file in Files changed at its selected hunk', async () => {
     const plan = analysis()
     expect(plan.files.length).toBeGreaterThan(0)
@@ -887,7 +906,8 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
     expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Opaque failure')
-    expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(store.active.repositoryUnavailable).toBe(true)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(useReviewTabsStore().records[id].selectedPath).toBeNull()
@@ -915,7 +935,7 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.analysis).toBeNull()
-    expect(useMessagesStore().items.some(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toBe(false)
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length
     const loads = fixtureAnalysis.mock.calls.length

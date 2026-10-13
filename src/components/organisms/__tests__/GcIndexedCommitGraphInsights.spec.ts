@@ -8,6 +8,7 @@ import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vu
 import GcGraphInsights from '@/components/organisms/GcGraphInsights.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
 import { INDEX_COPY, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
@@ -137,7 +138,8 @@ it('uses a labelled icon control for history insights', () => {
   const wrapper = graph()
   const toggle = wrapper.get('[data-ui="graph-insights.toggle"]')
   expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.show)
-  expect(toggle.attributes('title')).toBe(GRAPH_INSIGHTS_COPY.show)
+  expect(toggle.attributes('title')).toBeUndefined()
+  expect(wrapper.findAllComponents(GcTooltip).find(tooltip => tooltip.find('[data-ui="graph-insights.toggle"]').exists())?.props('text')).toBe(GRAPH_INSIGHTS_COPY.show)
   expect(toggle.attributes('aria-pressed')).toBe('false')
   expect(toggle.classes()).not.toContain('absolute')
   expect(toggle.element.closest('[data-graph-header]')).not.toBeNull()
@@ -153,7 +155,8 @@ it('keeps one toggle in the column header while insights open and close', async 
   expect(wrapper.findAll('[data-ui="graph-insights.toggle"]')).toHaveLength(1)
   expect(toggle.attributes('aria-pressed')).toBe('true')
   expect(toggle.attributes('aria-label')).toBe(GRAPH_INSIGHTS_COPY.hide)
-  expect(toggle.attributes('title')).toBe(GRAPH_INSIGHTS_COPY.hide)
+  expect(toggle.attributes('title')).toBeUndefined()
+  expect(wrapper.findAllComponents(GcTooltip).find(tooltip => tooltip.find('[data-ui="graph-insights.toggle"]').exists())?.props('text')).toBe(GRAPH_INSIGHTS_COPY.hide)
   await toggle.trigger('click')
   expect(wrapper.getComponent(GcGraphInsights).props('enabled')).toBe(false)
   expect(toggle.attributes('aria-pressed')).toBe('false')

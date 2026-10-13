@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
@@ -100,7 +101,9 @@ describe('GcReviewHeader', () => {
     const wrapper = mount(GcReviewHeader, { props: { detail } })
     expect(wrapper.text()).not.toContain(PROVIDER_COPY.back)
     expect(wrapper.get('[data-ui="oid-token.value"]').text()).toBe(HEAD_OID.slice(0, SHORT_OID_LENGTH))
-    expect(wrapper.get('[data-ui="oid-token.value"]').attributes('title')).toBe(HEAD_OID)
+    const value = wrapper.get('[data-ui="oid-token.value"]')
+    expect(value.attributes('title')).toBeUndefined()
+    expect(wrapper.findAllComponents(GcTooltip).find(tooltip => tooltip.find('[data-ui="oid-token.value"]').exists())?.props('text')).toBe(HEAD_OID)
     expect(wrapper.get('[aria-label="' + REVIEW_DIFF_COPY.actions + '"]')).toBeDefined()
     await wrapper.get('[data-ui="oid-token.copy"]').trigger('click')
     expect(writeText).toHaveBeenCalledWith(HEAD_OID)

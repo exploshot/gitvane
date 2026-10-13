@@ -1,12 +1,13 @@
-import { mount } from '@vue/test-utils'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { MAX_REVIEW_SUMMARY_BYTES, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useMessagesStore } from '@/stores/messages'
 
 beforeEach(() => setActivePinia(createPinia()))
+enableAutoUnmount(afterEach)
 
 describe('GcPrFinishReviewModal', () => {
   it('rejects summaries over the UTF-8 byte limit and permits the boundary', async () => {

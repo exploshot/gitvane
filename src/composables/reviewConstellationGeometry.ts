@@ -36,8 +36,10 @@ export function visibleReviewNodes(
     height: rect.height + REVIEW_CANVAS_CULL_MARGIN_PX * 2,
   }
   const kept = nodes.filter((node) => canvasRectIntersects(culled, reviewNodeRect(node)))
-  if (kept.length <= REVIEW_CANVAS_MAX_RENDERED_NODES) return kept
-  const selected = kept.find((node) => node.id === selectedId)
+  const selected = nodes.find((node) => node.id === selectedId)
+  if (kept.length < REVIEW_CANVAS_MAX_RENDERED_NODES) {
+    return selected !== undefined && !kept.includes(selected) ? [selected, ...kept] : kept
+  }
   const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
   const nearest = [...kept].sort((left, right) => {
     const leftX = left.x + left.width / 2 - center.x

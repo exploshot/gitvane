@@ -1,6 +1,4 @@
-import { baseParse, NodeTypes } from '@vue/compiler-dom'
-import type { ElementNode, TemplateChildNode } from '@vue/compiler-dom'
-import { parse } from '@vue/compiler-sfc'
+import { parse } from 'vue/compiler-sfc'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
@@ -162,25 +160,25 @@ const fixtures: Record<string, Fixture> = {
   GcExplorerWorktreeControl: { props: { path: '/repo', dirtyCount: 0 }, trigger: '[data-ui="explorer-worktree-badge"]' },
 }
 
-function tooltipNodes(nodes: TemplateChildNode[]): ElementNode[] {
-  return nodes.flatMap(node => node.type === NodeTypes.ELEMENT
-    ? [...(node.tag === 'GcTooltip' ? [node] : []), ...tooltipNodes(node.children)]
-    : [])
+function tooltipDeclarations(node: unknown): number {
+  if (typeof node !== 'object' || node === null || !('children' in node) || !Array.isArray(node.children)) return 0
+  return Number('tag' in node && node.tag === 'GcTooltip')
+    + node.children.reduce((count: number, child: unknown) => count + tooltipDeclarations(child), 0)
 }
 
 describe('tooltip title contract', () => {
   it('mounts every GcTooltip consumer and checks its rendered trigger subtree', async () => {
     const consumers: string[] = []
-    const declarationsByConsumer = new Map<string, ElementNode[]>()
+    const declarationsByConsumer = new Map<string, number>()
     let declarations = 0
     for (const [path, source] of Object.entries(sources)) {
-      const template = parse(source).descriptor.template?.content
-      if (template === undefined) continue
-      const nodes = tooltipNodes(baseParse(template).children)
-      if (nodes.length === 0) continue
+      const template = parse(source).descriptor.template
+      if (template === null) continue
+      const count = tooltipDeclarations(template.ast)
+      if (count === 0) continue
       consumers.push(path)
-      declarationsByConsumer.set(path, nodes)
-      declarations += nodes.length
+      declarationsByConsumer.set(path, count)
+      declarations += count
     }
     expect(consumers).toHaveLength(expectedConsumers)
     expect(declarations).toBe(expectedDeclarations)
@@ -192,12 +190,12 @@ describe('tooltip title contract', () => {
       const fixture = fixtures[name]
       const load = components[path]
       if (fixture === undefined || load === undefined) throw new Error(`Missing mounted fixture for ${path}`)
-      const nodes = declarationsByConsumer.get(path)
-      if (nodes === undefined) throw new Error(`Missing tooltip declarations for ${path}`)
-      const cases = fixture.cases ?? (nodes.length === 1 && fixture.trigger !== undefined
+      const count = declarationsByConsumer.get(path)
+      if (count === undefined) throw new Error(`Missing tooltip declarations for ${path}`)
+      const cases = fixture.cases ?? (count === 1 && fixture.trigger !== undefined
         ? [{ declaration: 0, trigger: fixture.trigger }] : [])
       expect(cases.map(state => state.declaration).sort((a, b) => a - b), path)
-        .toEqual(nodes.map((_, index) => index))
+        .toEqual(Array.from({ length: count }, (_, index) => index))
       for (const state of cases) {
         const pinia = createPinia()
         fixture.prepare?.(pinia)

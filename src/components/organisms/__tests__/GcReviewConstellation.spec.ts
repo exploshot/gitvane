@@ -972,8 +972,9 @@ describe('GcReviewConstellation', () => {
     await nextTick()
 
     const renderedEdges = wrapper.findAll('.review-constellation-edge')
-    expect(renderedEdges.length).toBeGreaterThan(1)
-    expect(renderedEdges.length).toBeLessThan(sections.length - 1)
+    expect(wrapper.find(`[data-review-canvas-node="section:${sourceFile.id}:${sections[0]!.id}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-review-canvas-node="section:${sourceFile.id}:${sections[requestedSections - 1]!.id}"]`).exists()).toBe(false)
+    expect(renderedEdges).toHaveLength(0)
   })
 
   it('keeps narrow viewport rail declarations separate from the base layout', () => {
@@ -1508,7 +1509,7 @@ describe('constellation QA regressions', () => {
     await nextTick()
     expect(wrapper.findAll('.review-canvas-tile').length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
     expect(stageZoom(wrapper)).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
-    expect(wrapper.find(`[data-review-canvas-node="${selectedId}"]`).exists()).toBe(false)
+    expect(wrapper.find(`[data-review-canvas-node="${selectedId}"]`).exists()).toBe(true)
     api(wrapper).previousFile()
     await nextTick()
     await nextTick()

@@ -2,7 +2,7 @@
 import { inject } from 'vue'
 import type { Ref } from 'vue'
 import { FORM_FIELD_HINT_ID } from '@/constants/formField'
-const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID)
+const hintId = inject<Ref<string | undefined> | undefined>(FORM_FIELD_HINT_ID, undefined)
 defineOptions({ inheritAttrs: false })
 
 defineProps<{ id: string; checked: boolean; disabled?: boolean }>()

@@ -298,6 +298,15 @@ function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureStat
   return repositoryFailure ?? failures.at(-1)
 }
 
+function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
+  return Object.values(record.failures).filter(failure => !failure.repositoryUnavailable).at(-1)
+}
+
+function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
+  return Object.keys(record.pageErrors).map(Number).filter(ordinal =>
+    record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable !== true)
+}
+
 function syncFailure(record: ReviewAnalysisRecord): void {
   const current = currentFailure(record)
   record.error = current?.message ?? null
@@ -583,14 +592,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       if (review === null || activeToastKey === null) return
       const record = this.active
-      const failedPages = Object.keys(record.pageErrors).map(Number)
+      const failedPages = reportableFailedPages(record)
+      const failure = reportableFailure(record)
       const toast = toasts.items.find(item => item.key === activeToastKey)
       if (record.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
         if (toast !== undefined) toasts.remove(activeToastKey)
         useMessagesStore().dismissKey(activeToastKey)
         return
       }
-      if (record.error === null && failedPages.length === 0) {
+      if (failure === undefined && failedPages.length === 0) {
         if (toast !== undefined) toasts.remove(activeToastKey)
         useMessagesStore().dismissKey(activeToastKey)
         return
@@ -598,9 +608,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const headOid = record.manifest?.scope.headOid ?? this.activeHeadOid
       if (update.kind === 'failure' && (!sameReview(update.review, review)
         || this.activeKey !== reviewKey(review, update.headOid) && record.manifest?.scope.headOid !== update.headOid)) return
-      const message = record.error ?? record.pageErrors[failedPages[0]!]
+      const message = failure?.message ?? record.pageErrors[failedPages[0]!]
       if (message === undefined) return
-      const detail = record.error === null ? record.pageErrorDetails[failedPages[0]!] : record.errorDetails ?? undefined
+      const detail = failure?.details ?? record.pageErrorDetails[failedPages[0]!]
       if (toast?.message === message && toast.details === detail) return
       const generation = this.requestGeneration
       let toastId: number | null = null
@@ -610,12 +620,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
         && !Object.values(this.active.pageLoading).some(Boolean)
         && Object.keys(this.active.pageTaskIds).length === 0
-        && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
+        && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
         && useMessagesStore().items.some(item => item.id === toastId)
       toastId = useMessagesStore().add({
         key: activeToastKey,
         identity: { kind: 'review-analysis', subject: activeToastKey },
-        failure: { kind: 'review-analysis', code: record.errorCode ?? record.pageErrorCodes[failedPages[0]!] ?? 'ipc',
+        failure: { kind: 'review-analysis', code: failure?.code ?? record.pageErrorCodes[failedPages[0]!] ?? 'ipc',
           provider: review.connectionId, repository: review.fullPath },
         severity: 'error',
         source: REVIEW_ANALYSIS_COPY.title,
@@ -626,13 +636,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           disabled: () => !canRetry(),
           run: async () => {
             if (!canRetry()) return
-            if (record.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) await clearCredentialStoreCooldown()
             const current = this.active
-            if (current.error !== null || current.manifest === null
-              || Object.values(current.pageRecoveries).includes('reanalyze')) {
+            const currentFailure = reportableFailure(current)
+            const currentFailedPages = reportableFailedPages(current)
+            if (currentFailure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) await clearCredentialStoreCooldown()
+            if (currentFailure !== undefined || current.manifest === null
+              || currentFailedPages.some(ordinal => current.pageRecoveries[ordinal] === 'reanalyze')) {
               await this.retryTrackedAnalysis(review, headOid)
             } else {
-              await Promise.all(Object.keys(current.pageErrors).map(ordinal => this.requestPage(Number(ordinal), true)))
+              await Promise.all(currentFailedPages.map(ordinal => this.requestPage(ordinal, true)))
             }
           },
         },
@@ -964,12 +976,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
       const generation = record.pageGeneration
       record.pageLoading[ordinal] = true
-      delete record.pageErrors[ordinal]
-      delete record.pageErrorCodes[ordinal]
-      delete record.pageErrorDetails[ordinal]
-      delete record.pageRecoveries[ordinal]
-      clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
-      this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
       const tasks = useBackgroundTasksStore()
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const ownerKey = providerReviewTaskKey(review, account)
@@ -1020,6 +1026,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
+        delete record.pageErrors[ordinal]
+        delete record.pageErrorCodes[ordinal]
+        delete record.pageErrorDetails[ordinal]
+        delete record.pageRecoveries[ordinal]
+        clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
         this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
         tasks.report(taskId, REVIEW_PAGE_PROGRESS_TOTAL, REVIEW_PAGE_PROGRESS_TOTAL)
         tasks.settle(taskId)

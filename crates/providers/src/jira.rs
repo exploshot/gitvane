@@ -2,7 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use base64::Engine;
-use reqwest::{Client, Method, Response, StatusCode, header::AUTHORIZATION, redirect::Policy};
+use reqwest::{
+    Client, Method, Response, StatusCode,
+    header::{AUTHORIZATION, CONTENT_TYPE},
+    redirect::Policy,
+};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -227,7 +231,8 @@ impl JiraClient {
             .header(AUTHORIZATION, self.credential.authorization()?)
             .header(reqwest::header::ACCEPT, JSON_ACCEPT);
         if let Some(body) = body {
-            request = request.json(&body);
+            let body = serde_json::to_vec(&body).map_err(|_| failure("invalid Jira request"))?;
+            request = request.header(CONTENT_TYPE, JSON_ACCEPT).body(body);
         }
         let request = request.build().map_err(|_| failure("invalid Jira request"))?;
         let key = format!("{RATE_LIMIT_SCOPE}:{}", self.connection.credential_account());

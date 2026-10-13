@@ -226,6 +226,7 @@ pub(crate) async fn provision_worker_resources(
     repo_path: &str,
 ) -> Result<ResourceBundleStatus, IpcError> {
     let route = route.ok_or_else(unsupported)?;
+    route.admit_repository(repo_path)?;
     let window = route.window()?;
     route.service.provision_worker_resources(&window, repo_path).await.map_err(super::ipc_error)
 }

@@ -1,25 +1,42 @@
-import { Directory, type Platform, dag } from '@dagger.io/dagger'
+import { CacheSharingMode, Directory, type Platform, dag } from '@dagger.io/dagger'
 import { GUEST_ARCHITECTURES, guestImagePackage, selectGuestArchitecture } from './guest_arch.js'
 
 const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee02ce5eda118f3067547b3054894'
 const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
-const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\nfilter-syscalls = false\naccept-flake-config = true'
+const NIX_CACHE_PATH = '/nix-binary-cache'
+const NIX_CACHE_VOLUME = 'ngg-guest-image-nix-binary-cache'
+const NIX_CACHE_STORE = `file://${NIX_CACHE_PATH}?compression=zstd`
+const NIX_CONFIG = [
+  'experimental-features = nix-command flakes',
+  'sandbox = false',
+  'filter-syscalls = false',
+  'accept-flake-config = true',
+  `extra-substituters = file://${NIX_CACHE_PATH}`,
+  'require-sigs = false',
+].join('\n')
 const CLOSURE_TOP_COUNT = 20
 const EXPECTED_BASE_PACKAGES = 9
 const EXPECTED_LAYERS = 3
 
-export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
+export async function guestImage(source: Directory, requestedArch: string, rebuild: boolean): Promise<Directory> {
   const enginePlatform = await dag.defaultPlatform()
   const arch = selectGuestArchitecture(requestedArch, enginePlatform)
   const imagePackage = guestImagePackage(arch, enginePlatform)
   return dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })
     .from(NIX_IMAGE)
     .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))
+    .withMountedCache(NIX_CACHE_PATH, dag.cacheVolume(NIX_CACHE_VOLUME), { sharing: CacheSharingMode.Locked })
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
     .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.${imagePackage})
-      nix build -L --rebuild --no-link .#packages.${arch}.${imagePackage}
+      if ${rebuild}; then
+        nix build -L --rebuild --no-link .#packages.${arch}.${imagePackage}
+      fi
       python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
+      nix-store -qR --include-outputs $(nix path-info --derivation .#packages.${arch}.${imagePackage} .#packages.${arch}.guest-image-report-python) > /tmp/guest-build-closure
+      xargs nix-store --check-validity --print-invalid < /tmp/guest-build-closure > /tmp/guest-build-invalid
+      grep -vxF -f /tmp/guest-build-invalid /tmp/guest-build-closure > /tmp/guest-build-valid
+      xargs nix copy --to "${NIX_CACHE_STORE}" < /tmp/guest-build-valid
       mkdir -p /guest-image
       cp -R "$image"/. /guest-image/
       chmod -R u+w /guest-image

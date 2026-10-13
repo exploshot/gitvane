@@ -218,8 +218,8 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string): strin
 export class Ci {
 
   @func()
-  async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = ''): Promise<Directory> {
-    return guestImage(source, arch)
+  async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = '', rebuild: boolean = false): Promise<Directory> {
+    return guestImage(source, arch, rebuild)
   }
 
   @func()

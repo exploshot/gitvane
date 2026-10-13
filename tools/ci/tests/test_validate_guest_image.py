@@ -17,6 +17,13 @@ KERNEL = b'kernel'
 BASE_IMAGE = b'hsqsbase'
 LAYER_IMAGE = b'hsqslayer'
 EXPECTED_LAYERS = {'codex', 'claude-code', 'rust-toolchain'}
+KERNEL_CONFIG = {
+    architecture: '\n'.join(
+        [f'CONFIG_{option}=y' for option in sorted(
+            validator.KERNEL_COMMON_OPTIONS | validator.KERNEL_ARCH_OPTIONS[architecture])]
+        + ['# CONFIG_MODULES is not set', ''])
+    for architecture in validator.ARCHITECTURES
+}
 
 
 def digest(data):
@@ -57,6 +64,7 @@ class GuestImageValidationTests(unittest.TestCase):
     def write_reports(self):
         base = self.image / 'base'
         self.manifest['arch'] = self.architecture
+        (base / 'kernel.config').write_text(KERNEL_CONFIG[self.architecture])
         (base / 'manifest.json').write_text(json.dumps(self.manifest))
         contributor = [{'storePath': '/nix/store/fixture', 'narBytes': 1, 'closureBytes': 1}]
         (base / 'size-report.json').write_text(json.dumps({
@@ -126,6 +134,31 @@ class GuestImageValidationTests(unittest.TestCase):
         self.manifest['layerDevices'][0]['device'] = '/dev/vdz'
         with self.assertRaisesRegex(ValueError, 'device contract'):
             self.validate()
+
+    def test_rejects_missing_required_kernel_option(self):
+        self.write_reports()
+        config = self.image / 'base/kernel.config'
+        config.write_text(config.read_text().replace('CONFIG_VIRTIO_FS=y\n', ''))
+        with self.assertRaisesRegex(ValueError, 'VIRTIO_FS'):
+            validator.validate(self.image, self.architecture)
+
+    def test_rejects_enabled_kernel_modules(self):
+        for setting in ('CONFIG_MODULES=y', 'CONFIG_MODULES=m'):
+            with self.subTest(setting=setting):
+                self.write_reports()
+                config = self.image / 'base/kernel.config'
+                config.write_text(config.read_text().replace(
+                    '# CONFIG_MODULES is not set', setting))
+                with self.assertRaisesRegex(ValueError, 'enables modules'):
+                    validator.validate(self.image, self.architecture)
+
+    def test_rejects_missing_pvh_on_x86_64(self):
+        self.architecture = 'x86_64-linux'
+        self.write_reports()
+        config = self.image / 'base/kernel.config'
+        config.write_text(config.read_text().replace('CONFIG_PVH=y\n', ''))
+        with self.assertRaisesRegex(ValueError, 'PVH'):
+            validator.validate(self.image, self.architecture)
 
 
 if __name__ == '__main__':

@@ -443,6 +443,7 @@ PY
   installPhase = ''
     mkdir -p "$out/base" "$out/layers"
     cp ${kernelImage} "$out/base/kernel"
+    cp ${kernel.configfile} "$out/base/kernel.config"
     cp rootfs.squashfs "$out/base/rootfs.squashfs"
     cp size-report.json "$out/base/size-report.json"
     for layer in layers/*; do

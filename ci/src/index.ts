@@ -882,6 +882,8 @@ export class Ci {
   ): Promise<string> {
     const filterArgs = filter.length === 0 ? [] : ['--', filter]
     return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
+      .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs])
       .stdout()
   }

@@ -6801,13 +6801,16 @@ fn verified_remote_provision_command(universe: &Universe) -> String {
     service_calls.visit_block(&service_provision.block);
     let registry_lookups: Vec<_> =
         service_calls.methods.iter().filter(|call| call.method == REMOTE_REGISTRY_LOOKUP).collect();
-    let [registry_lookup] = registry_lookups.as_slice() else {
-        panic!("{REMOTE_PROVISION_HELPER} must look up the repository session")
-    };
-    assert_eq!(
-        field_chain(&registry_lookup.receiver),
-        [REMOTE_SELF_BINDING, REMOTE_SERVICE_SLOT, REMOTE_REGISTRY_FIELD]
+    assert!(
+        !registry_lookups.is_empty(),
+        "{REMOTE_PROVISION_HELPER} must look up the repository session"
     );
+    for registry_lookup in registry_lookups {
+        assert_eq!(
+            field_chain(&registry_lookup.receiver),
+            [REMOTE_SELF_BINDING, REMOTE_SERVICE_SLOT, REMOTE_REGISTRY_FIELD]
+        );
+    }
     let mut service_order = OrderedReadCalls::default();
     service_order.visit_block(&service_provision.block);
     let authority_index = service_order

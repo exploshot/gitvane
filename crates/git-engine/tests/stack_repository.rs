@@ -202,11 +202,7 @@ fn merged_stack_child_is_not_inferred_as_parent_or_child() {
 
     let discovery = open(&fixture).discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
     assert!(discovery.rejected.is_empty());
-    assert!(!discovery.stacks.is_empty());
-    assert!(discovery.stacks.iter().all(|stack| {
-        stack.stack().nodes.iter().all(|node| node.branch_name != POLISH)
-            && stack.stack().edges.iter().all(|edge| edge.parent_branch != POLISH)
-    }));
+    assert!(discovery.stacks.is_empty());
 }
 
 #[test]

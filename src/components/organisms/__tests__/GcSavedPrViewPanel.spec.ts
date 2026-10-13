@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useMessagesStore } from '@/stores/messages'
@@ -41,16 +42,122 @@ beforeEach(() => {
   mockCommands.deleteSavedPrView.mockResolvedValue({ status: 'ok', data: null })
 })
 
-async function mountPanel() {
+async function mountPanel(attachTo?: Element) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(GcSavedPrViewPanel, { props: { accountId: SAVED_PR_VIEW_ACCOUNT_ID }, global: { plugins: [pinia], stubs: { teleport: true } } })
+  const wrapper = mount(GcSavedPrViewPanel, { attachTo, props: { accountId: SAVED_PR_VIEW_ACCOUNT_ID }, global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   const store = useSavedPrViewsStore()
   return { wrapper, store }
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 describe('GcSavedPrViewPanel', () => {
+  it('aligns PR view labels with compact explorer rows and shows the leading kind icon', async () => {
+    const { wrapper, store } = await mountPanel()
+    const rows = wrapper.findAll('[data-ui="saved-pr-views.row"]')
+    expect(rows).toHaveLength(store.entries.length)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.map(row => row.attributes('data-kind'))).toContain('evaluable')
+    expect(rows.map(row => row.attributes('data-kind'))).toContain('rejected')
+
+    for (const row of rows) {
+      const frame = row.get('[data-ui="saved-pr-views.row.frame"]')
+      const select = frame.get('[data-ui="saved-pr-views.row.select"]')
+      const icon = select.getComponent(GcIcon)
+      expect(frame.classes()).toContain('px-gc-4')
+      expect(select.classes()).toContain('px-gc-8')
+      expect(select.classes()).toContain('gap-gc-6')
+      expect(select.element.firstElementChild?.classList).toContain('shrink-0')
+      expect(icon.element.parentElement).toBe(select.element.firstElementChild)
+      expect(icon.props('size')).toBe('nav')
+      expect(icon.props('name')).toBe(row.attributes('data-kind') === 'rejected' ? 'warning' : 'pullRequests')
+    }
+  })
+
+  it('keeps each PR view in one compact row with overlay actions and an accessible reorder hint', async () => {
+    const { wrapper, store } = await mountPanel()
+    const rows = wrapper.findAll('[data-ui="saved-pr-views.row"]')
+    expect(rows).toHaveLength(store.entries.length)
+    expect(rows.length).toBeGreaterThan(0)
+
+    for (const row of rows) {
+      const frame = row.get('[data-ui="saved-pr-views.row.frame"]')
+      const select = frame.get('[data-ui="saved-pr-views.row.select"]')
+      const actions = frame.get('[data-explorer-overlay-actions]')
+      expect(frame.classes()).toContain('flex')
+      expect(frame.classes()).not.toContain('flex-col')
+      expect(select.classes()).toContain('min-h-gc-28')
+      expect(select.element.parentElement).toBe(frame.element)
+      expect(actions.element.parentElement).toBe(frame.element)
+      expect(actions.classes()).toContain('absolute')
+      expect(actions.classes()).toContain('group-hover:opacity-100')
+      expect(actions.classes()).toContain('group-focus-within:opacity-100')
+      for (const direction of ['up', 'down']) {
+        const button = actions.get(`[data-ui="saved-pr-views.row.move-${direction}"]`)
+        const hintId = button.attributes('aria-describedby')
+        expect(hintId).toBeDefined()
+        expect(actions.get(`[id="${hintId}"]`).text()).toBe(SAVED_PR_VIEW_COPY.reorderHint)
+        expect(button.attributes('title')).toBe(SAVED_PR_VIEW_COPY.reorderHint)
+      }
+      expect(actions.get('[data-ui="saved-pr-views.row.edit"]').exists()).toBe(true)
+      expect(actions.get('[data-ui="saved-pr-views.row.remove"]').exists()).toBe(true)
+    }
+
+    const countedRows = rows.filter(row => row.find('[data-ui="saved-pr-views.row.count"]').exists())
+    expect(countedRows.length).toBeGreaterThan(0)
+    expect(countedRows[0]?.get('[data-ui="saved-pr-views.row.select"] [data-ui="saved-pr-views.row.count"]').element.parentElement?.classList).toContain('shrink-0')
+    expect(wrapper.find('[data-ui="saved-pr-views.reorder-hint"]').exists()).toBe(false)
+  })
+
+  it('replaces the selected PR view row with its inline removal confirmation', async () => {
+    const { wrapper } = await mountPanel()
+    const row = wrapper.findAll('[data-ui="saved-pr-views.row"]')[0]
+    expect(row).toBeDefined()
+    await row!.get('[data-ui="saved-pr-views.row.select"]').trigger('click')
+    await row!.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
+
+    const frame = row!.get('[data-ui="saved-pr-views.row.frame"]')
+    expect(frame.classes()).toContain('bg-acbg')
+    expect(frame.find('[data-ui="saved-pr-views.row.select"]').exists()).toBe(false)
+    expect(frame.find('[data-explorer-overlay-actions]').exists()).toBe(false)
+    expect(frame.get('[data-ui="saved-pr-views.row.remove-confirm"]').text()).toBe(SAVED_PR_VIEW_COPY.removeConfirm)
+  })
+
+  it('moves focus into removal confirmation and restores it to the row on cancel', async () => {
+    const { wrapper, store } = await mountPanel(document.body)
+    const rows = wrapper.findAll('[data-ui="saved-pr-views.row"]')
+    expect(rows).toHaveLength(store.entries.length)
+    expect(rows.length).toBeGreaterThan(0)
+    const row = rows[0]!
+    const remove = row.get('[data-ui="saved-pr-views.row.remove"]')
+    remove.element.focus()
+    expect(document.activeElement).toBe(remove.element)
+    const removeKeydown = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    remove.element.dispatchEvent(removeKeydown)
+    expect(removeKeydown.defaultPrevented).toBe(false)
+
+    await remove.trigger('click')
+
+    const cancel = row.get('[data-ui="saved-pr-views.row.remove-confirm-cancel"]')
+    expect(remove.element.isConnected).toBe(false)
+    expect(document.activeElement).toBe(cancel.element)
+    const cancelKeydown = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    cancel.element.dispatchEvent(cancelKeydown)
+    expect(cancelKeydown.defaultPrevented).toBe(false)
+
+    await cancel.trigger('click')
+
+    const restored = row.get('[data-ui="saved-pr-views.row.select"]')
+    expect(cancel.element.isConnected).toBe(false)
+    expect(document.activeElement).toBe(restored.element)
+  })
+
   it('renders four evaluable defaults with editing and no partial-apply copy', async () => {
     const defaults = [
       customView({ id: 'assigned', name: 'Assigned to me', sortOrder: 0, origin: 'preset', filter: { and: [{ state: 'open' }, { assignee: '@me' }] } }),
@@ -138,6 +245,34 @@ describe('GcSavedPrViewPanel', () => {
     expect(sent).toHaveLength(owned.length)
     expect(new Set(sent)).toEqual(new Set(owned))
     expect(sent).toEqual(idsAfterMove(owned, focused.id, 1))
+  })
+
+  it.each([
+    ['up', 'ArrowUp', -1],
+    ['down', 'ArrowDown', 1],
+  ] as const)('reorders the view owning a focused move-%s button with Alt+Arrow', async (direction, key, offset) => {
+    const { wrapper, store } = await mountPanel(document.body)
+    const owned = [...store.orderedIds]
+    expect(owned).toHaveLength(ownedIdCount(savedPrViewPage()))
+    expect(owned.length).toBeGreaterThan(2)
+    const movedId = owned[1]!
+    const button = wrapper.findAll(`[data-ui="saved-pr-views.row.move-${direction}"]`).at(1)
+    expect(button).toBeDefined()
+    expect(button!.attributes('data-saved-pr-view-reorder-id')).toBe(movedId)
+    button!.element.focus()
+    expect(document.activeElement).toBe(button!.element)
+    expect(wrapper.get(`[data-ui="saved-pr-views.row.select"][data-saved-pr-view-id="${movedId}"]`).attributes('tabindex')).toBe('-1')
+
+    const keydown = new KeyboardEvent('keydown', { key, altKey: true, bubbles: true, cancelable: true })
+    button!.element.dispatchEvent(keydown)
+    await flushPromises()
+
+    expect(keydown.defaultPrevented).toBe(true)
+    expect(mockCommands.reorderSavedPrViews).toHaveBeenCalledTimes(1)
+    const [, sent] = mockCommands.reorderSavedPrViews.mock.calls[0]
+    expect(sent).toHaveLength(owned.length)
+    expect(sent).toEqual(idsAfterMove(owned, movedId, offset))
+    expect(document.activeElement).toBe(wrapper.get(`[data-ui="saved-pr-views.row.select"][data-saved-pr-view-id="${movedId}"]`).element)
   })
 
   it('shows mutation failures through the toast without an inline raw error', async () => {
@@ -238,6 +373,130 @@ describe('GcSavedPrViewPanel', () => {
     await flushPromises()
 
     expect(mockCommands.deleteSavedPrView).toHaveBeenCalledWith(SAVED_PR_VIEW_ACCOUNT_ID, 'preset-0')
+  })
+
+  it.each([
+    ['middle', 'last'],
+    ['last', 'middle'],
+  ])('moves focus from the removed %s view to %s', async (removedId, nextId) => {
+    const views = [
+      customView({ id: 'first', sortOrder: 0 }),
+      customView({ id: 'middle', sortOrder: 1 }),
+      customView({ id: 'last', sortOrder: 2 }),
+    ]
+    expect(views).toHaveLength(3)
+    const remaining = views.filter(view => view.id !== removedId)
+    expect(remaining).toHaveLength(2)
+    mockCommands.listSavedPrViews
+      .mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage({ views, rejected: [] }) })
+      .mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage({ views: remaining, rejected: [] }) })
+    const { wrapper } = await mountPanel(document.body)
+    const row = wrapper.findAll('[data-ui="saved-pr-views.row"]').find(candidate => (
+      candidate.find(`[data-saved-pr-view-id="${removedId}"]`).exists()
+    ))
+    expect(row).toBeDefined()
+
+    await row!.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
+    const confirm = row!.get('[data-ui="saved-pr-views.row.remove-confirm-yes"]')
+    confirm.element.focus()
+    expect(document.activeElement).toBe(confirm.element)
+    await confirm.trigger('click')
+    await flushPromises()
+
+    const nextRow = wrapper.get(`[data-saved-pr-view-id="${nextId}"]`)
+    expect(confirm.element.isConnected).toBe(false)
+    expect(wrapper.find(`[data-saved-pr-view-id="${removedId}"]`).exists()).toBe(false)
+    expect(document.activeElement).toBe(nextRow.element)
+    expect(nextRow.attributes('tabindex')).toBe('0')
+  })
+
+  it('restores focus when the removed row disappears before match previews finish', async () => {
+    const views = [
+      customView({ id: 'first', sortOrder: 0 }),
+      customView({ id: 'middle', sortOrder: 1 }),
+      customView({ id: 'last', sortOrder: 2 }),
+    ]
+    expect(views).toHaveLength(3)
+    const remaining = views.filter(view => view.id !== 'middle')
+    expect(remaining).toHaveLength(2)
+    mockCommands.listSavedPrViews
+      .mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage({ views, rejected: [] }) })
+      .mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage({ views: remaining, rejected: [] }) })
+    const { wrapper, store } = await mountPanel(document.body)
+    const preview = deferred<{ status: 'ok'; data: ReturnType<typeof matchPreview> }>()
+    mockCommands.previewSavedPrViewMatches.mockReturnValueOnce(preview.promise)
+    const row = wrapper.findAll('[data-ui="saved-pr-views.row"]').find(candidate => (
+      candidate.find('[data-saved-pr-view-id="middle"]').exists()
+    ))
+    expect(row).toBeDefined()
+    await row!.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
+    const confirm = row!.get('[data-ui="saved-pr-views.row.remove-confirm-yes"]')
+    confirm.element.focus()
+    expect(document.activeElement).toBe(confirm.element)
+    await confirm.trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-saved-pr-view-id="middle"]').exists()).toBe(false))
+    await flushPromises()
+
+    expect(store.mutationPending).toBe(true)
+    expect(confirm.element.isConnected).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('[data-saved-pr-view-id="last"]').element)
+
+    preview.resolve({ status: 'ok', data: matchPreview() })
+    await flushPromises()
+    expect(store.mutationPending).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('[data-saved-pr-view-id="last"]').element)
+  })
+
+  it('focuses Create when removing the final PR view', async () => {
+    const view = customView()
+    mockCommands.listSavedPrViews
+      .mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage({ views: [view], rejected: [] }) })
+      .mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage({ views: [], rejected: [] }) })
+    const { wrapper } = await mountPanel(document.body)
+    expect(wrapper.findAll('[data-ui="saved-pr-views.row"]')).toHaveLength(1)
+    await wrapper.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
+    const confirm = wrapper.get('[data-ui="saved-pr-views.row.remove-confirm-yes"]')
+    confirm.element.focus()
+    await confirm.trigger('click')
+    await flushPromises()
+
+    expect(confirm.element.isConnected).toBe(false)
+    expect(wrapper.findAll('[data-ui="saved-pr-views.row"]')).toHaveLength(0)
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="saved-pr-views.create"]').element)
+  })
+
+  it('focuses Create when the final row disappears before preview refresh finishes', async () => {
+    const view = customView()
+    mockCommands.listSavedPrViews
+      .mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage({ views: [view], rejected: [] }) })
+      .mockResolvedValueOnce({ status: 'ok', data: savedPrViewPage({ views: [], rejected: [] }) })
+    const { wrapper, store } = await mountPanel(document.body)
+    const preview = deferred<{ status: 'ok'; data: ReturnType<typeof matchPreview> }>()
+    mockCommands.previewSavedPrViewMatches.mockReturnValueOnce(preview.promise)
+    vi.spyOn(store, 'refreshMatchCounts').mockImplementationOnce(async () => {
+      await store.previewMatches(view.filter)
+    })
+    await wrapper.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
+    const confirm = wrapper.get('[data-ui="saved-pr-views.row.remove-confirm-yes"]')
+    confirm.element.focus()
+    await confirm.trigger('click')
+    await vi.waitFor(() => expect(wrapper.findAll('[data-ui="saved-pr-views.row"]')).toHaveLength(0))
+    await flushPromises()
+
+    const create = wrapper.get('[data-ui="saved-pr-views.create"]')
+    expect(store.mutationPending).toBe(true)
+    expect(mockCommands.previewSavedPrViewMatches).toHaveBeenLastCalledWith(SAVED_PR_VIEW_ACCOUNT_ID, view.filter)
+    expect(confirm.element.isConnected).toBe(false)
+    expect(create.attributes('disabled')).toBeUndefined()
+    expect(create.attributes('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(create.element)
+    await create.trigger('click')
+    expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(false)
+
+    preview.resolve({ status: 'ok', data: matchPreview() })
+    await flushPromises()
+    expect(store.mutationPending).toBe(false)
+    expect(document.activeElement).toBe(create.element)
   })
 
   it('closes an edit when the account changes before submission', async () => {

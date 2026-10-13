@@ -15,6 +15,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
   REVIEW_FIRST_PAGE_ORDINAL,
+  REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_SECOND_PAGE_ORDINAL,
   REVIEW_PRECOMPUTE_POLL_MS,
 } from '@/constants/reviewAnalysis'
@@ -35,7 +36,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
@@ -535,17 +536,18 @@ describe('review analysis store', () => {
   it('subscribes retry to a sync job while the automatic manifest load is in flight', async () => {
     let releaseLoad!: (value: unknown) => void
     mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(resolve => { releaseLoad = resolve }))
-    mockCommands.analyzePullRequest.mockRejectedValue(captureRefusal('headMoved'))
+    mockCommands.analyzePullRequest.mockRejectedValueOnce(captureRefusal('headMoved'))
+      .mockResolvedValueOnce(ok(paged(analysis())))
     const store = useReviewAnalysisStore()
     const opening = store.load(review, headOid)
     expect(store.active.loading).toBe(true)
     await store.analyze(review, headOid)
-    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
-    expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
-    expect(store.active.recovery).toBe('syncAndRetry')
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(store.active.error).toBeNull()
+    expect(store.active.analysis?.scope.headOid).toBe(headOid)
     releaseLoad(ok(paged(analysis())))
     await opening
-    expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
+    expect(store.active.error).toBeNull()
   })
 
   it('keeps analyzing progress monotonic when a manifest poll reports resolving', async () => {
@@ -833,20 +835,203 @@ describe('review analysis store', () => {
     expect(store.active.analysis?.scope.headOid).toBe('3'.repeat(40))
   })
 
-  it('does not display an analysis whose returned head differs from the active review', async () => {
-    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
+  it('restarts a saved plan whose head differs from the open review', async () => {
+    const nextHeadOid = '3'.repeat(headOid.length)
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis(nextHeadOid)))
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis(nextHeadOid))))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
-    expect(store.active.analysis).toBeNull()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(store.active.error).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('finishes an active analysis request when capture returns a newer head', async () => {
-    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis('3'.repeat(40)))))
+  it('restarts when a manifest read reports a head move', async () => {
+    const nextHeadOid = '3'.repeat(headOid.length)
+    mockCommands.getReviewAnalysisManifest.mockRejectedValueOnce(captureRefusal('headMoved'))
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis(nextHeadOid))))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(store.active.headRestartCount).toBe(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('restarts on a new head found by a publication manifest with the same generation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const nextHeadOid = '3'.repeat(headOid.length)
+      const first = paged(analysis())
+      first.complete = false
+      first.pendingStackIds = [...first.stackIds]
+      const replacement = paged(analysis(nextHeadOid))
+      expect(replacement.generation).toBe(first.generation)
+      mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce(ok(first)).mockResolvedValueOnce(ok(replacement))
+      mockCommands.analyzePullRequest.mockResolvedValue(ok(replacement))
+      const store = useReviewAnalysisStore()
+      await store.load(review, headOid)
+      expect(store.active.analyzing).toBe(true)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await flushPromises()
+      expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+      expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+      expect(store.active.headRestartCount).toBe(1)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('restarts when a page generation reveals a manifest for a new head', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const originalPage = store.active.pages[REVIEW_FIRST_PAGE_ORDINAL]
+    expect(originalPage).toBeDefined()
+    if (originalPage === undefined) throw new Error('Initial page fixture is missing')
+    const nextHeadOid = '3'.repeat(headOid.length)
+    const replacement = paged(analysis(nextHeadOid))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis(nextHeadOid)))
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(replacement))
+    mockCommands.getReviewAnalysisPage.mockResolvedValueOnce(ok({ ...originalPage, generation: 'replacement-generation' }))
+    store.active.pages = {}
+    store.active.analysis = null
+    await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(store.active.headRestartCount).toBe(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('restarts when a page chunk reports a head move', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const nextHeadOid = '3'.repeat(headOid.length)
+    mockCommands.getReviewAnalysisPage.mockRejectedValueOnce(captureRefusal('headMoved'))
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis(nextHeadOid))))
+    store.active.pages = {}
+    store.active.analysis = null
+    await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(store.active.headRestartCount).toBe(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('restarts analysis when capture returns a newer head and completes its background job', async () => {
+    const nextHeadOid = '3'.repeat(headOid.length)
+    let releaseRestart!: (value: unknown) => void
+    mockCommands.analyzePullRequest.mockResolvedValueOnce(ok(paged(analysis(nextHeadOid))))
+      .mockImplementationOnce(() => new Promise(resolve => { releaseRestart = resolve }))
+    const store = useReviewAnalysisStore()
+    const running = store.retryTrackedAnalysis(review, headOid)
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(store.active.analyzing).toBe(true)
+    expect(store.activeHeadOid).toBe(nextHeadOid)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.detail).toContain(REVIEW_ANALYSIS_COPY.headRestarted)
+    expect(useMessagesStore().items).toHaveLength(0)
+    releaseRestart(ok(paged(analysis(nextHeadOid))))
+    await running
+    expect(store.active.analyzing).toBe(false)
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(store.active.error).toBeNull()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps the message centre Retry job until a replacement head finishes', async () => {
+    const nextHeadOid = '3'.repeat(headOid.length)
+    const plan = analysisWithFile()
+    const nextPlan = { ...plan, scope: { ...plan.scope, headOid: nextHeadOid } }
+    let finishRetry!: (value: unknown) => void
+    let finishReplacement!: (value: unknown) => void
+    let finishPage!: (value: unknown) => void
+    mockCommands.analyzePullRequest.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishReplacement = resolve }))
+    mockCommands.getReviewAnalysisPage.mockImplementationOnce(() => new Promise(resolve => { finishPage = resolve }))
     const store = useReviewAnalysisStore()
     await store.analyze(review, headOid)
-    expect(store.active.analyzing).toBe(false)
-    expect(store.active.error).toContain('changed')
-    expect(useToastStore().items).toMatchObject([{ message: REVIEW_ANALYSIS_COPY.stale }])
+    const message = useMessagesStore().items[0]
+    expect(message?.action?.label).toBe(REVIEW_ANALYSIS_COPY.retry)
+    const retry = message?.action?.run()
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    const taskId = tasks.tasks.find(task => task.kind === 'review-analysis')?.id
+    expect(taskId).toBeDefined()
+
+    const replacement = store.restartForNewHead(review, nextHeadOid)
+    finishRetry(ok(paged(analysis())))
+    await flushPromises()
+    expect(store.active.analyzing).toBe(true)
+    expect(store.active.headRestartCount).toBe(1)
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
+    expect(tasks.tasks.find(task => task.id === taskId)?.detail).toContain(REVIEW_ANALYSIS_COPY.headRestarted)
+
+    finishReplacement(ok(paged(nextPlan)))
+    await flushPromises()
+    expect(store.active.analyzing).toBe(true)
+    expect(store.active.pageLoading[REVIEW_FIRST_PAGE_ORDINAL]).toBe(true)
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
+
+    finishPage(ok(pages[REVIEW_FIRST_PAGE_ORDINAL]))
+    await Promise.all([retry, replacement])
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(1)
+  })
+
+  it('ignores late progress from a superseded capture attempt', async () => {
+    const reviewAnalysisApi = await import('@/api/reviewAnalysis')
+    const nextHeadOid = '4'.repeat(headOid.length)
+    const progressCallbacks: Array<(progress: ReviewRepositoryProgress) => void> = []
+    let failFirst!: (reason: unknown) => void
+    let finishNext!: (manifest: ReviewAnalysisManifest) => void
+    const capture = vi.spyOn(reviewAnalysisApi, 'analyzePullRequest').mockImplementation((_review, onProgress) => {
+      progressCallbacks.push(onProgress)
+      return progressCallbacks.length === 1
+        ? new Promise<ReviewAnalysisManifest>((_resolve, reject) => { failFirst = reject })
+        : new Promise<ReviewAnalysisManifest>(resolve => { finishNext = resolve })
+    })
+    try {
+      const store = useReviewAnalysisStore()
+      const running = store.retryTrackedAnalysis(review, headOid)
+      failFirst(captureRefusal('headMoved'))
+      await flushPromises()
+      expect(progressCallbacks).toHaveLength(2)
+      progressCallbacks[1]?.({ phase: 'analyzing', stage: 'processingFiles', filesDone: 5, filesTotal: 10,
+        stacksDone: 1, stacksTotal: 2, stacksPersisted: 0 })
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.tasks.find(task => task.kind === 'review-analysis')?.id
+      const detail = tasks.tasks.find(task => task.id === taskId)?.detail
+      progressCallbacks[0]?.({ phase: 'analyzing', stage: 'processingFiles', filesDone: 9, filesTotal: 10,
+        stacksDone: 2, stacksTotal: 2, stacksPersisted: 0 })
+      expect(store.active.progress?.filesDone).toBe(5)
+      expect(tasks.tasks.find(task => task.id === taskId)?.detail).toBe(detail)
+      finishNext(paged(analysis(nextHeadOid)))
+      await running
+      expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    } finally {
+      capture.mockRestore()
+    }
+  })
+
+  it('restarts after a capture fence changes and publishes the new head without a message', async () => {
+    const nextHeadOid = '4'.repeat(headOid.length)
+    mockCommands.analyzePullRequest.mockRejectedValueOnce(captureRefusal('fenceChangedDuringCapture'))
+      .mockResolvedValueOnce(ok(paged(analysis(nextHeadOid))))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(REVIEW_HEAD_RESTART_LIMIT)
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(store.active.error).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('invalidates a deferred local diff when analysis scope changes', async () => {
@@ -1021,14 +1206,15 @@ describe('review analysis store', () => {
     expect(store.selectedDiff?.context).toBeNull()
   })
 
-  it('offers a sync recovery when the captured head moved under an analysis', async () => {
+  it('reports an error only after the head restart limit is exhausted', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(captureRefusal('headMoved'))
     const store = useReviewAnalysisStore()
     await store.analyze(review, headOid)
-    expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
-    expect(store.active.recovery).toBe('syncAndRetry')
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(REVIEW_HEAD_RESTART_LIMIT + 1)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.headRestartLimit)
+    expect(store.active.recovery).toBeNull()
     expect(store.active.analyzing).toBe(false)
-    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_CAPTURE_COPY.headMoved,
+    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.headRestartLimit,
       action: { label: REVIEW_ANALYSIS_COPY.retry } })
     const backendText = "store operation 'review_analysis_save' failed: review_analysis has no column"
     mockCommands.analyzePullRequest.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'store', message: backendText }))
@@ -1039,8 +1225,16 @@ describe('review analysis store', () => {
       action: { label: REVIEW_ANALYSIS_COPY.retry } })
     mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis())))
     await useToastStore().items[0]?.action?.run()
-    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(3)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(REVIEW_HEAD_RESTART_LIMIT + 3)
     expect(store.active.analysis).not.toBeNull()
+  })
+
+  it('reports an exhausted restart before starting another capture', async () => {
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid, REVIEW_HEAD_RESTART_LIMIT + 1)
+    expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
+    expect(store.active.analyzing).toBe(false)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.headRestartLimit)
   })
 
   it('dismisses a closed review toast and guards its retained Retry action', async () => {
@@ -1142,15 +1336,19 @@ describe('review analysis store', () => {
     expect(store.active.analysis?.scope.headOid).toBe(headOid)
   })
 
-  it('offers a sync recovery when a saved plan belongs to an earlier head', async () => {
-    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('9'.repeat(40))))
+  it('reports an exhausted restart when a saved plan and successive captures have different heads', async () => {
+    const savedHeadOid = '9'.repeat(headOid.length)
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis(savedHeadOid)))
+    mockCommands.analyzePullRequest.mockResolvedValueOnce(ok(paged(analysis('8'.repeat(headOid.length)))))
+      .mockResolvedValueOnce(ok(paged(analysis('7'.repeat(headOid.length)))))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
-    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.stale)
-    expect(store.active.recovery).toBe('syncAndRetry')
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(REVIEW_HEAD_RESTART_LIMIT)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.headRestartLimit)
+    expect(store.active.recovery).toBeNull()
     expect(useToastStore().items).toMatchObject([{
       kind: 'error',
-      message: REVIEW_ANALYSIS_COPY.stale,
+      message: REVIEW_ANALYSIS_COPY.headRestartLimit,
     }])
     expect(useToastStore().sequence).toBe(1)
   })

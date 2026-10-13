@@ -71,7 +71,7 @@ watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase, analysis.activ
     if (ownerKey === null) return
     const task = analysis.analysisTask(ownerKey)
     if (task === undefined) return
-    backgroundTasks.describe(task.taskId, reviewProgressTaskDetail(phase, progress, analyzing))
+    backgroundTasks.describe(task.taskId, reviewProgressTaskDetail(phase, progress, analyzing, analysis.active.headRestartCount))
     if (phase !== null) backgroundTasks.report(task.taskId,
       Math.round(reviewProgressFraction(progress, phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
   })
@@ -202,16 +202,27 @@ async function trackAnalysis(review: WorkspaceReview, headOid: string | null, ru
   const isCurrentReview = (): boolean => {
     const current = analysis.activeReview
     return current !== null && current.connectionId === review.connectionId && current.remoteId === review.remoteId
-      && current.number === review.number && analysis.activeHeadOid === headOid
+      && current.number === review.number && analysis.analysisTask(ownerKey)?.taskId === taskId
+      && analysis.activeHeadOid === analysis.analysisTask(ownerKey)?.headOid
   }
   const promise = (async () => {
     try {
-      await run()
-      if (isCurrentReview() && analysis.active.analyzing) {
+      let resolveHeadChange!: () => void
+      const headChanged = new Promise<void>(resolve => { resolveHeadChange = resolve })
+      const stopHeadWatch = watch(() => analysis.analysisTask(ownerKey)?.headOid,
+        nextHeadOid => { if (nextHeadOid !== headOid) resolveHeadChange() }, { flush: 'sync' })
+      try {
+        await Promise.race([run(), headChanged])
+      } finally {
+        stopHeadWatch()
+      }
+      const pending = (): boolean => analysis.active.loading || analysis.active.analyzing || analysis.active.preferencesLoading
+      if (isCurrentReview() && pending()) {
         await new Promise<void>((resolve) => {
-          const stop = watch(() => [analysis.active.analyzing, analysis.activeReview, analysis.activeHeadOid] as const,
-            () => { if (!isCurrentReview() || !analysis.active.analyzing) { stop(); resolve() } })
-          if (!isCurrentReview() || !analysis.active.analyzing) { stop(); resolve() }
+          const stop = watch(() => [analysis.active.loading, analysis.active.analyzing, analysis.active.preferencesLoading,
+            analysis.activeReview, analysis.activeHeadOid] as const,
+          () => { if (!isCurrentReview() || !pending()) { stop(); resolve() } }, { flush: 'post' })
+          if (!isCurrentReview() || !pending()) { stop(); resolve() }
         })
       }
       if (!isCurrentReview()) { backgroundTasks.abandon(taskId); return }
@@ -236,7 +247,11 @@ function loadAnalysis(): void {
   if (analysis.activeReview?.connectionId === current.review.connectionId
     && analysis.activeReview.remoteId === current.review.remoteId
     && analysis.activeReview.number === current.review.number
-    && analysis.activeHeadOid === headOid && analysis.active.analyzing) return
+    && (analysis.active.loading || analysis.active.analyzing || analysis.active.preferencesLoading)) {
+    if (headOid === null || analysis.activeHeadOid === headOid) return
+    void analysis.restartForNewHead(current.review, headOid)
+    return
+  }
   void trackAnalysis(
     current.review, headOid,
     () => analysis.load(current.review, headOid),

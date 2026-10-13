@@ -1,5 +1,7 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use shared_types::dependency_insights::{MAX_DEPENDENCY_PATH_BYTES, SourceSpan};
+use shared_types::dependency_insights::SourceSpan;
+
+use crate::input::validate_dependency_path;
 
 use super::CargoAnalysisInput;
 
@@ -35,10 +37,12 @@ pub(super) fn lockfile_error(path: &str, detail: impl Into<String>) -> Error {
 }
 
 pub(super) fn validate_scope(input: &CargoAnalysisInput<'_>) -> Result<()> {
-    validate_path(input.manifest_path, false)
-        .map_err(|detail| manifest_error(CARGO_MANIFEST, detail))?;
-    validate_path(input.workspace_root, true)
-        .map_err(|detail| manifest_error(input.manifest_path, detail))?;
+    validate_dependency_path(input.manifest_path, false)
+        .then_some(())
+        .ok_or_else(|| manifest_error(CARGO_MANIFEST, INVALID_PATH))?;
+    validate_dependency_path(input.workspace_root, true)
+        .then_some(())
+        .ok_or_else(|| manifest_error(input.manifest_path, INVALID_PATH))?;
     let prefix = if input.workspace_root.is_empty() {
         String::new()
     } else {
@@ -50,24 +54,12 @@ pub(super) fn validate_scope(input: &CargoAnalysisInput<'_>) -> Result<()> {
         return Err(manifest_error(input.manifest_path, INVALID_PATH));
     }
     if let Some(lock) = input.lockfile {
-        validate_path(lock.path, false).map_err(|detail| lockfile_error(CARGO_LOCKFILE, detail))?;
+        validate_dependency_path(lock.path, false)
+            .then_some(())
+            .ok_or_else(|| lockfile_error(CARGO_LOCKFILE, INVALID_PATH))?;
         if lock.path != format!("{prefix}{CARGO_LOCKFILE}") {
             return Err(lockfile_error(lock.path, INVALID_PATH));
         }
-    }
-    Ok(())
-}
-
-fn validate_path(path: &str, allow_empty: bool) -> std::result::Result<(), &'static str> {
-    if allow_empty && path.is_empty() {
-        return Ok(());
-    }
-    if path.len() > MAX_DEPENDENCY_PATH_BYTES
-        || path.contains(['\\', ':'])
-        || path.chars().any(char::is_control)
-        || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
-    {
-        return Err(INVALID_PATH);
     }
     Ok(())
 }

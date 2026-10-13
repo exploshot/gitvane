@@ -19,7 +19,11 @@ class PackageTestsLane(unittest.TestCase):
         body = bodies[0]
         helper_build = (
             ".withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', "
-            "'git-engine', '--bin', 'gitvane-structural-helper'])"
+            "'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])"
+        )
+        helper_present = (
+            ".withExec(['test', '-x', "
+            "`target/debug/${TAURI_STRUCTURAL_HELPER}`])"
         )
         package_test = (
             ".withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', "
@@ -27,7 +31,9 @@ class PackageTestsLane(unittest.TestCase):
         )
         self.assertIn(helper_build, body)
         self.assertIn(package_test, body)
-        self.assertLess(body.index(helper_build), body.index(package_test))
+        self.assertIn(helper_present, body)
+        self.assertLess(body.index(helper_build), body.index(helper_present))
+        self.assertLess(body.index(helper_present), body.index(package_test))
 
 
 if __name__ == '__main__':

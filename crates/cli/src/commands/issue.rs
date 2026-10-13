@@ -269,12 +269,11 @@ fn jira_page_output(
     has_more: bool,
 ) -> Result<Output, Failure> {
     let mut text = issues.iter().map(issue_line).collect::<Vec<_>>().join("");
-    if has_more {
-        if let Some(next_offset) = offset.checked_add(providers::jira::JIRA_PAGE_SIZE) {
-            if next_offset <= providers::issue_tracker::ISSUE_MAX_OFFSET {
-                text.push_str(&format!("More issues: use --offset {next_offset}\n"));
-            }
-        }
+    if has_more
+        && let Some(next_offset) = offset.checked_add(providers::jira::JIRA_PAGE_SIZE)
+        && next_offset <= providers::issue_tracker::ISSUE_MAX_OFFSET
+    {
+        text.push_str(&format!("More issues: use --offset {next_offset}\n"));
     }
     Output::new(kind, &JiraIssuePage { issues, offset, has_more }, text)
 }
@@ -738,39 +737,26 @@ async fn run_jira(command: JiraIssueCommand) -> Result<Output, Failure> {
         return Err(Error::Validation { reason: "connection is not Jira Cloud".to_owned() }.into());
     }
     let client = JiraClient::from_keychain(&connection)?
-        .ok_or_else(|| Error::MissingCredential { host: connection.base_url, username: None })?;
+        .ok_or(Error::MissingCredential { host: connection.base_url, username: None })?;
     jira_with_source(command, &client).await
 }
 
-pub trait JiraIssueSource {
-    fn search<'a>(
-        &'a self,
-        jql: &'a str,
-        top: u32,
-        offset: u32,
-    ) -> Pin<Box<dyn Future<Output = Result<(Vec<TrackerIssuePreview>, bool), Error>> + Send + 'a>>;
+pub type JiraSearchPage = (Vec<TrackerIssuePreview>, bool);
 
-    fn preview<'a>(
-        &'a self,
-        issue_id: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<TrackerIssueOutcome, Error>> + Send + 'a>>;
+pub type JiraFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
+
+pub trait JiraIssueSource {
+    fn search<'a>(&'a self, jql: &'a str, top: u32, offset: u32) -> JiraFuture<'a, JiraSearchPage>;
+
+    fn preview<'a>(&'a self, issue_id: &'a str) -> JiraFuture<'a, TrackerIssueOutcome>;
 }
 
 impl JiraIssueSource for JiraClient {
-    fn search<'a>(
-        &'a self,
-        jql: &'a str,
-        top: u32,
-        offset: u32,
-    ) -> Pin<Box<dyn Future<Output = Result<(Vec<TrackerIssuePreview>, bool), Error>> + Send + 'a>>
-    {
+    fn search<'a>(&'a self, jql: &'a str, top: u32, offset: u32) -> JiraFuture<'a, JiraSearchPage> {
         Box::pin(self.search_issues_page(jql, top, offset))
     }
 
-    fn preview<'a>(
-        &'a self,
-        issue_id: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<TrackerIssueOutcome, Error>> + Send + 'a>> {
+    fn preview<'a>(&'a self, issue_id: &'a str) -> JiraFuture<'a, TrackerIssueOutcome> {
         Box::pin(self.issue_preview(issue_id))
     }
 }

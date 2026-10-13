@@ -1252,7 +1252,7 @@ fn ssh_fetch_uses_remote_uploadpack_configuration() {
     let command = script(
         &temp.path().join("uploadpack-ssh"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n *custom-uploadpack*) printf invoked > '{}'; exec git-upload-pack '{}' ;;\nesac\nexit 1\n",
+            "#!/bin/sh\ncase \"$*\" in\n *custom-uploadpack*) printf '%s\\n' \"$*\" > '{}'; exec git-upload-pack '{}' ;;\nesac\nexit 1\n",
             invoked.display(),
             fixture.remote.path().display(),
         ),
@@ -1273,7 +1273,7 @@ fn ssh_fetch_uses_remote_uploadpack_configuration() {
         &NoCredential,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
-    assert!(result.is_ok());
+    assert!(result.is_ok(), "{result:?}; upload-pack invocation: {:?}", std::fs::read(&invoked));
     assert!(invoked.exists());
     assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), new);
 }

@@ -8,15 +8,16 @@ import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures
 import { DIFF_COPY } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
 
-const { listDiffFiles, getDiffFile, getRepositoryChangeToken } = vi.hoisted(() => ({
-  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), getRepositoryChangeToken: vi.fn(),
+const { listDiffFiles, getDiffFile, getRepositoryChangeToken, getJobProgress } = vi.hoisted(() => ({
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), getRepositoryChangeToken: vi.fn(), getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
-    listDiffFiles, getDiffFile, getRepositoryChangeToken,
+    listDiffFiles, getDiffFile, getRepositoryChangeToken, getJobProgress,
     getCommitGraph: vi.fn().mockResolvedValue({ status: 'ok', data: { nodes: [], layout: [] } }),
     listBranches: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
     getRepositoryStatus: vi.fn().mockResolvedValue({ status: 'ok', data: { head: null, headSha: null, detached: false, entries: [] } }),
@@ -42,6 +43,9 @@ beforeEach(() => {
   useRepositoryStore().registerTab(TEST_TAB_ID)
   listDiffFiles.mockReset()
   getDiffFile.mockReset()
+  getJobProgress.mockReset().mockImplementation(async job => ({ status: 'ok', data: {
+    job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null,
+  } }))
   installLazyFileResponses(listDiffFiles, getDiffFile)
   getRepositoryChangeToken.mockReset().mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
   localStorage.clear()
@@ -64,12 +68,17 @@ describe('repository diff slice', () => {
     listDiffFiles.mockReturnValueOnce(pending.promise)
     const store = useRepositoryStore()
     const tasks = useBackgroundTasksStore()
+    const submitted = vi.spyOn(tasks, 'submitted')
     store.repoPath = '/repo'
     const request = store.loadDiff()
     await flushPromises()
     expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
+    expect(submitted).not.toHaveBeenCalled()
+    expect(getJobProgress).not.toHaveBeenCalled()
     pending.resolve({ status: 'ok', data: [] })
     await request
+    expect(submitted).toHaveBeenCalledOnce()
     expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
   })
@@ -81,6 +90,7 @@ describe('repository diff slice', () => {
     const tasks = useBackgroundTasksStore()
     const begin = vi.spyOn(tasks, 'begin')
     const settle = vi.spyOn(tasks, 'settle')
+    const submitted = vi.spyOn(tasks, 'submitted')
     store.repoPath = '/repo'
     store.commitGraph = [childCommit]
     store.selectedSha = childCommit.sha
@@ -89,8 +99,12 @@ describe('repository diff slice', () => {
     const diffTasks = () => tasks.tasks.filter(task => task.kind === 'diff')
     expect(diffTasks()).toHaveLength(1)
     const taskId = diffTasks()[0]?.id
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
+    expect(submitted).not.toHaveBeenCalled()
+    expect(getJobProgress).not.toHaveBeenCalled()
     pending.resolve({ status: 'ok', data: [] })
     await request
+    expect(submitted).toHaveBeenCalledWith(taskId, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(begin.mock.calls.filter(([start]) => start.kind === 'diff')).toHaveLength(1)
     expect(settle).toHaveBeenCalledTimes(1)
     expect(settle).toHaveBeenCalledWith(taskId)

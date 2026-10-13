@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, shallowRef, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { isByteArray, isRecord as record } from '@/composables/validation'
@@ -153,9 +153,14 @@ export function useDiffContext(
     try {
       const job = await ephemeralJobId(DIFF_CONTEXT_JOB_PREFIX, [path, context, oldStart, newStart, count])
       if (!current()) return
-      replace(id, item => ({ ...item, loading: true, job, error: null }))
+      replace(id, item => ({ ...item, loading: true, job, error: null, submitted: false }))
       const result = await commands.getDiffContext(path, { context, oldStart, newStart, count }, job)
       if (!current() || isSuperseded(result)) return
+      if (result.status === 'ok') {
+        replace(id, item => ({ ...item, submitted: true }))
+        await nextTick()
+        if (!current()) return
+      }
       if (result.status === 'error') {
         if (!isSchedulerSaturated(result.error)) replace(id, item => ({ ...item, error: failure(result.error) }))
         return

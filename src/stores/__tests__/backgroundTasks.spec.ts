@@ -85,6 +85,8 @@ describe('background tasks store', () => {
       job: { queryKey: 'status', sequence: 1 } })
     const diff = tasks.begin({ kind: 'diff', repoPath: REPO,
       job: { queryKey: 'diff', sequence: 2 } })
+    tasks.submitted(status, { queryKey: 'status', sequence: 1 })
+    tasks.submitted(diff, { queryKey: 'diff', sequence: 2 })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(tasks.queued.map(task => task.id)).toEqual([status, diff])
     expect(tasks.running).toHaveLength(0)
@@ -108,6 +110,8 @@ describe('background tasks store', () => {
     }))
     const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
     const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
+    tasks.submitted(first, firstJob)
+    tasks.submitted(second, secondJob)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(tasks.tasks).toHaveLength(2)
     expect(tasks.running).toHaveLength(1)
@@ -122,12 +126,104 @@ describe('background tasks store', () => {
     tasks.settle(second)
   })
 
+  it('starts polling only after the job submission registers the job', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'registered-job', sequence: 1 }
+    let registered = false
+    getJobProgress.mockImplementation(async () => registered
+      ? { status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2 } }
+      : { status: 'error', error: { code: 'job_not_found', message: 'Job is not registered' } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO })
+    expect(getJobProgress).not.toHaveBeenCalled()
+    tasks.setJob(id, job)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).not.toHaveBeenCalled()
+    registered = true
+    tasks.submitted(id, job)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    tasks.settle(id)
+  })
+
+  it('keeps a tracked submission unpolled while its IPC promise is pending', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'tracked-submission', sequence: 1 }
+    let resolve!: (value: string) => void
+    const pending = new Promise<string>(done => { resolve = done })
+    const submitted = vi.spyOn(tasks, 'submitted')
+    const tracked = tasks.track({ kind: 'refresh', repoPath: REPO, job }, () => pending)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(submitted).not.toHaveBeenCalled()
+    expect(getJobProgress).not.toHaveBeenCalled()
+    resolve('done')
+    await tracked
+    expect(submitted).toHaveBeenCalledWith(expect.any(Number), job)
+    expect(getJobProgress).not.toHaveBeenCalled()
+  })
+
+  it('surfaces an error result and stops polling the failed job', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'failed-result', sequence: 1 }
+    getJobProgress.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Progress unavailable' },
+    })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.message)).toEqual(['Progress unavailable'])
+    expect(useMessagesStore().items.map(message => message.text)).toEqual(['Progress unavailable'])
+    expect(useMessagesStore().items[0]?.failure?.code).toBe('provider')
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    tasks.settle(id)
+  })
+
+  it('publishes repository-unavailable polling failures to the message centre', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'unavailable-poll', sequence: 1 }
+    getJobProgress.mockResolvedValue({
+      status: 'error', error: { code: 'worktree_not_a_working_tree', message: 'Worktree unavailable' },
+    })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO })
+    expect(getJobProgress).not.toHaveBeenCalled()
+    tasks.submitted(id, job)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.message)).toEqual(['Worktree unavailable'])
+    expect(useMessagesStore().items.map(message => message.text)).toEqual(['Worktree unavailable'])
+    tasks.settle(id)
+  })
+
+  it('surfaces a rejected progress poll and stops polling the failed job', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'rejected-poll', sequence: 1 }
+    getJobProgress.mockRejectedValue(new Error('Progress connection lost'))
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.message)).toEqual(['Progress connection lost'])
+    expect(useMessagesStore().items.map(message => message.text)).toEqual(['Progress connection lost'])
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    tasks.settle(id)
+  })
+
   it('ignores a late queued poll after the running poll', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'ordered-polls', sequence: 1 }
     const responses: Array<(value: unknown) => void> = []
     getJobProgress.mockImplementation(() => new Promise(resolve => { responses.push(resolve) }))
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
     expect(responses).toHaveLength(1)
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
     expect(responses).toHaveLength(2)
@@ -149,6 +245,54 @@ describe('background tasks store', () => {
     tasks.settle(id)
   })
 
+  it('ignores a late rejected poll after a newer poll succeeds', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'ordered-rejections', sequence: 1 }
+    const responses: Array<{ resolve: (value: unknown) => void; reject: (reason: unknown) => void }> = []
+    getJobProgress.mockImplementation(() => new Promise((resolve, reject) => {
+      responses.push({ resolve, reject })
+    }))
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(1)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(2)
+    responses[1]?.resolve({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 2, totalUnits: 4,
+    } })
+    await Promise.resolve()
+    responses[0]?.reject(new Error('Stale poll rejected'))
+    await Promise.resolve()
+    expect(tasks.tasks[0]).toMatchObject({ phase: 'running', progress: { completed: 2, total: 4 } })
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    tasks.settle(id)
+  })
+
+  it('ignores a late error result after a newer poll succeeds', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'ordered-errors', sequence: 1 }
+    const responses: Array<(value: unknown) => void> = []
+    getJobProgress.mockImplementation(() => new Promise(resolve => { responses.push(resolve) }))
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(1)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(2)
+    responses[1]?.({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 2, totalUnits: 4,
+    } })
+    await Promise.resolve()
+    responses[0]?.({ status: 'error', error: { code: 'provider', message: 'Stale error result' } })
+    await Promise.resolve()
+    expect(tasks.tasks[0]).toMatchObject({ phase: 'running', progress: { completed: 2, total: 4 } })
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    tasks.settle(id)
+  })
+
   it('keeps one row and one cancel action for callers sharing a JobId', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'shared-diff', sequence: 1 }
@@ -156,6 +300,7 @@ describe('background tasks store', () => {
     const secondCancel = vi.fn()
     const first = tasks.begin({ kind: 'diff', repoPath: REPO, job, cancel: firstCancel })
     const second = tasks.begin({ kind: 'diff', repoPath: REPO, job, cancel: secondCancel })
+    tasks.submitted(first, job)
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.phase).toBe('queued')
     tasks.setPhase(first, 'running')
@@ -173,8 +318,10 @@ describe('background tasks store', () => {
     const tasks = useBackgroundTasksStore()
     const firstJob = { queryKey: 'first-diff', sequence: 1 }
     const secondJob = { queryKey: 'second-diff', sequence: 2 }
-    tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
-    tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
+    const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
+    const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
+    tasks.submitted(first, firstJob)
+    tasks.submitted(second, secondJob)
     supersededJob.value = firstJob
     await Promise.resolve()
     expect(tasks.tasks).toHaveLength(1)

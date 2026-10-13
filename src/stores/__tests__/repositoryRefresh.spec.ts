@@ -3,6 +3,7 @@ import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { effectScope, markRaw } from 'vue'
 
 import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
@@ -15,13 +16,14 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), cancelJob: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
-  issueJobSequence: vi.fn(),
+  issueJobSequence: vi.fn(), getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -48,6 +50,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   jobSequence = 0
   commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
+  commands.getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } }))
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
@@ -86,6 +89,40 @@ const refreshCommands = [
 describe('repository refresh reconciliation', () => {
   it('has refresh IPC coverage', () => {
     expect(new Set(refreshCommands).size).toBeGreaterThan(0)
+  })
+
+  it('waits for repository status submission before polling its refresh job', async () => {
+    const store = ready()
+    const tasks = useBackgroundTasksStore()
+    const submitted = vi.spyOn(tasks, 'submitted')
+    const pending = deferred<Result<RepositoryStatus, IpcError>>()
+    commands.getRepositoryStatus.mockReturnValueOnce(pending.promise)
+    const refresh = store.refreshRepository()
+    await flushPromises()
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
+    expect(submitted).not.toHaveBeenCalled()
+    expect(commands.getJobProgress).not.toHaveBeenCalled()
+    pending.resolve({ status: 'ok', data: clean })
+    await refresh
+    expect(submitted).toHaveBeenCalledOnce()
+  })
+
+  it('waits for staging status submission before starting its poll timer', async () => {
+    const store = ready()
+    const tasks = useBackgroundTasksStore()
+    const submitted = vi.spyOn(tasks, 'submitted')
+    const pending = deferred<Result<RepositoryStatus, IpcError>>()
+    commands.getRepositoryStatus.mockReturnValueOnce(pending.promise)
+    const refresh = store.refreshStagingStatus()
+    await flushPromises()
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
+    expect(submitted).not.toHaveBeenCalled()
+    expect(commands.getJobProgress).not.toHaveBeenCalled()
+    pending.resolve({ status: 'ok', data: clean })
+    await refresh
+    expect(submitted).toHaveBeenCalledOnce()
   })
 
   it.each(refreshCommands)('marks the repository unavailable when refresh %s returns a missing path', async command => {

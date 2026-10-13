@@ -29,6 +29,7 @@ export interface RepositoryOperationInput {
   conflictPath: string | null
   conflictLoadState: ConflictLoadState
   conflictCount: number
+  integrationConflictReady: boolean
   rebaseRecovery: RebaseRecovery | null
   rebaseBusy: boolean
   rebaseRecoveriesReady: boolean
@@ -46,7 +47,7 @@ function isConflicted(entry: StatusEntry): boolean {
 export function describeRepositoryOperation(input: RepositoryOperationInput): RepositoryOperation | null {
   const integration = input.rebaseRequest ?? input.mergeRequest
   if (integration !== null) {
-    const loaded = input.conflictLoadState === 'ready' ? input.conflictCount : null
+    const loaded = input.integrationConflictReady && input.conflictLoadState === 'ready' ? input.conflictCount : null
     return {
       kind: input.rebaseRequest !== null ? 'rebase' : 'merge',
       label: input.rebaseRequest !== null
@@ -82,6 +83,8 @@ export function useRepositoryOperation(): ComputedRef<RepositoryOperation | null
   return computed(() => {
     const path = repository.repoPath
     const session = path === null ? null : rebase.sessions[path] ?? null
+    const integrationRequest = integration.rebaseRequest ?? integration.mergeRequest
+    const integrationPath = integration.rebasePause?.sequencerPath ?? integration.mergeWorktreePath
     return describeRepositoryOperation({
       mergeRequest: integration.mergeRequest,
       rebaseRequest: integration.rebaseRequest,
@@ -89,6 +92,8 @@ export function useRepositoryOperation(): ComputedRef<RepositoryOperation | null
       conflictPath: conflict.repoPath,
       conflictLoadState: conflict.loadState,
       conflictCount: conflict.conflicts.length,
+      integrationConflictReady: integrationRequest !== null && integrationPath !== null
+        && conflict.repoPath === integrationPath && conflict.admission?.request === integrationRequest,
       rebaseRecovery: session?.recovery ?? null,
       rebaseBusy: session?.busy ?? false,
       rebaseRecoveriesReady: session?.recoveryState === 'ready',

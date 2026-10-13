@@ -51,6 +51,8 @@ const CONFLICT_STATES = ['data-conflict-idle', 'data-conflict-loading', 'data-co
 const RECOVERY_ROW = '[data-rebase-recovery]'
 const ABORTED_PHASE = 'aborted'
 const SEQUENCER_ROOT = 'ngg-rebase-sequencers'
+const INTEGRATION_SESSION_FILE = 'gitvane-branch-integration.json'
+const MERGE_HEAD_FILE = 'MERGE_HEAD'
 const NATIVE_REBASE_DIRECTORIES = ['rebase-merge', 'rebase-apply']
 const CLOSE_RECOVERY = 'button=Prepare another rebase'
 const SHELL_OVERSCROLL_DELTA_PX = 1200
@@ -317,8 +319,19 @@ async function abortNativeOperations() {
   for (const directory of NATIVE_REBASE_DIRECTORIES) {
     if (await exists(await gitPath(directory))) await git('rebase', '--abort')
   }
-  const merge = await exec('git', ['-C', repo, 'rev-parse', '-q', '--verify', 'MERGE_HEAD']).then(() => true, () => false)
-  if (merge) await git('merge', '--abort')
+  if (!(await exists(await gitPath(MERGE_HEAD_FILE)))) return false
+  if (await exists(await gitPath(INTEGRATION_SESSION_FILE))) {
+    const abort = await browser.$('[data-ui="repo.operation"][data-operation-kind="merge"] [data-ui="repo.operation.abort"]')
+    await abort.waitForDisplayed()
+    await abort.waitForEnabled()
+    await abort.click()
+    await browser.waitUntil(async () => !(await exists(await gitPath(MERGE_HEAD_FILE))))
+    await abort.waitForExist({ reverse: true })
+    return false
+  }
+  await git('merge', '--abort')
+  assert.equal(await exists(await gitPath(MERGE_HEAD_FILE)), false)
+  return true
 }
 async function recoveryRow(path) {
   for (const row of await browser.$$(RECOVERY_ROW)) {
@@ -611,10 +624,11 @@ describe('real binary repository workflow', () => {
 
   beforeEach(async () => {
     await closeOverlays()
-    await abortNativeOperations()
+    const nativeMergeAborted = await abortNativeOperations()
     await abortRetainedRebases()
     await git('reset', '--mixed', 'HEAD')
     await returnToGraphSurface()
+    if (nativeMergeAborted) await refresh()
   })
 
   it('passes canonical fixture paths to the app', async () => {
@@ -773,12 +787,12 @@ describe('real binary repository workflow', () => {
     await refreshUntilHead(original)
     const wizard = await openHistoryPurge()
     await wizard.$('[data-ui="history-purge.paths"]').setValue('private.txt')
-    await wizard.$('[data-ui="history-purge.preview"]').click()
+    await browser.$('[data-ui="history-purge.preview"]').click()
     await browser.$('[data-ui="history-purge.wizard"][data-step="preview"]').waitForDisplayed()
     assert.equal((await git('rev-parse', branch)).trim(), original)
-    await wizard.$('[data-ui="history-purge.continue"]').click()
+    await browser.$('[data-ui="history-purge.continue"]').click()
     await wizard.$('[data-ui="history-purge.confirm-name"]').setValue('repo')
-    await wizard.$('[data-ui="history-purge.run"]').click()
+    await browser.$('[data-ui="history-purge.run"]').click()
     await browser.$('[data-ui="history-purge.wizard"][data-step="result"]').waitForDisplayed()
     const rewritten = (await git('rev-parse', branch)).trim()
     const firstPurgeId = (await wizard.$('[data-ui="history-purge.id"] span').getText()).trim()
@@ -786,7 +800,7 @@ describe('real binary repository workflow', () => {
     assert.equal((await git('for-each-ref', '--format=%(refname)', `${PURGE_BACKUP_ROOT}/${firstPurgeId}`)).trim(), `${PURGE_BACKUP_ROOT}/${firstPurgeId}/${branch}`)
     assert.equal((await git('ls-files', '--', 'private.txt')).trim(), '')
     assert.equal((await git('status', '--porcelain')).trim(), '?? private.txt')
-    await wizard.$('[data-ui="history-purge.undo"]').click()
+    await browser.$('[data-ui="history-purge.undo"]').click()
     await wizard.waitForExist({ reverse: true })
     assert.equal((await git('rev-parse', branch)).trim(), original)
     assert.equal((await git('for-each-ref', '--format=%(refname)', `${PURGE_BACKUP_ROOT}/${firstPurgeId}`)).trim(), '')
@@ -795,11 +809,11 @@ describe('real binary repository workflow', () => {
 
     const again = await openHistoryPurge()
     await again.$('[data-ui="history-purge.paths"]').setValue('private.txt')
-    await again.$('[data-ui="history-purge.preview"]').click()
+    await browser.$('[data-ui="history-purge.preview"]').click()
     await browser.$('[data-ui="history-purge.wizard"][data-step="preview"]').waitForDisplayed()
-    await again.$('[data-ui="history-purge.continue"]').click()
+    await browser.$('[data-ui="history-purge.continue"]').click()
     await again.$('[data-ui="history-purge.confirm-name"]').setValue('repo')
-    await again.$('[data-ui="history-purge.run"]').click()
+    await browser.$('[data-ui="history-purge.run"]').click()
     await browser.$('[data-ui="history-purge.wizard"][data-step="result"]').waitForDisplayed()
     const finalHead = (await git('rev-parse', branch)).trim()
     const finalPurgeId = (await again.$('[data-ui="history-purge.id"] span').getText()).trim()
@@ -807,7 +821,7 @@ describe('real binary repository workflow', () => {
     assert.equal((await git('for-each-ref', '--format=%(refname)', `${PURGE_BACKUP_ROOT}/${finalPurgeId}`)).trim(), `${PURGE_BACKUP_ROOT}/${finalPurgeId}/${branch}`)
     assert.equal((await git('ls-files', '--', 'private.txt')).trim(), '')
     await again.$('[data-ui="history-purge.finalize-confirm"]').click()
-    await again.$('[data-ui="history-purge.finalize"]').click()
+    await browser.$('[data-ui="history-purge.finalize"]').click()
     await again.waitForExist({ reverse: true })
     assert.equal((await git('rev-parse', branch)).trim(), finalHead)
     assert.equal((await git('for-each-ref', '--format=%(refname)', `${PURGE_BACKUP_ROOT}/${finalPurgeId}`)).trim(), '')
@@ -870,7 +884,7 @@ describe('real binary repository workflow', () => {
     await mergeOption.waitForDisplayed()
     await mergeOption.click()
     await browser.$('[data-integration-confirm]').click()
-    await browser.$('[data-integration-conflict]').waitForDisplayed()
+    await browser.$('[data-integration-inspect-conflicts]').waitForDisplayed()
     assert.equal((await git('rev-parse', 'HEAD')).trim(), ours)
     assert.ok((await git('ls-files', '-u')).includes('merge.txt'))
     assert.equal((await git('rev-parse', 'MERGE_HEAD')).trim(), theirs)
@@ -935,7 +949,7 @@ describe('real binary repository workflow', () => {
     assert.equal(fields.length, 2)
     assert.equal(await fields[1].getValue(), baseline)
     await fields[0].setValue(TOPIC_BRANCH)
-    await panel.$('form:not(.delete-branch) .command-submit').click()
+    await panel.$('form:not(.delete-branch) button[type="submit"]').click()
     await browser.waitUntil(async () => (await git('branch', '--list', TOPIC_BRANCH)).trim() !== '')
     await waitForCommandEnabled('branch')
     assert.equal(await oid(repo, `refs/heads/${TOPIC_BRANCH}`), baseline)
@@ -953,7 +967,7 @@ describe('real binary repository workflow', () => {
     await confirmDelete.waitForEnabled()
     await confirmDelete.click()
     const staleBeforeDelete = await commandAlertText()
-    const deleteSubmit = await deletePanel.$('.delete-branch .command-submit')
+    const deleteSubmit = await deletePanel.$('.delete-branch button[type="submit"]')
     await deleteSubmit.waitForEnabled()
     await deleteSubmit.click()
     await waitForCommandOutcome(async () => (await git('branch', '--list', TOPIC_BRANCH)).trim() === '', staleBeforeDelete)
@@ -971,8 +985,8 @@ describe('real binary repository workflow', () => {
     await panel.$('select option[value="origin"]').waitForExist()
     await selectOption(await panel.$('select'), 'origin')
     const staleBeforePush = await commandAlertText()
-    await panel.$('.command-submit').waitForEnabled()
-    await panel.$('.command-submit').click()
+    await panel.$('form button[type="submit"]').waitForEnabled()
+    await panel.$('form button[type="submit"]').click()
     await waitForCommandOutcome(async () => await oid(remote, MAIN_REF) === localBeforePush, staleBeforePush)
     await waitForCommandEnabled('push')
     assert.equal(await oid(repo), localBeforePush)
@@ -990,7 +1004,7 @@ describe('real binary repository workflow', () => {
     await refresh()
     panel = await command('push')
     await selectOption(await panel.$('select'), 'origin')
-    await panel.$('.command-submit').click()
+    await panel.$('form button[type="submit"]').click()
     await panel.$('[role="alert"]').waitForDisplayed()
     assert.equal(await oid(remote, MAIN_REF), remoteAdvance)
     assert.equal(await oid(repo), localDivergence)

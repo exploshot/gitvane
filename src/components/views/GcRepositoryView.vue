@@ -77,7 +77,7 @@ const {
   openSubmodule, openInspectedWorktree, initSubmodule, syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree,
   parentTab, backToParent, closeDiff, retryInspection, retryDiff, refresh, repoPath, selectedSha,
   selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, diffError, stagingPending,
-  discardConfirmation, surface, managingWorktrees, integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration,
+  discardConfirmation, surface, managingWorktrees, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration,
   inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation,
   rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected,
   resolveOperation, continueOperation, abortOperation, selectView, inspectionPath, inspectionOperationPath, inspectionSelectedPath, inspectionRow,
@@ -281,7 +281,7 @@ const stashTabs = computed(() => [
         <div v-if="branchIntegration.mergeRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
           <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.mergeResolution }}</span>
           <GcButton size="compact" type="button" data-integration-continue-merge
-            :disabled="branchIntegration.pending || integrationConflicts.loadState !== 'ready' || integrationConflicts.conflicts.length > 0"
+            :disabled="operation?.kind !== 'merge' || !operation.canContinue"
             @click="continueIntegrationMerge">{{ BRANCH_INTEGRATION_COPY.continueMerge }}</GcButton>
           <GcButton size="compact" type="button" data-integration-abort-merge :disabled="branchIntegration.pending"
             @click="abortIntegrationMerge">{{ BRANCH_INTEGRATION_COPY.abortMerge }}</GcButton>
@@ -289,7 +289,7 @@ const stashTabs = computed(() => [
         <div v-else-if="branchIntegration.rebaseRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
           <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.rebaseResolution }}</span>
           <GcButton variant="primary" data-integration-continue-rebase
-            :disabled="branchIntegration.pending || integrationConflicts.loadState !== 'ready' || integrationConflicts.conflicts.length > 0"
+            :disabled="operation?.kind !== 'rebase' || !operation.canContinue"
             @click="continueIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.continueRebase }}</GcButton>
           <GcButton size="compact" type="button" data-integration-abort-rebase :disabled="branchIntegration.pending"
             @click="abortIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.abortRebase }}</GcButton>

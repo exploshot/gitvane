@@ -23,7 +23,7 @@ function recovery(phase: RebaseRecovery['phase']): RebaseRecovery {
 function input(overrides: Partial<RepositoryOperationInput>): RepositoryOperationInput {
   return {
     mergeRequest: null, rebaseRequest: null, integrationPending: false,
-    conflictPath: null, conflictLoadState: 'idle', conflictCount: 0,
+    conflictPath: null, conflictLoadState: 'idle', conflictCount: 0, integrationConflictReady: false,
     rebaseRecovery: null, rebaseBusy: false, rebaseRecoveriesReady: true, statusEntries: [],
     ...overrides,
   }
@@ -38,9 +38,9 @@ describe('repository operation state', () => {
   })
 
   it('describes a conflicted branch rebase and enables Continue only once every conflict is resolved', () => {
-    const pending = describeRepositoryOperation(input({ rebaseRequest: request, conflictLoadState: 'ready', conflictCount: 3 }))
+    const pending = describeRepositoryOperation(input({ rebaseRequest: request, conflictLoadState: 'ready', conflictCount: 3, integrationConflictReady: true }))
     expect(pending).toEqual({ kind: 'rebase', label: REPOSITORY_HEADER_COPY.rebasing('phase3', 'main'), conflicts: 3, canContinue: false, canAbort: true })
-    expect(describeRepositoryOperation(input({ rebaseRequest: request, conflictLoadState: 'ready', conflictCount: 0 }))?.canContinue).toBe(true)
+    expect(describeRepositoryOperation(input({ rebaseRequest: request, conflictLoadState: 'ready', conflictCount: 0, integrationConflictReady: true }))?.canContinue).toBe(true)
     expect(describeRepositoryOperation(input({ rebaseRequest: request }))?.conflicts).toBeNull()
     expect(describeRepositoryOperation(input({ rebaseRequest: request, integrationPending: true }))?.canAbort).toBe(false)
   })
@@ -49,6 +49,13 @@ describe('repository operation state', () => {
     const merge = describeRepositoryOperation(input({ mergeRequest: { ...request, operation: 'merge' } }))
     expect(merge?.kind).toBe('merge')
     expect(merge?.label).toBe(REPOSITORY_HEADER_COPY.merging('phase3', 'main'))
+  })
+
+  it('keeps a new merge pending when the ready conflict list belongs to an earlier operation', () => {
+    const merge = describeRepositoryOperation(input({ mergeRequest: { ...request, operation: 'merge' },
+      conflictLoadState: 'ready', conflictCount: 0, integrationConflictReady: false }))
+    expect(merge?.conflicts).toBeNull()
+    expect(merge?.canContinue).toBe(false)
   })
 
   it('describes an interactive rebase stopped on conflicts in its sequencer', () => {

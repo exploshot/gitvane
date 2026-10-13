@@ -4346,10 +4346,10 @@ impl AgentRunner for MicroVmRunner {
                     )?);
                 }
             }
-            if let Some(path) = layer_path.as_ref() {
-                if let Some(command) = guest_command.as_mut() {
-                    command.environment.push((ENVIRONMENT_PATH_KEY.to_owned(), path.clone()));
-                }
+            if let Some(path) = layer_path.as_ref()
+                && let Some(command) = guest_command.as_mut()
+            {
+                command.environment.push((ENVIRONMENT_PATH_KEY.to_owned(), path.clone()));
             }
             let setup_required = match environment.as_ref() {
                 Some(environment) => {
@@ -4412,11 +4412,11 @@ impl AgentRunner for MicroVmRunner {
                         }
                     }
                 }
-                if !setup_skipped {
-                    if let Err(error) = environment.cache.record_setup(&environment.snapshot_key) {
-                        session.stop(DEFAULT_STOP_GRACE).await?;
-                        return Err(error);
-                    }
+                if !setup_skipped
+                    && let Err(error) = environment.cache.record_setup(&environment.snapshot_key)
+                {
+                    session.stop(DEFAULT_STOP_GRACE).await?;
+                    return Err(error);
                 }
                 if let Err(error) = environment
                     .cache

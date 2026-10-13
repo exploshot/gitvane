@@ -2,8 +2,12 @@ import { defineStore } from 'pinia'
 
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import {
+  CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
+  CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
+} from '@/constants/credentialStore'
 import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
+import { prInboxAccountMessageKey } from '@/constants/pullRequestInbox'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
 } from '@/constants/providers'
@@ -39,10 +43,16 @@ interface ProviderState {
 type AccountState =
   | { kind: 'available'; account: ProviderAccountView }
   | { kind: 'credentialPending'; account: ProviderAccountUnavailable }
+  | { kind: 'credentialLocked'; account: ProviderAccountUnavailable }
+  | { kind: 'credentialDenied'; account: ProviderAccountUnavailable }
   | { kind: 'unavailable'; account: ProviderAccountUnavailable; code: string }
 
 function unavailableAccountState(account: ProviderAccountUnavailable): AccountState {
-  if (account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) return { kind: 'credentialPending', account }
+  if (account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+    if (account.credentialStoreReason === 'promptPending') return { kind: 'credentialPending', account }
+    if (account.credentialStoreReason === 'locked') return { kind: 'credentialLocked', account }
+    if (account.credentialStoreReason === 'denied') return { kind: 'credentialDenied', account }
+  }
   return { kind: 'unavailable', account, code: account.errorCode }
 }
 
@@ -113,12 +123,22 @@ export const useProvidersStore = defineStore('providers', {
       if (next !== null && next.kind !== 'available') messages.add({
         key,
         identity: { kind: 'provider-account', subject: connectionId },
-        failure: { kind: 'provider-account', code: next.kind === 'credentialPending' ? CREDENTIAL_STORE_UNAVAILABLE_CODE : next.code,
+        failure: { kind: 'provider-account', code: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_LOCKED_CODE
+          : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_DENIED_CODE
+            : next.kind === 'credentialPending' ? CREDENTIAL_STORE_UNAVAILABLE_CODE
+              : next.code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? CREDENTIAL_STORE_UNKNOWN_CODE : next.code,
           provider: connectionId },
         severity: 'warning', source: PROVIDER_COPY.operationFailed,
-        text: next.kind === 'credentialPending' ? CREDENTIAL_STORE_COPY.unavailable : PROVIDER_COPY.operationFailed,
+        text: next.kind === 'credentialPending' ? CREDENTIAL_STORE_COPY.unavailable
+          : next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
+            : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
       })
+      if (next?.kind === 'credentialPending') {
+        const reconnectKey = prInboxAccountMessageKey(connectionId, null)
+        messages.dismissKey(reconnectKey)
+        useToastStore().remove(reconnectKey)
+      }
     },
     async loadAccounts(): Promise<void> {
       const request = ++this.accountLoadGeneration

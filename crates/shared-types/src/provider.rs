@@ -498,6 +498,9 @@ pub struct ProviderAccountUnavailable {
     pub detail: String,
     pub error_code: String,
     pub can_disconnect: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub credential_store_reason: Option<shared_errors::CredentialStoreUnavailableReason>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

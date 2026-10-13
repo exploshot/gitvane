@@ -91,6 +91,17 @@ describe('GcPullRequestInbox', () => {
     expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
     expect(waiting.get('button').classes()).toContain('bg-ac')
   })
+  it('shows the typed pending account status without reconnect guidance', async () => {
+    const status = inboxAccountStatus({ bucket: null, state: { kind: 'credentialPending' } })
+    useProvidersStore().accounts = []
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [status])))
+
+    const wrapper = await mountInbox()
+
+    expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)
+    expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+  })
   it('opens filters from a labelled icon button', async () => {
     const wrapper = await mountInbox(document.body)
     const toggle = wrapper.get('[data-ui="pr-inbox.filters-toggle"]')

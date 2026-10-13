@@ -19,11 +19,13 @@ import { REVIEW_TITLE_ISSUE_SUFFIX_PATTERN } from '@/constants/issueTracker'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
 import { UI_LOCALE } from '@/constants/locale'
-import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
+import type { LocalPullRequestRecord, ProviderReviewDetail, WorkspaceReview } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   detail?: ProviderReviewDetail | null
   localRecord?: LocalPullRequestRecord | null
+  context?: WorkspaceReview | null
+  fallbackTitle?: string | null
   busy?: boolean
   submitting?: boolean
   canAnalyze?: boolean
@@ -41,6 +43,8 @@ const props = withDefaults(defineProps<{
 }>(), {
   detail: null,
   localRecord: null,
+  context: null,
+  fallbackTitle: null,
   busy: false,
   submitting: false,
   canAnalyze: false,
@@ -59,14 +63,20 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ refresh: []; analyze: []; recover: []; preview: []; review: []; discard: []; linkRepository: [] }>()
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
-const title = computed(() => props.localRecord?.title ?? props.detail?.request.title ?? '')
+const identity = computed(() => props.localRecord?.id ?? `#${props.detail?.request.number ?? props.context?.number ?? ''}`)
+const title = computed(() => {
+  const current = props.localRecord?.title ?? props.detail?.request.title
+  if (current !== undefined) return current
+  const fallback = props.fallbackTitle ?? ''
+  const prefix = `${identity.value} `
+  return fallback.startsWith(prefix) ? fallback.slice(prefix.length) : fallback === identity.value ? '' : fallback
+})
 const titleMatch = computed(() => title.value.match(REVIEW_TITLE_ISSUE_SUFFIX_PATTERN))
 const titleIssue = computed(() => titleMatch.value?.[1] ?? null)
 const titleText = computed(() => {
   const match = titleMatch.value
   return match === null ? title.value : title.value.slice(0, -match[0].length)
 })
-const identity = computed(() => props.localRecord?.id ?? `#${props.detail?.request.number ?? ''}`)
 const savedLabel = computed(() => props.draftNotice === REVIEW_DRAFT_COPY.persisted && props.draftSavedAt !== null
   ? REVIEW_DRAFT_COPY.savedAt(new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(props.draftSavedAt * REVIEW_DRAFT_TIMESTAMP_MS)))
   : props.draftNotice === REVIEW_DRAFT_COPY.persisted ? REVIEW_DRAFT_COPY.saved : REVIEW_DRAFT_COPY.sessionOnly)
@@ -98,12 +108,13 @@ const selectedIssueRepository = computed({
       </GcReviewHeaderActions>
     </div>
     <p v-if="detail" class="review-meta">
-      {{ detail.request.author }} · <GcBranchChip :name="detail.request.sourceBranch" /> → <GcBranchChip :name="detail.request.targetBranch" />
+      <span v-if="context">{{ context.fullPath }} · </span>{{ detail.request.author }} · <GcBranchChip :name="detail.request.sourceBranch" /> → <GcBranchChip :name="detail.request.targetBranch" />
       <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
     </p>
     <p v-else-if="localRecord" class="review-meta">
       <GcOidToken :oid="localRecord.base_oid" mode="short" /> → <GcOidToken :oid="localRecord.head_oid" mode="short" /> · <GcStatusPill tone="neutral" :label="LOCAL_PULL_REQUEST_COPY.state[localRecord.state]" />
     </p>
+    <p v-else-if="context" class="review-meta">{{ context.fullPath }}</p>
     <div class="review-supporting-meta">
       <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken @copy-error="reportOidCopyFailure" :oid="detail.request.headOid" /></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <GcOidToken :oid="localRecord.base_oid" mode="short" /></span>

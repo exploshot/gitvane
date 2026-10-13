@@ -51,7 +51,7 @@ describe('browser sign-in lifecycle', () => {
     const toasts = useToastStore()
     const otherConnectionId = 'github|account-2'
     const pending = (connectionId: string) => ({ connectionId, detail: 'waiting for approval',
-      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true })
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
       accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
     } })

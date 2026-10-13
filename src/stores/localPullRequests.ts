@@ -214,7 +214,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         if (result.data.kind === 'Refused') {
           const details = localPullRequestReadRefusal(result.data.data.reason)
-          fail(LOCAL_PULL_REQUEST_COPY.loadFailed, details)
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed(details), details)
           return false
         }
         this.records = markRaw(result.data.data.records)
@@ -223,7 +223,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return true
       } catch (reason: unknown) {
         if (generation === this.generation && repoPath === this.repoPath) {
-          fail(LOCAL_PULL_REQUEST_COPY.loadFailed, errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed))
+          const details = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed(details), details)
         } else tasks.abandon(taskId)
         return false
       } finally {

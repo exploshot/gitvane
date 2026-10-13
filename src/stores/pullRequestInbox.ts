@@ -31,11 +31,13 @@ import {
   PR_INBOX_STALE_REASON_COPY,
   PR_INBOX_SYNC_ERROR_TOAST_KEY,
   PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
+  prInboxAccountMessageKey,
   providerFailureCopy,
 } from '@/constants/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useMessagesStore } from '@/stores/messages'
+import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -54,8 +56,16 @@ import type {
 
 function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   const messages = useMessagesStore()
+  const providers = useProvidersStore()
   for (const status of pages.flatMap(page => page.accounts)) {
-    const subject = JSON.stringify([status.connectionId, status.bucket])
+    const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
+    if (status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
+      && providers.unavailable.some(account => account.connectionId === status.connectionId
+        && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
+      messages.dismissKey(subject)
+      useToastStore().remove(subject)
+      continue
+    }
     if (status.state.kind === 'failed') {
       const reason = status.state.reason
       messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },

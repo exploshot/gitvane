@@ -15,7 +15,6 @@ import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaiting
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { retryCredentialStore } from '@/api/credentialStore'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
@@ -51,17 +50,17 @@ const localSelected = ref(false)
 const filtersOpen = ref(false)
 const filterTrigger = ref<InstanceType<typeof GcButton> | null>(null)
 const {
-  bucket, rows, counts, loading, error, errorCode, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
+  bucket, rows, counts, loading, error, statusRefreshError, accountStatuses, neverSyncedAccounts, failedAccounts,
   accountTruncated, filter, filterFields, savedFilterId, savedFilters, pendingSaveCount,
   hiddenCount,
 } = storeToRefs(store)
 const providerStore = useProvidersStore()
 const { accounts, accountsLoading } = storeToRefs(providerStore)
-const providerCredentialUnavailable = computed(() => providerStore.accountLoadCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
-  || providerStore.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE))
+const providerCredentialUnavailable = computed(() => providerStore.accountStates.some(state => state.kind === 'credentialPending'))
+const inboxCredentialPending = computed(() => accountStatuses.value.some(status => status.state.kind === 'credentialPending'))
 const credentialStoreWaiting = computed(() => !accountsLoading.value && (
   (accounts.value.length === 0 && providerCredentialUnavailable.value)
-  || (rows.value.length === 0 && errorCode.value === CREDENTIAL_STORE_UNAVAILABLE_CODE)
+  || (rows.value.length === 0 && inboxCredentialPending.value)
 ))
 useCredentialStoreFocusRetry(() => credentialStoreWaiting.value, () => store.load())
 const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')
@@ -85,7 +84,8 @@ function selectProvider(selected: typeof bucket.value): void {
   void store.selectBucket(selected)
 }
 function retrySavedAccounts(): Promise<void> {
-  return retryCredentialStore(() => providerCredentialUnavailable.value ? providerStore.loadAccounts() : store.load())
+  return retryCredentialStore(() => providerCredentialUnavailable.value || inboxCredentialPending.value
+    ? providerStore.loadAccounts() : store.load())
 }
 function openLocal(id: string, title: string): void {
   const path = repository.repoPath

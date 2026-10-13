@@ -61,7 +61,7 @@ describe('GcPullRequestsView', () => {
     const providers = useProvidersStore()
     mockCommands.listProviderAccounts.mockResolvedValueOnce(ok({ accounts: [], unavailable: [{
       connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,
-      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending',
     }] }))
     await providers.loadAccounts()
     expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
@@ -80,7 +80,7 @@ describe('GcPullRequestsView', () => {
     const providers = useProvidersStore()
     mockCommands.listProviderAccounts.mockResolvedValueOnce(ok({ accounts: [], unavailable: [{
       connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,
-      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending',
     }] }))
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
@@ -121,7 +121,7 @@ describe('GcPullRequestsView', () => {
   it('shows one keychain state in the inbox and retries saved accounts from its action', async () => {
     mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [{
       connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,
-      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending',
     }] }))
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
@@ -135,6 +135,22 @@ describe('GcPullRequestsView', () => {
     await flushPromises()
     expect(retryCredentialStore).toHaveBeenCalledTimes(1)
     expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['locked', CREDENTIAL_STORE_COPY.locked],
+    ['denied', CREDENTIAL_STORE_COPY.denied],
+  ] as const)('shows %s credential copy without the approval state', async (reason, copy) => {
+    mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [{
+      connectionId: account.connectionId, detail: `credential store unavailable: ${reason}`,
+      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: reason,
+    }] }))
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
+      .toMatchObject([{ text: copy }])
   })
   it('shows a visible header with creation and refresh actions', async () => {
     const wrapper = mount(GcPullRequestsView)
@@ -173,6 +189,26 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.get('[data-bucket="local"] [data-ui="pr-inbox.count"]').text()).toBe('1')
     await wrapper.get('[data-ui="pr-inbox.row"]').trigger('click')
     expect(useShellStore().activeView).toBe('review')
+  })
+
+  it('loads local pull requests while provider credentials wait for approval', async () => {
+    mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [{
+      connectionId: account.connectionId, detail: CREDENTIAL_STORE_COPY.unavailable,
+      canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending',
+    }] }))
+    const record = { repository_identity: 'repository-1', id: 'local-review-1', title: 'Review local changes',
+      state: 'open' as const, base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40), revision: 0, revision_oid: 'c'.repeat(40) }
+    mockCommands.listLocalPullRequests.mockResolvedValue(ok({ kind: 'Listed', data: { records: [record] } }))
+    useRepositoryStore().repoPath = '/work/repository'
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(mockCommands.listLocalPullRequests).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(true)
+    await wrapper.get('[data-bucket="local"]').trigger('click')
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-bucket="local"] [data-ui="pr-inbox.count"]').text()).toBe('1')
+    expect(useToastStore().items.some(item => item.key === `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:/work/repository`)).toBe(false)
   })
 
   it('ignores a completed local pull request create after switching repositories', async () => {

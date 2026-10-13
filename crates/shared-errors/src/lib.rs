@@ -120,7 +120,8 @@ pub enum TransportCause {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub enum CredentialStoreUnavailableReason {
     Locked,
     PromptPending,

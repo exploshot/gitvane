@@ -60,6 +60,17 @@ describe('GcReviewHeader', () => {
     expect(wrapper.get('.review-autosave-badge').attributes('title')).toBe(REVIEW_DRAFT_COPY.persisted)
   })
 
+  it('shows the tab title, number, and repository before provider details load', () => {
+    const wrapper = mount(GcReviewHeader, { props: {
+      context: { connectionId: 'github|account', remoteId: 'repository', fullPath: 'owner/repository', number: 7 },
+      fallbackTitle: '#7 Review title',
+    } })
+
+    expect(wrapper.get('.review-number').text()).toBe('#7')
+    expect(wrapper.get('.review-title-text').text()).toBe('Review title')
+    expect(wrapper.get('.review-meta').text()).toBe('owner/repository')
+  })
+
   it('keeps provider review actions in one header group and one overflow menu', async () => {
     const wrapper = mount(GcReviewHeader, {
       props: { detail, hasDraft: true, draftCount: 2, canDiscard: true },

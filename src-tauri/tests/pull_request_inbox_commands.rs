@@ -31,7 +31,7 @@ use providers::contract::{
 use providers::transport::conditional::{InboxSignalPoll, ValidatorCapture};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::RateLimit;
-use shared_errors::{Error, Result};
+use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind as ProfileKind, ProviderProfile,
     ProviderTokenKind,
@@ -195,10 +195,20 @@ impl PrInboxChangeSink for RecordingSink {
 #[derive(Default)]
 struct Credentials {
     present: Mutex<HashSet<String>>,
+    pending: Mutex<HashSet<String>>,
+    unavailable: Mutex<HashMap<String, CredentialStoreUnavailableReason>>,
 }
 
 impl ApiCredentialStore for Credentials {
     fn load(&self, scope: &AccountScope) -> Result<ApiToken> {
+        if let Some(reason) = self.unavailable.lock().unwrap().get(&scope.id()) {
+            return Err(Error::CredentialStoreUnavailable { reason: *reason });
+        }
+        if self.pending.lock().unwrap().contains(&scope.id()) {
+            return Err(Error::CredentialStoreUnavailable {
+                reason: CredentialStoreUnavailableReason::PromptPending,
+            });
+        }
         if !self.present.lock().unwrap().contains(&scope.id()) {
             return Err(Error::Provider {
                 provider: "fixture".into(),
@@ -214,6 +224,46 @@ impl ApiCredentialStore for Credentials {
     fn disconnect(&self, scope: &AccountScope) -> Result<()> {
         self.present.lock().unwrap().remove(&scope.id());
         Ok(())
+    }
+}
+
+#[tokio::test]
+async fn locked_and_denied_credentials_keep_typed_failure_and_are_not_pending() {
+    for reason in
+        [CredentialStoreUnavailableReason::Locked, CredentialStoreUnavailableReason::Denied]
+    {
+        let directory = TempDir::new().unwrap();
+        let database = sql_store(&directory);
+        let account = profile(7);
+        let connection_id = account.account.connection_id.clone();
+        store::put_provider_profile(&database, &account).unwrap();
+        let sql = sql_store(&directory);
+        let credentials = Arc::new(Credentials::default());
+        credentials.unavailable.lock().unwrap().insert(connection_id.clone(), reason);
+        let service =
+            ProviderService::with_credentials(Arc::clone(&database), Arc::clone(&sql), credentials)
+                .unwrap();
+
+        let listing = service.accounts().await.unwrap();
+        assert_eq!(listing.unavailable.len(), 1);
+        assert_eq!(listing.unavailable[0].error_code, "credential_store_unavailable");
+        assert_eq!(
+            listing.unavailable[0].detail,
+            format!("credential store unavailable: {reason}")
+        );
+        assert_eq!(listing.unavailable[0].credential_store_reason, Some(reason));
+        let serialized = serde_json::to_value(&listing.unavailable[0]).unwrap();
+        let expected_reason = match reason {
+            CredentialStoreUnavailableReason::Locked => "locked",
+            CredentialStoreUnavailableReason::Denied => "denied",
+            CredentialStoreUnavailableReason::PromptPending => "promptPending",
+        };
+        assert_eq!(serialized["credentialStoreReason"], expected_reason);
+        assert!(matches!(service.connection(&connection_id).await,
+            Err(Error::CredentialStoreUnavailable { reason: observed }) if observed == reason));
+        let reconnect = service.reconnect_required().await.unwrap();
+        assert_eq!(reconnect.len(), 1);
+        assert!(!reconnect[0].credential_pending);
     }
 }
 
@@ -428,8 +478,13 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
         ReconnectAccount {
             connection_id: "reconnect".into(),
             provider_account_id: Some(reconnect_id),
+            credential_pending: true,
         },
-        ReconnectAccount { connection_id: "unregistered".into(), provider_account_id: None },
+        ReconnectAccount {
+            connection_id: "unregistered".into(),
+            provider_account_id: None,
+            credential_pending: false,
+        },
     ];
 
     let summary =
@@ -452,7 +507,8 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
             "unauthenticated" => {
                 PrInboxAccountState::Failed { reason: PrInboxStaleReason::Authentication }
             }
-            "reconnect" | "unregistered" => PrInboxAccountState::ReconnectRequired,
+            "reconnect" => PrInboxAccountState::CredentialPending,
+            "unregistered" => PrInboxAccountState::ReconnectRequired,
             other => panic!("unexpected account {other}"),
         };
         assert_eq!(status.state, expected, "{}", status.connection_id);
@@ -462,13 +518,19 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
         .iter()
         .filter(|status| status.state == PrInboxAccountState::ReconnectRequired)
         .collect();
-    assert_eq!(reconnect_statuses.len(), reconnect.len());
+    assert_eq!(
+        reconnect_statuses.len(),
+        reconnect.iter().filter(|account| !account.credential_pending).count()
+    );
+    assert!(!reconnect_statuses.is_empty());
     assert!(reconnect_statuses.iter().all(|status| status.bucket.is_none()));
     let unregistered =
         reconnect_statuses.iter().find(|status| status.connection_id == "unregistered").unwrap();
     assert!(unregistered.provider_account_id.is_none());
     let registered =
-        reconnect_statuses.iter().find(|status| status.connection_id == "reconnect").unwrap();
+        summary.accounts.iter().find(|status| status.connection_id == "reconnect").unwrap();
+    assert_eq!(registered.state, PrInboxAccountState::CredentialPending);
+    assert!(registered.bucket.is_none());
     assert_eq!(registered.provider_account_id.as_deref(), Some(reconnect_id_text.as_str()));
 
     let connected: Vec<InboxAccountId> =
@@ -1025,6 +1087,7 @@ async fn restored_account_without_credentials_is_reported_as_reconnect_required(
     let registered = register_account(&sql, "7").await;
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(9).account.connection_id);
+    credentials.pending.lock().unwrap().insert(profile(8).account.connection_id);
     let service =
         ProviderService::with_credentials(Arc::clone(&database), Arc::clone(&sql), credentials)
             .unwrap();
@@ -1039,14 +1102,17 @@ async fn restored_account_without_credentials_is_reported_as_reconnect_required(
         ReconnectAccount {
             connection_id: profile(7).account.connection_id,
             provider_account_id: Some(registered),
+            credential_pending: false,
         },
         ReconnectAccount {
             connection_id: profile(8).account.connection_id,
             provider_account_id: None,
+            credential_pending: true,
         },
         ReconnectAccount {
             connection_id: deep_path_profile(10).account.connection_id,
             provider_account_id: None,
+            credential_pending: false,
         },
     ];
     assert_eq!(reconnect.len(), expected_reconnect.len());

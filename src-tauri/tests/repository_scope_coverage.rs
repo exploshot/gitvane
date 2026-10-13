@@ -114,6 +114,18 @@ const REMOTE_CONTROL_COMMANDS: [(&str, &str, &str, &str, bool); 4] = [
     ("list_remote_worker_profiles", "list_worker_profiles", "ListProfiles", "request", false),
     ("launch_remote_worker", "launch_worker", "Launch", "request_bound", false),
 ];
+const REMOTE_PROVISION_COMMAND: &str = "provision_remote_worker_resources";
+const REMOTE_PROVISION_HELPER: &str = "provision_worker_resources";
+const REMOTE_ROUTE_TYPE: &str = "RemoteRoute";
+const REMOTE_ADMISSION_METHOD: &str = "admit_repository";
+const REMOTE_REGISTRY_LOOKUP: &str = "session_key_for_endpoint";
+const REMOTE_ROUTE_BINDING: &str = "route";
+const REMOTE_WINDOW_BINDING: &str = "window";
+const REMOTE_ENDPOINT_BINDING: &str = "endpoint";
+const REMOTE_SELF_BINDING: &str = "self";
+const REMOTE_SERVICE_FIELD: &str = "service";
+const REMOTE_SERVICE_SLOT: &str = "0";
+const REMOTE_REGISTRY_FIELD: &str = "registry";
 const REMOTE_ROUTING_SOURCE: &str = "src/remote_routing.rs";
 const REMOTE_WORKER_CORE_SOURCE: &str = "../crates/gitvane-core/src/remote_connections.rs";
 const REMOTE_SERVICE_SOURCE: &str = "src/remote_connection_service.rs";
@@ -169,8 +181,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 70;
-const TYPED_READ_COMMANDS: usize = 39;
+const READ_REGISTRY_COMMANDS: usize = 71;
+const TYPED_READ_COMMANDS: usize = 40;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
@@ -192,6 +204,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "FileBlame",
     "FileHistory",
     "GraphPage",
+    "GraphRefsPage",
     "HistorySearch",
     "HistoryPurges",
     "HistorySize",
@@ -216,6 +229,8 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
 const CLI_TYPED_READ_COMMANDS: usize = 19;
+const CLI_LOG_PAGE_VARIANT: &str = "LogPage";
+const CLI_LOG_PAGE_BUILDER: &str = "checked_log_operation";
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
@@ -1266,6 +1281,12 @@ const CORE_ISSUE_TRACKER_SOURCE: &str = "../crates/gitvane-core/src/issue_tracke
 const CORE_ISSUE_TRACKER_MODULE: &str = "issue_trackers";
 const CORE_ADMITTED_SUFFIX: &str = "_admitted";
 const CORE_ADMISSION_PARAMETER: &str = "admitted";
+const JIRA_ACTION_COMMANDS: [&str; 4] = [
+    "get_jira_transitions",
+    "transition_jira_issue",
+    "comment_on_jira_issue",
+    "link_jira_pull_request",
+];
 
 thread_local! {
     static STACK_HELPER_BODIES: BTreeMap<String, Block> = {
@@ -4096,6 +4117,8 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     dispatched.extend(delegated);
     dispatched.extend(verified_agent_run_scoped_commands(&universe));
     dispatched.extend(verified_phase4_scoped_commands(&universe));
+    dispatched.extend(verified_jira_admitted_commands(&universe.commands).0);
+    dispatched.insert(verified_remote_provision_command(&universe));
     verified_local_check_command(&universe);
     dispatched.insert(RUN_LOCAL_CHECKS_COMMAND.to_owned());
     dispatched.extend(verified_agent_tooling_scoped_commands(&universe));
@@ -5669,7 +5692,24 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
             .unwrap_or_else(|| panic!("CLI read helper {helper} missing from {source}"));
         let mut cli_calls = OrderedReadCalls::default();
         cli_calls.visit_block(&cli_helper.block);
-        assert!(cli_calls.variants.contains(variant), "{helper} must read {variant}");
+        if variant == CLI_LOG_PAGE_VARIANT {
+            assert!(cli_calls.calls.iter().any(|call| call == CLI_LOG_PAGE_BUILDER));
+            let builder = cli
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    syn::Item::Fn(function) if function.sig.ident == CLI_LOG_PAGE_BUILDER => {
+                        Some(function)
+                    }
+                    _ => None,
+                })
+                .expect("CLI log page builder");
+            let mut builder_calls = OrderedReadCalls::default();
+            builder_calls.visit_block(&builder.block);
+            assert!(builder_calls.variants.contains(variant));
+        } else {
+            assert!(cli_calls.variants.contains(variant), "{helper} must read {variant}");
+        }
         assert!(cli_calls.calls.iter().any(|call| call == "read"));
     }
     let stash = parse("../crates/cli/src/commands/stash.rs");
@@ -6658,6 +6698,137 @@ fn remote_control_commands_keep_the_window_grant_boundary() {
     assert_eq!(verified_remote_control_commands().len(), REMOTE_CONTROL_COMMANDS.len());
 }
 
+fn verified_remote_provision_command(universe: &Universe) -> String {
+    let (signature, block) = &universe.commands[REMOTE_PROVISION_COMMAND];
+    assert!(takes_repository_path(signature));
+    let mut command_calls = RemoteControlCalls::default();
+    command_calls.visit_block(block);
+    let matching: Vec<_> = command_calls
+        .qualified
+        .iter()
+        .filter(|call| called_name(&call.func).as_deref() == Some(REMOTE_PROVISION_HELPER))
+        .collect();
+    let [command_call] = matching.as_slice() else {
+        panic!("{REMOTE_PROVISION_COMMAND} must call {REMOTE_PROVISION_HELPER} once")
+    };
+    assert_eq!(command_call.args.len(), 2);
+    assert!(matches!(&command_call.args[0], Expr::Call(route) if is_route_constructor(route)));
+    assert!(forwards_binding(&command_call.args[1], REPOSITORY_PATH_PARAMETER));
+    assert!(matches!(block.stmts.as_slice(), [syn::Stmt::Expr(Expr::Await(awaited), None)]
+        if matches!(awaited.base.as_ref(), Expr::Call(tail) if tail == *command_call)));
+    let callers: Vec<_> = universe
+        .commands
+        .iter()
+        .filter(|(_, (_, body))| {
+            let mut calls = RemoteControlCalls::default();
+            calls.visit_block(body);
+            calls
+                .qualified
+                .iter()
+                .any(|call| called_name(&call.func).as_deref() == Some(REMOTE_PROVISION_HELPER))
+        })
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(callers, [REMOTE_PROVISION_COMMAND]);
+
+    let routing = parse(REMOTE_ROUTING_SOURCE);
+    let routing_functions = free_functions(&routing);
+    let helper = routing_functions[REMOTE_PROVISION_HELPER];
+    assert!(takes_repository_path(&helper.sig));
+    let mut helper_calls = IdentityCommandCalls::default();
+    helper_calls.visit_block(&helper.block);
+    let admissions: Vec<_> =
+        helper_calls.methods.iter().filter(|call| call.method == REMOTE_ADMISSION_METHOD).collect();
+    let [admission] = admissions.as_slice() else {
+        panic!("{REMOTE_PROVISION_HELPER} must admit the repository once")
+    };
+    assert!(is_ident(&admission.receiver, REMOTE_ROUTE_BINDING));
+    assert!(matches!(admission.args.first(), Some(path)
+        if admission.args.len() == 1 && forwards_binding(path, REPOSITORY_PATH_PARAMETER)));
+    assert!(helper.block.stmts.iter().any(|statement| matches!(statement,
+        syn::Stmt::Expr(Expr::Try(check), Some(_))
+            if matches!(check.expr.as_ref(), Expr::MethodCall(call) if call == *admission))));
+    let provisions: Vec<_> =
+        helper_calls.methods.iter().filter(|call| call.method == REMOTE_PROVISION_HELPER).collect();
+    let [provision] = provisions.as_slice() else {
+        panic!("{REMOTE_PROVISION_HELPER} must call the service once")
+    };
+    assert_eq!(field_chain(&provision.receiver), [REMOTE_ROUTE_BINDING, REMOTE_SERVICE_FIELD]);
+    assert!(matches!(provision.args.first(), Some(window)
+        if provision.args.len() == 2 && forwards_binding(window, REMOTE_WINDOW_BINDING)));
+    assert!(forwards_binding(&provision.args[1], REPOSITORY_PATH_PARAMETER));
+    let mut ordered = OrderedReadCalls::default();
+    ordered.visit_block(&helper.block);
+    let admit_index = ordered
+        .calls
+        .iter()
+        .position(|name| name == REMOTE_ADMISSION_METHOD)
+        .expect("repository admission call");
+    let provision_index = ordered
+        .calls
+        .iter()
+        .position(|name| name == REMOTE_PROVISION_HELPER)
+        .expect("service provision call");
+    assert!(admit_index < provision_index);
+
+    let route_admission = impl_method(&routing, REMOTE_ROUTE_TYPE, REMOTE_ADMISSION_METHOD);
+    let mut route_calls = IdentityCommandCalls::default();
+    route_calls.visit_block(&route_admission.block);
+    let forwarded: Vec<_> =
+        route_calls.methods.iter().filter(|call| call.method == REMOTE_ADMISSION_METHOD).collect();
+    let [forwarded] = forwarded.as_slice() else {
+        panic!("{REMOTE_ROUTE_TYPE} must delegate repository admission once")
+    };
+    assert_eq!(field_chain(&forwarded.receiver), [REMOTE_SELF_BINDING, REMOTE_SERVICE_FIELD]);
+    assert!(matches!(forwarded.args.first(), Some(window)
+        if forwarded.args.len() == 2 && forwards_binding(window, REMOTE_WINDOW_BINDING)));
+    assert!(forwards_binding(&forwarded.args[1], REMOTE_ENDPOINT_BINDING));
+    assert!(matches!(route_admission.block.stmts.last(),
+        Some(syn::Stmt::Expr(Expr::MethodCall(mapped), None))
+            if mapped.method == AUTHORITY_REFUSAL_MAPPING
+                && matches!(mapped.receiver.as_ref(), Expr::MethodCall(call) if call == *forwarded)));
+
+    let service = parse(REMOTE_SERVICE_SOURCE);
+    let service_admission = impl_method(&service, REMOTE_SERVICE_TYPE, REMOTE_ADMISSION_METHOD);
+    assert!(matches!(service_admission.block.stmts.first(),
+        Some(syn::Stmt::Expr(Expr::Try(check), Some(_)))
+            if is_self_window_call(&check.expr, AUTHORITY_CHOKEPOINT)));
+    let service_provision = impl_method(&service, REMOTE_SERVICE_TYPE, REMOTE_PROVISION_HELPER);
+    assert!(matches!(service_provision.block.stmts.first(),
+        Some(syn::Stmt::Expr(Expr::Try(check), Some(_)))
+            if is_self_window_call(&check.expr, AUTHORITY_CHECK)));
+    let mut service_calls = IdentityCommandCalls::default();
+    service_calls.visit_block(&service_provision.block);
+    let registry_lookups: Vec<_> =
+        service_calls.methods.iter().filter(|call| call.method == REMOTE_REGISTRY_LOOKUP).collect();
+    let [registry_lookup] = registry_lookups.as_slice() else {
+        panic!("{REMOTE_PROVISION_HELPER} must look up the repository session")
+    };
+    assert_eq!(
+        field_chain(&registry_lookup.receiver),
+        [REMOTE_SELF_BINDING, REMOTE_SERVICE_SLOT, REMOTE_REGISTRY_FIELD]
+    );
+    let mut service_order = OrderedReadCalls::default();
+    service_order.visit_block(&service_provision.block);
+    let authority_index = service_order
+        .calls
+        .iter()
+        .position(|name| name == AUTHORITY_CHECK)
+        .expect("service authority call");
+    let registry_index = service_order
+        .calls
+        .iter()
+        .position(|name| name == REMOTE_REGISTRY_LOOKUP)
+        .expect("registry lookup call");
+    assert!(authority_index < registry_index);
+    REMOTE_PROVISION_COMMAND.to_owned()
+}
+
+#[test]
+fn remote_provision_command_keeps_the_repository_grant_boundary() {
+    assert_eq!(verified_remote_provision_command(&universe()), REMOTE_PROVISION_COMMAND);
+}
+
 fn forwards_binding(expr: &Expr, name: &str) -> bool {
     match expr {
         Expr::Reference(reference) => forwards_binding(reference.expr.as_ref(), name),
@@ -7276,6 +7447,72 @@ fn admission_helpers_are_traced_only_by_their_local_name() {
     assert!(!EngineScan::of_block(&qualified).dispatches);
 }
 
+fn verified_jira_admitted_commands(
+    commands: &BTreeMap<String, (Signature, Block)>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    #[derive(Default)]
+    struct JiraBackendCalls(usize);
+
+    impl<'ast> Visit<'ast> for JiraBackendCalls {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "action"
+                && receiver_binding(&call.receiver).as_deref() == Some("backend")
+            {
+                self.0 += 1;
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+
+    #[derive(Default)]
+    struct JiraAdmittedCall {
+        calls: usize,
+        callbacks: usize,
+    }
+
+    impl<'ast> Visit<'ast> for JiraAdmittedCall {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if matches!(call.func.as_ref(), Expr::Path(path)
+                if path.path.segments.last().is_some_and(|part| part.ident == "jira_action_admitted"))
+            {
+                self.calls += 1;
+                self.callbacks += call
+                    .args
+                    .iter()
+                    .filter(|argument| {
+                        matches!(argument, Expr::Path(path)
+                        if path.path.is_ident("admitted_bindings"))
+                    })
+                    .count();
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+
+    let mut jira_commands = BTreeSet::new();
+    for (name, (signature, block)) in commands {
+        let mut calls = JiraBackendCalls::default();
+        calls.visit_block(block);
+        if calls.0 > 0 {
+            assert_eq!(calls.0, 1, "{name} must invoke the Jira backend once");
+            assert!(takes_repository_path(signature), "{name} must be repository scoped");
+            jira_commands.insert(name.clone());
+        }
+    }
+    assert_eq!(jira_commands.len(), JIRA_ACTION_COMMANDS.len());
+    assert_eq!(jira_commands, BTreeSet::from(JIRA_ACTION_COMMANDS.map(str::to_owned)));
+    let issue_commands = parse(ISSUE_TRACKER_COMMANDS_MODULE);
+    let jira_backend = impl_method(&issue_commands, "LiveJiraCommandBackend", "action");
+    let mut jira_admission = JiraAdmittedCall::default();
+    jira_admission.visit_block(&jira_backend.block);
+    assert_eq!((jira_admission.calls, jira_admission.callbacks), (1, 1));
+    assert!(EngineScan::of_block(&jira_backend.block).dispatches);
+    let mut backend_references = CoreAdmittedReferences::default();
+    backend_references.visit_block(&jira_backend.block);
+    assert_eq!(backend_references.names, BTreeSet::from(["jira_action_admitted".to_owned()]));
+    (jira_commands, backend_references.names)
+}
+
 #[test]
 fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindings() {
     let library = scan_library();
@@ -7330,6 +7567,8 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         "these commands hand {CORE_ISSUE_TRACKER_MODULE} an admission callback that never reaches \
          the grant chokepoint: {undispatched:?}"
     );
+
+    referenced.extend(verified_jira_admitted_commands(&commands.items).1);
 
     let core = parse(CORE_ISSUE_TRACKER_SOURCE);
     let admitted: BTreeMap<String, &syn::ItemFn> = free_functions(&core)

@@ -1126,7 +1126,7 @@ export class Ci {
 
   private async historyIndexTestsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'jobs::', 'graph_cache::'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'jobs::', 'graph_cache::', 'read_lane_isolation::'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'history_stream::', 'first_parent_history::', 'seed_header_snapshot::', 'initial_commit_graph::'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--lib', 'history_topology::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'store_integration', '--', 'commit_index::'])

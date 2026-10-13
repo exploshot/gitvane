@@ -760,16 +760,27 @@ pub async fn execute_read_in_lane(
     let issued_at = Instant::now();
     let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
+    let refresh_admission = match operation.kind() {
+        GitOperationKind::Refresh => Some(scope.admit(&path)?),
+        _ => None,
+    };
+    let repository = match refresh_admission.as_ref() {
+        Some(admission) => admission.common().to_path_buf(),
+        None => path.clone(),
+    };
     scheduler
         .run_read_in_lane_started(
             operation.kind(),
             lane,
-            Some(path.clone()),
+            Some(repository),
             job,
             issued_at,
             move |context| {
                 context.checkpoint()?;
-                let admission = Arc::new(scope.admit(&path)?);
+                let admission = Arc::new(match refresh_admission {
+                    Some(admission) => admission,
+                    None => scope.admit(&path)?,
+                });
                 let authority = ReadAuthority::new(scope, admission, HistoryOwner::in_process());
                 authority.scope.validate_repository_admission(&authority.admission)?;
                 context.checkpoint()?;

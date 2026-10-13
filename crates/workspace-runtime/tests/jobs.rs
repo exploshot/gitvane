@@ -36,6 +36,7 @@ const OPEN_REPOSITORY_DEADLINE: Duration = Duration::from_secs(30);
 const OPEN_REPOSITORY_REMOTE_URL: &str = "https://example.test/repository";
 const BOUNDED_LANE_WAITERS: usize = 4;
 const FIFO_RECORD_CAPACITY: usize = 5;
+const REFRESH_EXCLUSION_STRESS_CASES: usize = 16;
 
 #[derive(Debug)]
 struct PanickingResult;
@@ -845,8 +846,15 @@ async fn admission_waiters_preserve_fifo_within_each_lane() {
         result_bytes: 1024,
     })
     .unwrap();
-    let (held, started, release) =
+    let (held_interactive, started, release_interactive) =
         hold_read(scheduler.clone(), GitOperationKind::Read, "priority", "priority-held");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let (held_background, started, release_background) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::BackgroundRead,
+        "priority-background",
+        "priority-background-held",
+    );
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
     let (sender, receiver) = mpsc::channel();
     let mut pending = Vec::new();
@@ -874,8 +882,10 @@ async fn admission_waiters_preserve_fifo_within_each_lane() {
         }).await.unwrap();
     }
     assert_eq!(pending.len(), 4);
-    release.send(()).unwrap();
-    held.await.unwrap().unwrap();
+    release_interactive.send(()).unwrap();
+    release_background.send(()).unwrap();
+    held_interactive.await.unwrap().unwrap();
+    held_background.await.unwrap().unwrap();
     for task in pending {
         tokio::time::timeout(DEADLINE, task).await.unwrap().unwrap().unwrap();
     }
@@ -1091,7 +1101,8 @@ fn hold_read_as(
         scheduler
             .run(kind, Some(repository), Some(id), move |_| {
                 entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE * 3).unwrap();
+                wait.recv_timeout(DEADLINE * 3)
+                    .map_err(|error| Error::Ipc { detail: error.to_string() })?;
                 Ok(())
             })
             .await
@@ -1132,11 +1143,11 @@ async fn failed_ledger_write_does_not_cancel_incumbent_read() {
     incumbent.await.unwrap().unwrap();
 }
 
-async fn assert_pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) {
+async fn assert_pending<T: std::fmt::Debug>(future: std::pin::Pin<&mut impl Future<Output = T>>) {
     let mut future = future;
-    poll_fn(|context| {
-        assert!(future.as_mut().poll(context).is_pending());
-        Poll::Ready(())
+    poll_fn(|context| match future.as_mut().poll(context) {
+        Poll::Pending => Poll::Ready(()),
+        Poll::Ready(value) => panic!("expected Pending, got Ready({value:?})"),
     })
     .await;
 }
@@ -1240,33 +1251,46 @@ async fn heavy_global_limit_and_repository_limit_survive_running_future_abort() 
 #[tokio::test]
 async fn refresh_keeps_mutation_exclusion_without_reserving_global_reads_while_queued() {
     let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let (mutation, started, release) =
-        hold_read(scheduler.clone(), GitOperationKind::Mutation, "a", "mutation-a");
-    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
-    let refreshed = Arc::new(AtomicBool::new(false));
-    let called = Arc::clone(&refreshed);
-    let mut refresh = Box::pin(scheduler.run(
-        GitOperationKind::Refresh,
-        Some(PathBuf::from("a")),
-        Some(job("refresh-a")),
-        move |_| {
-            called.store(true, Ordering::SeqCst);
-            Ok(())
-        },
-    ));
-    assert_pending(refresh.as_mut()).await;
-    assert!(!refreshed.load(Ordering::SeqCst));
-    tokio::time::timeout(
-        DEADLINE,
-        scheduler.run(GitOperationKind::Read, Some(PathBuf::from("b")), None, |_| Ok(())),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    release.send(()).unwrap();
-    mutation.await.unwrap().unwrap();
-    tokio::time::timeout(DEADLINE, refresh).await.unwrap().unwrap();
-    assert!(refreshed.load(Ordering::SeqCst));
+    for index in 0..REFRESH_EXCLUSION_STRESS_CASES {
+        let (mutation, started, release) = hold_read(
+            scheduler.clone(),
+            GitOperationKind::Mutation,
+            "a",
+            &format!("mutation-a-{index}"),
+        );
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        let held_admitted = scheduler.admitted_count();
+        assert!(held_admitted > 0);
+        let refreshed = Arc::new(AtomicBool::new(false));
+        let called = Arc::clone(&refreshed);
+        let refresh_job = job(&format!("refresh-a-{index}"));
+        let mut refresh = Box::pin(scheduler.run(
+            GitOperationKind::Refresh,
+            Some(PathBuf::from("a")),
+            Some(refresh_job.clone()),
+            move |_| {
+                called.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        ));
+        assert_pending(refresh.as_mut()).await;
+        assert_eq!(scheduler.admitted_count(), held_admitted);
+        assert!(matches!(scheduler.poll(&refresh_job).unwrap().phase, JobPhase::Queued));
+        assert!(!refreshed.load(Ordering::SeqCst));
+        tokio::time::timeout(
+            DEADLINE,
+            scheduler.run(GitOperationKind::Read, Some(PathBuf::from("b")), None, |_| Ok(())),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(scheduler.admitted_count(), held_admitted);
+        assert!(!refreshed.load(Ordering::SeqCst));
+        release.send(()).unwrap();
+        mutation.await.unwrap().unwrap();
+        tokio::time::timeout(DEADLINE, refresh).await.unwrap().unwrap();
+        assert!(refreshed.load(Ordering::SeqCst));
+    }
 }
 
 #[tokio::test]

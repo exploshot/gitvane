@@ -80,6 +80,7 @@ async loadRecentRepositories(profile: RecentRepositoryProfile, legacyEntries: Re
 async replaceRecentRepositories(profile: RecentRepositoryProfile, entries: RecentRepositoryEntry[]) : Promise<Result<null, IpcError>> {
 async listIssueTrackerConnections() : Promise<Result<TrackerConnection[], IpcError>> {
 async connectIssueTracker(connection: TrackerConnection, accessToken: string) : Promise<Result<TrackerConnectOutcome, IpcError>> {
+async connectJiraIssueTracker(connection: TrackerConnection, email: string, accessToken: string) : Promise<Result<TrackerConnectOutcome, IpcError>> {
 async disconnectIssueTracker(connection: TrackerConnection) : Promise<Result<null, IpcError>> {
 async getIssueTrackerBindings(repoPath: string, refresh: boolean) : Promise<Result<RepositoryTrackerBindingsOutcome, IpcError>> {
 async putIssueTrackerBinding(binding: RepositoryTrackerBinding) : Promise<Result<null, IpcError>> {
@@ -89,6 +90,10 @@ async listAssignedIssueTrackerIssues(repoPath: string, connectionId: string, pro
 async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
 async getIssueTrackerAsset(repoPath: string, connectionId: string, issueId: string, assetId: string) : Promise<Result<number[], IpcError>> {
 async openIssueTrackerIssue(repoPath: string, connectionId: string, issueId: string) : Promise<Result<null, IpcError>> {
+async getJiraTransitions(repoPath: string, connectionId: string, issueId: string) : Promise<Result<JiraTransition[], IpcError>> {
+async transitionJiraIssue(repoPath: string, connectionId: string, issueId: string, transitionId: string) : Promise<Result<null, IpcError>> {
+async commentOnJiraIssue(repoPath: string, connectionId: string, issueId: string, body: string) : Promise<Result<null, IpcError>> {
+async linkJiraPullRequest(repoPath: string, connectionId: string, issueId: string, url: string, title: string) : Promise<Result<null, IpcError>> {
 async connectProvider(request: ProviderConnectRequest) : Promise<Result<ProviderAccountView, IpcError>> {
 async listProviderAccounts() : Promise<Result<ProviderAccountListing, IpcError>> {
 async retryCredentialStore() : Promise<Result<null, IpcError>> {

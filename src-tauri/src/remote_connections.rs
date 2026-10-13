@@ -280,12 +280,12 @@ fn remember_grant(owners: &mut Vec<Weak<()>>, owner: &Arc<()>) {
         owners.push(Arc::downgrade(owner));
     }
 }
-#[derive(Default)]
 struct ConnectedResources {
     resource_bundle_status: ResourceBundleStatus,
     connected_destination: Option<RemoteDeploymentTarget>,
 }
 
+#[derive(Default)]
 pub struct RemoteConnections {
     state: Arc<Mutex<Connections>>,
     observer: AsyncMutex<Option<JoinHandle<ConnectResult<()>>>>,

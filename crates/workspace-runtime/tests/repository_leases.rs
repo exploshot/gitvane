@@ -5,8 +5,12 @@ use agents::{
     RepositoryLeaseHolder, RepositoryLeasePermit,
 };
 #[cfg(feature = "lease-test-support")]
+use sha2::{Digest, Sha256};
+#[cfg(feature = "lease-test-support")]
 use std::io::BufRead;
 use std::io::{Read, Write};
+#[cfg(feature = "lease-test-support")]
+use std::os::unix::fs::FileExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -21,6 +25,92 @@ use workspace_runtime::repository_scope::{
 };
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+#[cfg(feature = "lease-test-support")]
+const LOCK_SLOT_SIZE: usize = 2048;
+#[cfg(feature = "lease-test-support")]
+const CONTROL_HEADER_SIZE: usize = 512;
+#[cfg(feature = "lease-test-support")]
+const LENGTH_SIZE: usize = size_of::<u32>();
+#[cfg(feature = "lease-test-support")]
+const DIGEST_SIZE: usize = 32;
+
+#[cfg(feature = "lease-test-support")]
+type LeaseTestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[cfg(feature = "lease-test-support")]
+fn change_stored_devices(value: &mut serde_json::Value) -> LeaseTestResult<usize> {
+    match value {
+        serde_json::Value::Object(fields)
+            if fields.contains_key("dev") && fields.contains_key("ino") =>
+        {
+            let device = fields
+                .get_mut("dev")
+                .ok_or_else(|| std::io::Error::other("lease device missing"))?;
+            let previous = device
+                .as_u64()
+                .ok_or_else(|| std::io::Error::other("lease device is not an integer"))?;
+            *device = serde_json::Value::from(previous.wrapping_add(1));
+            Ok(1)
+        }
+        serde_json::Value::Object(fields) => {
+            let mut changed = 0;
+            for child in fields.values_mut() {
+                changed += change_stored_devices(child)?;
+            }
+            Ok(changed)
+        }
+        _ => Ok(0),
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+fn rewrite_stored_devices(
+    file: &std::fs::File,
+    offset: usize,
+    size: usize,
+    expected_identities: usize,
+) -> LeaseTestResult<()> {
+    let mut bytes = vec![0; size];
+    file.read_exact_at(&mut bytes, u64::try_from(offset)?)?;
+    let length = usize::try_from(u32::from_be_bytes(bytes[..LENGTH_SIZE].try_into()?))?;
+    assert!(length <= size - LENGTH_SIZE - DIGEST_SIZE);
+    let end = LENGTH_SIZE + length;
+    let payload = &bytes[LENGTH_SIZE..end];
+    assert_eq!(&bytes[end..end + DIGEST_SIZE], Sha256::digest(payload).as_slice());
+    let mut value: serde_json::Value = serde_json::from_slice(payload)?;
+    assert_eq!(change_stored_devices(&mut value)?, expected_identities);
+    let payload = serde_json::to_vec(&value)?;
+    assert!(payload.len() <= size - LENGTH_SIZE - DIGEST_SIZE);
+    let mut rewritten = vec![0; size];
+    rewritten[..LENGTH_SIZE].copy_from_slice(&u32::try_from(payload.len())?.to_be_bytes());
+    rewritten[LENGTH_SIZE..LENGTH_SIZE + payload.len()].copy_from_slice(&payload);
+    rewritten[LENGTH_SIZE + payload.len()..LENGTH_SIZE + payload.len() + DIGEST_SIZE]
+        .copy_from_slice(&Sha256::digest(&payload));
+    file.write_all_at(&rewritten, u64::try_from(offset)?)?;
+    Ok(())
+}
+
+#[cfg(feature = "lease-test-support")]
+fn change_lease_device_records(path: &std::path::Path) -> LeaseTestResult<()> {
+    let repository =
+        path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
+    let common = git_engine::repository_identity(repository)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(common.join("gitvane-lease.lock"))?;
+    for offset in [0, LOCK_SLOT_SIZE] {
+        rewrite_stored_devices(&lock, offset, LOCK_SLOT_SIZE, 2)?;
+    }
+    let control = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(common.join("gitvane-lease-control"))?;
+    rewrite_stored_devices(&control, 0, CONTROL_HEADER_SIZE, 1)?;
+    lock.sync_all()?;
+    control.sync_all()?;
+    Ok(())
+}
 
 #[test]
 fn journal_slot_io_error_refuses_stale_slot_while_malformed_slot_recovers() {
@@ -342,6 +432,79 @@ fn request(path: &std::path::Path) -> RepositoryLeaseAcquire {
         holder,
     )
     .unwrap()
+}
+
+#[cfg(feature = "lease-test-support")]
+fn current_status(
+    backend: &RepositoryLocalLeaseBackend,
+    path: &std::path::Path,
+) -> LeaseTestResult<agents::RepositoryLeaseStatus> {
+    let repository =
+        path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
+    let common = git_engine::repository_identity(repository)?;
+    let inspected = backend.inspect(&common)?.status();
+    let current = backend
+        .current_record()?
+        .ok_or_else(|| std::io::Error::other("repository lease record missing"))?
+        .status();
+    assert_eq!(inspected, current);
+    Ok(current)
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn stale_stored_device_allows_status_acquire_and_release() -> LeaseTestResult<()> {
+    let (_root, scope, path) = setup();
+    let original = lease_backend(scope.clone(), &path);
+    original.try_acquire(request(&path))?.release()?;
+    drop(original);
+    change_lease_device_records(&path)?;
+
+    let backend = lease_backend(scope, &path);
+    assert_eq!(current_status(&backend, &path)?, agents::RepositoryLeaseStatus::Released);
+    let permit = backend.try_acquire(request(&path))?;
+    assert_eq!(current_status(&backend, &path)?, agents::RepositoryLeaseStatus::Active);
+    let publication = permit.enter_publication()?;
+    publication.checkpoint()?;
+    drop(publication);
+    permit.release()?;
+    assert_eq!(current_status(&backend, &path)?, agents::RepositoryLeaseStatus::Released);
+    Ok(())
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn byte_identical_control_replacement_with_different_inode_is_malformed() -> LeaseTestResult<()> {
+    let (_root, scope, path) = setup();
+    let original = lease_backend(scope.clone(), &path);
+    original.try_acquire(request(&path))?.release()?;
+    drop(original);
+
+    let repository =
+        path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
+    let common = git_engine::repository_identity(repository)?;
+    let control = common.join("gitvane-lease-control");
+    let retained = std::fs::File::open(&control)?;
+    let original_ino = retained.metadata()?.ino();
+    let bytes = std::fs::read(&control)?;
+    std::fs::remove_file(&control)?;
+    std::fs::write(&control, bytes)?;
+    assert_ne!(original_ino, std::fs::metadata(&control)?.ino());
+
+    let backend = lease_backend(scope, &path);
+    assert!(matches!(
+        backend.inspect(&common),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    assert!(matches!(
+        backend.current_record(),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    assert!(matches!(
+        backend.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    Ok(())
 }
 
 #[test]

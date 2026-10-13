@@ -64,6 +64,11 @@ struct Id {
     dev: u64,
     ino: u64,
 }
+impl Id {
+    fn same_inode(self, other: Self) -> bool {
+        self.ino == other.ino
+    }
+}
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 enum Stage {
@@ -486,7 +491,7 @@ impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {
     fn checkpoint(&self) -> LeaseResult<()> {
         self.permit.backend.validate()?;
         let (current_lock, _) = existing_lock(&self.permit.backend)?;
-        if id(&current_lock)? != self.permit.lock_id {
+        if !self.permit.lock_id.same_inode(id(&current_lock)?) {
             return Err(fenced(&self.permit.grant));
         }
         match flock(&current_lock, FlockOperation::NonBlockingLockExclusive) {
@@ -841,7 +846,7 @@ fn recover_broken_header(
     control: &mut File,
 ) -> LeaseResult<()> {
     let header: ControlHeader = get(control, 0, HEADER)?;
-    if header.lock == lock_state.lock {
+    if header.lock.same_inode(lock_state.lock) {
         return Ok(());
     }
     let frame: Frame = select(control, HEADER, FRAME)?;
@@ -853,8 +858,8 @@ fn recover_broken_header(
         || frame.version != FRAME_FORMAT
         || frame.instance != lock_state.instance
         || frame.record.status() != RepositoryLeaseStatus::Broken
-        || lock_state.lock != id(lock_file)?
-        || !matches!(&lock_state.stage, Stage::Established(expected) if *expected == control_id)
+        || !lock_state.lock.same_inode(id(lock_file)?)
+        || !matches!(&lock_state.stage, Stage::Established(expected) if expected.same_inode(control_id))
     {
         return Err(malformed());
     }
@@ -961,7 +966,7 @@ fn lock_state(
             let file: File = file.into();
             regular(&file)?;
             let state = lock(&file)?;
-            if state.lock != id(&file)? {
+            if !state.lock.same_inode(id(&file)?) {
                 return Err(malformed());
             }
             Ok((file.try_clone().map_err(|_| LeaseError::StateUnavailable)?, state))
@@ -1019,7 +1024,7 @@ fn optional_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<Option<(F
     let file: File = file.into();
     regular(&file)?;
     let state = lock(&file)?;
-    if state.lock == id(&file)? { Ok(Some((file, state))) } else { Err(malformed()) }
+    if state.lock.same_inode(id(&file)?) { Ok(Some((file, state))) } else { Err(malformed()) }
 }
 fn control_state(
     backend: &RepositoryLocalLeaseBackend,
@@ -1029,7 +1034,11 @@ fn control_state(
     match state.stage {
         Stage::Established(expected) => {
             let control = existing_control(backend)?;
-            if id(&control)? == expected { Ok((control, true, state)) } else { Err(malformed()) }
+            if expected.same_inode(id(&control)?) {
+                Ok((control, true, state))
+            } else {
+                Err(malformed())
+            }
         }
         Stage::NoControl => {
             let file = openat(
@@ -1064,7 +1073,11 @@ fn control_state(
         }
         Stage::Bound(expected) => {
             let control = existing_control(backend)?;
-            if id(&control)? == expected { Ok((control, false, state)) } else { Err(malformed()) }
+            if expected.same_inode(id(&control)?) {
+                Ok((control, false, state))
+            } else {
+                Err(malformed())
+            }
         }
     }
 }
@@ -1109,13 +1122,13 @@ fn establish(
 fn established(lock_file: &File, state: &LockState, control: &File) -> LeaseResult<()> {
     match &state.stage {
         Stage::Established(expected)
-            if *expected == id(control)? && state.lock == id(lock_file)? =>
+            if expected.same_inode(id(control)?) && state.lock.same_inode(id(lock_file)?) =>
         {
             let header: ControlHeader = get(control, 0, HEADER)?;
             if header.format == CONTROL_FORMAT
                 && header.version == CONTROL_FORMAT
                 && header.instance == state.instance
-                && header.lock == state.lock
+                && header.lock.same_inode(state.lock)
             {
                 Ok(())
             } else {
@@ -1171,14 +1184,14 @@ fn lock_rotated(file: &File, instance: &str, lock: Id) -> LeaseResult<bool> {
     Ok(header.format == CONTROL_FORMAT
         && header.version == CONTROL_FORMAT
         && header.instance == instance
-        && header.lock != lock)
+        && !header.lock.same_inode(lock))
 }
 fn frame(file: &File, instance: &str, lock: Id) -> LeaseResult<Frame> {
     let header: ControlHeader = get(file, 0, HEADER)?;
     if header.format != CONTROL_FORMAT
         || header.version != CONTROL_FORMAT
         || header.instance != instance
-        || header.lock != lock
+        || !header.lock.same_inode(lock)
     {
         return Err(malformed());
     }

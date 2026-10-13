@@ -21,6 +21,17 @@ describe('GcSettingsWorktrees', () => {
     expect(inputs[0]!.attributes('placeholder')).toBe(WORKTREE_SETTINGS_COPY.parentPlaceholder)
     expect(inputs[0]!.classes()).toContain('gc-text-input-mono')
     expect(inputs[1]!.attributes('placeholder')).toBe(WORKTREE_SETTINGS_COPY.prefixPlaceholder)
+    const descriptions = wrapper.findAll('.gc-settings-description')
+    expect(descriptions).toHaveLength(3)
+    expect(new Set(descriptions.map(description => description.attributes('id'))).size).toBe(descriptions.length)
+    const controls = [...inputs, wrapper.get('input[role="switch"]')]
+    for (const [index, control] of controls.entries()) {
+      const id = descriptions[index]!.attributes('id')
+      expect(id).toBeTruthy()
+      expect(control.attributes('aria-describedby')).toBe(id)
+    }
+    expect(descriptions[0]!.text()).toBe(WORKTREE_SETTINGS_COPY.parentHint)
+    expect(descriptions[1]!.text()).toBe(WORKTREE_SETTINGS_COPY.prefixHint)
     await inputs[0]!.setValue('/tmp/{repo}')
     await inputs[0]!.trigger('blur')
     await inputs[1]!.setValue('task/')

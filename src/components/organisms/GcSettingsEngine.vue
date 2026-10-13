@@ -129,8 +129,8 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
       <div class="gc-settings-row">
         <GcButton size="compact" data-settings-engine-fetch :disabled="blocked" @click="runFetch">{{ copy.fetch }}</GcButton>
       </div>
-      <GcSettingsRow :label="copy.push" :description="branchName === null && repository.branchesLoaded && !remotesUnavailable ? copy.detachedHint : copy.pushHint">
-        <GcButton size="compact" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</GcButton>
+      <GcSettingsRow :label="copy.push" :description="branchName === null && repository.branchesLoaded && !remotesUnavailable ? copy.detachedHint : copy.pushHint" v-slot="{ describedBy }">
+        <GcButton size="compact" data-settings-engine-push :aria-describedby="describedBy" :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</GcButton>
       </GcSettingsRow>
 
     </GcSettingsGroup>

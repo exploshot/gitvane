@@ -89,9 +89,9 @@ function saveInterfaceScale(): void {
     <GcSettingsRow :label="SETTINGS_COPY.themeLabel" :description="SETTINGS_COPY.themeHint">
       <GcSegmentedControl :model-value="theme" :label="SETTINGS_COPY.themeLabel" :options="THEME_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setTheme($event)" />
     </GcSettingsRow>
-    <GcSettingsRow :label="SETTINGS_COPY.accentLabel" :description="SETTINGS_COPY.accentHint">
+    <GcSettingsRow :label="SETTINGS_COPY.accentLabel" :description="SETTINGS_COPY.accentHint" v-slot="{ describedBy }">
       <div class="gc-settings-accent-options" role="group" :aria-label="SETTINGS_COPY.accentLabel">
-        <GcButton unstyled v-for="option in ACCENT_OPTIONS" :key="option.value" :aria-pressed="accent === option.value" :disabled="busy || !loaded" @click="settings.setAccent(option.value)"><span class="gc-settings-accent-swatch" :data-accent="option.value" aria-hidden="true" />{{ option.label }}</GcButton>
+        <GcButton unstyled v-for="option in ACCENT_OPTIONS" :key="option.value" :aria-pressed="accent === option.value" :aria-describedby="describedBy" :disabled="busy || !loaded" @click="settings.setAccent(option.value)"><span class="gc-settings-accent-swatch" :data-accent="option.value" aria-hidden="true" />{{ option.label }}</GcButton>
       </div>
     </GcSettingsRow>
     <GcSettingsRow :label="SETTINGS_COPY.fontSizeLabel" :description="SETTINGS_COPY.fontSizeHint" control-id="gc-ui-font-size">

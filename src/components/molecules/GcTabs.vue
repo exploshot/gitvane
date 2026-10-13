@@ -1,11 +1,13 @@
 <script setup lang="ts" generic="T extends string | number">
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
+import type { Ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import { onManualTablistKeydown, onTablistKeydown } from '@/composables/useTablistKeyboard'
 import type { IconName } from '@/constants/shell'
+import { FORM_FIELD_HINT_ID } from '@/constants/formField'
 
 interface GcTabContent {
   label: string
@@ -40,6 +42,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   activation?: 'automatic' | 'manual'
 }>(), { size: 'default', variant: 'segmented', layout: 'inline', activation: 'automatic' })
+const hintId = inject<Ref<string | undefined> | undefined>(FORM_FIELD_HINT_ID, undefined)
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 function tabId(tab: GcTabOption<T>): T {
   if (tab.id !== undefined) return tab.id
@@ -62,7 +65,7 @@ function onKeydown(event: KeyboardEvent): void {
   <div class="gc-tabs" :class="[`gc-tabs--${size}`, `gc-tabs--${appearance ?? variant}`, `gc-tabs--${layout}`]" :style="layout === 'equal' ? { gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` } : undefined" role="tablist" :aria-label="label" @keydown="onKeydown">
     <GcButton v-for="tab in tabs" :key="tabId(tab)" size="content" variant="ghost" role="tab"
       :aria-selected="tabId(tab) === modelValue" :tabindex="tabId(tab) === focusable ? 0 : -1"
-      :aria-label="tab.ariaLabel" :aria-description="tab.hint" :title="tab.title ?? tab.statusLabel ?? tab.hint" :disabled="disabled || tab.disabled"
+      :aria-label="tab.ariaLabel" :aria-describedby="hintId" :aria-description="tab.hint" :title="tab.title ?? tab.statusLabel ?? tab.hint" :disabled="disabled || tab.disabled"
       :data-ui="tab.dataUi" :data-integration-option="tab.dataIntegrationOption"
       :data-stack-import-membership-option="tab.dataStackImportMembershipOption"
       v-bind="tab.attributes ?? {}" :class="['gc-tabs__button', { 'gc-tabs__warning': tab.warning }]"

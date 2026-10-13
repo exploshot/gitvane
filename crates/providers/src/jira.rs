@@ -59,6 +59,10 @@ const EMPTY_CUSTOM_FIELD: &str = "null";
 const EMPTY_CUSTOM_FIELD_ARRAY: &str = "[]";
 const EMPTY_CUSTOM_FIELD_STRING: &str = "\"\"";
 const EMPTY_ADF_DOCUMENT: &str = "[empty document]";
+#[cfg(feature = "test-support")]
+const TEST_JIRA_ORIGIN: &str = "GITVANE_TEST_JIRA_ORIGIN";
+#[cfg(feature = "test-support")]
+const TEST_JIRA_HOST: &str = "127.0.0.1";
 
 pub struct JiraCredential {
     email: String,
@@ -225,6 +229,27 @@ impl JiraClient {
     ) -> Result<Response> {
         let retryable = method == Method::GET || endpoint == SEARCH_ENDPOINT;
         let url = self.connection.endpoint(endpoint)?;
+        #[cfg(feature = "test-support")]
+        let url = match std::env::var(TEST_JIRA_ORIGIN) {
+            Ok(origin) => {
+                let base = reqwest::Url::parse(&origin)
+                    .map_err(|_| wire::invalid("invalid Jira test origin"))?;
+                if base.scheme() != "http"
+                    || base.host_str() != Some(TEST_JIRA_HOST)
+                    || base.port().is_none()
+                    || base.path() != "/"
+                    || base.query().is_some()
+                    || base.fragment().is_some()
+                    || !base.username().is_empty()
+                    || base.password().is_some()
+                {
+                    return Err(wire::invalid("invalid Jira test origin"));
+                }
+                base.join(endpoint).map_err(|_| wire::invalid("invalid Jira test endpoint"))?
+            }
+            Err(std::env::VarError::NotPresent) => url,
+            Err(_) => return Err(wire::invalid("invalid Jira test origin")),
+        };
         let mut request = self
             .client
             .request(method, url)

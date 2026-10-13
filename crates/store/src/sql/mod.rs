@@ -153,8 +153,8 @@ pub use pull_request_sync::{
     PullRequestSyncState,
 };
 pub use recent_repositories::{
-    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,
-    replace_recent_repositories,
+    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, list_recent_repositories,
+    load_recent_repositories, replace_recent_repositories,
 };
 pub use records::{
     DraftCommentRecord, LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES,

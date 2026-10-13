@@ -77,6 +77,7 @@ async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
         BranchCommand::Hygiene {
             command: None,
             base: Some("HEAD".to_owned()),
+            stale_after_days: None,
             cleanup: false,
             dry_run: false,
             include_ignored: false,
@@ -103,6 +104,7 @@ async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
                 yes: true,
             }),
             base: None,
+            stale_after_days: None,
             cleanup: false,
             dry_run: false,
             include_ignored: false,

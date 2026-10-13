@@ -7,6 +7,7 @@ use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT;
+use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
@@ -25,6 +26,9 @@ use workspace_runtime::repository_watch::{
 const OPEN_COMMAND: &str = "repo.open";
 const IDENTITY_COMMAND: &str = "repo.identity";
 const STORE_COMMAND: &str = "repo.store";
+const RECENT_LIST_COMMAND: &str = "repo.recent.list";
+const RECENT_SET_COMMAND: &str = "repo.recent.set";
+const RECENT_ENTRIES_INVALID: &str = "invalid recent repository entries";
 const STATE_COMMAND: &str = "repo.state";
 const WATCH_COMMAND: &str = "repo.watch";
 const GRANT_LIST_COMMAND: &str = "repo.grant.list";
@@ -117,6 +121,11 @@ pub fn validate_settings_target(
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RepoCommand {
+    #[command(about = "Inspect and replace recent repositories")]
+    Recent {
+        #[command(subcommand)]
+        command: RecentCommand,
+    },
     #[command(about = OPEN_ABOUT)]
     Open {
         #[arg(value_parser = crate::parse_path, help = "Filesystem path to inspect")]
@@ -150,6 +159,39 @@ pub enum RepoCommand {
     Settings {
         #[command(subcommand)]
         command: SettingsCommand,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
+pub enum RecentProfileArg {
+    Release,
+    Development,
+    E2e,
+}
+
+impl From<RecentProfileArg> for RecentRepositoryProfile {
+    fn from(profile: RecentProfileArg) -> Self {
+        match profile {
+            RecentProfileArg::Release => Self::Release,
+            RecentProfileArg::Development => Self::Development,
+            RecentProfileArg::E2e => Self::E2e,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum RecentCommand {
+    #[command(about = "List recent repositories")]
+    List {
+        #[arg(long, value_enum, default_value_t = RecentProfileArg::Release, help = "Recent repository profile to list")]
+        profile: RecentProfileArg,
+    },
+    #[command(about = "Replace recent repositories from a JSON array")]
+    Set {
+        #[arg(long, value_enum, default_value_t = RecentProfileArg::Release, help = "Recent repository profile to replace")]
+        profile: RecentProfileArg,
+        #[arg(value_parser = crate::parse_text, help = "Recent repositories as a JSON array")]
+        entries: String,
     },
 }
 
@@ -757,10 +799,11 @@ pub fn global(command: &RepoCommand) -> bool {
             | RepoCommand::Path { .. }
             | RepoCommand::Store
             | RepoCommand::Grant { .. }
+            | RepoCommand::Recent { .. }
     )
 }
 
-pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     if global.remote.is_some() {
         return Err(Error::Validation { reason: REMOTE_GLOBAL_UNSUPPORTED.to_owned() }.into());
     }
@@ -779,6 +822,27 @@ pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, F
     let directory = data_dir::app_data_dir()?;
     let store = store::open_peer_sql_store(&directory)?;
     match command {
+        RepoCommand::Recent { command } => match command {
+            RecentCommand::List { profile } => {
+                let mut entries =
+                    workspace_runtime::recent_repositories::list(&store, profile.into()).await?;
+                workspace_runtime::recent_repositories::classify(&mut entries)?;
+                let text = entries
+                    .iter()
+                    .map(|entry| format!("{}\n", views::sanitize(&entry.path)))
+                    .collect::<String>();
+                Output::new(RECENT_LIST_COMMAND, &entries, text)
+            }
+            RecentCommand::Set { profile, entries } => {
+                let entries: Vec<RecentRepositoryEntry> =
+                    serde_json::from_str(&entries).map_err(|error| Error::Validation {
+                        reason: format!("{RECENT_ENTRIES_INVALID}: {error}"),
+                    })?;
+                workspace_runtime::recent_repositories::replace(&store, profile.into(), entries)
+                    .await?;
+                Output::new(RECENT_SET_COMMAND, &(), "Recent repositories saved\n".to_owned())
+            }
+        },
         RepoCommand::Open { path } => {
             let scope = RepositoryScope::default();
             let canonical = operational_repository::open_repository(&store, &scope, &path)?;

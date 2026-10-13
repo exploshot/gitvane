@@ -21,6 +21,7 @@ pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 pub const DEFAULT_FRESH_GRACE: Duration = Duration::from_secs(600);
 pub const MIN_STALE_AFTER_DAYS: u32 = 1;
 pub const MAX_STALE_AFTER_DAYS: u32 = 3_650;
+const INVALID_STALE_THRESHOLD: &str = "stale threshold is outside the supported range";
 const SECONDS_PER_DAY: u64 = 86_400;
 const CLOCK_OPERATION: &str = "branch_health_clock";
 pub const MAX_INDEXED_HEALTH_NODES: u64 = 50_000;
@@ -173,11 +174,7 @@ pub fn classify_with_cache(
     cache: Option<&store::StoreHandle>,
     indexed_nodes: Option<&[shared_types::CommitNode]>,
 ) -> SharedResult<BranchHygieneReport> {
-    if !(MIN_STALE_AFTER_DAYS..=MAX_STALE_AFTER_DAYS).contains(&stale_after_days) {
-        return Err(Error::Validation {
-            reason: "stale threshold is outside the supported range".to_owned(),
-        });
-    }
+    validate_stale_after_days(stale_after_days)?;
     let mut report = git_engine::classify_local_branches(
         repo_path,
         base_ref,
@@ -234,6 +231,13 @@ pub fn classify_with_cache(
     }
     report.health = Some(health);
     Ok(report)
+}
+
+pub fn validate_stale_after_days(stale_after_days: u32) -> SharedResult<()> {
+    if !(MIN_STALE_AFTER_DAYS..=MAX_STALE_AFTER_DAYS).contains(&stale_after_days) {
+        return Err(Error::Validation { reason: INVALID_STALE_THRESHOLD.to_owned() });
+    }
+    Ok(())
 }
 
 pub fn indexed_divergences(

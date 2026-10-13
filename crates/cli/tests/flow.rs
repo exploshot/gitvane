@@ -149,7 +149,9 @@ async fn flow_validation_runs_without_opening_a_repository() {
 
 #[test]
 fn flow_run_subcommands_parse_without_a_repository() {
-    let cases: [&[&str]; 6] = [
+    let cases: [&[&str]; 8] = [
+        &["gv", "flow", "run", "list", "flow-example"],
+        &["gv", "flow", "run", "for-run", "0123456789abcdef0123456789abcdef"],
         &["gv", "flow", "run", "start", "flow-example", "--version", "1", "--package", "{}"],
         &["gv", "flow", "run", "status", "execution-1"],
         &["gv", "flow", "run", "approve", "execution-1", "--revision", "2"],
@@ -185,6 +187,81 @@ fn flow_run_subcommands_parse_without_a_repository() {
     ));
 }
 
+async fn seed_flow_execution(directory: &std::path::Path) -> (String, String) {
+    let sql = store::open_app_sql_store(directory).expect("open flow store");
+    workspace_runtime::flows::ensure_builtin(&sql).await.expect("built-in flow");
+    let execution_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let run_id = shared_types::agent_runtime::AgentRunId::generate().expect("run id").to_hex();
+    let package = FlowPackage {
+        repository_path: directory.to_string_lossy().into_owned(),
+        title: "CLI list".to_owned(),
+        brief: "List the execution".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Inspect execution".to_owned()]),
+    };
+    let mut execution = workspace_runtime::flow_execution::start(
+        execution_id.clone(),
+        1,
+        workspace_runtime::flows::built_in_definition(),
+        package,
+        1,
+    )
+    .expect("execution fixture");
+    sql.create_flow_execution(execution.clone()).await.expect("save execution");
+    execution.nodes[0].agent_run_ids.push(run_id.clone());
+    execution.revision = 1;
+    sql.update_flow_execution(execution, 0).await.expect("associate run");
+    drop(sql);
+    (execution_id, run_id)
+}
+
+#[tokio::test]
+async fn gv_flow_run_list_returns_executions_and_rejects_missing_id() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let (execution_id, _) = seed_flow_execution(directory.path()).await;
+    let listed = run_flow_json(
+        directory.path(),
+        &["flow", "run", "list", workspace_runtime::flows::BUILTIN_FLOW_ID],
+    );
+    assert_eq!(listed["command"], "flow.run.list");
+    assert_eq!(listed["result"].as_array().expect("flow executions").len(), 1);
+    assert_eq!(listed["result"][0]["id"], execution_id);
+    assert_eq!(listed["result"][0]["state"], "interrupted");
+    let failed = run_flow_failure(directory.path(), &["flow", "run", "list"]);
+    assert_eq!(failed["status"], "failure");
+    assert_eq!(failed["code"], "validation");
+}
+
+#[tokio::test]
+async fn gv_flow_run_for_run_returns_execution_or_null_and_rejects_invalid_id() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let (execution_id, run_id) = seed_flow_execution(directory.path()).await;
+    let found = run_flow_json(directory.path(), &["flow", "run", "for-run", &run_id]);
+    assert_eq!(found["command"], "flow.run.for-run");
+    assert_eq!(found["result"]["id"], execution_id);
+    assert_eq!(found["result"]["state"], "interrupted");
+    let absent =
+        shared_types::agent_runtime::AgentRunId::generate().expect("absent run id").to_hex();
+    let missing = run_flow_json(directory.path(), &["flow", "run", "for-run", &absent]);
+    assert_eq!(missing["command"], "flow.run.for-run");
+    assert!(missing["result"].is_null());
+    let failed = run_flow_failure(directory.path(), &["flow", "run", "for-run", "invalid-run-id"]);
+    assert_eq!(failed["status"], "failure");
+    assert_eq!(failed["code"], "agent_run_invalid_request");
+}
+
+fn run_flow_failure(directory: &std::path::Path, arguments: &[&str]) -> serde_json::Value {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(arguments)
+        .arg("--json")
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory)
+        .output()
+        .expect("run invalid gv flow command");
+    assert!(!output.status.success());
+    serde_json::from_slice(&output.stdout).expect("flow failure JSON")
+}
+
 fn run_flow_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json::Value {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
         .args(arguments)
@@ -194,8 +271,9 @@ fn run_flow_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json:
         .expect("run gv flow JSON");
     assert!(
         output.status.success(),
-        "{}: {}",
+        "{}: stdout={} stderr={}",
         arguments.join(" "),
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).expect("flow JSON reply")

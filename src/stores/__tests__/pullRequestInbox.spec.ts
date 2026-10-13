@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { isPrInboxPage } from '@/api/pullRequestInbox'
 import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -11,6 +12,7 @@ import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { useProvidersStore } from '@/stores/providers'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
@@ -56,6 +58,15 @@ beforeEach(() => {
 })
 
 describe('pull request inbox store', () => {
+  it('accepts a credential-pending account status in a provider page', () => {
+    const page = inboxPage('authored', [inboxRow(1)], [
+      inboxAccountStatus({ bucket: null, state: { kind: 'credentialPending' } }),
+    ])
+    expect(page.items.length).toBeGreaterThan(0)
+    expect(page.accounts.length).toBeGreaterThan(0)
+    expect(isPrInboxPage(page)).toBe(true)
+  })
+
   it('validates cached provider display fields and rejects invalid counts', () => {
     const row = inboxRow(1)
     const page = inboxPage('authored', [row])
@@ -633,6 +644,37 @@ describe('pull request inbox store', () => {
     expect(store.accountStatuses).toHaveLength(4)
     expect(store.reconnectAccounts.map((status) => status.connectionId)).toEqual(['github|stale', 'gitlab|stale'])
     expect(store.failedAccounts).toHaveLength(1)
+  })
+
+  it('removes reconnect guidance when the account is waiting for keychain approval', async () => {
+    const connectionId = 'github|pending'
+    const status = inboxAccountStatus({ connectionId, bucket: null, state: { kind: 'reconnectRequired' } })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [status])))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(true)
+    expect(useToastStore().items.some(toast => toast.message === PR_INBOX_COPY.reconnect)).toBe(true)
+
+    useProvidersStore().transitionAccount(connectionId, { kind: 'credentialPending', account: {
+      connectionId, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, detail: CREDENTIAL_STORE_COPY.unavailable, canDisconnect: true,
+    } })
+    await store.load()
+
+    expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
+    expect(useToastStore().items.some(toast => toast.message === PR_INBOX_COPY.reconnect)).toBe(false)
+    expect(useMessagesStore().items.some(message => message.text === CREDENTIAL_STORE_COPY.unavailable)).toBe(true)
+  })
+
+  it('keeps a typed pending credential out of reconnect account results', async () => {
+    const status = inboxAccountStatus({ bucket: null, state: { kind: 'credentialPending' } })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [status])))
+    const store = usePullRequestInboxStore()
+
+    await store.load()
+
+    expect(store.accountStatuses).toHaveLength(1)
+    expect(store.reconnectAccounts).toHaveLength(0)
+    expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
   })
 
   it('keeps incomplete account status scoped to the selected bucket', async () => {

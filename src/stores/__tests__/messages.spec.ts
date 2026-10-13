@@ -205,3 +205,32 @@ it('collapses identical codes and messages across call sites into one toast', ()
   expect(toasts.items).toHaveLength(1)
   expect(toasts.items[0]?.message).toContain('Repeated 3 times')
 })
+
+it('drops a stale action when a later failure on the same key has a different code', () => {
+  const messages = useMessagesStore()
+  const run = vi.fn(async () => {})
+  messages.add({
+    key: 'inbox:account', failure: { kind: 'provider', code: 'credential_pending', provider: 'account' },
+    severity: 'error', source: 'Provider', text: 'Waiting for keychain approval.', action: { label: 'Retry', run },
+  })
+  messages.add({
+    key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },
+    severity: 'error', source: 'Provider', text: 'Network unavailable.',
+  })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.action).toBeUndefined()
+})
+
+it('keeps the action when the same failure code repeats without one', () => {
+  const messages = useMessagesStore()
+  const action = { label: 'Retry', run: vi.fn(async () => {}) }
+  messages.add({
+    key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },
+    severity: 'error', source: 'Provider', text: 'Network unavailable.', action,
+  })
+  messages.add({
+    key: 'inbox:account', failure: { kind: 'provider', code: 'network', provider: 'account' },
+    severity: 'error', source: 'Provider', text: 'Network unavailable.',
+  })
+  expect(messages.items[0]?.action?.label).toBe(action.label)
+})

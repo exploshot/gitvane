@@ -224,7 +224,7 @@ it('retries review analysis and clears resolved messages when a pending credenti
   const providers = useProvidersStore()
   providers.accountsLoading = true
   const unavailable = { connectionId: review.connectionId, detail: 'waiting for approval',
-    errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }
+    errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }
   providers.unavailable = [unavailable]
   providers.accountStates = [{ kind: 'credentialPending', account: unavailable }]
   const messages = useMessagesStore()

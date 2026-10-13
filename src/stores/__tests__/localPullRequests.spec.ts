@@ -103,8 +103,35 @@ describe('local pull requests', () => {
     })
     expect(await store.load(REPO_PATH)).toBe(false)
     expect(store.loaded).toBe(false)
-    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed)
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed('Local pull request metadata is corrupt: invalid manifest'))
     expect(useToastStore().items[0]?.details).toContain('invalid manifest')
+    expect(useToastStore().items[0]?.message).toContain('invalid manifest')
+  })
+
+  it('names an IPC failure in the visible local list toast', async () => {
+    const reason = 'Local pull request projection store is unavailable'
+    commands.listLocalPullRequests.mockResolvedValue({ status: 'error', error: { code: 'storage', message: reason } })
+    const store = useLocalPullRequestsStore()
+
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed(reason))
+    expect(useToastStore().items[0]?.message).toContain(reason)
+  })
+
+  it('shows the repository grant failure from the typed local list IPC error', async () => {
+    const reason = 'Repository access is unavailable in this session. Reopen the repository to grant access.'
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'error', error: { code: 'repository_not_in_session', message: reason },
+    })
+    const store = useLocalPullRequestsStore()
+
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed(reason))
+    expect(useToastStore().items).toEqual([expect.objectContaining({
+      key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${REPO_PATH}`,
+      message: LOCAL_PULL_REQUEST_COPY.loadFailed(reason),
+      details: reason,
+    })])
   })
 
   it('maps a validation error to a toast and records a retryable footer failure', async () => {

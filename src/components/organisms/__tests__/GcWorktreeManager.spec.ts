@@ -28,7 +28,7 @@ const commands = vi.hoisted(() => ({
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   listAgentWorktreeLeases: vi.fn(), breakAgentWorktreeLease: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers() })

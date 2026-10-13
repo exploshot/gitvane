@@ -62,6 +62,7 @@ pub enum PrInboxAccountState {
     Truncated,
     Failed { reason: PrInboxStaleReason },
     ReconnectRequired,
+    CredentialPending,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -84,8 +85,7 @@ pub enum PrInboxStaleReason {
     PageCap,
 }
 
-// see NGG-329: a reconnect status is one per account, so it has no bucket,
-// and a restored account may never have been registered in the store.
+// see NGG-329
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxAccountStatus {

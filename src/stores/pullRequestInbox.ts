@@ -13,6 +13,8 @@ import {
   PR_INBOX_LIST_LIMIT,
   PullRequestInboxApiError,
 } from '@/api/pullRequestInbox'
+import { retryCredentialStore } from '@/api/credentialStore'
+import { prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
 import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
 import {
@@ -36,6 +38,7 @@ import {
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useMessagesStore } from '@/stores/messages'
+import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -54,8 +57,16 @@ import type {
 
 function publishAccountFailures(pages: readonly PrInboxPage[]): void {
   const messages = useMessagesStore()
+  const providers = useProvidersStore()
   for (const status of pages.flatMap(page => page.accounts)) {
-    const subject = JSON.stringify([status.connectionId, status.bucket])
+    const subject = prInboxAccountMessageKey(status.connectionId, status.bucket)
+    if (status.state.kind === 'credentialPending' || status.state.kind === 'reconnectRequired'
+      && providers.unavailable.some(account => account.connectionId === status.connectionId
+        && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) {
+      messages.dismissKey(subject)
+      useToastStore().remove(subject)
+      continue
+    }
     if (status.state.kind === 'failed') {
       const reason = status.state.reason
       messages.add({ key: subject, identity: { kind: 'pr-inbox-account', subject },
@@ -251,6 +262,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     },
   },
   actions: {
+    async retryLoad(): Promise<void> {
+      await retryCredentialStore(() => this.load())
+    },
     async initialize(): Promise<void> {
       if (!this.restored) await this.restoreLastUsed()
       await this.load()
@@ -365,7 +379,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           useMessagesStore().add({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY,
             identity: { kind: 'pr-inbox-load', subject: bucket ?? 'all' },
             failure: { kind: 'pr-inbox-load', code, provider: 'inbox' },
-            severity: 'error', source: PR_INBOX_COPY.tabs, text: message })
+            severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
+            action: code === CREDENTIAL_STORE_UNAVAILABLE_CODE
+              ? {
+                label: CREDENTIAL_STORE_COPY.retryAccounts,
+                run: async () => { await this.retryLoad() },
+              }
+              : undefined })
         }
       } finally {
         if (generation === this.generation) this.loading = false

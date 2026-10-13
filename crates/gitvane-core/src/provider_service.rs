@@ -56,6 +56,7 @@ pub struct InboxAccountId {
 pub struct ReconnectAccount {
     pub connection_id: String,
     pub provider_account_id: Option<store::RecordId>,
+    pub credential_pending: bool,
 }
 
 pub struct Connection {
@@ -231,6 +232,13 @@ fn connection_unavailable_error(state: &ProviderConnections, connection_id: &str
     }
 }
 
+fn credential_store_reason(error: &Error) -> Option<CredentialStoreUnavailableReason> {
+    match error {
+        Error::CredentialStoreUnavailable { reason } => Some(*reason),
+        _ => None,
+    }
+}
+
 async fn register_account(
     sql: &store::SqlStore,
     scope: &identity::AccountScope,
@@ -269,6 +277,7 @@ fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error:
         detail: error.to_string(),
         error_code: error.code().to_owned(),
         can_disconnect: true,
+        credential_store_reason: credential_store_reason(error),
     });
     state.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
 }
@@ -893,15 +902,20 @@ impl ProviderService {
         self.state.lock().await.connections.insert(connection_id, connection);
     }
 
-    // see NGG-329: a restored profile without a live connection must be
-    // reconnected; one never registered is reported without an account id.
+    // see NGG-329
     pub async fn reconnect_required(&self) -> Result<Vec<ReconnectAccount>, Error> {
-        let (connected, unavailable) = {
+        let (connected, unavailable, credential_pending) = {
             let state = self.state.lock().await;
             let connected: Vec<String> = state.connections.keys().cloned().collect();
             let unavailable: Vec<String> =
                 state.unavailable.iter().map(|entry| entry.connection_id.clone()).collect();
-            (connected, unavailable)
+            let credential_pending: Vec<String> = state
+                .credential_unavailable
+                .iter()
+                .filter(|(_, reason)| **reason == CredentialStoreUnavailableReason::PromptPending)
+                .map(|(connection_id, _)| connection_id.clone())
+                .collect();
+            (connected, unavailable, credential_pending)
         };
         let database = Arc::clone(&self.database);
         let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
@@ -916,14 +930,14 @@ impl ProviderService {
             accounts.push(ReconnectAccount {
                 connection_id: connection_id.clone(),
                 provider_account_id: self.registered_account_id(&profile).await?,
+                credential_pending: credential_pending.contains(connection_id),
             });
         }
         accounts.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
         Ok(accounts)
     }
 
-    // see NGG-329: a profile the store accepts but the provider parser rejects
-    // was never registered; its parse failure is already its unavailable row.
+    // see NGG-329
     async fn registered_account_id(
         &self,
         profile: &ProviderProfile,
@@ -1130,6 +1144,7 @@ impl ProviderService {
                 detail: error.to_string(),
                 error_code: error.code().to_owned(),
                 can_disconnect: true,
+                credential_store_reason: credential_store_reason(&error),
             });
             return Err(error);
         }
@@ -1328,6 +1343,7 @@ fn restore_connections(
                 detail: entry.error.to_string(),
                 error_code: entry.error.code().to_owned(),
                 can_disconnect: false,
+                credential_store_reason: credential_store_reason(&entry.error),
             })
             .collect(),
     };
@@ -1350,6 +1366,7 @@ fn restore_connections(
                     detail: error.to_string(),
                     error_code: error.code().to_owned(),
                     can_disconnect: true,
+                    credential_store_reason: credential_store_reason(&error),
                 });
             }
         }

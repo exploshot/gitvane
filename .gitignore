@@ -31,3 +31,4 @@ src-tauri/tauri.macos.conf.json
 
 .scratch/
 src-tauri/binaries/gitvane-structural-helper-*
+.git-run.log

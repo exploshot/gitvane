@@ -8,6 +8,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
@@ -27,11 +28,12 @@ import GcStackRail from '@/components/organisms/GcStackRail.vue'
 import { useStackPanel } from '@/composables/useStackPanel'
 import { STACK_COLUMN_HEADER_CLASSES, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
 import { SECTION_LABEL_CLASSES } from '@/constants/shell'
+import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 
 const props = defineProps<{ repoPath: string | null }>()
 const emit = defineEmits<{ openHistory: [oid: string]; openDiff: [oldOid: string, newOid: string] }>()
 const {
-  stacks, state, repositoryReady, stack, visibleStacks, visibleReconciliationError, expandedCommits,
+  stacks, state, repositoryReady, loadFailed, pathUnavailable, stack, visibleStacks, visibleReconciliationError, expandedCommits,
   summaryCounts, rowSummary, rowOutcome, toggleCommits, checkoutStackBranch, adoptTip, adoptCandidate,
   resolveRowConflict, openHistory, openDiff, openPullRequest, copyBranchName, nativeChildByBranch, showRecoveries,
   expandedOperations, confirmingUndo, confirmingCheckoutRefresh, confirmingRestorePointId, confirmingRestorePointRefreshId, selectedBranch, presentationMode,
@@ -79,6 +81,9 @@ function toggleRestorePoint(operationId: string) {
 
 <template>
   <section :aria-label="STACK_COPY.heading" class="sp-shell">
+    <GcRepositoryUnavailableState v-if="pathUnavailable" reason="repository" />
+    <GcRepositoryUnavailableState v-else-if="loadFailed" reason="loadFailure" />
+    <template v-else>
     <GcStackRail
       :repository-ready="repositoryReady" :state="state" :stack="stack"
       :visible-stacks="visibleStacks" :show-recoveries="showRecoveries"
@@ -94,7 +99,6 @@ function toggleRestorePoint(operationId: string) {
       <div id="stack-import-review" />
       <div v-show="!importReview || !repositoryReady" class="sp-main-content">
       <GcEmptyState v-if="!repositoryReady" icon="branch" :line="STACK_COPY.idle" data-stack-unavailable />
-          <template v-else-if="state.loadState === 'error'"></template>
           <div v-if="state.loadState === 'ready' && state.discoveryState === 'repositoryUnavailable'" data-stack-discovery-unavailable />
           <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" class="min-w-0 border-b border-bd" data-stack-candidates>
             <GcSectionHeader variant="eyebrow" as="h3" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_COPY.discoveryCandidates" />
@@ -405,7 +409,10 @@ function toggleRestorePoint(operationId: string) {
           </template>
           <GcIsland data-stack-restore-points class="sp-detail sp-restore-points flex flex-col gap-gc-8">
             <GcSectionHeader variant="eyebrow" :title="STACK_COPY.restorePointsHeading" />
-            <template v-if="state.restorePointLoadState === 'error'"></template>
+            <GcRepositoryUnavailableState v-if="state.restorePointLoadState === 'error' && state.restorePointError !== null && isRepositoryPathUnavailableCode(state.restorePointError.code)" reason="path" />
+            <GcEmptyState v-else-if="state.restorePointLoadState === 'error'" icon="clock" :line="STACK_COPY.restorePointsNotLoaded">
+              <GcButton data-stack-restore-points-retry @click="repoPath !== null && stacks.loadRestorePoints(repoPath)">{{ STACK_ROW_COPY.retry }}</GcButton>
+            </GcEmptyState>
             <GcEmptyState v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty icon="clock" :line="STACK_COPY.restorePointsEmpty" />
             <ol class="sp-restore-list"><li v-for="point in visibleRestorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="sp-restore-point">
               <div class="sp-restore-row">
@@ -448,6 +455,7 @@ function toggleRestorePoint(operationId: string) {
             <GcButton v-if="restorePoints.length > STACK_RESTORE_POINT_PREVIEW_LIMIT" class="sp-restore-show-all" size="textXs" variant="ghost" :aria-expanded="showAllRestorePoints" @click="showAllRestorePoints = !showAllRestorePoints">{{ showAllRestorePoints ? STACK_VIEW_COPY.showFewerRestorePoints : STACK_VIEW_COPY.showAllRestorePoints(restorePoints.length) }}</GcButton>
           </GcIsland>
     </GcIsland>
+    </template>
   </section>
 </template>
 

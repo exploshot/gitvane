@@ -6,6 +6,7 @@ import { isRecord } from '@/composables/validation';
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout';
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { retryAlways } from '@/stores/backgroundTasks';
 import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS } from '@/constants/stackView';
 import { STACK_OUTCOME_LABELS } from '@/constants/stackView';
 import { isStackScopeExclusion, computeStackNextSteps, orderStackTreeNodes, stackNodeDepth, skippedStackBranches } from '@/composables/useStackPlan';
@@ -15,6 +16,7 @@ import { useProvidersStore } from '@/stores/providers';
 import { openChangeRequestInBrowser } from '@/api/remoteBranchReview';
 import { isStaleCheckoutRefusal, useStacksStore } from '@/stores/stacks';
 import type { IpcError, StackProviderProjection, StackBranchSummary, StackNodeOutcome, StackOperation } from '@/types/generated/bindings';
+import { isRepositoryScopeUnavailableCode } from '@/constants/repositoryUnavailable'
 
 
 type StackPanelEmit = {
@@ -35,6 +37,15 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   const state = computed(() => stacks.stateFor(props.repoPath))
   const repositoryReady = computed(() => props.repoPath !== null && repository.repoPath === props.repoPath && repository.loadState === 'ready'
     && state.value.repositoryUnavailableError === null)
+  const loadFailed = computed(() => state.value.loadState === 'error' || state.value.repositoryUnavailableError !== null
+    || repository.repoPath === props.repoPath && repository.loadState === 'error')
+  const pathUnavailable = computed(() => {
+    const repositoryError = repository.repoPath === props.repoPath ? repository.error : null
+    return repositoryError !== null && isRepositoryScopeUnavailableCode(repositoryError.code)
+      || state.value.loadError !== null && isRepositoryScopeUnavailableCode(state.value.loadError.code)
+      || state.value.repositoryUnavailableError !== null
+        && isRepositoryScopeUnavailableCode(state.value.repositoryUnavailableError.code)
+  })
   const stack = computed(() => repositoryReady.value ? stacks.selectedStack(props.repoPath) : null)
   const visibleStacks = computed(() => repositoryReady.value && state.value.loadState === 'ready'
     ? state.value.stacks.filter((candidate) => candidate.nodes.length > 0) : [])
@@ -49,7 +60,9 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   }, { immediate: true, flush: 'sync' })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.loadState === 'loading',
     repoPath: () => props.repoPath, subject: () => STACK_COPY.loading,
-    failure: () => schedulerFailureMessage(state.value.loadError) })
+    failure: () => schedulerFailureMessage(state.value.loadError),
+    failureCode: () => state.value.loadError?.code ?? null,
+    retry: () => retryAlways(() => { void retryStackLoad() }) })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.adoptionBusy,
     repoPath: () => props.repoPath, subject: () => STACK_COPY.discoveryAdopt,
     failure: () => schedulerFailureMessage(state.value.adoptionError) })
@@ -57,7 +70,9 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.branchDetailsLoading,
     identityKey: () => stack.value?.id ?? null, failure: () => schedulerFailureMessage(state.value.branchSummaryError) })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.restorePointLoadState === 'loading',
-    repoPath: () => props.repoPath, subject: () => STACK_COPY.restorePointsLoading })
+    repoPath: () => props.repoPath, subject: () => STACK_COPY.restorePointsLoading,
+    failure: () => state.value.restorePointError?.message ?? null,
+    failureCode: () => state.value.restorePointError?.code ?? null })
   const branchSummaries = computed(() => new Map(state.value.branchSummaries.map((row) => [row.branchName, row])))
   const expandedCommits = ref<string[]>([])
   const summaryCounts = computed(() => {
@@ -304,6 +319,12 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     if (props.repoPath !== null) await stacks.checkUpstreamMerges(props.repoPath, branchTips.value)
   }
 
+  async function retryStackLoad(): Promise<void> {
+    if (props.repoPath === null) return
+    if (repository.loadState === 'error') await repository.loadRepository(props.repoPath)
+    await stacks.reload(props.repoPath)
+  }
+
   watch(() => props.repoPath, async (repoPath, _, onCleanup) => {
     let current = true
     onCleanup(() => { current = false })
@@ -410,6 +431,8 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     stacks,
     state,
     repositoryReady,
+    loadFailed,
+    pathUnavailable,
     stack,
     visibleStacks,
     visibleReconciliationError,

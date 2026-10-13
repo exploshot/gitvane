@@ -11,9 +11,11 @@ import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmation'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
+import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
@@ -263,6 +265,60 @@ function button(wrapper: ManagerWrapper | Omit<DOMWrapper<Element>, 'exists'>, l
 }
 
 describe('GcWorktreeManager', () => {
+  it.each([
+    { code: 'worktree_not_a_working_tree', scope: 'worktree', loadState: 'ready', title: 'Worktree unavailable' },
+    { code: 'repository_path_unavailable', scope: 'repository', loadState: 'error', title: 'Repository unavailable' },
+  ])('renders $scope scope for $code worktree load failure', async ({ code, scope, loadState, title }) => {
+    const { wrapper, store } = await mountManager()
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'error', error: { code, message: 'path unavailable' } })
+
+    await store.loadWorktrees()
+    await flushPromises()
+
+    expect(store.unavailableScope).toBe(scope)
+    expect(store.loadState).toBe(loadState)
+    expect(store.worktreeLoadState).toBe('error')
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(title)
+    expect(wrapper.find('[data-worktree-retry]').exists()).toBe(false)
+    if (scope === 'worktree') {
+      await store.loadWorktrees()
+      await flushPromises()
+      expect(store.unavailableScope).toBeNull()
+      expect(store.worktreeLoadState).toBe('ready')
+      expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
+    }
+  })
+
+  it('keeps generic worktree load failures neutral and publishes one message', async () => {
+    const { wrapper, store, pinia } = await mountManager()
+    const messages = useMessagesStore(pinia)
+    const error = { code: 'worktree', message: 'Worktree scan failed' }
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'error', error })
+
+    await store.loadWorktrees()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+    await flushPromises()
+
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    expect(store.worktreeLoadState).toBe('error')
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('[data-worktree-retry]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(error.message)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(messages.items[0]?.failure?.code).toBe(error.code)
+    expect(messages.items.filter(item => item.text === error.message)).toHaveLength(1)
+  })
+
+  it('does not publish a worktree error patched into the component', async () => {
+    const { store, pinia } = await mountManager()
+    store.worktreeError = { code: 'worktree', message: 'Patched worktree error' }
+    await flushPromises()
+
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
   it('hides a worktree list that completes after the repository becomes unavailable', async () => {
     let finishList: ((result: { status: 'ok'; data: Worktree[] }) => void) | undefined
     commands.listWorktrees.mockImplementationOnce(() => new Promise<{ status: 'ok'; data: Worktree[] }>(
@@ -280,6 +336,8 @@ describe('GcWorktreeManager', () => {
 
     expect(store.worktreeLoadState).toBe('ready')
     expect(store.worktreeRows).toHaveLength(records.length)
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository.title)
+    expect(wrapper.find('[data-worktree-repository-retry]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(WORKTREE_COPY.repositoryUnavailable)
     expect(wrapper.findAll('[data-worktree-path]')).toHaveLength(0)
     expect(wrapper.find('form').exists()).toBe(false)
@@ -350,6 +408,7 @@ describe('GcWorktreeManager', () => {
     finishOpen?.({ status: 'error', error: lockRefusal })
     await flushPromises()
 
+    expect(useMessagesStore().items).toHaveLength(0)
     expect(wrapper.find('[data-ui="worktree-open.error"]').exists()).toBe(false)
   })
 
@@ -362,7 +421,10 @@ describe('GcWorktreeManager', () => {
     await wrapper.get(`[data-worktree-path="${linked.path}"]`).trigger('contextmenu', { clientX: 40, clientY: 40 })
     await menuEntry(wrapper.get('[role="menu"]').findAll('button'), WORKTREE_COPY.open).trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === lockRefusal.message)).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(lockRefusal.code)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
 
     store.activateTab('tab-b')
     await flushPromises()
@@ -644,6 +706,8 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
     expect(commands.setWorktreeLock).toHaveBeenCalledWith('/repo', { worktreePath: linked.path, locked: true, reason: null })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
     expect((useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')).toContain(linked.path)
     expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
   })
@@ -666,7 +730,10 @@ describe('GcWorktreeManager', () => {
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === lockRefusal.message)).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(lockRefusal.code)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(wrapper.find('[data-ui="worktree-action.notice"]').exists()).toBe(false)
     expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
   })
@@ -746,6 +813,8 @@ describe('GcWorktreeManager', () => {
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(linked.path, linkedBranch))
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(partial?.count).toBe(1)
     expect(partial?.text).toContain(linked.path)
     expect(partial?.detail).toContain(branchSurvivesFailure.message)
     expect(wrapper.find('[data-ui="worktree-action.error"]').exists()).toBe(false)

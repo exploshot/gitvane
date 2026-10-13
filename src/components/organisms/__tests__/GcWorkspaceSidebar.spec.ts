@@ -36,6 +36,7 @@ import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostS
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), removeWorktree: vi.fn(),
+  getWorktreeWipDiff: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), checkoutBranch: vi.fn(),
   setWorktreeLock: vi.fn(), pruneWorktrees: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   remoteHostSpecs: vi.fn(),
@@ -667,14 +668,13 @@ describe('GcWorkspaceSidebar Explorer', () => {
   })
 
   it('shows unavailable notes inside expanded Local and Remotes sections when the session is lost', async () => {
-    const { pinia, wrapper, store } = mountSidebar(true)
+    const { wrapper, store } = mountSidebar(true)
     store.$patch({ branches: [], branchesLoaded: false, remoteEntriesLoaded: false, loadState: 'ready',
       branchLoadError: { code: 'repository_not_in_session', message: 'Session lost' },
       remoteEntriesError: { code: 'repository_not_in_session', message: 'Session lost' } })
     await nextTick()
     expect(wrapper.text()).toContain(EXPLORER_COPY.repositoryUnavailable)
     expect(wrapper.text()).not.toContain('Session lost')
-    expect(useMessagesStore(pinia).items.some(item => item.detail === 'Session lost')).toBe(true)
     expect(wrapper.find('[data-ui="explorer-head"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(EXPLORER_COPY.remotesLoading)
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.detachedHead)
@@ -1004,6 +1004,23 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noWorktrees)
   })
 
+  it('publishes one failed worktree load with the sidebar and manager mounted', async () => {
+    const { pinia, store } = mountSidebar(true)
+    const manager = mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const error = { code: 'worktree' as const, message: 'Worktree list unavailable' }
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'error', error })
+
+    await store.loadWorktrees()
+    await flushPromises()
+
+    const published = useMessagesStore(pinia).items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.failure?.code).toBe(error.code)
+    expect(manager.text()).toContain(WORKTREE_COPY.unavailable)
+  })
+
   it('groups remotes by their actual names without guessing forge or host', async () => {
     const { store, wrapper } = mountSidebar(true)
     store.branches.push(makeBranch('upstream/main', FEATURE_SHA, 'remoteBranch'))
@@ -1020,33 +1037,25 @@ describe('GcWorkspaceSidebar Explorer', () => {
     }
   })
 
-  it('keeps loaded remote refs beside a remote metadata error and offers retry', async () => {
+  it('keeps loaded remote refs beside a remote metadata error', async () => {
     const { store, wrapper } = mountSidebar(true)
-    const retry = vi.spyOn(store, 'loadRemoteEntries').mockResolvedValue()
     store.remoteEntriesError = { code: 'git', message: 'remote config failed' }
     await nextTick()
-    const message = useMessagesStore().items.find(item => item.detail === 'remote config failed')
-    expect(message?.source).toBe(EXPLORER_COPY.references)
     expect(store.remoteBranches.length).toBeGreaterThan(0)
     expect(sectionCount(wrapper, 'remotes')).toBe(String(store.remoteBranches.length))
     expect(wrapper.get('[data-tree-key="section:remotes/note:error"]').text()).toBe(EXPLORER_COPY.remoteMetadataError)
-    expect(useMessagesStore().items.some(item => item.text === EXPLORER_COPY.remoteMetadataError)).toBe(true)
     expect(wrapper.get(`[data-tree-key="ref:${remote.fullName}"]`).text()).toContain(remote.name.slice(remote.name.indexOf('/') + 1))
-    await message?.action?.run()
-    expect(retry).toHaveBeenCalledOnce()
   })
 
-  it('surfaces remote metadata errors and retries when branch loading also fails', async () => {
+  it('does not publish patched branch and remote errors from the sidebar', async () => {
     const { store } = mountSidebar(true)
-    const retry = vi.spyOn(store, 'loadRemoteEntries').mockResolvedValue()
     store.branchLoadError = { code: 'git', message: 'branch listing failed' }
     store.remoteEntriesError = { code: 'git', message: 'remote config failed' }
     await nextTick()
-    expect(useMessagesStore().items.some(item => item.detail === 'branch listing failed')).toBe(true)
-    const message = useMessagesStore().items.find(item => item.detail === 'remote config failed')
-    expect(message).toBeDefined()
-    await message?.action?.run()
-    expect(retry).toHaveBeenCalledOnce()
+    expect(store.branchLoadError).not.toBeNull()
+    expect(store.remoteEntriesError).not.toBeNull()
+    expect(useMessagesStore().items.filter(item => item.detail === 'branch listing failed'
+      || item.detail === 'remote config failed')).toHaveLength(0)
   })
 
   it('preserves the explicit management event and slotted manager', async () => {
@@ -1297,14 +1306,13 @@ describe('GcWorkspaceSidebar Explorer', () => {
   })
 
   it('keeps Tags unknown while the branch listing failed instead of claiming there are none', async () => {
-    const { pinia, store, wrapper } = mountSidebar(true)
+    const { store, wrapper } = mountSidebar(true)
     store.$patch({ branches: [], branchLoadError: { code: 'git', message: 'branch listing failed' } })
     await nextTick()
     expect(sectionCount(wrapper, 'tags')).toBe(EXPLORER_COPY.countUnknown)
     await wrapper.get(ui('explorer-tags.toggle')).trigger('click')
     expect(wrapper.get(ui('explorer-tags.toggle')).attributes('aria-expanded')).toBe('true')
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noTags)
-    expect(useMessagesStore(pinia).items.some(item => item.detail === 'branch listing failed')).toBe(true)
   })
 
   it('names the only tracking branch on a remote row and shows no divergence when several track it', async () => {
@@ -1439,13 +1447,11 @@ describe('GcWorkspaceSidebar submodules', () => {
     const { wrapper } = mountSidebar(true, { submodule: { submodules, submoduleState: 'ready', submoduleTruncation: 'entryBudgetExhausted' } })
     await flushPromises()
     expect(wrapper.get(ui('explorer-submodules-truncated')).text()).toBe(SUBMODULE_TRUNCATION_LABELS.entryBudgetExhausted)
-    expect(useMessagesStore().items.some(item => item.text === SUBMODULE_TRUNCATION_LABELS.entryBudgetExhausted)).toBe(true)
   })
 
   it('reports a failed listing rather than claiming there are no submodules', async () => {
     const { wrapper } = mountSidebar(true, { submodule: { submoduleState: 'error', submoduleError: { code: 'git', message: 'Submodule discovery rejected' } } })
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === 'Submodule discovery rejected')).toBe(true)
     expect(wrapper.text()).not.toContain(SUBMODULE_COPY.empty)
   })
 
@@ -1589,6 +1595,25 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(comparison().find('article').exists()).toBe(true)
   })
 
+  it('publishes one failed worktree comparison with the sidebar and manager mounted', async () => {
+    const { pinia, wrapper } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const error = { code: 'worktree' as const, message: 'Worktree comparison unavailable' }
+    commands.getWorktreeWipDiff.mockResolvedValueOnce({ status: 'error', error })
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.compareWip).trigger('click')
+    const comparison = wrapper.get(ui('worktree-wip-comparison'))
+    await comparison.get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
+    await comparison.get('form').trigger('submit')
+    await flushPromises()
+
+    const published = useMessagesStore(pinia).items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.failure?.code).toBe(error.code)
+  })
+
   async function mountLoaded(records: readonly Worktree[] = worktrees) {
     seedWorktrees(records)
     const mounted = mountSidebar(true)
@@ -1619,11 +1644,15 @@ describe('GcWorkspaceSidebar worktree actions', () => {
 
   it('surfaces the admission refusal and never opens a tab for the linked worktree', async () => {
     navigation.openWorktree.mockResolvedValueOnce({ code: 'repository_not_in_session', message: 'Repository is not open in this session.' })
-    const { wrapper } = await mountLoaded()
+    const { pinia, wrapper } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.openWorktreeInNewTab).trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === 'Repository is not open in this session.')).toBe(true)
+    const published = useMessagesStore(pinia).items.filter(item => item.text === 'Repository is not open in this session.')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('shows sidebar removal confirmation and cancels without invoking removal', async () => {
@@ -1700,7 +1729,9 @@ describe('GcWorkspaceSidebar worktree actions', () => {
   it('surfaces dirty worktree refusal and retains the sidebar row', async () => {
     const refusal = { code: 'worktree', message: 'Dirty worktrees cannot be removed' }
     commands.removeWorktree.mockResolvedValue({ status: 'error', error: refusal })
-    const { wrapper } = await mountLoaded()
+    const { pinia, wrapper } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
     await flushPromises()
@@ -1708,7 +1739,10 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
     expect(commands.removeWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH, false)
-    expect(useMessagesStore().items.some(item => item.text.includes(refusal.message))).toBe(true)
+    const published = useMessagesStore(pinia).items.filter(item => item.text === refusal.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.failure?.code).toBe(refusal.code)
     expect(wrapper.get(ui('explorer-worktrees.toggle')).attributes('aria-expanded')).toBe('true')
     const retained = wrapper.findAll(ui('explorer-worktree'))
     expect(retained).toHaveLength(worktrees.length)
@@ -1794,14 +1828,18 @@ describe('GcWorkspaceSidebar worktree actions', () => {
   })
 
   it('surfaces a lock refusal instead of a silent no-op', async () => {
-    const { wrapper } = await mountLoaded()
+    const { pinia, wrapper } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
     commands.setWorktreeLock.mockResolvedValue({ status: 'error', error: lockRefusal })
     const listings = commands.listWorktrees.mock.calls.length
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
     await flushPromises()
     const message = useMessagesStore().items.find(item => item.text.includes(lockRefusal.message))
-    expect(message?.detail).toBe(lockRefusal.code)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === lockRefusal.message)).toHaveLength(1)
+    expect(message?.count).toBe(1)
+    expect(message?.failure?.code).toBe(lockRefusal.code)
     expect(wrapper.find(ui('explorer-worktree-action.notice')).exists()).toBe(false)
     expect(commands.listWorktrees.mock.calls.length).toBe(listings)
   })
@@ -1836,8 +1874,29 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
   })
 
+  it('publishes one failed branch removal with the sidebar and manager mounted', async () => {
+    const { pinia, wrapper } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const error = { code: 'worktree' as const, message: 'Branch removal failed' }
+    commands.removeWorktreeWithBranch.mockResolvedValueOnce({ status: 'error', error })
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+
+    const published = useMessagesStore(pinia).items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.failure?.code).toBe(error.code)
+    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(true)
+  })
+
   it('reports a surviving branch as its own outcome rather than a plain failure', async () => {
-    const { wrapper } = await mountLoaded()
+    const { pinia, wrapper } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
     commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'error', error: branchSurvivesRefusal })
     seedWorktrees([worktrees[0]])
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
@@ -1846,6 +1905,8 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))
+    expect(useMessagesStore(pinia).items.filter(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))).toHaveLength(1)
+    expect(partial?.count).toBe(1)
     expect(partial?.detail).toBe(branchSurvivesRefusal.message)
     expect(wrapper.find(ui('explorer-worktree-action.error')).exists()).toBe(false)
     const rows = wrapper.findAll(ui('explorer-worktree'))

@@ -22,13 +22,13 @@ afterEach(() => {
 })
 
 describe('background tasks store', () => {
-  it('abandons a vanished-worktree task without a failure, message, or toast', () => {
+  it('publishes a vanished-worktree task failure to the message centre', () => {
     const tasks = useBackgroundTasksStore()
     const id = tasks.begin({ kind: 'component-progress', repoPath: REPO })
     tasks.fail(id, 'Worktree was removed', null, true, 'worktree_not_a_working_tree')
     expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'Worktree was removed' }))
     expect(useToastStore().items).toHaveLength(0)
   })
 

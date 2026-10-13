@@ -56,6 +56,7 @@ export const CONFLICT_COPY = {
   binaryMerge: 'A binary conflict has no mergeable text. Choose a side instead.',
   submitFailed: 'Applying the resolutions failed. Your merged edits are kept.',
   loadFailed: 'The merge conflict request failed.',
+  retryLoad: 'Retry loading conflicts',
   merging: (theirs: string, ours: string) => `merging ${theirs} into ${ours}`,
   mergingInto: (ours: string) => `merging into ${ours}`,
   sideWithBranch: (side: string, branch: string) => `${side}: ${branch}`,

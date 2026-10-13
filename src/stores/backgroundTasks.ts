@@ -8,7 +8,6 @@ import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import type { JobId, ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
 import { supersededJob } from '@/utils/jobSupersession'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 
 export type BackgroundTaskId = number
 export type BackgroundFailureId = number
@@ -275,10 +274,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function recordFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string): BackgroundFailureId {
-    if (code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code)) return 0
-    if (publishMessage) useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey]),
+    if (publishMessage) useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey, code ?? null]),
       identity: { kind: start.kind,
-        subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null]) },
+        subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null, code ?? null]) },
       failure: { kind: start.kind, code, repository: start.repoPath },
       severity: 'error', source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
       detail: start.detail ?? undefined,
@@ -312,7 +310,6 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     publishMessage = true, code?: string): BackgroundFailureId | null {
     const task = find(id)
     if (task === undefined) return null
-    if (code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code)) { abandon(id); return null }
     failedRows.add(task.id)
     if (release(id) !== undefined) failedRows.delete(task.id)
     const failureId = recordFailure(task, message, retry, publishMessage, code)

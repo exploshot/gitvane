@@ -2,6 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
@@ -24,6 +25,7 @@ import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 
 defineProps<{ fixedTarget?: boolean }>()
@@ -145,7 +147,10 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <GcEmptyState v-if="repoPath === null" role="status" data-ui="diff.unavailable" icon="repository" :line="DIFF_COPY.noRepository" />
         <GcEmptyState v-else-if="diffLoadState === 'idle'" icon="fileDiff" :line="DIFF_COPY.idle" />
-        <template v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0"></template>
+        <GcRepositoryUnavailableState v-else-if="diffLoadState === 'error' && diffError !== null && isRepositoryPathUnavailableCode(diffError.code)" reason="path" />
+        <GcEmptyState v-else-if="diffLoadState === 'error'" icon="fileDiff" :line="DIFF_COPY.idle">
+          <GcButton data-diff-retry @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
+        </GcEmptyState>
         <div v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" />
         <GcEmptyState v-else-if="diffFileSummaries.length === 0" data-diff-empty icon="fileDiff" :line="DIFF_COPY.empty" />
         <div v-else class="flex min-w-0 flex-col gap-gc-12">

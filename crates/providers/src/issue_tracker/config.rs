@@ -1,16 +1,12 @@
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
-use shared_types::{TrackerConnection, TrackerSource};
+use shared_types::{TrackerConnection, TrackerSource, validate_tracker_connection};
 
 use crate::wire::invalid;
 
-const MAX_BASE_BYTES: usize = 2048;
-const MAX_CONNECTION_ID_BYTES: usize = 64;
-const MAX_LABEL_BYTES: usize = 128;
 pub const MAX_PROJECT_KEY_BYTES: usize = 16;
 const MAX_ISSUE_NUMBER_BYTES: usize = 10;
-const JIRA_CLOUD_HOST_SUFFIX: &str = ".atlassian.net";
 
 #[derive(Clone)]
 pub struct ValidatedTrackerConnection {
@@ -20,60 +16,7 @@ pub struct ValidatedTrackerConnection {
 
 impl ValidatedTrackerConnection {
     pub fn new(connection: &TrackerConnection) -> Result<Self> {
-        let id = &connection.connection_id;
-        if id.is_empty()
-            || id.len() > MAX_CONNECTION_ID_BYTES
-            || !id.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
-            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            || connection.label.is_empty()
-            || connection.label.trim() != connection.label
-            || connection.label.len() > MAX_LABEL_BYTES
-            || connection.label.chars().any(char::is_control)
-        {
-            return Err(invalid("invalid issue tracker connection identity"));
-        }
-        let raw = &connection.base_url;
-        if raw.is_empty()
-            || raw.len() > MAX_BASE_BYTES
-            || raw.chars().any(|c| c.is_control() || c.is_whitespace())
-            || raw.contains(['\\', '%'])
-        {
-            return Err(invalid("invalid issue tracker base URL"));
-        }
-        let mut base = Url::parse(raw).map_err(|_| invalid("invalid issue tracker base URL"))?;
-        if base.scheme() != "https"
-            || base.host_str().is_none()
-            || !base.username().is_empty()
-            || base.password().is_some()
-            || base.query().is_some()
-            || base.fragment().is_some()
-        {
-            return Err(invalid(
-                "issue tracker requires an HTTPS base without credentials or query",
-            ));
-        }
-        let authority_end =
-            raw.find("://").ok_or_else(|| invalid("invalid issue tracker base URL"))? + 3;
-        let path = match raw[authority_end..].find('/') {
-            Some(offset) => &raw[authority_end + offset..],
-            None => "",
-        };
-        if path.split('/').any(|segment| matches!(segment, "." | ".."))
-            || path.contains("//")
-            || !path
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~'))
-        {
-            return Err(invalid("invalid issue tracker context path"));
-        }
-        if !base.path().ends_with('/') {
-            base.set_path(&format!("{}/", base.path()));
-        }
-        if connection.source == TrackerSource::Jira
-            && !base.host_str().is_some_and(|host| host.ends_with(JIRA_CLOUD_HOST_SUFFIX))
-        {
-            return Err(invalid("Jira Cloud requires an Atlassian site"));
-        }
+        let base = validate_tracker_connection(connection)?;
         let mut connection = connection.clone();
         connection.base_url = base.as_str().to_owned();
         Ok(Self { connection, base })

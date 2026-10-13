@@ -16,7 +16,7 @@ EXPECTED_MODULES = {
     'crates/store': ('store', 115),
     'src-tauri': ('ngg', 85),
     'crates/providers': ('providers', 54),
-    'crates/shared-types': ('shared-types', 61),
+    'crates/shared-types': ('shared-types', 62),
     'crates/workspace-runtime': ('workspace-runtime', 81),
     'crates/cli': ('cli', 75),
 }

@@ -14,6 +14,8 @@
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/mount.h>
+#include <sched.h>
 #include <grp.h>
 #include <sys/un.h>
 #include <time.h>
@@ -56,6 +58,8 @@
 #define ACK_FRAME_BYTES (sizeof(ACK_FRAME) - 1)
 #define UNAVAILABLE_FRAME "UNA1"
 #define UNAVAILABLE_FRAME_BYTES (sizeof(UNAVAILABLE_FRAME) - 1)
+#define OVERLAY_FAILED_FRAME "MNT1"
+#define OVERLAY_FAILED_FRAME_BYTES (sizeof(OVERLAY_FAILED_FRAME) - 1)
 #define CANCEL_FRAME "\0\0\0\004CAN1"
 #define CANCEL_FRAME_BYTES (sizeof(CANCEL_FRAME) - 1)
 #define TASK_STREAM_COUNT 5
@@ -70,6 +74,17 @@
 #define OUTPUT_TIMEOUT 2
 #define FRAME_PARTIAL_TIMEOUT 3
 #define TASK_ROOT "/worktree"
+#define SETUP_STAGE_NAME "GITVANE_SETUP_STAGE"
+#define SETUP_STAGE_PREFIX ".gitvane-setup-"
+#define SETUP_OUTPUT_DIRECTORY "/scratch/agent-setup-output"
+#define SETUP_OUTPUT_TMP "/scratch/agent-setup-output/tmp"
+#define SETUP_OUTPUT_UPPER "/scratch/agent-setup-output/upper"
+#define SETUP_OUTPUT_WORK "/scratch/agent-setup-output/work"
+#define SETUP_OVERLAY_OPTIONS_BYTES 512
+#define SETUP_STAGE_PATH_BYTES 256
+#define WORKSPACE_PREVIEW 1
+#define WORKSPACE_SETUP 2
+#define WORKSPACE_AGENT_OVERLAY 3
 #define PREVIEW_ROOT "/scratch"
 #define PREVIEW_MARKER "/run/gitvane/preview-initialized"
 #define PREVIEW_COPY_PROGRAM "/bin/cp"
@@ -120,6 +135,8 @@ struct task {
     uint16_t output_updates;
     uint16_t max_processes;
     uint8_t preview;
+    uint8_t setup;
+    uint8_t agent_overlay;
 };
 
 static uint16_t number16(const uint8_t *bytes)
@@ -716,13 +733,16 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
     task->runtime_ms = number32(bytes + 11);
     task->output_updates = number16(bytes + 15);
     task->max_processes = number16(bytes + PROCESS_CAP_OFFSET);
-    task->preview = bytes[PREVIEW_FLAG_OFFSET];
+    task->preview = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_PREVIEW;
+    task->setup = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_SETUP;
+    task->agent_overlay = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_AGENT_OVERLAY;
     if (task->input_length > MAX_INPUT_BYTES
         || task->runtime_ms == 0 || task->runtime_ms > MAX_RUNTIME_MS
         || task->output_updates <= RESERVED_OUTPUT_UPDATES
         || task->output_updates > MAX_OUTPUT_UPDATES
         || task->max_processes == 0 || task->max_processes > MAX_PROCESS_CAP
-        || task->preview > 1 || (cli && task->preview)) {
+        || bytes[PREVIEW_FLAG_OFFSET] > WORKSPACE_AGENT_OVERLAY
+        || (cli && bytes[PREVIEW_FLAG_OFFSET] != 0 && !task->agent_overlay)) {
         return -1;
     }
     uint16_t resume_length = cli ? number16(bytes + HEADER_BYTES) : 0;
@@ -884,6 +904,98 @@ static int prepare_preview_workspace(void)
     return close(marker);
 }
 
+static int prepare_setup_output_directory(const char *path)
+{
+    if (mkdir(path, 0700) != 0 && errno != EEXIST) { return -1; }
+    int directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 0) { return -1; }
+    struct stat metadata;
+    int valid = fstat(directory, &metadata) == 0 && S_ISDIR(metadata.st_mode)
+        && (metadata.st_uid == 0 || metadata.st_uid == PREVIEW_UID)
+        && (metadata.st_mode & 0777) == 0700;
+    int ownership = valid ? fchown(directory, PREVIEW_UID, PREVIEW_GID) : -1;
+    int closed = close(directory);
+    return valid && ownership == 0 && closed == 0 ? 0 : -1;
+}
+
+static int prepare_setup_workspace(const struct task *task)
+{
+    const char *stage = NULL;
+    size_t key_length = sizeof(SETUP_STAGE_NAME) - 1;
+    for (size_t index = 0; task->environment[index] != NULL; index++) {
+        const char *entry = task->environment[index];
+        if (strncmp(entry, SETUP_STAGE_NAME "=", key_length + 1) == 0) {
+            if (stage != NULL) { return -1; }
+            stage = entry + key_length + 1;
+        }
+    }
+    if (stage == NULL || strncmp(stage, SETUP_STAGE_PREFIX,
+            sizeof(SETUP_STAGE_PREFIX) - 1) != 0) { return -1; }
+    for (const char *cursor = stage; *cursor != '\0'; cursor++) {
+        if ((*cursor < 'a' || *cursor > 'z')
+            && (*cursor < 'A' || *cursor > 'Z')
+            && (*cursor < '0' || *cursor > '9')
+            && *cursor != '-' && *cursor != '_') { return -1; }
+    }
+    char path[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(path, sizeof(path), TASK_ROOT "/%s", stage);
+    if (length < 0 || (size_t)length >= sizeof(path)) { return -1; }
+    int directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 0) { return -1; }
+    char source[SETUP_STAGE_PATH_BYTES];
+    length = snprintf(source, sizeof(source), "/proc/self/fd/%d", directory);
+    if (length < 0 || (size_t)length >= sizeof(source)
+        || unshare(CLONE_NEWNS) != 0
+        || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0
+        || mount(source, TASK_ROOT, NULL, MS_BIND | MS_REC, NULL) != 0
+        || mount(NULL, TASK_ROOT, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
+        close(directory);
+        return -1;
+    }
+    if (close(directory) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_DIRECTORY) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_TMP) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_UPPER) != 0
+        || prepare_setup_output_directory(SETUP_OUTPUT_WORK) != 0
+        || mount(SETUP_OUTPUT_TMP, "/tmp", NULL, MS_BIND, NULL) != 0) { return -1; }
+    char options[SETUP_OVERLAY_OPTIONS_BYTES];
+    length = snprintf(options, sizeof(options), "lowerdir=" TASK_ROOT
+        ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK);
+    if (length < 0 || (size_t)length >= sizeof(options)
+        || mount("overlay", TASK_ROOT, "overlay", MS_NODEV | MS_NOSUID, options) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static int valid_setup_overlay_directory(const char *path)
+{
+    int directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 0) { return -1; }
+    struct stat metadata;
+    int valid = fstat(directory, &metadata) == 0 && S_ISDIR(metadata.st_mode)
+        && metadata.st_uid == PREVIEW_UID && (metadata.st_mode & 0777) == 0700;
+    int closed = close(directory);
+    return valid && closed == 0 ? 0 : -1;
+}
+
+static int prepare_agent_workspace(void)
+{
+    if (valid_setup_overlay_directory(SETUP_OUTPUT_DIRECTORY) != 0
+        || valid_setup_overlay_directory(SETUP_OUTPUT_UPPER) != 0
+        || valid_setup_overlay_directory(SETUP_OUTPUT_WORK) != 0
+        || unshare(CLONE_NEWNS) != 0
+        || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) { return -1; }
+    char options[SETUP_OVERLAY_OPTIONS_BYTES];
+    int length = snprintf(options, sizeof(options), "lowerdir=" TASK_ROOT
+        ",upperdir=" SETUP_OUTPUT_UPPER ",workdir=" SETUP_OUTPUT_WORK);
+    if (length < 0 || (size_t)length >= sizeof(options)
+        || mount("overlay", TASK_ROOT, "overlay", MS_NODEV | MS_NOSUID, options) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
 static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceiling)
 {
     if (unit == 0 || totalram > UINT64_MAX / unit) { return -1; }
@@ -948,15 +1060,15 @@ static int execute(int channel, const struct task *task, int input_channel)
     uint64_t ack_started_ms;
     if (configure_input_nonblocking(channel) != 0
         || monotonic_ms(&ack_started_ms) != 0
-        || send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
+        || (!task->agent_overlay && send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
             ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
-                ? task->runtime_ms : ACK_TIMEOUT_MS)) != 0) {
+                ? task->runtime_ms : ACK_TIMEOUT_MS)) != 0)) {
         close(input[0]); close(input[1]);
         close(standard[0]); close(standard[1]);
         close(error[0]); close(error[1]);
         return -1;
     }
-    report_step("ack sent");
+    if (!task->agent_overlay) { report_step("ack sent"); }
     uint64_t started_ms;
     if (monotonic_ms(&started_ms) != 0) {
         close(input[0]); close(input[1]);
@@ -966,9 +1078,16 @@ static int execute(int channel, const struct task *task, int input_channel)
     }
     pid_t child = fork();
     if (child == 0) {
-        close(channel);
+        if (!task->agent_overlay) { close(channel); }
         close(input_channel);
         close(input[1]); close(standard[0]); close(error[0]);
+        if (task->agent_overlay && prepare_agent_workspace() != 0) {
+            send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
+                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
+                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+            close(channel);
+            _exit(126);
+        }
         struct rlimit process_limit = {
             .rlim_cur = task->max_processes, .rlim_max = task->max_processes
         };
@@ -986,7 +1105,8 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (member >= 0) { close(member); }
         if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0
             || (task->preview && prepare_preview_workspace() != 0)
-            || (task->preview && (setgroups(0, NULL) != 0
+            || (task->setup && prepare_setup_workspace(task) != 0)
+            || ((task->preview || task->setup) && (setgroups(0, NULL) != 0
                 || setresgid(PREVIEW_GID, PREVIEW_GID, PREVIEW_GID) != 0
                 || setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID) != 0
                 || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0))
@@ -997,12 +1117,15 @@ static int execute(int channel, const struct task *task, int input_channel)
             _exit(126);
         }
         close(input[0]); close(standard[1]); close(error[1]);
-        if (clearenv() != 0 || setenv("HOME", task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0
+        if (clearenv() != 0 || setenv("HOME", task->setup ? SETUP_OUTPUT_DIRECTORY : task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0
             || setenv("PATH", "/bin", 1) != 0) {
             _exit(126);
         }
         for (size_t index = 0; task->environment[index] != NULL; index++) {
             char *entry = task->environment[index];
+            if (task->setup && strncmp(entry, SETUP_STAGE_NAME "=", sizeof(SETUP_STAGE_NAME)) == 0) {
+                continue;
+            }
             char *separator = strchr(entry, '=');
             *separator = '\0';
             int installed = setenv(entry, separator + 1, 1);
@@ -1012,6 +1135,14 @@ static int execute(int channel, const struct task *task, int input_channel)
             }
         }
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
+        if (task->agent_overlay) {
+            int acknowledged = send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES,
+                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
+                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+            close(channel);
+            if (acknowledged != 0) { _exit(126); }
+            report_step("ack sent");
+        }
         report_step("exec");
         execv(task->program, task->arguments);
         report_step("exec failed");

@@ -1,10 +1,12 @@
 use sha2::{Digest, Sha256};
+use shared_errors::{AgentRunError, Error};
 use shared_types::guest_artifact::GuestArtifactPin;
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
 use workspace_runtime::guest_layers::{
-    current_base_view, host_architecture, pinned_artifact, status, status_against_pin,
+    current_base_view, host_architecture, layer_name_for_digest_against_pin, pinned_artifact,
+    status, status_against_pin,
 };
 
 const KERNEL_BYTES: &[u8] = b"kernel fixture";
@@ -103,6 +105,24 @@ fn fixture_view(
         )
         .expect("layer");
     (cache, pin)
+}
+
+#[test]
+fn declared_layer_digest_resolves_only_from_verified_base_manifest() {
+    let root = tempfile::tempdir().expect("root");
+    let architecture = host_architecture().expect("architecture");
+    let (_cache, pin) = fixture_view(root.path(), architecture);
+    let known = format!("sha256:{}", digest(LAYER_BYTES));
+    assert_eq!(
+        layer_name_for_digest_against_pin(root.path(), architecture, &pin, &known)
+            .expect("declared layer"),
+        "codex"
+    );
+    let unknown = format!("sha256:{}", digest(b"not a guest layer"));
+    assert!(matches!(
+        layer_name_for_digest_against_pin(root.path(), architecture, &pin, &unknown),
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable })
+    ));
 }
 
 #[test]

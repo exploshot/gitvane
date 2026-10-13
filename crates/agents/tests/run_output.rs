@@ -189,6 +189,8 @@ fn context(path: &Path, text: &str, id: u8) -> RunContext {
         },
         lane_launch: None,
         guest_mcp: None,
+        environment: None,
+        restored_environment_key: None,
     }
 }
 

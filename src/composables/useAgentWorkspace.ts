@@ -33,7 +33,6 @@ import { useShellStore } from '@/stores/shell'
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
-import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
 import type { AgentRunAction } from '@/stores/agentRuns'
 

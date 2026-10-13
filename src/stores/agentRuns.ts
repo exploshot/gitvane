@@ -19,7 +19,8 @@ function publishRunFailure(run: AgentRun): void {
   if (message === null) return
   useMessagesStore().add({ key: `agent-run:${run.runId}`,
     identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
-    source: AGENT_RUN_COPY.failed, text: message })
+    failure: { kind: 'agent-run', code: String(run.failure) },
+    source: AGENT_RUN_COPY.runFailed, text: message })
 }
 
 export const useAgentRunsStore = defineStore('agentRuns', () => {

@@ -1,8 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path};
+use std::sync::Arc;
 
 use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
+use glob::{MatchOptions, Pattern};
 use serde::{Deserialize, Serialize};
 use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use sha2::{Digest, Sha256};
@@ -10,37 +13,66 @@ use shared_errors::{AgentRunError, Error, Result};
 
 pub const AGENT_CONFIG_PATH: &str = ".gitvane/agent.yaml";
 pub const AGENT_CONFIG_BYTES: usize = 64 * 1024;
-pub const AGENT_SCHEMA_VERSION: u16 = 1;
+pub const AGENT_SCHEMA_VERSION: u16 = 2;
 const MAX_YAML_DEPTH: usize = 16;
 const MAX_YAML_EVENTS: usize = 2048;
 const MAX_YAML_NODES: usize = 1024;
 const MAX_SETUP_COMMANDS: usize = 32;
+const MAX_DECLARED_INPUTS: usize = 64;
+const MAX_MATCHED_INPUTS: usize = 4096;
 const MAX_COMMAND_ARGUMENTS: usize = 64;
 const MAX_COMMAND_VALUE_BYTES: usize = 4096;
 const MAX_LAYERS: usize = 32;
-const MAX_HOSTS_PER_PHASE: usize = 64;
+const MAX_AGENT_HOSTS: usize = 64;
+pub const MAX_SETUP_HOSTS: usize = 64;
+pub const RUNTIME_CLI_LAYERS: [&str; 2] = ["codex", "claude-code"];
+const FORBIDDEN_SETUP_EXECUTABLES: &[&str] = &["sh", "bash", "zsh", "dash", "ash", "env"];
 const SHA256_PREFIX: &str = "sha256:";
 const SHA256_HEX_BYTES: usize = 64;
-const MAX_LOCKFILE_PATH_BYTES: usize = 4096;
+const MAX_SETUP_INPUT_PATH_BYTES: usize = 4096;
 const MAX_DNS_LABEL_BYTES: usize = 63;
-const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-v1\0";
-const LOCKFILE_NAMES: [&str; 16] = [
+const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-v6\0";
+const STAGED_DIRECTORY_MODE: u32 = 0o755;
+const STAGED_FILE_MODE: u32 = 0o644;
+const SETUP_INPUT_NAMES: &[&str] = &[
     "Cargo.lock",
+    "Cargo.toml",
+    "package.json",
     "package-lock.json",
+    "npm-shrinkwrap.json",
     "pnpm-lock.yaml",
     "yarn.lock",
+    ".yarnrc.yml",
+    ".npmrc",
     "bun.lock",
     "bun.lockb",
+    "deno.lock",
+    "requirements.txt",
+    "pyproject.toml",
     "poetry.lock",
     "uv.lock",
+    "Pipfile",
     "Pipfile.lock",
+    "go.mod",
     "go.sum",
+    "Gemfile",
     "Gemfile.lock",
+    "composer.json",
     "composer.lock",
+    "pubspec.yaml",
     "pubspec.lock",
+    "mix.exs",
     "mix.lock",
+    "build.gradle",
+    "build.gradle.kts",
     "gradle.lockfile",
+    "flake.nix",
     "flake.lock",
+    ".tool-versions",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    ".python-version",
+    ".nvmrc",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +80,9 @@ const LOCKFILE_NAMES: [&str; 16] = [
 pub struct AgentEnvironmentConfig {
     pub schema_version: u16,
     #[serde(default)]
-    pub setup: Vec<AgentSetupCommand>,
+    pub setup: AgentSetupConfig,
+    #[serde(default)]
+    pub inputs: Vec<String>,
     #[serde(default)]
     pub toolchain_layers: Vec<String>,
     #[serde(default)]
@@ -65,9 +99,23 @@ pub struct AgentSetupCommand {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AgentNetworkPolicy {
+pub struct AgentSetupConfig {
     #[serde(default)]
-    pub setup: Vec<String>,
+    pub commands: Vec<AgentSetupCommand>,
+    #[serde(default)]
+    pub network: AgentSetupNetwork,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentSetupNetwork {
+    #[serde(default)]
+    pub allow: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentNetworkPolicy {
     #[serde(default)]
     pub agent: Vec<String>,
 }
@@ -76,7 +124,9 @@ pub struct AgentNetworkPolicy {
 pub struct AgentEnvironmentPlan {
     pub config: AgentEnvironmentConfig,
     pub snapshot_key: String,
-    pub lockfiles: BTreeMap<String, String>,
+    pub setup_inputs: BTreeMap<String, String>,
+    pub cli_layers: Vec<(String, String)>,
+    pub prepared_key: Option<agents::PreparedEnvironmentKey>,
 }
 
 fn invalid() -> Error {
@@ -124,15 +174,26 @@ impl AgentEnvironmentConfig {
         if self.schema_version != AGENT_SCHEMA_VERSION {
             return Err(version());
         }
-        if self.setup.len() > MAX_SETUP_COMMANDS || self.toolchain_layers.len() > MAX_LAYERS {
+        if self.setup.commands.len() > MAX_SETUP_COMMANDS
+            || self.setup.network.allow.len() > MAX_SETUP_HOSTS
+            || self.inputs.len() > MAX_DECLARED_INPUTS
+            || self.toolchain_layers.len() > MAX_LAYERS
+        {
             return Err(invalid());
         }
-        for command in &self.setup {
+        let mut inputs = BTreeSet::new();
+        for input in &self.inputs {
+            if !valid_input_pattern(input) || !inputs.insert(input) {
+                return Err(invalid());
+            }
+        }
+        for command in &self.setup.commands {
             if !valid_executable(&command.executable)
                 || command.args.len() > MAX_COMMAND_ARGUMENTS
                 || command.args.iter().any(|argument| {
                     argument.len() > MAX_COMMAND_VALUE_BYTES
                         || argument.chars().any(char::is_control)
+                        || unsafe_setup_argument_path(argument)
                 })
             {
                 return Err(invalid());
@@ -152,25 +213,77 @@ impl AgentEnvironmentConfig {
                 return Err(invalid());
             }
         }
-        for phase in [&self.network.setup, &self.network.agent] {
-            if phase.len() > MAX_HOSTS_PER_PHASE {
+        if self.network.agent.len() > MAX_AGENT_HOSTS {
+            return Err(invalid());
+        }
+        let mut hosts = BTreeSet::new();
+        for host in &self.network.agent {
+            if !valid_host(host) || !hosts.insert(host) {
                 return Err(invalid());
             }
-            let mut hosts = BTreeSet::new();
-            for host in phase {
-                if !valid_host(host) || !hosts.insert(host) {
-                    return Err(invalid());
-                }
+        }
+        let mut setup_hosts = BTreeSet::new();
+        for host in &self.setup.network.allow {
+            if !valid_host(host) || !setup_hosts.insert(host) {
+                return Err(invalid());
             }
         }
         Ok(())
     }
 }
 
+fn valid_input_pattern(input: &str) -> bool {
+    !input.is_empty()
+        && input.len() <= MAX_SETUP_INPUT_PATH_BYTES
+        && !Path::new(input).is_absolute()
+        && !(input.as_bytes().get(1) == Some(&b':')
+            && input.as_bytes().first().is_some_and(u8::is_ascii_alphabetic))
+        && !input.contains('\\')
+        && !input.chars().any(char::is_control)
+        && input.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && Pattern::new(input).is_ok()
+}
+
+fn unsafe_setup_argument_path(argument: &str) -> bool {
+    argument
+        .split(|character: char| {
+            character.is_whitespace()
+                || matches!(character, '\'' | '"' | ';' | '|' | '&' | '(' | ')' | '<' | '>')
+        })
+        .filter(|token| !token.is_empty())
+        .any(unsafe_setup_argument_token)
+}
+
+fn unsafe_setup_argument_token(argument: &str) -> bool {
+    let candidate = argument.split_once('=').map_or(argument, |(_, value)| value);
+    let normalized = candidate.replace('\\', "/");
+    let compact = normalized.trim_start_matches('-');
+    let option_bytes = compact.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let option_path = &compact[option_bytes..];
+    normalized.to_ascii_lowercase().contains("file:")
+        || unsafe_path(&normalized)
+        || (option_bytes > 0 && !option_path.is_empty() && unsafe_path(option_path))
+}
+
+fn unsafe_path(candidate: &str) -> bool {
+    let windows_absolute = candidate.as_bytes().get(1) == Some(&b':')
+        && candidate.as_bytes().first().is_some_and(u8::is_ascii_alphabetic);
+    Path::new(candidate).is_absolute()
+        || windows_absolute
+        || candidate.split('/').any(|part| part == "..")
+}
+
 fn valid_executable(executable: &str) -> bool {
     if executable.is_empty()
         || executable.len() > MAX_COMMAND_VALUE_BYTES
         || executable.chars().any(char::is_control)
+    {
+        return false;
+    }
+    if Path::new(executable)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| FORBIDDEN_SETUP_EXECUTABLES.contains(&name))
     {
         return false;
     }
@@ -189,8 +302,13 @@ fn valid_executable(executable: &str) -> bool {
 }
 
 fn valid_host(host: &str) -> bool {
+    let original = host;
+    let host = match host.strip_prefix("*.") {
+        Some(suffix) => suffix,
+        None => host,
+    };
     if host.is_empty()
-        || host.len() > shared_types::microvm::MAX_EGRESS_HOST_BYTES
+        || original.len() > shared_types::microvm::MAX_EGRESS_HOST_BYTES
         || host.parse::<IpAddr>().is_ok()
         || !host.contains('.')
     {
@@ -216,7 +334,7 @@ fn valid_host(host: &str) -> bool {
 pub fn snapshot_key(
     repository_id: &str,
     config: &AgentEnvironmentConfig,
-    lockfiles: &BTreeMap<String, String>,
+    setup_inputs: &BTreeMap<String, String>,
 ) -> Result<String> {
     config.validate()?;
     shared_types::agent_runtime::validate_repository_id(repository_id)?;
@@ -227,9 +345,9 @@ pub fn snapshot_key(
     digest.update(repository_id.as_bytes());
     digest.update((encoded.len() as u64).to_be_bytes());
     digest.update(encoded);
-    for (path, hash) in lockfiles {
+    for (path, hash) in setup_inputs {
         if path.is_empty()
-            || path.len() > MAX_LOCKFILE_PATH_BYTES
+            || path.len() > MAX_SETUP_INPUT_PATH_BYTES
             || hash.len() != SHA256_HEX_BYTES
             || !hash.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
@@ -257,16 +375,184 @@ pub fn agent_environment_at_revision(
         return Ok(None);
     };
     let config = parse_agent_environment(&yaml)?;
-    let names = LOCKFILE_NAMES.iter().map(|name| (*name).to_owned()).collect();
-    let listing = reader.list_blob_paths_by_name(&names).map_err(|_| invalid())?;
+    let patterns = config
+        .inputs
+        .iter()
+        .map(|input| Pattern::new(input).map_err(|_| invalid()))
+        .collect::<Result<Vec<_>>>()?;
+    let options = MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    let listing = reader.list_agent_setup_input_paths().map_err(|_| invalid())?;
     if listing.truncation != RevisionTreeListingTruncation::Complete {
         return Err(invalid());
     }
-    let mut lockfiles = BTreeMap::new();
-    for path in listing.paths {
-        let digest = reader.agent_lockfile_sha256(&path).map_err(|_| invalid())?;
-        lockfiles.insert(path, digest);
+    let available_paths = listing.paths.into_iter().collect::<BTreeSet<_>>();
+    let mut matched = vec![false; patterns.len()];
+    let mut input_paths = BTreeSet::new();
+    for path in available_paths {
+        let builtin = path.rsplit('/').next().is_some_and(|name| SETUP_INPUT_NAMES.contains(&name));
+        let mut declared = false;
+        for (index, pattern) in patterns.iter().enumerate() {
+            if pattern.matches_with(&path, options) {
+                matched[index] = true;
+                declared = true;
+            }
+        }
+        if builtin || declared {
+            input_paths.insert(path);
+        }
     }
-    let snapshot_key = snapshot_key(repository_id, &config, &lockfiles)?;
-    Ok(Some(AgentEnvironmentPlan { config, snapshot_key, lockfiles }))
+    if matched.iter().any(|found| !found) || input_paths.len() > MAX_MATCHED_INPUTS {
+        return Err(invalid());
+    }
+    let config_digest =
+        reader.agent_setup_input_sha256(AGENT_CONFIG_PATH).map_err(|_| invalid())?;
+    let Some(config_digest) = config_digest else {
+        return Err(invalid());
+    };
+    let mut setup_inputs = BTreeMap::from([(AGENT_CONFIG_PATH.to_owned(), config_digest)]);
+    for path in input_paths {
+        let digest = reader.agent_setup_input_sha256(&path).map_err(|_| invalid())?;
+        let Some(digest) = digest else {
+            return Err(invalid());
+        };
+        setup_inputs.insert(path, digest);
+    }
+    let snapshot_key = snapshot_key(repository_id, &config, &setup_inputs)?;
+    Ok(Some(AgentEnvironmentPlan {
+        config,
+        snapshot_key,
+        setup_inputs,
+        cli_layers: Vec::new(),
+        prepared_key: None,
+    }))
+}
+
+pub fn stage_agent_environment(
+    repository_path: &str,
+    revision: &str,
+    plan: &AgentEnvironmentPlan,
+) -> Result<tempfile::TempDir> {
+    let source = RevisionBlobSource::open(repository_path).map_err(|_| unavailable())?;
+    let reader = source.revision(revision).map_err(|_| unavailable())?;
+    let staged = tempfile::Builder::new()
+        .prefix(".gitvane-setup-")
+        .tempdir_in(repository_path)
+        .map_err(|_| unavailable())?;
+    std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(STAGED_DIRECTORY_MODE))
+        .map_err(|_| unavailable())?;
+    for (relative, digest) in &plan.setup_inputs {
+        if !Path::new(relative).components().all(|part| matches!(part, Component::Normal(_))) {
+            return Err(invalid());
+        }
+        let current = reader.agent_setup_input_sha256(relative).map_err(|_| invalid())?;
+        if current.as_deref() != Some(digest) {
+            return Err(invalid());
+        }
+        let bytes =
+            reader.agent_setup_input_bytes(relative).map_err(|_| invalid())?.ok_or_else(invalid)?;
+        let path = staged.path().join(relative);
+        let parent = path.parent().ok_or_else(invalid)?;
+        std::fs::create_dir_all(parent).map_err(|_| unavailable())?;
+        let mut ancestor = parent;
+        while ancestor != staged.path() {
+            std::fs::set_permissions(
+                ancestor,
+                std::fs::Permissions::from_mode(STAGED_DIRECTORY_MODE),
+            )
+            .map_err(|_| unavailable())?;
+            ancestor = ancestor.parent().ok_or_else(invalid)?;
+        }
+        std::fs::write(&path, bytes).map_err(|_| unavailable())?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(STAGED_FILE_MODE))
+            .map_err(|_| unavailable())?;
+    }
+    Ok(staged)
+}
+
+pub fn runtime_environment_plan(
+    repository_path: &str,
+    revision: &str,
+    repository_id: &str,
+    data_dir: &Path,
+) -> Result<Option<AgentEnvironmentPlan>> {
+    let architecture = crate::guest_layers::host_architecture()?;
+    let pin = crate::guest_layers::pinned_artifact(architecture, "base")?;
+    runtime_environment_plan_against_pin(
+        repository_path,
+        revision,
+        repository_id,
+        data_dir,
+        architecture,
+        &pin,
+    )
+}
+
+pub fn runtime_environment_plan_against_pin(
+    repository_path: &str,
+    revision: &str,
+    repository_id: &str,
+    data_dir: &Path,
+    architecture: shared_types::microvm::GuestArchitecture,
+    pin: &shared_types::guest_artifact::GuestArtifactPin,
+) -> Result<Option<AgentEnvironmentPlan>> {
+    let Some(mut plan) = agent_environment_at_revision(repository_path, revision, repository_id)?
+    else {
+        return Ok(None);
+    };
+    let layer_cache = store::guest_layer_cache::GuestLayerCache::new(data_dir)?;
+    let (manifest, _) = crate::guest_layers::current_base_view(&layer_cache, architecture, pin)?;
+    let manifest =
+        manifest.ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable })?;
+    let mut requested_names = BTreeSet::new();
+    for digest in &plan.config.toolchain_layers {
+        let hash = digest.strip_prefix(SHA256_PREFIX).ok_or_else(invalid)?;
+        let layer = manifest
+            .layers()
+            .iter()
+            .find(|layer| layer.sha256() == hash)
+            .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable })?;
+        requested_names.insert(layer.name());
+    }
+    let mut cli_layers = Vec::new();
+    for name in RUNTIME_CLI_LAYERS {
+        let layer = manifest
+            .layers()
+            .iter()
+            .find(|layer| layer.name() == name)
+            .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable })?;
+        requested_names.insert(layer.name());
+        cli_layers.push((name.to_owned(), format!("{SHA256_PREFIX}{}", layer.sha256())));
+    }
+    let mut mounted = Vec::new();
+    for layer in manifest.layers() {
+        if requested_names.contains(layer.name()) {
+            mounted.push((layer.name().to_owned(), layer.sha256_bytes().map_err(|_| invalid())?));
+        }
+    }
+    let cache = Arc::new(store::AgentEnvironmentCache::open(data_dir)?);
+    let environment = agents::AgentEnvironmentRun {
+        snapshot_key: plan.snapshot_key,
+        setup: Vec::new(),
+        setup_network: Vec::new(),
+        agent_network: Vec::new(),
+        toolchain_layers: plan.config.toolchain_layers.clone(),
+        cli_layers: cli_layers.clone(),
+        prepared_key: None,
+        cache,
+        staged_inputs: None,
+    };
+    let base_image_digest = manifest.rootfs_digest();
+    plan.snapshot_key =
+        environment.with_guest_artifacts(architecture, base_image_digest, &mounted)?.snapshot_key;
+    plan.cli_layers = cli_layers;
+    plan.prepared_key = Some(agents::PreparedEnvironmentKey {
+        architecture,
+        base_image_digest,
+        mounted_layers: mounted,
+    });
+    Ok(Some(plan))
 }

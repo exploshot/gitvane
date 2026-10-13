@@ -51,3 +51,27 @@ fn snapshot_cache_rejects_corrupt_image_and_unsafe_key() {
     cache.rebuild(FIRST_KEY).unwrap();
     assert!(!cache.contains(FIRST_KEY).unwrap());
 }
+
+#[test]
+fn setup_record_tracks_key_and_is_removed_by_rebuild_and_prune() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = AgentEnvironmentCache::with_budget(root.path(), 10).unwrap();
+    assert!(!cache.setup_recorded(FIRST_KEY).unwrap());
+    cache.record_setup(FIRST_KEY).unwrap();
+    assert!(cache.setup_recorded(FIRST_KEY).unwrap());
+    assert_eq!(cache.last_setup_skipped(FIRST_KEY).unwrap(), None);
+    cache.record_setup_decision(FIRST_KEY, false).unwrap();
+    assert_eq!(cache.last_setup_skipped(FIRST_KEY).unwrap(), Some(false));
+    cache.record_setup_decision(FIRST_KEY, true).unwrap();
+    assert_eq!(cache.last_setup_skipped(FIRST_KEY).unwrap(), Some(true));
+    assert!(!cache.setup_recorded(SECOND_KEY).unwrap());
+    cache.rebuild(FIRST_KEY).unwrap();
+    assert!(!cache.setup_recorded(FIRST_KEY).unwrap());
+    assert_eq!(cache.last_setup_skipped(FIRST_KEY).unwrap(), None);
+    cache.record_setup(SECOND_KEY).unwrap();
+    cache.record_setup_decision(SECOND_KEY, false).unwrap();
+    assert_eq!(cache.prune().unwrap(), 0);
+    assert!(!cache.setup_recorded(SECOND_KEY).unwrap());
+    assert_eq!(cache.last_setup_skipped(SECOND_KEY).unwrap(), None);
+    assert!(cache.record_setup("../unsafe").is_err());
+}

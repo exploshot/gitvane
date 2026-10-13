@@ -20,6 +20,7 @@ import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
 import GcAgentWorkerConsole from '@/components/organisms/GcAgentWorkerConsole.vue'
 import GcAgentRunRail from '@/components/organisms/GcAgentRunRail.vue'
 import GcAgentMetrics from '@/components/organisms/GcAgentMetrics.vue'
+import GcAgentEnvironmentPanel from '@/components/organisms/GcAgentEnvironmentPanel.vue'
 import { AGENT_DETAIL_TABS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES, agentRunGroup } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -101,6 +102,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
           </GcButton>
         </div>
       </header>
+      <GcAgentEnvironmentPanel :repo-path="repository.repoPath" />
       <GcTabs class="agents-nav" variant="underline" :label="AGENT_WORKSPACE_COPY.title" :tabs="surfaceTabs"
         :model-value="surface" @update:model-value="surface = $event; showFlowRun = $event === 'flows'" />
       <div class="agents-content">

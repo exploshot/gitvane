@@ -39,19 +39,20 @@ use agents::microvm::session::{
 use agents::ContainedVmLaunch;
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
-    AccountLease, AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
-    GuestCommandSpec, GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService,
-    LeaseStatus, RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness,
-    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
+    AccountLease, AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunner, ContainedFuture,
+    ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec, GuestMcpAdmission, GuestTask,
+    LaneLaunch, LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence, RunContext,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
+    start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
-    AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
-    WorkerError, WorkerResult,
+    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
+    Result, WorkerError, WorkerResult,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
@@ -68,7 +69,7 @@ use shared_types::repository_configuration::{
     McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
 };
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
-use store::{MicroVmRecord, NewMicroVmRecord};
+use store::{AgentEnvironmentCache, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
@@ -646,12 +647,18 @@ const MEASURED_WRITE_END_NS: u64 = 2;
 const MEASURED_READ_END_NS: u64 = 3;
 const GUEST_REQUEST_PREFIX_BYTES: usize = 4;
 const GUEST_REQUEST_COMMAND_INDEX: usize = 8;
+const GUEST_REQUEST_WORKSPACE_INDEX: usize = 23;
+const GUEST_REQUEST_SETUP_MODE: u8 = 2;
+const GUEST_REQUEST_AGENT_OVERLAY_MODE: u8 = 3;
 const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
 const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"import sys; sys.stdout.write('x')";
 const GUEST_IO_SCRIPT: &[u8] = include_bytes!("../../../../tools/benchmarks/microvm/guest_io.py");
 const GUEST_ACK_FRAME_BYTES: usize = 8;
 const GUEST_INVALID_LENGTH_FRAME: [u8; 4] = [0; 4];
 const GUEST_STDOUT_KIND: u8 = 1;
+const GUEST_EXIT_KIND: u8 = 3;
+const SETUP_SUCCESS_CODE: u8 = 0;
+const SETUP_FAILURE_CODE: u8 = 7;
 const BLOCKED_GUEST_READ: Duration = Duration::from_secs(9);
 const BLOCKED_GUEST_CHECK: Duration = Duration::from_millis(100);
 
@@ -1753,6 +1760,7 @@ struct FakeBackend {
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
     measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
+    fail_cancel_write: Arc<AtomicBool>,
 }
 
 impl SessionBackend for FakeBackend {
@@ -1841,6 +1849,7 @@ impl SessionBackend for FakeBackend {
             doorbell_reply: Arc::clone(&self.doorbell_reply),
             measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
+            fail_cancel_write: Arc::clone(&self.fail_cancel_write),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
             identity: matches!(
@@ -1897,6 +1906,7 @@ struct FakeDriver {
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
     measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
+    fail_cancel_write: Arc<AtomicBool>,
     failure: Option<Failure>,
     worktree_path: PathBuf,
     identity: bool,
@@ -1948,6 +1958,7 @@ impl BackendDriver for FakeDriver {
             requests: Arc::clone(&self.doorbell_requests),
             measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
+            fail_cancel_write: Arc::clone(&self.fail_cancel_write),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
         }))
@@ -1959,6 +1970,7 @@ struct FakeDoorbellStream {
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
     measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
+    fail_cancel_write: Arc<AtomicBool>,
     failure: Option<Failure>,
     worktree_path: PathBuf,
 }
@@ -2014,6 +2026,9 @@ impl Read for FakeDoorbellStream {
 
 impl Write for FakeDoorbellStream {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.fail_cancel_write.load(Ordering::Acquire) && bytes == b"\0\0\0\x04CAN1" {
+            return Err(std::io::Error::other("cancellation send refused"));
+        }
         self.requests.lock().expect("requests").push(bytes.to_vec());
         if bytes
             .windows(GUEST_FIRST_OUTPUT_SCRIPT.len())
@@ -2090,6 +2105,7 @@ impl VmStream for FakeDoorbellStream {
             requests: Arc::clone(&self.requests),
             measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
+            fail_cancel_write: Arc::clone(&self.fail_cancel_write),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
         }))
@@ -2222,6 +2238,8 @@ struct FakeGateway {
     expected_account: Option<shared_types::account_registry::AccountId>,
 }
 
+const SETUP_ALLOWED_HOST: &str = "registry.npmjs.org";
+
 struct PendingGateway {
     started: Arc<Notify>,
 }
@@ -2271,6 +2289,20 @@ impl SessionGateway for FakeGateway {
 
     fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
         self.log.lock().expect("log").push("revoke");
+        Ok(())
+    }
+
+    fn switch_policy(
+        &self,
+        _session: &MicroVmSessionId,
+        hosts: &[String],
+        credentials_enabled: bool,
+    ) -> Result<()> {
+        if !credentials_enabled && !hosts.is_empty() {
+            assert_eq!(hosts, &[SETUP_ALLOWED_HOST.to_owned()]);
+        }
+        let phase = if credentials_enabled { "agent_policy" } else { "setup_policy" };
+        self.log.lock().expect("log").push(phase);
         Ok(())
     }
 
@@ -2829,6 +2861,7 @@ struct Fixture {
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
     measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
+    fail_cancel_write: Arc<AtomicBool>,
     frames_drained: Arc<Notify>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_available: Arc<Notify>,
@@ -2998,6 +3031,7 @@ impl Fixture {
         let doorbell_reply = Arc::new(Mutex::new(DOORBELL_REPLY.to_vec()));
         let measured_io_complete = Arc::new(Notify::new());
         let blocked_guest_read = Arc::new(AtomicBool::new(false));
+        let fail_cancel_write = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let frames_available = Arc::new(Notify::new());
@@ -3027,6 +3061,7 @@ impl Fixture {
             doorbell_reply: Arc::clone(&doorbell_reply),
             measured_io_complete: Arc::clone(&measured_io_complete),
             blocked_guest_read: Arc::clone(&blocked_guest_read),
+            fail_cancel_write: Arc::clone(&fail_cancel_write),
         });
         let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
             log: Arc::clone(&log),
@@ -3076,6 +3111,7 @@ impl Fixture {
             doorbell_reply,
             measured_io_complete,
             blocked_guest_read,
+            fail_cancel_write,
             frames_drained,
             frames,
             frames_available,
@@ -4138,8 +4174,18 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
 async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let fixture = Fixture::new(None);
     const LAYER_BYTES: &[u8] = b"subscription codex layer";
+    const TOOLCHAIN_BYTES: &[u8] = b"subscription rust layer";
     let layer_path = fixture._root.path().join("codex-layer");
     fs::write(&layer_path, LAYER_BYTES).expect("codex layer");
+    let toolchain_path = fixture._root.path().join("rust-layer");
+    fs::write(&toolchain_path, TOOLCHAIN_BYTES).expect("toolchain layer");
+    let toolchain_digest = format!("sha256:{:x}", sha2::Sha256::digest(TOOLCHAIN_BYTES));
+    let toolchain_layer = GuestLayerDisk::new(
+        "rust-toolchain".to_owned(),
+        toolchain_path,
+        sha2::Sha256::digest(TOOLCHAIN_BYTES).into(),
+        TOOLCHAIN_BYTES.len() as u64,
+    );
     let artifacts = fixture.artifacts.clone().with_layers(vec![GuestLayerDisk::new(
         "codex".to_owned(),
         layer_path,
@@ -4176,14 +4222,21 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         input: input.clone(),
         resume_session: Some(session_id),
     };
+    let mut expected_command = guest_command.clone();
+    expected_command
+        .environment
+        .push(("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()));
     let expected = agents::microvm::task_protocol::encode_cli_request(
-        &guest_command,
+        &expected_command,
         RUNTIME,
         agents::MAX_WORKER_OUTPUT_UPDATES,
+        true,
     )
     .expect("resume request");
     let mut command = guest_command;
     command.environment[0].1 = fixture._root.path().join("host-profile").display().to_string();
+    let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));
+    let snapshot_key = "a".repeat(64);
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
         attempt: RunAttempt::new(1),
@@ -4223,6 +4276,23 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         },
         lane_launch: Some(LaneLaunch::Subscription(command)),
         guest_mcp: None,
+        environment: Some(AgentEnvironmentRun {
+            snapshot_key: snapshot_key.clone(),
+            setup: vec![AgentEnvironmentCommand {
+                executable: "true".to_owned(),
+                args: Vec::new(),
+            }],
+            setup_network: vec![SETUP_ALLOWED_HOST.to_owned()],
+            agent_network: vec!["api.github.com".to_owned()],
+            toolchain_layers: vec![toolchain_digest.clone()],
+            cli_layers: Vec::new(),
+            prepared_key: None,
+            cache: Arc::clone(&cache),
+            staged_inputs: Some(
+                tempfile::Builder::new().prefix(".gitvane-setup-").tempdir().expect("stage"),
+            ),
+        }),
+        restored_environment_key: None,
     };
     let services = SessionServices::new(
         Arc::clone(&fixture.backend_service),
@@ -4235,6 +4305,9 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         Arc::clone(&fixture.transport_service),
         Arc::clone(&fixture.clock_service),
     );
+    let layer_loads = Arc::new(AtomicUsize::new(0));
+    let load_count = Arc::clone(&layer_loads);
+    let expected_digest = toolchain_digest.clone();
     let runner = MicroVmRunner::new(
         GuestArchitecture::X86_64,
         MANIFEST_DIGEST.to_owned(),
@@ -4248,8 +4321,15 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     .with_selected_cli_profile(Arc::new(move |account_id| {
         assert_eq!(account_id, &selected_account);
         SelectedCliProfile::new("codex".to_owned(), credential.to_vec())
+    }))
+    .with_layer_loader(Arc::new(move |selector| {
+        assert_eq!(selector, expected_digest);
+        load_count.fetch_add(1, Ordering::SeqCst);
+        let layer = toolchain_layer.clone();
+        Box::pin(async move { Ok(layer) })
     }));
     let handle = runner.start(context).await.expect("run start");
+    assert_eq!(layer_loads.load(Ordering::SeqCst), 1);
     {
         let profiles = fixture.profile_frames.lock().expect("profile frames");
         assert_eq!(profiles.len(), 1);
@@ -4257,8 +4337,46 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         assert!(profiles[0].windows(credential.len()).any(|part| part == credential));
     }
     let sent = requests.lock().expect("requests").clone();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0], expected);
+    assert_eq!(sent.len(), 2);
+    let setup_command =
+        agents::microvm::task_protocol::supported_executable(Path::new("/bin/true"))
+            .expect("setup command");
+    assert_eq!(sent[0][GUEST_REQUEST_COMMAND_INDEX], setup_command);
+    assert_eq!(sent[0][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_SETUP_MODE);
+    assert_eq!(sent[1][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+    assert_eq!(sent[1], expected);
+    let key = AgentEnvironmentRun {
+        snapshot_key,
+        setup: Vec::new(),
+        setup_network: Vec::new(),
+        agent_network: Vec::new(),
+        toolchain_layers: vec![toolchain_digest],
+        cli_layers: Vec::new(),
+        prepared_key: None,
+        cache: Arc::clone(&cache),
+        staged_inputs: None,
+    }
+    .with_guest_artifacts(
+        GuestArchitecture::X86_64,
+        sha2::Sha256::digest(BASE_BYTES).into(),
+        &[
+            ("codex".to_owned(), sha2::Sha256::digest(LAYER_BYTES).into()),
+            ("rust-toolchain".to_owned(), sha2::Sha256::digest(TOOLCHAIN_BYTES).into()),
+        ],
+    )
+    .expect("guest key")
+    .snapshot_key;
+    assert!(cache.setup_recorded(&key).expect("setup key"));
+    assert_eq!(cache.last_setup_skipped(&key).expect("setup decision"), Some(false));
+    let policy_log = log.lock().expect("log");
+    assert_eq!(policy_log.iter().filter(|entry| **entry == "setup_policy").count(), 1);
+    assert_eq!(policy_log.iter().filter(|entry| **entry == "agent_policy").count(), 1);
+    let setup_position =
+        policy_log.iter().position(|entry| *entry == "setup_policy").expect("setup policy");
+    let agent_position =
+        policy_log.iter().position(|entry| *entry == "agent_policy").expect("agent policy");
+    assert!(setup_position < agent_position);
+    drop(policy_log);
     assert!(!log.lock().expect("log").contains(&"stdin"));
     tokio::time::sleep(QUEUE_FILL_WAIT).await;
     let mut output = handle.take_output().await.expect("output");
@@ -4282,6 +4400,266 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ))))
     ));
     runner.stop(&handle).await.expect("stop");
+}
+
+#[tokio::test]
+async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
+    const LAYER_BYTES: &[u8] = b"offline toolchain layer";
+    let fixture = Fixture::new(None);
+    let layer_path = fixture._root.path().join("offline-layer");
+    fs::write(&layer_path, LAYER_BYTES).expect("layer");
+    let layer_digest = sha2::Sha256::digest(LAYER_BYTES);
+    let layer_selector = format!("sha256:{layer_digest:x}");
+    let layer = GuestLayerDisk::new(
+        "rust-toolchain".to_owned(),
+        layer_path,
+        layer_digest.clone().into(),
+        LAYER_BYTES.len() as u64,
+    );
+    let artifacts = fixture.artifacts.clone().with_layers(vec![layer]);
+    let mut reply = guest_frame(GUEST_ACK);
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, SETUP_SUCCESS_CODE]));
+    *fixture.doorbell_reply.lock().expect("reply") = reply;
+    let requests = Arc::clone(&fixture.doorbell_requests);
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));
+    let snapshot_key = "c".repeat(64);
+    let context = RunContext {
+        run_id: fixture.spec.description().run_id,
+        attempt: RunAttempt::new(1),
+        account_lease: None,
+        egress_account_id: None,
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("text"),
+            Vec::new(),
+        )
+        .expect("input"),
+        timing: contained_timing(),
+        launch: WorkerProcessLaunch {
+            profile: Arc::new(
+                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
+                    .expect("profile"),
+            ),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        },
+        lane_launch: None,
+        guest_mcp: None,
+        environment: Some(AgentEnvironmentRun {
+            snapshot_key: snapshot_key.clone(),
+            setup: vec![AgentEnvironmentCommand {
+                executable: "true".to_owned(),
+                args: Vec::new(),
+            }],
+            setup_network: Vec::new(),
+            agent_network: Vec::new(),
+            toolchain_layers: vec![layer_selector.clone()],
+            cli_layers: Vec::new(),
+            prepared_key: None,
+            cache: Arc::clone(&cache),
+            staged_inputs: Some(
+                tempfile::Builder::new().prefix(".gitvane-setup-").tempdir().expect("stage"),
+            ),
+        }),
+        restored_environment_key: None,
+    };
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let handle = runner.start(context).await.expect("non-subscription run with layer");
+    let sent = requests.lock().expect("requests");
+    assert_eq!(sent.len(), 2);
+    let path = b"/run/gitvane/layers/rust-toolchain/bin:/bin";
+    assert!(sent[0].windows(path.len()).any(|part| part == path));
+    assert!(sent[1].windows(path.len()).any(|part| part == path));
+    assert_eq!(sent[1][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+    drop(sent);
+    let key = AgentEnvironmentRun {
+        snapshot_key,
+        setup: Vec::new(),
+        setup_network: Vec::new(),
+        agent_network: Vec::new(),
+        toolchain_layers: vec![layer_selector],
+        cli_layers: Vec::new(),
+        prepared_key: None,
+        cache: Arc::clone(&cache),
+        staged_inputs: None,
+    }
+    .with_guest_artifacts(
+        GuestArchitecture::X86_64,
+        sha2::Sha256::digest(BASE_BYTES).into(),
+        &[("rust-toolchain".to_owned(), layer_digest.into())],
+    )
+    .expect("guest key")
+    .snapshot_key;
+    assert!(cache.setup_recorded(&key).expect("setup key"));
+    runner.stop(&handle).await.expect("stop");
+}
+
+async fn setup_start_refusal(reply: Vec<u8>, stop_fails: bool) -> Error {
+    let fixture = Fixture::new(None);
+    fixture.stop_fails.store(stop_fails, Ordering::Release);
+    *fixture.doorbell_reply.lock().expect("reply") = reply;
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let cache = Arc::new(AgentEnvironmentCache::open(fixture._root.path()).expect("cache"));
+    let snapshot_key = "b".repeat(64);
+    let context = RunContext {
+        run_id: fixture.spec.description().run_id,
+        attempt: RunAttempt::new(1),
+        account_lease: None,
+        egress_account_id: None,
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("text"),
+            Vec::new(),
+        )
+        .expect("input"),
+        timing: contained_timing(),
+        launch: WorkerProcessLaunch {
+            profile: Arc::new(
+                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
+                    .expect("profile"),
+            ),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        },
+        lane_launch: None,
+        guest_mcp: None,
+        environment: Some(AgentEnvironmentRun {
+            snapshot_key: snapshot_key.clone(),
+            setup: vec![AgentEnvironmentCommand {
+                executable: "true".to_owned(),
+                args: Vec::new(),
+            }],
+            setup_network: Vec::new(),
+            agent_network: Vec::new(),
+            toolchain_layers: Vec::new(),
+            cli_layers: Vec::new(),
+            prepared_key: None,
+            cache: Arc::clone(&cache),
+            staged_inputs: Some(
+                tempfile::Builder::new().prefix(".gitvane-setup-").tempdir().expect("stage"),
+            ),
+        }),
+        restored_environment_key: None,
+    };
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let failure = match runner.start(context).await {
+        Err(error) => error,
+        Ok(_) => panic!("setup must refuse agent start"),
+    };
+    assert!(!cache.setup_recorded(&snapshot_key).expect("setup key"));
+    failure
+}
+
+#[tokio::test]
+async fn setup_exit_failure_refuses_agent_start_with_typed_cause() {
+    let mut reply = guest_frame(GUEST_ACK);
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, SETUP_FAILURE_CODE]));
+    assert!(matches!(
+        setup_start_refusal(reply, false).await,
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed }
+    ));
+}
+
+#[tokio::test]
+async fn setup_guest_protocol_failure_keeps_isolation_refusal() {
+    let mut reply = guest_frame(GUEST_ACK);
+    reply.extend_from_slice(&GUEST_INVALID_LENGTH_FRAME);
+    assert!(matches!(
+        setup_start_refusal(reply, false).await,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol
+        }
+    ));
+}
+
+#[tokio::test]
+async fn setup_guest_timeout_keeps_typed_setup_cause() {
+    let mut reply = guest_frame(GUEST_ACK);
+    reply.extend_from_slice(&guest_frame(GUEST_TIMEOUT_FRAME));
+    assert!(matches!(
+        setup_start_refusal(reply, false).await,
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut }
+    ));
+}
+
+#[tokio::test]
+async fn setup_timeout_with_backend_stop_failure_keeps_primary_and_cleanup() {
+    let mut reply = guest_frame(GUEST_ACK);
+    reply.extend_from_slice(&guest_frame(GUEST_TIMEOUT_FRAME));
+    let error = setup_start_refusal(reply, true).await;
+    assert!(matches!(
+        error.root_cause(),
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut }
+    ));
+    assert!(error.cleanup().is_some());
+    assert_eq!(error.code(), "agent_environment_setup_timed_out");
+}
+
+#[tokio::test]
+async fn setup_exit_with_backend_stop_failure_keeps_primary_and_cleanup() {
+    let mut reply = guest_frame(GUEST_ACK);
+    reply.extend_from_slice(&guest_frame(&[GUEST_EXIT_KIND, 0, 0, 0, 0, SETUP_FAILURE_CODE]));
+    let error = setup_start_refusal(reply, true).await;
+    assert!(matches!(
+        error.root_cause(),
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed }
+    ));
+    assert!(error.cleanup().is_some());
+    assert_eq!(error.code(), "agent_environment_setup_failed");
 }
 
 #[tokio::test]
@@ -4357,6 +4735,8 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
         },
         lane_launch: None,
         guest_mcp: Some(GuestMcpAdmission { effective, activations: vec![activation], grant }),
+        environment: None,
+        restored_environment_key: None,
     };
     let runner = MicroVmRunner::new(
         GuestArchitecture::X86_64,
@@ -6305,6 +6685,32 @@ async fn timed_out_guest_task_keeps_traffic_fenced_until_reader_exits() {
 }
 
 #[tokio::test]
+async fn failed_cancellation_send_keeps_guest_task_timeout_primary() {
+    let fixture = Fixture::new(None);
+    *fixture.doorbell_reply.lock().expect("reply") =
+        DOORBELL_REPLY[..GUEST_ACK_FRAME_BYTES].to_vec();
+    fixture.blocked_guest_read.store(true, Ordering::Release);
+    fixture.fail_cancel_write.store(true, Ordering::Release);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("session");
+    let error = session
+        .run_guest_task(&contained_task_with_runtime(Duration::from_millis(1)))
+        .await
+        .expect_err("deadline must fail");
+    assert!(matches!(
+        error.root_cause(),
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        }
+    ));
+    assert!(matches!(
+        error.cleanup(),
+        Some(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
+    ));
+}
+
+#[tokio::test]
 async fn measured_cycle_rejects_public_session_residue() {
     use measurement_harness::{
         MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
@@ -6703,6 +7109,7 @@ async fn start_live_acceptance_session() -> (
     tokio::sync::mpsc::Receiver<SessionEvent>,
     Arc<AtomicBool>,
     Arc<AtomicBool>,
+    PathBuf,
 ) {
     let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } = Fixture::new(None);
     let runtime = root.path().join("runtime");
@@ -6752,6 +7159,7 @@ async fn start_live_acceptance_session() -> (
         RUNTIME,
     )
     .expect("live limits");
+    let worktree_path = worktree.canonical_path.clone();
     let spec = SessionSpec::new(
         description,
         RepositoryLeaseFence::new(FENCE).expect("fence"),
@@ -6773,7 +7181,7 @@ async fn start_live_acceptance_session() -> (
         Arc::new(agents::microvm::session::SystemSessionClock),
     );
     let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
-    (root, session, events, armed, delayed)
+    (root, session, events, armed, delayed, worktree_path)
 }
 
 fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
@@ -6798,8 +7206,55 @@ fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
 
 #[tokio::test]
 #[ignore]
+async fn live_guest_agent_reads_file_written_by_setup_overlay() {
+    const STAGE_NAME: &str = ".gitvane-setup-overlay";
+    const OUTPUT_FILE: &str = "installed.txt";
+    const OUTPUT_CONTENT: &str = "setup dependency";
+    const SETUP_SCRIPT: &str =
+        "from pathlib import Path; Path('installed.txt').write_text('setup dependency')";
+    let (_root, session, _events, _armed, _delayed, worktree) =
+        start_live_acceptance_session().await;
+    fs::create_dir(worktree.join(STAGE_NAME)).expect("staged setup directory");
+    let setup_profile = WorkerProcessProfile::new(
+        PathBuf::from(MEASURED_IO_PROGRAM),
+        vec![LIVE_PYTHON_COMMAND_OPTION.into(), SETUP_SCRIPT.into()],
+        vec![("GITVANE_SETUP_STAGE".into(), STAGE_NAME.into())],
+    )
+    .expect("setup profile");
+    let setup = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(setup_profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: LIVE_TASK_RUNTIME,
+            termination_grace: STOP_GRACE,
+            drain_deadline: LIVE_TASK_RUNTIME,
+            output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .expect("setup task")
+    .for_environment_setup();
+    let setup_result = session.run_guest_task(&setup).await.expect("setup execution");
+    assert_eq!(setup_result.exit_code, 0);
+    assert!(!worktree.join(OUTPUT_FILE).exists());
+    let plain = session
+        .run_guest_task(&live_acceptance_task("/bin/cat", &[OUTPUT_FILE]))
+        .await
+        .expect("plain task");
+    assert_ne!(plain.exit_code, 0);
+    let agent = session
+        .run_guest_task(&live_acceptance_task("/bin/cat", &[OUTPUT_FILE]).for_environment_agent())
+        .await
+        .expect("agent overlay task");
+    assert_eq!(agent.exit_code, 0);
+    assert_eq!(agent.stdout, OUTPUT_CONTENT.as_bytes());
+    session.stop(STOP_GRACE).await.expect("live teardown");
+}
+
+#[tokio::test]
+#[ignore]
 async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() {
-    let (_root, session, _events, _armed, _delayed) = start_live_acceptance_session().await;
+    let (_root, session, _events, _armed, _delayed, _worktree) =
+        start_live_acceptance_session().await;
     let limit_task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
         &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MEMORY_LIMIT_MODE],
@@ -6836,7 +7291,8 @@ async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() 
 #[tokio::test]
 #[ignore]
 async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
-    let (_root, session, _events, armed, delayed) = start_live_acceptance_session().await;
+    let (_root, session, _events, armed, delayed, _worktree) =
+        start_live_acceptance_session().await;
     armed.store(true, Ordering::Release);
     let size = LIVE_STDOUT_BYTES.to_string();
     let seed = LIVE_STDOUT_SEED.to_string();

@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 30;
+const EXPECTED_RUN_ERRORS: usize = 37;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -19,6 +19,41 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
         (
             AgentRunError::EnvironmentRepositoryUnavailable,
             "agent_environment_repository_unavailable",
+            ErrorClass::Unavailable,
+        ),
+        (
+            AgentRunError::EnvironmentSetupUnsupported,
+            "agent_environment_setup_unsupported",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::EnvironmentSetupFailed,
+            "agent_environment_setup_failed",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::EnvironmentSetupTimedOut,
+            "agent_environment_setup_timed_out",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::EnvironmentNetworkUnavailable,
+            "agent_environment_network_unavailable",
+            ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::EnvironmentLayerUnavailable,
+            "agent_environment_layer_unavailable",
+            ErrorClass::Unavailable,
+        ),
+        (
+            AgentRunError::EnvironmentRestoreUnavailable,
+            "agent_environment_restore_unavailable",
+            ErrorClass::Unavailable,
+        ),
+        (
+            AgentRunError::EnvironmentOverlayUnavailable,
+            "agent_environment_overlay_unavailable",
             ErrorClass::Unavailable,
         ),
         (AgentRunError::InvalidRequest, "agent_run_invalid_request", ErrorClass::InvalidInput),

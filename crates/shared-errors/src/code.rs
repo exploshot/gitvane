@@ -150,6 +150,7 @@ macro_rules! define_error_codes {
                 match self {
                     Error::Dispatch { source, .. } => source.code(),
                     Error::RemoteCall { code, .. } => code,
+                    Error::PrimaryCleanup { primary, .. } => primary.code(),
                     $($pattern => $code,)+
                 }
             }
@@ -158,6 +159,7 @@ macro_rules! define_error_codes {
                 match self {
                     Error::Dispatch { source, .. } => source.class(),
                     Error::RemoteCall { class, .. } => *class,
+                    Error::PrimaryCleanup { primary, .. } => primary.class(),
                     $($pattern => ErrorClass::$class,)+
                 }
             }
@@ -177,6 +179,13 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid } => "agent_environment_configuration_invalid", InvalidInput,
     Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationVersion } => "agent_environment_configuration_version", InvalidInput,
     Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable } => "agent_environment_repository_unavailable", Unavailable,
+    Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported } => "agent_environment_setup_unsupported", Refused,
+    Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed } => "agent_environment_setup_failed", Refused,
+    Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut } => "agent_environment_setup_timed_out", Refused,
+    Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable } => "agent_environment_network_unavailable", Refused,
+    Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable } => "agent_environment_layer_unavailable", Unavailable,
+    Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => "agent_environment_restore_unavailable", Unavailable,
+    Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => "agent_environment_overlay_unavailable", Unavailable,
     Error::AgentRun { reason: AgentRunError::InvalidRequest } => "agent_run_invalid_request", InvalidInput,
     Error::AgentRun { reason: AgentRunError::NotFound { .. } } => "agent_run_not_found", NotFound,
     Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } } => "agent_run_invalid_transition", Refused,

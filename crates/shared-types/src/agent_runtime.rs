@@ -272,6 +272,16 @@ pub enum WorktreeDisposition {
 #[serde(rename_all = "camelCase")]
 pub enum RunFailure {
     Admission,
+    EnvironmentConfigurationInvalid,
+    EnvironmentConfigurationVersion,
+    EnvironmentRepositoryUnavailable,
+    EnvironmentSetupUnsupported,
+    EnvironmentSetupFailed,
+    EnvironmentSetupTimedOut,
+    EnvironmentNetworkUnavailable,
+    EnvironmentLayerUnavailable,
+    EnvironmentRestoreUnavailable,
+    EnvironmentOverlayUnavailable,
     IsolationUnavailable,
     LeaseOccupied,
     LeaseFenced,

@@ -681,6 +681,135 @@ pub struct RunContext {
     pub launch: WorkerProcessLaunch,
     pub lane_launch: Option<LaneLaunch>,
     pub guest_mcp: Option<GuestMcpAdmission>,
+    pub environment: Option<AgentEnvironmentRun>,
+    pub restored_environment_key: Option<String>,
+}
+
+pub struct AgentEnvironmentRun {
+    pub snapshot_key: String,
+    pub setup: Vec<AgentEnvironmentCommand>,
+    pub setup_network: Vec<String>,
+    pub agent_network: Vec<String>,
+    pub toolchain_layers: Vec<String>,
+    pub cli_layers: Vec<(String, String)>,
+    pub prepared_key: Option<PreparedEnvironmentKey>,
+    pub cache: Arc<store::AgentEnvironmentCache>,
+    pub staged_inputs: Option<tempfile::TempDir>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedEnvironmentKey {
+    pub architecture: shared_types::microvm::GuestArchitecture,
+    pub base_image_digest: [u8; 32],
+    pub mounted_layers: Vec<(String, [u8; 32])>,
+}
+
+impl PreparedEnvironmentKey {
+    pub fn verify(
+        &self,
+        architecture: shared_types::microvm::GuestArchitecture,
+        base_image_digest: [u8; 32],
+        mounted_layers: &[(String, [u8; 32])],
+    ) -> Result<()> {
+        let mut expected = self.mounted_layers.clone();
+        let mut actual = mounted_layers.to_vec();
+        expected.sort();
+        actual.sort();
+        if self.architecture != architecture
+            || self.base_image_digest != base_image_digest
+            || expected != actual
+        {
+            return Err(run_error(AgentRunError::EnvironmentLayerUnavailable));
+        }
+        Ok(())
+    }
+}
+
+impl AgentEnvironmentRun {
+    pub fn staged_directory_name(&self) -> Result<&str> {
+        const PREFIX: &str = ".gitvane-setup-";
+        self.staged_inputs
+            .as_ref()
+            .and_then(|directory| directory.path().file_name())
+            .and_then(|name| name.to_str())
+            .filter(|name| name.starts_with(PREFIX))
+            .ok_or_else(|| run_error(AgentRunError::EnvironmentConfigurationInvalid))
+    }
+
+    pub fn with_guest_artifacts(
+        mut self,
+        architecture: shared_types::microvm::GuestArchitecture,
+        base_image_digest: [u8; 32],
+        mounted_layers: &[(String, [u8; 32])],
+    ) -> Result<Self> {
+        use sha2::{Digest, Sha256};
+
+        const KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-guest-v1\0";
+        const KEY_HEX_BYTES: usize = 64;
+        if self.snapshot_key.len() != KEY_HEX_BYTES
+            || !self.snapshot_key.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(run_error(AgentRunError::EnvironmentConfigurationInvalid));
+        }
+        for configured in &self.toolchain_layers {
+            if !mounted_layers.iter().any(|(_, mounted)| {
+                configured
+                    == &format!(
+                        "sha256:{}",
+                        mounted.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                    )
+            }) {
+                return Err(run_error(AgentRunError::EnvironmentLayerUnavailable));
+            }
+        }
+        for (name, digest) in &self.cli_layers {
+            if !mounted_layers.iter().any(|(mounted_name, mounted_digest)| {
+                mounted_name == name
+                    && digest
+                        == &format!(
+                            "sha256:{}",
+                            mounted_digest
+                                .iter()
+                                .map(|byte| format!("{byte:02x}"))
+                                .collect::<String>()
+                        )
+            }) {
+                return Err(run_error(AgentRunError::EnvironmentLayerUnavailable));
+            }
+        }
+        let mut digest = Sha256::new();
+        digest.update(KEY_DOMAIN);
+        digest.update(self.snapshot_key.as_bytes());
+        digest.update(match architecture {
+            shared_types::microvm::GuestArchitecture::Aarch64 => b"aarch64".as_slice(),
+            shared_types::microvm::GuestArchitecture::X86_64 => b"x86_64".as_slice(),
+        });
+        digest.update(base_image_digest);
+        let mut layers = mounted_layers.to_vec();
+        layers.sort_by(|left, right| left.0.cmp(&right.0));
+        for (name, mounted) in layers {
+            digest.update((name.len() as u64).to_be_bytes());
+            digest.update(name.as_bytes());
+            digest.update(mounted);
+        }
+        self.snapshot_key = format!("{:x}", digest.finalize());
+        Ok(self)
+    }
+
+    pub fn setup_required(&self, restored_key: Option<&str>) -> Result<bool> {
+        let Some(restored_key) = restored_key else {
+            return Ok(true);
+        };
+        if restored_key != self.snapshot_key.as_str() || !self.cache.contains(&self.snapshot_key)? {
+            return Err(run_error(AgentRunError::EnvironmentRestoreUnavailable));
+        }
+        Ok(!self.cache.setup_recorded(&self.snapshot_key)?)
+    }
+}
+
+pub struct AgentEnvironmentCommand {
+    pub executable: String,
+    pub args: Vec<String>,
 }
 
 pub struct GuestMcpAdmission {
@@ -856,6 +985,9 @@ impl AgentRunner for DirectProcessRunner {
                 return Err(Error::AgentTooling {
                     reason: AgentToolingRejection::ServerActivationRejected,
                 });
+            }
+            if context.environment.is_some() {
+                return Err(run_error(AgentRunError::EnvironmentNetworkUnavailable));
             }
             if context.lane_launch.is_some() {
                 return Err(Error::AgentTooling {

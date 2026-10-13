@@ -9,7 +9,9 @@ use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
 
 use crate::repository::{git_err, open_repository};
-use crate::validation::{nearest_existing_ancestor, validated_oid, validated_repo_path};
+use crate::validation::{
+    canonical_git_directories, nearest_existing_ancestor, validated_oid, validated_repo_path,
+};
 
 const BYTES_PER_MEBIBYTE: usize = 1024 * 1024;
 const MAX_PATCH_MEBIBYTES: usize = 4;
@@ -116,7 +118,14 @@ fn validated_delta_paths(repo: &Repository, diff: &Diff<'_>) -> Result<Vec<Strin
             detail: format!("{TOO_MANY_DELTAS} of {MAX_PATCH_DELTAS}"),
         });
     }
-    let git_directories = canonical_git_directories(repo)?;
+    let (git_directories, _) =
+        canonical_git_directories(repo).map_err(|error| Error::PatchRejected {
+            detail: format!(
+                "{UNRESOLVABLE_GIT_DIRECTORY} '{}': {}",
+                error.path().display(),
+                error.source()
+            ),
+        })?;
     let mut delta_paths = Vec::with_capacity(delta_count);
     for delta in diff.deltas() {
         let old_file = delta.old_file();
@@ -192,21 +201,6 @@ fn reject_git_directory_target(
         }
     }
     Ok(())
-}
-
-fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
-    let mut directories = vec![canonical_git_directory(repo.path())?];
-    let common_directory = canonical_git_directory(repo.commondir())?;
-    if !directories.contains(&common_directory) {
-        directories.push(common_directory);
-    }
-    Ok(directories)
-}
-
-fn canonical_git_directory(path: &Path) -> Result<PathBuf, Error> {
-    path.canonicalize().map_err(|err| Error::PatchRejected {
-        detail: format!("{UNRESOLVABLE_GIT_DIRECTORY}: {err}"),
-    })
 }
 
 fn reject_unsupported_mode(path: &str, mode: FileMode) -> Result<(), Error> {

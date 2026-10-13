@@ -4,18 +4,18 @@ use std::{
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::{
-            fs::{FileTypeExt, MetadataExt},
+            fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream,
             process::CommandExt,
         },
     },
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{Mode, OFlags, RenameFlags, open, openat, renameat_with};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::microvm::ResidueKind;
@@ -26,9 +26,12 @@ use shared_types::{
     microvm::{GuestArchitecture, GuestExit},
     sidecar_manifest::{MAX_SIDECAR_MANIFEST_BYTES, SidecarArchitecture, decode_sidecar_manifest},
 };
+use url::Url;
 
 use super::backend::{
-    BackendDriver, BackendHandle, Device, DevicePlan, GuestExitFuture, ShareBinding, VmStream,
+    BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, GuestExitFuture,
+    KERNEL_COMMAND_LINE, ShareBinding, SnapshotFallbackReason, VmStartKind, VmStartTiming,
+    VmStream, copy_sparse,
 };
 
 const MANIFEST: &str = "manifest.json";
@@ -38,6 +41,25 @@ const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
 const VIRTIO_SOCKET: &str = "virtiofs.sock";
 const VSOCK_SOCKET: &str = "vsock.sock";
 const API_SOCKET: &str = "api.sock";
+const SNAPSHOT_ROOT: &str = "snapshots";
+const SNAPSHOT_DATA: &str = "snapshot";
+const SNAPSHOT_SCRATCH: &str = "scratch.raw";
+const SNAPSHOT_SHARE: &str = "empty-share";
+const SNAPSHOT_CONFIG: &str = "config.json";
+const SNAPSHOT_STATE: &str = "state.json";
+const SNAPSHOT_MEMORY: &str = "memory-ranges";
+const RESTORE_DIRECTORY: &str = "restore";
+const SNAPSHOT_PAUSE_REQUEST: &[u8] =
+    b"PUT /api/v1/vm.pause HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
+const SNAPSHOT_RESUME_REQUEST: &[u8] =
+    b"PUT /api/v1/vm.resume HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
+const SNAPSHOT_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
+const SNAPSHOT_REQUEST_PATH: &str = "/api/v1/vm.snapshot";
+const SNAPSHOT_CONTENT_TYPE: &str = "application/json";
+const SNAPSHOT_LINUX_CONFIG_DOMAIN: &[u8] = b"gitvane-cloud-hypervisor-layout-v2\0";
+const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
+const SNAPSHOT_FILE_MODE: u32 = 0o600;
+const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
 const KVM_DEVICE: &str = "/dev/kvm";
 const RUNTIME_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
@@ -56,7 +78,6 @@ const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 const PROC_START_FIELD_INDEX: usize = 19;
 const MIN_SIGNALABLE_PID: i32 = 2;
 const PIDFD_FLAGS: libc::c_uint = 0;
-const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda rootfstype=squashfs ro";
 const RNG_SOURCE: &str = "src=/dev/urandom";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
@@ -80,6 +101,8 @@ pub struct LinuxSidecars {
     architecture: SidecarArchitecture,
     cloud: File,
     virtiofsd: File,
+    cloud_sha256: String,
+    virtiofsd_sha256: String,
 }
 
 impl LinuxSidecars {
@@ -105,7 +128,22 @@ impl LinuxSidecars {
             .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
         let cloud = verify_sidecar(&directory, CLOUD_HYPERVISOR, &decoded.binaries()[0])?;
         let virtiofsd = verify_sidecar(&directory, VIRTIOFSD, &decoded.binaries()[1])?;
-        Ok(Self { architecture: expected, cloud, virtiofsd })
+        Ok(Self {
+            architecture: expected,
+            cloud,
+            virtiofsd,
+            cloud_sha256: decoded.binaries()[0].sha256().to_owned(),
+            virtiofsd_sha256: decoded.binaries()[1].sha256().to_owned(),
+        })
+    }
+
+    pub fn snapshot_key(&self, plan: &DevicePlan) -> String {
+        let mut digest = Sha256::new();
+        digest.update(SNAPSHOT_LINUX_CONFIG_DOMAIN);
+        digest.update(plan.snapshot_key().as_bytes());
+        digest.update(self.cloud_sha256.as_bytes());
+        digest.update(self.virtiofsd_sha256.as_bytes());
+        format!("{:x}", digest.finalize())
     }
 }
 
@@ -275,6 +313,7 @@ impl LinuxBackend {
         runtime_dir: &Path,
         host: &dyn LinuxHost,
     ) -> Result<BackendHandle> {
+        let started = Instant::now();
         if sidecars.architecture != host_sidecar_architecture()? {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
@@ -290,22 +329,73 @@ impl LinuxBackend {
         let vm_profile_required =
             apparmor_enabled && host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
-        let directory = private_runtime_dir(runtime_dir, &session_id)?;
+        let snapshot = prepare_snapshot(
+            plan,
+            sidecars,
+            runtime_dir,
+            host,
+            virtio_profile_required,
+            vm_profile_required,
+        )?;
+        let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
         let mut driver = LinuxDriver {
             session_id: session_id.clone(),
+            console_tail: Arc::new(ConsoleTail::new(session_id.clone())),
             paths: SocketPaths::new(&directory),
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
         };
-        let result =
-            driver.launch(plan, sidecars, host, virtio_profile_required, vm_profile_required);
-        if let Err(error) = result {
-            match driver.cleanup(Duration::ZERO, false) {
-                Ok(_) => return Err(error),
-                Err(teardown) => return Err(teardown),
+        let result = driver.launch(
+            plan,
+            plan.share_file(),
+            snapshot.path(),
+            None,
+            sidecars,
+            host,
+            virtio_profile_required,
+            vm_profile_required,
+        );
+        let kind = match result {
+            Ok(()) => snapshot.start_kind(),
+            Err(error) => {
+                driver.cleanup(Duration::ZERO, false)?;
+                if snapshot.path().is_none() {
+                    return Err(error);
+                }
+                let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
+                driver = LinuxDriver {
+                    session_id: session_id.clone(),
+                    console_tail: Arc::new(ConsoleTail::new(session_id.clone())),
+                    paths: SocketPaths::new(&directory),
+                    directory,
+                    state: Mutex::new(Children {
+                        vm: None,
+                        virtiofsd: None,
+                        exit: None,
+                        stopped: None,
+                    }),
+                };
+                let cold = driver.launch(
+                    plan,
+                    plan.share_file(),
+                    None,
+                    None,
+                    sidecars,
+                    host,
+                    virtio_profile_required,
+                    vm_profile_required,
+                );
+                if let Err(cold_error) = cold {
+                    driver.cleanup(Duration::ZERO, false)?;
+                    return Err(cold_error);
+                }
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
             }
-        }
-        Ok(BackendHandle::from_driver(Box::new(driver)))
+        };
+        Ok(BackendHandle::from_timed_driver(
+            Box::new(driver),
+            VmStartTiming { kind, elapsed: started.elapsed() },
+        ))
     }
 }
 
@@ -324,8 +414,8 @@ fn host_sidecar_architecture() -> Result<SidecarArchitecture> {
     }
 }
 
-fn private_runtime_dir(root: &Path, session: &MicroVmSessionId) -> Result<PathBuf> {
-    let path = root.join(session.as_str());
+fn private_runtime_dir(root: &Path, name: &str, session: &MicroVmSessionId) -> Result<PathBuf> {
+    let path = root.join(name);
     if !root.is_absolute()
         || [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
             path.join(name).as_os_str().as_encoded_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES
@@ -340,7 +430,7 @@ fn private_runtime_dir(root: &Path, session: &MicroVmSessionId) -> Result<PathBu
     if metadata.mode() & UNTRUSTED_MODE_BITS != 0 || metadata.uid() != unsafe { libc::geteuid() } {
         return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
     }
-    rustix::fs::mkdirat(&parent, session.as_str(), Mode::from_raw_mode(RUNTIME_MODE))
+    rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(RUNTIME_MODE))
         .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
     let directory =
         open(&path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
@@ -351,6 +441,333 @@ fn private_runtime_dir(root: &Path, session: &MicroVmSessionId) -> Result<PathBu
         return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
     }
     Ok(path)
+}
+
+enum SnapshotDecision {
+    Ready { path: PathBuf, built_now: bool },
+    Fallback(SnapshotFallbackReason),
+}
+
+impl SnapshotDecision {
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Ready { path, .. } => Some(path),
+            Self::Fallback(_) => None,
+        }
+    }
+
+    fn start_kind(&self) -> VmStartKind {
+        match self {
+            Self::Ready { built_now: true, .. } => VmStartKind::ColdBoot,
+            Self::Ready { built_now: false, .. } => VmStartKind::Restore,
+            Self::Fallback(reason) => VmStartKind::ColdBootFallback(*reason),
+        }
+    }
+}
+
+fn prepare_snapshot(
+    plan: &DevicePlan,
+    sidecars: &LinuxSidecars,
+    runtime_dir: &Path,
+    host: &dyn LinuxHost,
+    virtio_profile_required: bool,
+    vm_profile_required: bool,
+) -> Result<SnapshotDecision> {
+    let runtime =
+        open(runtime_dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+            .map(File::from)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+    let runtime_metadata =
+        runtime.metadata().map_err(|_| failed(MicroVmStage::Preflight, plan.session_id()))?;
+    if runtime_metadata.mode() & UNTRUSTED_MODE_BITS != 0
+        || runtime_metadata.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    let root = runtime_dir.join(SNAPSHOT_ROOT);
+    match std::fs::DirBuilder::new().mode(SNAPSHOT_DIRECTORY_MODE).create(&root) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(_) => {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        }
+    }
+    let metadata = std::fs::symlink_metadata(&root)
+        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+    if !metadata.is_dir()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+    {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    let key = sidecars.snapshot_key(plan);
+    let cache = root.join(&key);
+    let cache_present = match std::fs::symlink_metadata(&cache) {
+        Ok(_) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(_) => return Err(failed(MicroVmStage::Boot, plan.session_id())),
+    };
+    if cache_present {
+        return if snapshot_files_valid(&cache, plan.session_id())? {
+            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: false })
+        } else {
+            Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::Invalid))
+        };
+    }
+    let template_dir = tempfile::Builder::new()
+        .prefix("template-")
+        .tempdir_in(runtime_dir)
+        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    if [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
+        template_dir.path().join(name).as_os_str().as_encoded_bytes().len()
+            > MAX_UNIX_SOCKET_PATH_BYTES
+    }) {
+        return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::Unsupported));
+    }
+    let share_path = template_dir.path().join(SNAPSHOT_SHARE);
+    std::fs::DirBuilder::new()
+        .mode(SNAPSHOT_DIRECTORY_MODE)
+        .create(&share_path)
+        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    let share =
+        File::open(&share_path).map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    let pending = tempfile::Builder::new()
+        .prefix("snapshot-")
+        .tempdir_in(&root)
+        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    let pristine_scratch = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(SNAPSHOT_FILE_MODE)
+        .open(pending.path().join(SNAPSHOT_SCRATCH))
+        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    pristine_scratch
+        .set_len(plan.scratch_bytes())
+        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    let mut template = LinuxDriver {
+        session_id: plan.session_id().clone(),
+        console_tail: Arc::new(ConsoleTail::new(plan.session_id().clone())),
+        paths: SocketPaths::new(template_dir.path()),
+        directory: template_dir.path().to_path_buf(),
+        state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
+    };
+    let captured = (|| -> Result<()> {
+        template.launch(
+            plan,
+            &share,
+            None,
+            Some(&pristine_scratch),
+            sidecars,
+            host,
+            virtio_profile_required,
+            vm_profile_required,
+        )?;
+        template.await_guest_ready()?;
+        send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id())?;
+        let destination = pending.path().join(SNAPSHOT_DATA);
+        let body = serde_json::to_vec(&serde_json::json!({
+            "destination_url": snapshot_url(&destination, plan.session_id())?
+        }))
+        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        send_snapshot_request(&template.paths.api, &body, plan.session_id())?;
+        std::fs::set_permissions(
+            &destination,
+            std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE),
+        )
+        .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        for name in [SNAPSHOT_CONFIG, SNAPSHOT_STATE, SNAPSHOT_MEMORY] {
+            std::fs::set_permissions(
+                destination.join(name),
+                std::fs::Permissions::from_mode(SNAPSHOT_FILE_MODE),
+            )
+            .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+        }
+        if !snapshot_files_valid(pending.path(), plan.session_id())? {
+            return Err(failed(MicroVmStage::Boot, plan.session_id()));
+        }
+        for path in [
+            pending.path().join(SNAPSHOT_SCRATCH),
+            pending.path().join(SNAPSHOT_DATA).join(SNAPSHOT_CONFIG),
+            pending.path().join(SNAPSHOT_DATA).join(SNAPSHOT_STATE),
+            pending.path().join(SNAPSHOT_DATA).join(SNAPSHOT_MEMORY),
+        ] {
+            if file_contains(&path, plan.session_id().as_str().as_bytes())? {
+                return Err(failed(MicroVmStage::Boot, plan.session_id()));
+            }
+        }
+        Ok(())
+    })();
+    let cleaned = template.cleanup(Duration::ZERO, false);
+    if let Err(error) = cleaned {
+        return Err(error);
+    }
+    if captured.is_err() {
+        return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed));
+    }
+    let pending_name =
+        pending.path().file_name().ok_or_else(|| failed(MicroVmStage::Boot, plan.session_id()))?;
+    let root_file = File::open(&root).map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
+    match renameat_with(&root_file, pending_name, &root_file, key.as_str(), RenameFlags::NOREPLACE)
+    {
+        Ok(()) => Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: true }),
+        Err(_) if snapshot_files_valid(&cache, plan.session_id())? => {
+            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: false })
+        }
+        Err(_) => Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed)),
+    }
+}
+
+fn snapshot_files_valid(root: &Path, session: &MicroVmSessionId) -> Result<bool> {
+    let data = root.join(SNAPSHOT_DATA);
+    for directory in [root, data.as_path()] {
+        let metadata = match std::fs::symlink_metadata(directory) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(_) => return Err(failed(MicroVmStage::Boot, session)),
+        };
+        if !metadata.is_dir()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+        {
+            return Ok(false);
+        }
+    }
+    let files = [
+        root.join(SNAPSHOT_SCRATCH),
+        root.join(SNAPSHOT_DATA).join(SNAPSHOT_CONFIG),
+        root.join(SNAPSHOT_DATA).join(SNAPSHOT_STATE),
+        root.join(SNAPSHOT_DATA).join(SNAPSHOT_MEMORY),
+    ];
+    let expected = files.len();
+    let mut checked = 0;
+    for path in files {
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(_) => return Err(failed(MicroVmStage::Boot, session)),
+        };
+        if !metadata.is_file()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+            || metadata.nlink() != SINGLE_LINK
+            || metadata.len() == 0
+        {
+            return Ok(false);
+        }
+        checked += 1;
+    }
+    Ok(checked == expected)
+}
+
+fn send_api_request(path: &Path, request: &[u8], session: &MicroVmSessionId) -> Result<()> {
+    let mut api = UnixStream::connect(path).map_err(|_| failed(MicroVmStage::Boot, session))?;
+    api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Boot, session))?;
+    api.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Boot, session))?;
+    api.write_all(request).map_err(|_| failed(MicroVmStage::Boot, session))?;
+    let mut status = [0_u8; MAX_API_STATUS_BYTES];
+    let mut count = 0;
+    loop {
+        if count == status.len() {
+            return Err(failed(MicroVmStage::Boot, session));
+        }
+        api.read_exact(&mut status[count..count + 1])
+            .map_err(|_| failed(MicroVmStage::Boot, session))?;
+        if status[count] == b'\n' {
+            break;
+        }
+        count += 1;
+    }
+    if !status[..count].starts_with(SNAPSHOT_SUCCESS) || !status[..count].ends_with(b"\r") {
+        return Err(failed(MicroVmStage::Boot, session));
+    }
+    Ok(())
+}
+
+fn send_snapshot_request(path: &Path, body: &[u8], session: &MicroVmSessionId) -> Result<()> {
+    let mut request = format!(
+        "PUT {SNAPSHOT_REQUEST_PATH} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {SNAPSHOT_CONTENT_TYPE}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(body);
+    send_api_request(path, &request, session)
+}
+
+fn snapshot_url(path: &Path, session: &MicroVmSessionId) -> Result<String> {
+    Url::from_file_path(path)
+        .map(|url| url.to_string())
+        .map_err(|_| failed(MicroVmStage::Boot, session))
+}
+
+fn remap_snapshot_config(
+    config: &mut serde_json::Value,
+    plan: &DevicePlan,
+    paths: &SocketPaths,
+) -> Result<()> {
+    let invalid = || failed(MicroVmStage::Boot, plan.session_id());
+    let object = config.as_object_mut().ok_or_else(invalid)?;
+    let (kernel, base, scratch) = plan.artifact_files();
+    let payload =
+        object.get_mut("payload").and_then(serde_json::Value::as_object_mut).ok_or_else(invalid)?;
+    let kernel_path = payload.get_mut("kernel").ok_or_else(invalid)?;
+    if !kernel_path.is_string() {
+        return Err(invalid());
+    }
+    *kernel_path =
+        serde_json::Value::String(format!("{PROC_FD_PATH_PREFIX}{}", kernel.as_raw_fd()));
+    let disks =
+        object.get_mut("disks").and_then(serde_json::Value::as_array_mut).ok_or_else(invalid)?;
+    if disks.len() != plan.layer_files().len() + 2 {
+        return Err(invalid());
+    }
+    let files = [base, scratch].into_iter().chain(plan.layer_files().iter());
+    for (disk, file) in disks.iter_mut().zip(files) {
+        let path =
+            disk.as_object_mut().and_then(|disk| disk.get_mut("path")).ok_or_else(invalid)?;
+        if !path.is_string() {
+            return Err(invalid());
+        }
+        *path = serde_json::Value::String(format!("{PROC_FD_PATH_PREFIX}{}", file.as_raw_fd()));
+    }
+    let fs = object.get_mut("fs").and_then(serde_json::Value::as_array_mut).ok_or_else(invalid)?;
+    if fs.len() != 1 {
+        return Err(invalid());
+    }
+    let socket = fs[0].as_object_mut().and_then(|fs| fs.get_mut("socket")).ok_or_else(invalid)?;
+    if !socket.is_string() {
+        return Err(invalid());
+    }
+    *socket = serde_json::Value::String(paths.virtiofs.to_string_lossy().into_owned());
+    let vsock =
+        object.get_mut("vsock").and_then(serde_json::Value::as_object_mut).ok_or_else(invalid)?;
+    let socket = vsock.get_mut("socket").ok_or_else(invalid)?;
+    if !socket.is_string() {
+        return Err(invalid());
+    }
+    *socket = serde_json::Value::String(paths.vsock.to_string_lossy().into_owned());
+    Ok(())
+}
+
+fn file_contains(path: &Path, needle: &[u8]) -> Result<bool> {
+    let mut file = File::open(path)
+        .map_err(|_| refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    let mut carry = Vec::new();
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|_| refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+        if count == 0 {
+            return Ok(false);
+        }
+        carry.extend_from_slice(&buffer[..count]);
+        if carry.windows(needle.len()).any(|window| window == needle) {
+            return Ok(true);
+        }
+        let keep = needle.len().saturating_sub(1).min(carry.len());
+        carry.drain(..carry.len() - keep);
+    }
 }
 
 struct SocketPaths {
@@ -397,21 +814,84 @@ struct Children {
 
 struct LinuxDriver {
     session_id: MicroVmSessionId,
+    console_tail: Arc<ConsoleTail>,
     directory: PathBuf,
     paths: SocketPaths,
     state: Mutex<Children>,
 }
 
 impl LinuxDriver {
+    fn await_guest_ready(&self) -> Result<()> {
+        let deadline = Instant::now() + BOOT_TIMEOUT;
+        loop {
+            let tail = self.console_tail.snapshot()?;
+            if tail.windows(GUEST_READY_MARKER.len()).any(|part| part == GUEST_READY_MARKER) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline || !self.probe_liveness()? {
+                return Err(failed(MicroVmStage::Boot, &self.session_id));
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    fn stage_restore(&self, plan: &DevicePlan, snapshot: &Path) -> Result<PathBuf> {
+        let cache =
+            snapshot.parent().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        if !snapshot_files_valid(cache, &self.session_id)? {
+            return Err(failed(MicroVmStage::Boot, &self.session_id));
+        }
+        let target = self.directory.join(RESTORE_DIRECTORY);
+        std::fs::DirBuilder::new()
+            .mode(SNAPSHOT_DIRECTORY_MODE)
+            .create(&target)
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        for name in [SNAPSHOT_CONFIG, SNAPSHOT_STATE] {
+            std::fs::copy(snapshot.join(name), target.join(name))
+                .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        }
+        let memory = File::open(snapshot.join(SNAPSHOT_MEMORY))
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let memory_target = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(SNAPSHOT_FILE_MODE)
+            .open(target.join(SNAPSHOT_MEMORY))
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        copy_sparse(&memory, &memory_target, &self.session_id)?;
+        let config_path = target.join(SNAPSHOT_CONFIG);
+        let bytes = std::fs::read(&config_path)
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let mut config: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        remap_snapshot_config(&mut config, plan, &self.paths)?;
+        let bytes = serde_json::to_vec(&config)
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        std::fs::write(&config_path, bytes)
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let source = File::open(cache.join(SNAPSHOT_SCRATCH))
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let (_, _, scratch) = plan.artifact_files();
+        if source.metadata().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?.len()
+            != scratch.metadata().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?.len()
+        {
+            return Err(failed(MicroVmStage::Boot, &self.session_id));
+        }
+        copy_sparse(&source, scratch, &self.session_id)?;
+        Ok(target)
+    }
+
     fn launch(
         &mut self,
         plan: &DevicePlan,
+        share: &File,
+        restore: Option<&Path>,
+        scratch_override: Option<&File>,
         sidecars: &LinuxSidecars,
         host: &dyn LinuxHost,
         virtio_profile_required: bool,
         vm_profile_required: bool,
     ) -> Result<()> {
-        let share = plan.share_file();
         let mut virtio = verified_command(&sidecars.virtiofsd);
         virtio
             .arg("--shared-dir")
@@ -450,8 +930,27 @@ impl LinuxDriver {
         self.await_socket(&self.paths.virtiofs, false)?;
 
         let mut vm = verified_command(&sidecars.cloud);
-        let (kernel, base, scratch) = plan.artifact_files();
-        build_vm_args(&mut vm, plan, &self.paths, [kernel, base, scratch], &self.session_id)?;
+        let (kernel, base, task_scratch) = plan.artifact_files();
+        let scratch = match scratch_override {
+            Some(file) => file,
+            None => task_scratch,
+        };
+        let staged_restore = restore.map(|path| self.stage_restore(plan, path)).transpose()?;
+        match staged_restore.as_deref() {
+            Some(path) => {
+                vm.arg("--api-socket")
+                    .arg(&self.paths.api)
+                    .arg("--restore")
+                    .arg(format!("source_url={}", snapshot_url(path, &self.session_id)?));
+            }
+            None => build_vm_args(
+                &mut vm,
+                plan,
+                &self.paths,
+                [kernel, base, scratch],
+                &self.session_id,
+            )?,
+        }
         vm.stdout(Stdio::piped()).stderr(Stdio::null());
         let mut inherited = vec![&sidecars.cloud, kernel, base, scratch];
         inherited.extend(plan.layer_files().iter());
@@ -478,10 +977,14 @@ impl LinuxDriver {
         let child =
             state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
         if let Some(mut output) = child.stdout.take() {
+            let tail = Arc::clone(&self.console_tail);
             std::thread::spawn(move || {
                 let mut buffer = [0_u8; HASH_BUFFER_BYTES];
                 while let Ok(count) = output.read(&mut buffer) {
                     if count == 0 {
+                        break;
+                    }
+                    if tail.record(&buffer[..count]).is_err() {
                         break;
                     }
                 }
@@ -490,6 +993,9 @@ impl LinuxDriver {
         drop(state);
         self.await_socket(&self.paths.api, true)?;
         self.await_socket(&self.paths.vsock, true)?;
+        if restore.is_some() {
+            send_api_request(&self.paths.api, SNAPSHOT_RESUME_REQUEST, &self.session_id)?;
+        }
         Ok(())
     }
 
@@ -600,6 +1106,8 @@ impl LinuxDriver {
                     Err(_) => residue.push(socket_residue(path)),
                 }
             }
+            let _ = std::fs::remove_dir(self.directory.join(SNAPSHOT_SHARE));
+            let _ = std::fs::remove_dir_all(self.directory.join(RESTORE_DIRECTORY));
             if std::fs::remove_dir(&self.directory).is_err() {
                 residue.push(socket_residue(&self.directory));
             }

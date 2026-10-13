@@ -12,7 +12,8 @@ use agents::microvm::backend::GuestLayerDisk;
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, EGRESS_PORT, GuestArtifacts,
     GuestExitFuture, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
-    MIN_MEMORY_BYTES, MIN_VCPUS, PREVIEW_PORT, RELAY_PORT, SHARE_TAG, VmStream,
+    MIN_MEMORY_BYTES, MIN_VCPUS, PREVIEW_PORT, RELAY_PORT, SHARE_TAG, VmStartKind, VmStartTiming,
+    VmStream,
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::preview::{
@@ -35,6 +36,184 @@ const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const LAYER_BYTES: &[u8] = b"cached layer";
 const SCRATCH_BYTES: &[u8] = b"scratch";
+const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
+const TIMING_SAMPLE: Duration = Duration::from_millis(17);
+
+#[test]
+fn snapshot_key_changes_with_layer_digest_and_ignores_task_paths() {
+    let (root, spec) = fixture();
+    let original = DevicePlan::from_spec(&spec).expect("base plan").snapshot_key();
+    let (_other_root, other_spec) = fixture();
+    assert_eq!(
+        original,
+        DevicePlan::from_spec(&other_spec).expect("other task plan").snapshot_key()
+    );
+    let layer_path = root.path().join("layer");
+    fs::write(&layer_path, LAYER_BYTES).expect("layer");
+    let layered = spec
+        .with_layers(vec![GuestLayerDisk::new(
+            "codex".to_owned(),
+            layer_path.clone(),
+            Sha256::digest(LAYER_BYTES).into(),
+            LAYER_BYTES.len() as u64,
+        )])
+        .expect("layered spec");
+    let first = DevicePlan::from_spec(&layered).expect("first layer plan").snapshot_key();
+    assert_ne!(first, original);
+    fs::write(&layer_path, CHANGED_LAYER_BYTES).expect("changed layer");
+    let changed = layered
+        .with_layers(vec![GuestLayerDisk::new(
+            "codex".to_owned(),
+            layer_path,
+            Sha256::digest(CHANGED_LAYER_BYTES).into(),
+            CHANGED_LAYER_BYTES.len() as u64,
+        )])
+        .expect("changed spec");
+    let second = DevicePlan::from_spec(&changed).expect("changed layer plan").snapshot_key();
+    assert_ne!(second, first);
+    let read_only = DevicePlan::from_spec(&changed.read_only_share())
+        .expect("read-only share plan")
+        .snapshot_key();
+    assert_ne!(read_only, second);
+}
+
+#[test]
+fn snapshot_key_changes_with_cpu_memory_and_scratch_configuration() {
+    let (root, spec) = fixture();
+    let original = DevicePlan::from_spec(&spec).expect("original plan").snapshot_key();
+    let kernel = root.path().join("kernel");
+    let base_disk = root.path().join("base");
+    let scratch_disk = root.path().join("scratch");
+    let artifacts = || GuestArtifacts {
+        kernel: kernel.clone(),
+        kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+        kernel_bytes: KERNEL_BYTES.len() as u64,
+        base_disk: base_disk.clone(),
+        base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+        base_disk_bytes: BASE_BYTES.len() as u64,
+        scratch_disk: scratch_disk.clone(),
+    };
+    let resources = [
+        GuestResources {
+            vcpus: MIN_VCPUS + 1,
+            memory_bytes: MIN_MEMORY_BYTES,
+            scratch_bytes: SCRATCH_BYTES.len() as u64,
+        },
+        GuestResources {
+            vcpus: MIN_VCPUS,
+            memory_bytes: MIN_MEMORY_BYTES * 2,
+            scratch_bytes: SCRATCH_BYTES.len() as u64,
+        },
+    ];
+    let expected = resources.len();
+    let mut checked = 0;
+    for resource in resources {
+        let changed = BackendSpec::new(
+            MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+            arch(),
+            artifacts(),
+            root.path().join("share"),
+            resource,
+        )
+        .expect("changed spec");
+        assert_ne!(DevicePlan::from_spec(&changed).expect("changed plan").snapshot_key(), original);
+        checked += 1;
+    }
+    assert_eq!(checked, expected);
+    fs::write(&scratch_disk, [SCRATCH_BYTES, SCRATCH_BYTES].concat()).expect("larger scratch");
+    let changed = BackendSpec::new(
+        MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+        arch(),
+        artifacts(),
+        root.path().join("share"),
+        GuestResources {
+            vcpus: MIN_VCPUS,
+            memory_bytes: MIN_MEMORY_BYTES,
+            scratch_bytes: (SCRATCH_BYTES.len() * 2) as u64,
+        },
+    )
+    .expect("larger scratch spec");
+    assert_ne!(
+        DevicePlan::from_spec(&changed).expect("larger scratch plan").snapshot_key(),
+        original
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_template_storage_excludes_task_material_and_publishes_once() {
+    use agents::microvm::backend::{
+        prepare_macos_template_storage_for_test, publish_macos_template_for_test,
+        stage_macos_template_artifacts_for_test,
+    };
+    use std::sync::Barrier;
+
+    const TASK_SECRET: &[u8] = b"secret!";
+    const TASK_NONCE: &[u8] = b"task nonce";
+    const TEMPLATE_STATE: &str = "state.vzvmsave";
+    const TEMPLATE_SCRATCH: &str = "scratch.raw";
+    let (root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    fs::write(root.path().join("scratch"), TASK_SECRET).expect("task scratch material");
+    fs::write(root.path().join("share").join("nonce"), TASK_NONCE).expect("task share material");
+    let snapshot = root.path().join("template-cache");
+    let (first, _first_scratch) =
+        prepare_macos_template_storage_for_test(&plan, root.path()).expect("first template");
+    let (second, _second_scratch) =
+        prepare_macos_template_storage_for_test(&plan, root.path()).expect("second template");
+    let (staged_artifacts, staged_scratch, devices) =
+        stage_macos_template_artifacts_for_test(&plan, first.path(), &_first_scratch)
+            .expect("pristine template devices");
+    let scratch_paths: Vec<_> = devices
+        .iter()
+        .filter_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scratch_paths.len(), 1);
+    let attached = fs::read(scratch_paths[0]).expect("attached pristine scratch");
+    assert_eq!(attached.len(), TASK_SECRET.len());
+    assert!(!attached.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
+    drop(staged_scratch);
+    drop(staged_artifacts);
+    for pending in [&first, &second] {
+        let path = pending.path().join(TEMPLATE_STATE);
+        fs::write(&path, b"pristine state").expect("template state");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("state mode");
+        let scratch = fs::read(pending.path().join(TEMPLATE_SCRATCH)).expect("pristine scratch");
+        assert_eq!(scratch.len(), TASK_SECRET.len());
+        assert!(!scratch.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
+        let state = fs::read(path).expect("pristine state");
+        assert!(state.len() >= TASK_NONCE.len());
+        assert!(!state.windows(TASK_NONCE.len()).any(|part| part == TASK_NONCE));
+    }
+    let barrier = Barrier::new(2);
+    let (first_kind, second_kind) = std::thread::scope(|scope| {
+        let first_publish = scope.spawn(|| {
+            barrier.wait();
+            publish_macos_template_for_test(first.path(), &snapshot, plan.session_id())
+                .expect("first publication")
+        });
+        let second_publish = scope.spawn(|| {
+            barrier.wait();
+            publish_macos_template_for_test(second.path(), &snapshot, plan.session_id())
+                .expect("second publication")
+        });
+        (first_publish.join().expect("first thread"), second_publish.join().expect("second thread"))
+    });
+    assert!(matches!(
+        (first_kind, second_kind),
+        (VmStartKind::ColdBoot, VmStartKind::Restore)
+            | (VmStartKind::Restore, VmStartKind::ColdBoot)
+    ));
+    let published = fs::read(snapshot.join(TEMPLATE_SCRATCH)).expect("published scratch");
+    assert!(published.len() >= TASK_SECRET.len());
+    assert!(!published.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
+    let state = fs::read(snapshot.join(TEMPLATE_STATE)).expect("published state");
+    assert!(state.len() >= TASK_NONCE.len());
+    assert!(!state.windows(TASK_NONCE.len()).any(|part| part == TASK_NONCE));
+}
 
 #[test]
 fn every_vm_launch_path_attaches_installed_layer() {
@@ -876,6 +1055,17 @@ fn cpu_and_memory_bounds_are_refused() {
 
 struct FakeDriver {
     outcome: Mutex<Option<GuestExit>>,
+}
+
+#[test]
+fn driver_start_timing_distinguishes_cold_boot_and_restore() {
+    for kind in [VmStartKind::ColdBoot, VmStartKind::Restore] {
+        let handle = BackendHandle::from_timed_driver(
+            Box::new(FakeDriver { outcome: Mutex::new(None) }),
+            VmStartTiming { kind, elapsed: TIMING_SAMPLE },
+        );
+        assert_eq!(handle.start_timing(), Some(VmStartTiming { kind, elapsed: TIMING_SAMPLE }));
+    }
 }
 
 impl BackendDriver for FakeDriver {

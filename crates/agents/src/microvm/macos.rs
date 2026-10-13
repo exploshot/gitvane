@@ -1,9 +1,11 @@
 use std::{
+    ffi::CStr,
     fs::File,
-    io::{Read, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     os::fd::AsRawFd,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     os::unix::net::UnixStream,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -22,18 +24,20 @@ use objc2_virtualization::{
     VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration, VZVirtualMachine,
     VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
+use rustix::fs::{RenameFlags, renameat_with};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestExit;
 use tempfile::TempDir;
 
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
-    RELAY_PORT, SHA256_BYTES, ShareBinding, VmStream, verify_digest,
+    KERNEL_COMMAND_LINE, RELAY_PORT, SHA256_BYTES, ShareBinding, SnapshotFallbackReason,
+    VmStartKind, VmStartTiming, VmStream, copy_sparse, verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
-const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda rootfstype=squashfs ro";
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,6 +46,29 @@ const VSOCK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const CONSOLE_READER_NAME: &str = "gitvane-vm-console";
 const KERNEL_NAME: &str = "kernel";
 const BASE_DISK_NAME: &str = "base-disk";
+const SNAPSHOT_DIRECTORY: &str = "vm-snapshots";
+const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
+const SNAPSHOT_FILE_MODE: u32 = 0o600;
+const SNAPSHOT_FILE_LINKS: u64 = 1;
+const TEMPLATE_SHARE: &str = "empty-share";
+const TEMPLATE_SCRATCH: &str = "scratch.raw";
+const TEMPLATE_STATE: &str = "state.vzvmsave";
+const CONSOLE_READ_BYTES: usize = 4096;
+const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
+const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
+const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
+
+#[derive(Clone, Copy)]
+enum VmOperation {
+    Start,
+    Pause,
+    Resume,
+}
+
+enum TemplateState {
+    Ready { built_now: bool },
+    Fallback(SnapshotFallbackReason),
+}
 
 pub struct VzActor {
     queue: DispatchRetained<DispatchQueue>,
@@ -55,18 +82,72 @@ pub struct VzActor {
 
 impl VzActor {
     pub fn start(plan: &DevicePlan) -> Result<BackendHandle> {
-        let queue = DispatchQueue::new(QUEUE_LABEL, None);
+        let started = Instant::now();
+        let snapshot = snapshot_path(plan)?;
+        let snapshot_supported = supports_save_restore(plan.session_id())?;
+        let template = if snapshot_supported {
+            Self::ensure_template(plan, &snapshot)?
+        } else {
+            TemplateState::Fallback(SnapshotFallbackReason::Unsupported)
+        };
+        if matches!(template, TemplateState::Ready { .. }) {
+            copy_template_scratch(plan, &snapshot)?;
+        }
         let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
+        let (mut actor, save_supported) =
+            Self::build(plan, staged_artifacts, staged_scratch, devices, snapshot_supported)?;
+        let kind = match template {
+            TemplateState::Ready { built_now } if save_supported => {
+                match actor.restore(&snapshot.join(TEMPLATE_STATE)) {
+                    Ok(true) if built_now => VmStartKind::ColdBoot,
+                    Ok(true) => VmStartKind::Restore,
+                    Ok(false) => {
+                        actor.operate(VmOperation::Start)?;
+                        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            TemplateState::Ready { .. } => {
+                actor.operate(VmOperation::Start)?;
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::Unsupported)
+            }
+            TemplateState::Fallback(reason) => {
+                actor.operate(VmOperation::Start)?;
+                VmStartKind::ColdBootFallback(reason)
+            }
+        };
+        let staged = actor
+            .staged_scratch
+            .as_ref()
+            .ok_or_else(|| failure(MicroVmStage::Mount, plan.session_id()))?;
+        staged.release()?;
+        actor.staged_scratch = None;
+        Ok(BackendHandle::from_timed_driver(
+            Box::new(actor),
+            VmStartTiming { kind, elapsed: started.elapsed() },
+        ))
+    }
+
+    fn build(
+        plan: &DevicePlan,
+        staged_artifacts: TempDir,
+        staged_scratch: StagedScratch,
+        devices: Vec<Device>,
+        snapshot_supported: bool,
+    ) -> Result<(Self, bool)> {
+        let queue = DispatchQueue::new(QUEUE_LABEL, None);
         let vcpus = plan.vcpus();
         let memory_bytes = plan.memory_bytes();
         let session_id = plan.session_id().clone();
         let (build_tx, build_rx) = mpsc::sync_channel(1);
-        let (start_tx, start_rx) = mpsc::sync_channel(1);
         let vm_queue = queue.clone();
         let failure_id = session_id.clone();
         queue.exec_sync(move || {
             let built = configure(&devices, vcpus, memory_bytes, &failure_id).map(
                 |(config, console_input, console_output)| {
+                    let save_supported = snapshot_supported
+                        && unsafe { config.validateSaveRestoreSupportWithError() }.is_ok();
                     let vm = unsafe {
                         VZVirtualMachine::initWithConfiguration_queue(
                             VZVirtualMachine::alloc(),
@@ -75,26 +156,16 @@ impl VzActor {
                         )
                     };
                     let pointer = Box::into_raw(Box::new(vm)) as usize;
-                    let block = RcBlock::new(move |error: *mut NSError| {
-                        let failure = if error.is_null() {
-                            None
-                        } else {
-                            Some(unsafe { (&*error).localizedDescription().to_string() })
-                        };
-                        let _ = start_tx.send(failure);
-                    });
-                    let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
-                    unsafe { vm.startWithCompletionHandler(&block) };
-                    (pointer, console_input, console_output)
+                    (pointer, console_input, console_output, save_supported)
                 },
             );
             let _ = build_tx.send(built);
         });
-        let (pointer, mut console_input, console_output) =
+        let (pointer, mut console_input, console_output, save_supported) =
             build_rx.recv().map_err(|_| failure(MicroVmStage::Boot, &session_id))??;
         let console_tail = Arc::new(ConsoleTail::new(session_id.clone()));
         let reader_tail = Arc::clone(&console_tail);
-        let mut actor = Self {
+        let actor = Self {
             queue,
             machine: pointer,
             session_id: session_id.clone(),
@@ -106,7 +177,7 @@ impl VzActor {
         let _ = std::thread::Builder::new()
             .name(CONSOLE_READER_NAME.to_owned())
             .spawn(move || {
-                let mut bytes = [0_u8; 4096];
+                let mut bytes = [0_u8; CONSOLE_READ_BYTES];
                 loop {
                     match console_input.read(&mut bytes) {
                         Ok(0) | Err(_) => break,
@@ -119,22 +190,153 @@ impl VzActor {
                 }
             })
             .map_err(|_| failure(MicroVmStage::Boot, &session_id))?;
-        let start_result = start_rx
-            .recv_timeout(BOOT_TIMEOUT)
-            .map_err(|_| failure(MicroVmStage::Boot, &session_id))?;
-        if let Some(description) = start_result {
-            if description.to_ascii_lowercase().contains("entitlement") {
-                return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement));
-            }
-            return Err(failure(MicroVmStage::Boot, &session_id));
+        Ok((actor, save_supported))
+    }
+
+    fn ensure_template(plan: &DevicePlan, snapshot: &Path) -> Result<TemplateState> {
+        if snapshot_present(snapshot)? {
+            return if template_valid(snapshot)? {
+                Ok(TemplateState::Ready { built_now: false })
+            } else {
+                Ok(TemplateState::Fallback(SnapshotFallbackReason::Invalid))
+            };
         }
-        let staged = actor
-            .staged_scratch
-            .as_ref()
-            .ok_or_else(|| failure(MicroVmStage::Mount, &session_id))?;
-        staged.release()?;
-        actor.staged_scratch = None;
-        Ok(BackendHandle::from_driver(Box::new(actor)))
+        let root =
+            snapshot.parent().ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
+        let (pending, destination) = prepare_template_storage(plan, root)?;
+        let share = pending.path().join(TEMPLATE_SHARE);
+        let scratch = pending.path().join(TEMPLATE_SCRATCH);
+        let (staged_artifacts, staged_scratch, mut devices) =
+            stage_artifacts_with_scratch(plan, &scratch, &destination)?;
+        for device in &mut devices {
+            match device {
+                Device::Share { host_path, .. } => *host_path = share.clone(),
+                _ => {}
+            }
+        }
+        let (actor, save_supported) =
+            Self::build(plan, staged_artifacts, staged_scratch, devices, true)?;
+        if !save_supported {
+            drop(actor);
+            return Ok(TemplateState::Fallback(SnapshotFallbackReason::Unsupported));
+        }
+        let captured = (|| -> Result<()> {
+            actor.operate(VmOperation::Start)?;
+            actor.await_guest_ready()?;
+            actor.operate(VmOperation::Pause)?;
+            actor.save_template(&pending.path().join(TEMPLATE_STATE))?;
+            actor.stop(Duration::ZERO)?;
+            Ok(())
+        })();
+        drop(actor);
+        if captured.is_err() || !template_valid(pending.path())? {
+            return Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed));
+        }
+        publish_template(pending.path(), snapshot, plan.session_id())
+    }
+
+    fn operate(&self, operation: VmOperation) -> Result<()> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let pointer = self.machine;
+        self.queue.exec_async(move || {
+            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let block = RcBlock::new(move |error: *mut NSError| {
+                let result = if error.is_null() {
+                    Ok(())
+                } else {
+                    Err(unsafe { (&*error).localizedDescription().to_string() })
+                };
+                let _ = tx.send(result);
+            });
+            unsafe {
+                match operation {
+                    VmOperation::Start => vm.startWithCompletionHandler(&block),
+                    VmOperation::Pause => vm.pauseWithCompletionHandler(&block),
+                    VmOperation::Resume => vm.resumeWithCompletionHandler(&block),
+                }
+            }
+        });
+        match rx
+            .recv_timeout(BOOT_TIMEOUT)
+            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?
+        {
+            Ok(()) => Ok(()),
+            Err(description) if description.to_ascii_lowercase().contains("entitlement") => {
+                Err(refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement))
+            }
+            Err(_) => Err(failure(MicroVmStage::Boot, &self.session_id)),
+        }
+    }
+
+    fn await_guest_ready(&self) -> Result<()> {
+        let deadline = Instant::now() + BOOT_TIMEOUT;
+        loop {
+            let tail = self.console_tail.snapshot()?;
+            if tail.windows(GUEST_READY_MARKER.len()).any(|part| part == GUEST_READY_MARKER) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline || self.state()? == VZVirtualMachineState::Stopped {
+                return Err(failure(MicroVmStage::Boot, &self.session_id));
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    fn restore(&self, path: &Path) -> Result<bool> {
+        let metadata = std::fs::symlink_metadata(path)
+            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
+        if !metadata.is_file()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+            || metadata.len() == 0
+        {
+            return Ok(false);
+        }
+        let url = file_url(path, &self.session_id)?;
+        let (tx, rx) = mpsc::sync_channel(1);
+        let pointer = self.machine;
+        self.queue.exec_async(move || {
+            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let block = RcBlock::new(move |error: *mut NSError| {
+                let _ = tx.send(error.is_null());
+            });
+            unsafe { vm.restoreMachineStateFromURL_completionHandler(&url, &block) };
+        });
+        if !rx
+            .recv_timeout(BOOT_TIMEOUT)
+            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?
+        {
+            return Ok(false);
+        }
+        self.operate(VmOperation::Resume)?;
+        Ok(true)
+    }
+
+    fn save_template(&self, path: &Path) -> Result<()> {
+        self.save(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(SNAPSHOT_FILE_MODE))
+            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
+        if !snapshot_file_valid(path)? {
+            return Err(failure(MicroVmStage::Boot, &self.session_id));
+        }
+        Ok(())
+    }
+
+    fn save(&self, path: &Path) -> Result<()> {
+        let url = file_url(path, &self.session_id)?;
+        let (tx, rx) = mpsc::sync_channel(1);
+        let pointer = self.machine;
+        self.queue.exec_async(move || {
+            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let block = RcBlock::new(move |error: *mut NSError| {
+                let _ = tx.send(error.is_null());
+            });
+            unsafe { vm.saveMachineStateToURL_completionHandler(&url, &block) };
+        });
+        match rx.recv_timeout(BOOT_TIMEOUT) {
+            Ok(true) => Ok(()),
+            Ok(false) | Err(_) => Err(failure(MicroVmStage::Boot, &self.session_id)),
+        }
     }
 
     fn state(&self) -> Result<VZVirtualMachineState> {
@@ -147,6 +349,177 @@ impl VzActor {
         });
         rx.recv().map_err(|_| failure(MicroVmStage::Stop, &self.session_id))
     }
+}
+
+fn snapshot_path(plan: &DevicePlan) -> Result<PathBuf> {
+    let scratch = plan
+        .devices()
+        .iter()
+        .find_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+        .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
+    let root = scratch
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
+    let directory = root.join(SNAPSHOT_DIRECTORY);
+    match std::fs::DirBuilder::new().mode(SNAPSHOT_DIRECTORY_MODE).create(&directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(failure(MicroVmStage::Boot, plan.session_id())),
+    }
+    let metadata = std::fs::symlink_metadata(&directory)
+        .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    if !metadata.is_dir()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+    {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    let mut digest = Sha256::new();
+    digest.update(SNAPSHOT_MACOS_CONFIG_DOMAIN);
+    digest.update(plan.snapshot_key().as_bytes());
+    Ok(directory.join(format!("{:x}", digest.finalize())))
+}
+
+fn supports_save_restore(session_id: &MicroVmSessionId) -> Result<bool> {
+    let mut system = std::mem::MaybeUninit::<libc::utsname>::uninit();
+    if unsafe { libc::uname(system.as_mut_ptr()) } != 0 {
+        return Err(failure(MicroVmStage::Preflight, session_id));
+    }
+    let system = unsafe { system.assume_init() };
+    let release = unsafe { CStr::from_ptr(system.release.as_ptr()) }
+        .to_str()
+        .map_err(|_| failure(MicroVmStage::Preflight, session_id))?;
+    let major = release
+        .split('.')
+        .next()
+        .ok_or_else(|| failure(MicroVmStage::Preflight, session_id))?
+        .parse::<u32>()
+        .map_err(|_| failure(MicroVmStage::Preflight, session_id))?;
+    Ok(major >= MIN_SAVE_RESTORE_DARWIN_MAJOR)
+}
+
+fn snapshot_file_valid(path: &Path) -> Result<bool> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
+    };
+    Ok(metadata.is_file()
+        && metadata.uid() == unsafe { libc::geteuid() }
+        && metadata.mode() & 0o777 == SNAPSHOT_FILE_MODE
+        && metadata.nlink() == SNAPSHOT_FILE_LINKS
+        && metadata.len() > 0)
+}
+
+fn snapshot_present(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
+    }
+}
+
+fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, File)> {
+    let pending = tempfile::Builder::new()
+        .prefix("template-")
+        .tempdir_in(root)
+        .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    std::fs::DirBuilder::new()
+        .mode(SNAPSHOT_DIRECTORY_MODE)
+        .create(pending.path().join(TEMPLATE_SHARE))
+        .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    let scratch = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(SNAPSHOT_FILE_MODE)
+        .open(pending.path().join(TEMPLATE_SCRATCH))
+        .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    scratch
+        .set_len(plan.scratch_bytes())
+        .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    Ok((pending, scratch))
+}
+
+fn publish_template(
+    pending: &Path,
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<TemplateState> {
+    let root = snapshot.parent().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?;
+    let pending_name =
+        pending.file_name().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?;
+    let cache_name = snapshot.file_name().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?;
+    let root_file = File::open(root).map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    match renameat_with(&root_file, pending_name, &root_file, cache_name, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(TemplateState::Ready { built_now: true }),
+        Err(_) if template_valid(snapshot)? => Ok(TemplateState::Ready { built_now: false }),
+        Err(_) => Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed)),
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub fn prepare_template_storage_for_test(
+    plan: &DevicePlan,
+    root: &Path,
+) -> Result<(TempDir, File)> {
+    prepare_template_storage(plan, root)
+}
+
+#[cfg(feature = "test-support")]
+pub fn stage_template_artifacts_for_test(
+    plan: &DevicePlan,
+    pending: &Path,
+    scratch: &File,
+) -> Result<(TempDir, StagedScratch, Vec<Device>)> {
+    stage_artifacts_with_scratch(plan, &pending.join(TEMPLATE_SCRATCH), scratch)
+}
+
+#[cfg(feature = "test-support")]
+pub fn publish_template_for_test(
+    pending: &Path,
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<VmStartKind> {
+    Ok(match publish_template(pending, snapshot, session_id)? {
+        TemplateState::Ready { built_now: true } => VmStartKind::ColdBoot,
+        TemplateState::Ready { built_now: false } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
+}
+
+fn template_valid(snapshot: &Path) -> Result<bool> {
+    let metadata = match std::fs::symlink_metadata(snapshot) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
+    };
+    Ok(metadata.is_dir()
+        && metadata.uid() == unsafe { libc::geteuid() }
+        && metadata.mode() & 0o777 == SNAPSHOT_DIRECTORY_MODE
+        && snapshot_file_valid(&snapshot.join(TEMPLATE_STATE))?
+        && snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))?)
+}
+
+fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<()> {
+    let path = snapshot.join(TEMPLATE_SCRATCH);
+    if !snapshot_file_valid(&path)? {
+        return Err(failure(MicroVmStage::Boot, plan.session_id()));
+    }
+    let source = File::open(path).map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    let (_, _, scratch) = plan.artifact_files();
+    let expected =
+        scratch.metadata().map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?.len();
+    if source.metadata().map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?.len()
+        != expected
+    {
+        return Err(failure(MicroVmStage::Boot, plan.session_id()));
+    }
+    copy_sparse(&source, scratch, plan.session_id())
 }
 
 impl BackendDriver for VzActor {
@@ -310,25 +683,34 @@ impl Drop for VzActor {
 }
 
 pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, StagedScratch, Vec<Device>)> {
-    let stage = MicroVmStage::Artifact;
-    let session_id = plan.session_id();
-    let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
-    let (kernel, base, scratch) = plan.artifact_files();
-    let (kernel_digest, base_digest) = plan.artifact_digests();
-    let (kernel_bytes, base_bytes) = plan.artifact_sizes();
-    let kernel_path = directory.path().join(KERNEL_NAME);
-    let base_path = directory.path().join(BASE_DISK_NAME);
-    stage_file(kernel, &kernel_path, kernel_digest, kernel_bytes, session_id)?;
-    stage_file(base, &base_path, base_digest, base_bytes, session_id)?;
-    let original_scratch_path = plan
+    let (_, _, scratch) = plan.artifact_files();
+    let source_path = plan
         .devices()
         .iter()
         .find_map(|device| match device {
             Device::ScratchDisk { path, .. } => Some(path.as_path()),
             _ => None,
         })
-        .ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
-    let scratch_directory = StagedScratch::create(original_scratch_path, scratch)?;
+        .ok_or_else(|| failure(MicroVmStage::Mount, plan.session_id()))?;
+    stage_artifacts_with_scratch(plan, source_path, scratch)
+}
+
+fn stage_artifacts_with_scratch(
+    plan: &DevicePlan,
+    scratch_path: &Path,
+    scratch: &File,
+) -> Result<(TempDir, StagedScratch, Vec<Device>)> {
+    let stage = MicroVmStage::Artifact;
+    let session_id = plan.session_id();
+    let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
+    let (kernel, base, _) = plan.artifact_files();
+    let (kernel_digest, base_digest) = plan.artifact_digests();
+    let (kernel_bytes, base_bytes) = plan.artifact_sizes();
+    let kernel_path = directory.path().join(KERNEL_NAME);
+    let base_path = directory.path().join(BASE_DISK_NAME);
+    stage_file(kernel, &kernel_path, kernel_digest, kernel_bytes, session_id)?;
+    stage_file(base, &base_path, base_digest, base_bytes, session_id)?;
+    let scratch_directory = StagedScratch::create(scratch_path, scratch)?;
     let scratch_path = scratch_directory.path().join(STAGED_SCRATCH_FILE_NAME);
     let mut devices = plan.devices().to_vec();
     for device in &mut devices {

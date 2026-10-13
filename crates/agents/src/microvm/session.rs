@@ -42,7 +42,7 @@ use shared_errors::{WorkerError, WorkerResult};
 use super::backend::{
     BackendHandle, BackendSpec, DevicePlan, EGRESS_PORT, GuestArtifacts, GuestLayerDisk,
     GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS,
-    RELAY_PORT, SHA256_BYTES, ShareBinding, VmStream,
+    RELAY_PORT, SHA256_BYTES, ShareBinding, VmStartTiming, VmStream,
 };
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use super::protocol::{
@@ -1912,6 +1912,10 @@ impl MicroVmSession {
 
     pub fn description(&self) -> &SessionDescription {
         &self.inner.description
+    }
+
+    pub fn vm_start_timing(&self) -> Option<VmStartTiming> {
+        self.inner.backend.start_timing()
     }
 
     pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {

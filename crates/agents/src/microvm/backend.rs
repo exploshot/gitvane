@@ -3,7 +3,10 @@ use std::{
     fs::File,
     future::Future,
     io::{Read, Write},
-    os::unix::fs::MetadataExt,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{FileExt, MetadataExt},
+    },
     path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex},
@@ -26,6 +29,17 @@ pub const PREVIEW_PORT: u32 = 1027;
 pub use super::protocol::SHARE_TAG;
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
+const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-microvm-configuration-v3\0";
+pub const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda rootfstype=squashfs ro";
+const AARCH64_ARCHITECTURE_TAG: u8 = 1;
+const X86_64_ARCHITECTURE_TAG: u8 = 2;
+const KERNEL_DEVICE_TAG: u8 = 1;
+const BASE_DEVICE_TAG: u8 = 2;
+const SCRATCH_DEVICE_TAG: u8 = 3;
+const LAYER_DEVICE_TAG: u8 = 4;
+const SHARE_DEVICE_TAG: u8 = 5;
+const VSOCK_DEVICE_TAG: u8 = 6;
+const CONSOLE_DEVICE_TAG: u8 = 7;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;
 
@@ -238,9 +252,11 @@ pub enum Device {
 
 pub struct DevicePlan {
     session_id: MicroVmSessionId,
+    architecture: GuestArchitecture,
     devices: Vec<Device>,
     vcpus: u8,
     memory_bytes: u64,
+    scratch_bytes: u64,
     kernel_file: File,
     base_file: File,
     scratch_file: File,
@@ -250,9 +266,7 @@ pub struct DevicePlan {
     layer_sizes: Vec<u64>,
     kernel_bytes: u64,
     base_disk_bytes: u64,
-    #[cfg(target_os = "macos")]
     kernel_sha256: [u8; SHA256_BYTES],
-    #[cfg(target_os = "macos")]
     base_disk_sha256: [u8; SHA256_BYTES],
 }
 
@@ -340,9 +354,11 @@ impl DevicePlan {
         ]);
         Ok(Self {
             session_id: spec.session_id.clone(),
+            architecture: spec.architecture,
             devices,
             vcpus: spec.vcpus,
             memory_bytes: spec.memory_bytes,
+            scratch_bytes: spec.scratch_bytes,
             kernel_file,
             base_file,
             scratch_file,
@@ -352,9 +368,7 @@ impl DevicePlan {
             layer_sizes: spec.layers.iter().map(|layer| layer.bytes).collect(),
             kernel_bytes: spec.kernel_bytes,
             base_disk_bytes: spec.base_disk_bytes,
-            #[cfg(target_os = "macos")]
             kernel_sha256: spec.kernel_sha256,
-            #[cfg(target_os = "macos")]
             base_disk_sha256: spec.base_disk_sha256,
         })
     }
@@ -370,6 +384,9 @@ impl DevicePlan {
     }
     pub fn memory_bytes(&self) -> u64 {
         self.memory_bytes
+    }
+    pub fn scratch_bytes(&self) -> u64 {
+        self.scratch_bytes
     }
     pub fn artifact_files(&self) -> (&File, &File, &File) {
         (&self.kernel_file, &self.base_file, &self.scratch_file)
@@ -389,10 +406,78 @@ impl DevicePlan {
     pub fn share_file(&self) -> &File {
         &self.share_file
     }
-    #[cfg(target_os = "macos")]
     pub(crate) fn artifact_digests(&self) -> ([u8; SHA256_BYTES], [u8; SHA256_BYTES]) {
         (self.kernel_sha256, self.base_disk_sha256)
     }
+
+    pub fn snapshot_key(&self) -> String {
+        let mut digest = Sha256::new();
+        digest.update(SNAPSHOT_KEY_DOMAIN);
+        digest.update(KERNEL_COMMAND_LINE.as_bytes());
+        digest.update([match self.architecture {
+            GuestArchitecture::Aarch64 => AARCH64_ARCHITECTURE_TAG,
+            GuestArchitecture::X86_64 => X86_64_ARCHITECTURE_TAG,
+        }]);
+        digest.update([self.vcpus]);
+        digest.update(self.memory_bytes.to_be_bytes());
+        digest.update(self.scratch_bytes.to_be_bytes());
+        digest.update(self.kernel_sha256);
+        digest.update(self.kernel_bytes.to_be_bytes());
+        digest.update(self.base_disk_sha256);
+        digest.update(self.base_disk_bytes.to_be_bytes());
+        digest.update((self.layer_digests.len() as u64).to_be_bytes());
+        for (layer, bytes) in self.layer_digests.iter().zip(&self.layer_sizes) {
+            digest.update(layer);
+            digest.update(bytes.to_be_bytes());
+        }
+        digest.update((self.devices.len() as u64).to_be_bytes());
+        for device in &self.devices {
+            match device {
+                Device::Kernel { .. } => digest.update([KERNEL_DEVICE_TAG]),
+                Device::BaseDisk { read_only, .. } => {
+                    digest.update([BASE_DEVICE_TAG, u8::from(*read_only)]);
+                }
+                Device::ScratchDisk { read_only, .. } => {
+                    digest.update([SCRATCH_DEVICE_TAG, u8::from(*read_only)]);
+                }
+                Device::LayerDisk { read_only, .. } => {
+                    digest.update([LAYER_DEVICE_TAG, u8::from(*read_only)]);
+                }
+                Device::Share { guest_tag, read_only, .. } => {
+                    digest.update([SHARE_DEVICE_TAG, u8::from(*read_only)]);
+                    digest.update(guest_tag.as_bytes());
+                }
+                Device::Vsock { guest_cid, relay_port } => {
+                    digest.update([VSOCK_DEVICE_TAG]);
+                    digest.update(guest_cid.to_be_bytes());
+                    digest.update(relay_port.to_be_bytes());
+                }
+                Device::Console => digest.update([CONSOLE_DEVICE_TAG]),
+            }
+        }
+        format!("{:x}", digest.finalize())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VmStartKind {
+    ColdBoot,
+    ColdBootFallback(SnapshotFallbackReason),
+    Restore,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotFallbackReason {
+    Unsupported,
+    Invalid,
+    CaptureFailed,
+    RestoreFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VmStartTiming {
+    pub kind: VmStartKind,
+    pub elapsed: Duration,
 }
 
 fn validate_share_path(path: &Path) -> Result<PathBuf> {
@@ -447,6 +532,58 @@ pub(crate) fn verify_digest(
     if read != bytes || actual != expected {
         return Err(invalid());
     }
+    Ok(())
+}
+
+pub(crate) fn copy_sparse(
+    source: &File,
+    destination: &File,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    let failed =
+        || Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id.clone() };
+    let length = source.metadata().map_err(|_| failed())?.len();
+    destination.set_len(0).map_err(|_| failed())?;
+    destination.set_len(length).map_err(|_| failed())?;
+    let mut offset = 0_u64;
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    while offset < length {
+        let start =
+            unsafe { libc::lseek(source.as_raw_fd(), offset as libc::off_t, libc::SEEK_DATA) };
+        if start < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ENXIO) {
+                break;
+            }
+            return Err(failed());
+        }
+        let end = unsafe { libc::lseek(source.as_raw_fd(), start, libc::SEEK_HOLE) };
+        if end <= start {
+            return Err(failed());
+        }
+        let mut position = start as u64;
+        let boundary = (end as u64).min(length);
+        while position < boundary {
+            let limit = (boundary - position).min(HASH_BUFFER_BYTES as u64) as usize;
+            let count = source.read_at(&mut buffer[..limit], position).map_err(|_| failed())?;
+            if count == 0 {
+                return Err(failed());
+            }
+            let mut written = 0;
+            while written < count {
+                let count_written = destination
+                    .write_at(&buffer[written..count], position + written as u64)
+                    .map_err(|_| failed())?;
+                if count_written == 0 {
+                    return Err(failed());
+                }
+                written += count_written;
+            }
+            position += count as u64;
+        }
+        offset = boundary;
+    }
+    destination.sync_all().map_err(|_| failed())?;
     Ok(())
 }
 
@@ -550,6 +687,7 @@ pub enum ShareBinding {
 
 pub struct BackendHandle {
     inner: Box<dyn BackendDriver>,
+    start_timing: Option<VmStartTiming>,
 }
 
 impl BackendHandle {
@@ -580,8 +718,14 @@ impl BackendHandle {
     pub fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         self.inner.console_tail()
     }
+    pub fn start_timing(&self) -> Option<VmStartTiming> {
+        self.start_timing
+    }
     pub fn from_driver(inner: Box<dyn BackendDriver>) -> Self {
-        Self { inner }
+        Self { inner, start_timing: None }
+    }
+    pub fn from_timed_driver(inner: Box<dyn BackendDriver>, timing: VmStartTiming) -> Self {
+        Self { inner, start_timing: Some(timing) }
     }
 }
 
@@ -602,6 +746,32 @@ pub fn release_macos_staged_scratch_for_test(
     directory: &super::overlay::StagedScratch,
 ) -> Result<()> {
     directory.release()
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn prepare_macos_template_storage_for_test(
+    plan: &DevicePlan,
+    root: &Path,
+) -> Result<(tempfile::TempDir, File)> {
+    super::macos::prepare_template_storage_for_test(plan, root)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn stage_macos_template_artifacts_for_test(
+    plan: &DevicePlan,
+    pending: &Path,
+    scratch: &File,
+) -> Result<(tempfile::TempDir, super::overlay::StagedScratch, Vec<Device>)> {
+    super::macos::stage_template_artifacts_for_test(plan, pending, scratch)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn publish_macos_template_for_test(
+    pending: &Path,
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<VmStartKind> {
+    super::macos::publish_template_for_test(pending, snapshot, session_id)
 }
 
 #[cfg(target_os = "linux")]

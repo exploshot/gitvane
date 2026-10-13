@@ -82,7 +82,7 @@ defineExpose({ show, close })
     >
       <GcIcon name="search" size="control" />
       <span class="hidden min-w-0 truncate text-gc-12_5 xl:inline">{{ SHELL_COPY.search }}</span>
-      <kbd aria-hidden="true" class="ml-auto hidden shrink-0 font-mono text-gc-11 xl:inline">{{ SHELL_COPY.shortcut }}</kbd>
+      <kbd aria-hidden="true" class="ml-auto hidden shrink-0 font-mono text-gc-11 xl:inline">{{ keyboardShortcutChord(OPEN_GLOBAL_SEARCH_SHORTCUT, isMacOsPlatform()).join('') }}</kbd>
     </GcButton>
     <GcModal :open="open" :title="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" @close="close">
       <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8">

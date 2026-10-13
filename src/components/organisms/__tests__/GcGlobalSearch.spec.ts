@@ -7,6 +7,7 @@ import { makeBranch, rootCommit } from '@/components/molecules/__tests__/reposit
 import GcGlobalSearch from '@/components/organisms/GcGlobalSearch.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { GLOBAL_SEARCH_COMMANDS, GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
+import { keyboardShortcutChord, OPEN_GLOBAL_SEARCH_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
@@ -51,6 +52,17 @@ async function open(wrapper: ReturnType<typeof mountSearch>) {
 }
 
 describe('GcGlobalSearch', () => {
+  it.each([
+    ['darwin', '⌘'],
+    ['linux', 'Ctrl'],
+  ])('shows the %s search shortcut on the trigger', (platform, modifier) => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', platform)
+    const wrapper = mountSearch()
+    const shortcut = wrapper.get('[data-ui="global-search.trigger"] kbd').text()
+    expect(shortcut).toBe(keyboardShortcutChord(OPEN_GLOBAL_SEARCH_SHORTCUT, platform === 'darwin').join(''))
+    expect(shortcut).toContain(modifier)
+  })
+
   it('registers every labeled command once', () => {
     const ids = GLOBAL_SEARCH_COMMANDS.map(command => command.id)
     const labels = Object.keys(GLOBAL_SEARCH_COPY.commandActions)

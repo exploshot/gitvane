@@ -1869,7 +1869,9 @@ describe('GcAgentsView', () => {
     await flushPromises()
 
     expect(workspace.activeTabId).toBe(reviewTabId)
-    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.find('[data-ui="agent-workspace.return-unavailable"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-workspace"]').text()).not.toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable(AGENT_TEST_REPOSITORY))
+    expect(useMessagesStore(pinia).items.some(item => item.text === AGENT_WORKSPACE_COPY.repositoryUnavailable(AGENT_TEST_REPOSITORY))).toBe(true)
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')
@@ -1899,13 +1901,14 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToRepository)
     const originState = repository.resolveTab(originTabId)!.state
     originState[failureState] = 'error'
-    if (failureState === 'loadState') originState.error = { code, message: AGENT_WORKSPACE_COPY.repositoryUnavailable }
-    else originState.refreshError = { code, message: AGENT_WORKSPACE_COPY.repositoryUnavailable }
+    if (failureState === 'loadState') originState.error = { code, message: AGENT_WORKSPACE_COPY.repositoryUnavailable(AGENT_TEST_REPOSITORY) }
+    else originState.refreshError = { code, message: AGENT_WORKSPACE_COPY.repositoryUnavailable(AGENT_TEST_REPOSITORY) }
     await flushPromises()
 
     expect(workspace.tabFor(originTabId)?.available).toBe(true)
     expect(originState.repoPath).toBe(AGENT_TEST_REPOSITORY)
-    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.find('[data-ui="agent-workspace.return-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items.some(item => item.text === AGENT_WORKSPACE_COPY.repositoryUnavailable(AGENT_TEST_REPOSITORY))).toBe(true)
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')
@@ -1973,7 +1976,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain('Flow library')
-    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.find('[data-ui="agent-workspace.return-unavailable"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
     await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
     expect(shell.activeView).toBe('home')

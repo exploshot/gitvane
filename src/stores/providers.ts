@@ -115,7 +115,7 @@ export const useProvidersStore = defineStore('providers', {
         identity: { kind: 'provider-account', subject: connectionId },
         failure: { kind: 'provider-account', code: next.kind === 'credentialPending' ? CREDENTIAL_STORE_UNAVAILABLE_CODE : next.code,
           provider: connectionId },
-        severity: 'warning', source: PROVIDER_COPY.operationFailed,
+        severity: 'warning', source: PROVIDER_COPY.operationFailedTitle,
         text: next.kind === 'credentialPending' ? CREDENTIAL_STORE_COPY.unavailable : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
       })
@@ -151,7 +151,7 @@ export const useProvidersStore = defineStore('providers', {
         for (const account of result.data.accounts) for (const capability of account.compatibility?.unavailableCapabilities ?? []) useMessagesStore().add({
           key: `provider-account:${account.connectionId}:${capability}`,
           identity: { kind: 'provider-account', subject: `${account.connectionId}:capability:${capability}` },
-          severity: 'warning', source: PROVIDER_COPY.operationFailed,
+          severity: 'warning', source: PROVIDER_COPY.operationFailedTitle,
           text: `${PROVIDER_COPY.unavailableCapabilities}${PROVIDER_CAPABILITY_LABELS[capability]}`,
           detail: account.connectionId,
         })

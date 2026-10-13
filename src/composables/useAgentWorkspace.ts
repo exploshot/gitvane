@@ -56,6 +56,7 @@ const originTabId = originTab?.kind === 'repository' ? originTab.id : null
 const originSurface = originTabId === null ? null : shell.activeTabId === originTabId
   ? shell.repositorySurface : shell.tabStates[originTabId]?.repositorySurface ?? null
 const hadRepository = originTabId !== null || repository.repoPath !== null
+const originRepositoryPath = originTab?.kind === 'repository' ? originTab.repoPath : repository.repoPath
 const returnAvailable = computed(() => {
   const tab = originTabId === null ? null : workspace.tabFor(originTabId)
   if (tab === null || tab.kind !== 'repository' || !tab.available || originSurface === null) return false
@@ -66,8 +67,8 @@ const returnAvailable = computed(() => {
 })
 const returnUnavailable = computed(() => hadRepository && !returnAvailable.value)
 watch(returnUnavailable, unavailable => {
-  if (unavailable) backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
-    subject: AGENT_WORKSPACE_COPY.title, identityKey: 'return' }, AGENT_WORKSPACE_COPY.repositoryUnavailable)
+  if (unavailable && originRepositoryPath !== null) backgroundTasks.warn({ kind: 'agentRuns', repoPath: originRepositoryPath,
+    subject: AGENT_WORKSPACE_COPY.title, identityKey: 'return' }, AGENT_WORKSPACE_COPY.repositoryUnavailable(visibleRepositoryText(originRepositoryPath)))
 }, { immediate: true })
 watch(() => agentRuns.phase, phase => {
   if (phase === 'repositoryUnavailable') backgroundTasks.warn({ kind: 'agentRuns',
@@ -582,7 +583,7 @@ return {
   selectedRun, selectedRunUnavailable, detail, partialHistory, recordedLog,
   completedSteps, artifactBytes, runList, matchingRuns, runningCount, queuedCount, attentionCount,
   currentStep, latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
-  authorPending, publishPending, authorMessage, returnAvailable, returnUnavailable,
+  authorPending, publishPending, authorMessage, returnAvailable,
   agentCost, isolationLabel, retryAgentRuns, selectRun, loadMoreHistory, openSelectedInWorkbench,
   runTitle, runGroup, openSelectedWorktree, viewFlowExecution, openMapFlowExecution,
   returnFromWorkspace, act, startAuthor, publishAuthor,

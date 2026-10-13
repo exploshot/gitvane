@@ -38,6 +38,7 @@ describe('provider accounts', () => {
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
     await store.loadAccounts()
     expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
+    expect(messages.items[0]?.source).toBe(PROVIDER_COPY.operationFailedTitle)
     expect(messages.credentialStoreReported).toBe(true)
     expect(store.accountStates.map(state => state.kind)).toEqual(['credentialPending'])
     expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)

@@ -456,12 +456,12 @@ describe('GcSettingsView', () => {
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
     expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(`${SETTINGS_COPY.saveFailed} (${MESSAGE_COPY.repeated(2)})`)
-    settings.reportSessionError()
-    const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    settings.reportSessionError('restore')
+    const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)
     if (firstSessionToast === undefined) throw new Error('Missing session toast')
     toasts.dismiss(firstSessionToast.id)
-    settings.reportSessionError()
-    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(`${SETTINGS_COPY.sessionPersistenceFailed} (${MESSAGE_COPY.repeated(2)})`)
+    settings.reportSessionError('restore')
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)?.message).toBe(`${SETTINGS_COPY.sessionRestoreFailed} (${MESSAGE_COPY.repeated(2)})`)
   })
 
   it('shows a configured destination and icon for every section', async () => {
@@ -573,10 +573,10 @@ describe('GcSettingsView', () => {
 
   it('preserves session recovery retry and closes to the previous shell view', async () => {
     const { wrapper, settings, shell } = await panel()
-    settings.reportSessionError()
+    settings.reportSessionError('restore')
     await flushPromises()
-    const sessionToast = useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
-    expect(sessionToast?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    const sessionToast = useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)
+    expect(sessionToast?.message).toBe(SETTINGS_COPY.sessionRestoreFailed)
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     if (sessionToast === undefined) throw new Error('Missing session recovery toast')
     await useToastStore().act(sessionToast.id)

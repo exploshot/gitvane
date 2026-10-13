@@ -177,7 +177,7 @@ export const AGENT_WORKSPACE_COPY = {
   noReceipts: 'No message receipts for this repository.',
   returnToRepository: 'Return to repository',
   returnToHome: 'Return to home',
-  repositoryUnavailable: 'The originating repository tab is unavailable.',
+  repositoryUnavailable: (repositoryPath: string) => `Could not return to ${repositoryPath}: its repository tab is unavailable.`,
   surfaces: { workbench: 'Workbench', map: 'Map', metrics: 'Metrics', flows: 'Flows' },
   run: 'Run',
   repository: 'Repository',

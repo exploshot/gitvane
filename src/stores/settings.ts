@@ -430,13 +430,17 @@ export const useSettingsStore = defineStore('settings', {
     setBranchIntegrationChoiceMenu(showChoiceMenu: boolean): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, showChoiceMenu } }))
     },
-    reportSessionError(): void {
-      this.sessionError = SETTINGS_COPY.sessionPersistenceFailed
+    reportSessionError(operation: 'save' | 'restore', detail?: string): void {
+      const saving = operation === 'save'
+      const message = saving ? SETTINGS_COPY.sessionSaveFailed : SETTINGS_COPY.sessionRestoreFailed
+      this.sessionError = message
       this.sessionNoticeDismissed = false
       useToastStore().show({
-        key: SETTINGS_TOAST_KEYS.session,
+        key: saving ? SETTINGS_TOAST_KEYS.sessionSave : SETTINGS_TOAST_KEYS.sessionRestore,
         kind: 'error',
-        message: SETTINGS_COPY.sessionPersistenceFailed,
+        message,
+        source: saving ? SETTINGS_COPY.sessionSaveSource : SETTINGS_COPY.sessionRestoreSource,
+        details: detail,
         action: {
           label: SETTINGS_COPY.retrySession,
           run: async () => {
@@ -449,7 +453,8 @@ export const useSettingsStore = defineStore('settings', {
     clearSessionError(): void {
       this.sessionError = null
       this.sessionNoticeDismissed = false
-      useToastStore().remove(SETTINGS_TOAST_KEYS.session)
+      useToastStore().remove(SETTINGS_TOAST_KEYS.sessionSave)
+      useToastStore().remove(SETTINGS_TOAST_KEYS.sessionRestore)
     },
     dismissSessionNotice(): void {
       this.sessionNoticeDismissed = true

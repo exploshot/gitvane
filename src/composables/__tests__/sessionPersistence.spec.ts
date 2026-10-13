@@ -19,6 +19,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({
   getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(),
@@ -97,7 +98,7 @@ describe('session restore', () => {
     useWorkspaceStore().openRepositoryTab('/Volumes/repos/new-work')
     await nextTick()
     expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
-    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionRestoreFailed)
     commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: session })
     expect(await retrySessionPersistence()).toBe(true)
     const paths = useWorkspaceStore().tabs.map(tab => tab.repoPath)
@@ -191,7 +192,7 @@ describe('session restore', () => {
     const workspace = useWorkspaceStore()
     expect(workspace.tabCount).toBe(session.tabs.length)
     expect(workspace.repositoryTabFor(ABSENT_REPO)?.available).toBe(false)
-    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionRestoreFailed)
   })
 
   it('uses complete copy when a restored tab is unavailable', async () => {
@@ -200,8 +201,8 @@ describe('session restore', () => {
 
     await restoreSession()
 
-    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
-    expect(SETTINGS_COPY.sessionPersistenceFailed).not.toMatch(/—\s*$/)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionRestoreFailed)
+    expect(SETTINGS_COPY.sessionRestoreFailed).not.toMatch(/—\s*$/)
   })
 
   it('rejects an unknown stored surface instead of trusting the durable payload', async () => {
@@ -222,7 +223,16 @@ describe('session restore', () => {
 
     expect(await restoreSession()).toBe(false)
     expect(useWorkspaceStore().tabCount).toBe(0)
-    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionRestoreFailed)
+  })
+
+  it('keeps the cause of a rejected string while restoring the session', async () => {
+    enableRestore()
+    commands.getWorkspaceSession.mockRejectedValue('bridge closed')
+
+    expect(await restoreSession()).toBe(false)
+    expect(useMessagesStore().items.at(-1)).toMatchObject({ source: SETTINGS_COPY.sessionRestoreSource,
+      text: SETTINGS_COPY.sessionRestoreFailed, detail: 'bridge closed' })
   })
 
   it('keeps the recovery action when Settings repeats a startup session failure', async () => {
@@ -232,9 +242,9 @@ describe('session restore', () => {
     await restoreSession()
     await useSettingsStore().loadIdentities()
 
-    const sessionToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    const sessionToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)
     expect(sessionToasts).toHaveLength(1)
-    expect(sessionToasts[0]?.message).toBe(`${SETTINGS_COPY.sessionPersistenceFailed} (${MESSAGE_COPY.repeated(2)})`)
+    expect(sessionToasts[0]?.message).toBe(`${SETTINGS_COPY.sessionRestoreFailed} (${MESSAGE_COPY.repeated(2)})`)
     expect(sessionToasts[0]?.action?.label).toBe(SETTINGS_COPY.retrySession)
     const readToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)
     expect(readToasts).toHaveLength(1)
@@ -247,12 +257,12 @@ describe('session restore', () => {
     stubLoadRepository(null)
     commands.getWorkspaceSession.mockRejectedValue(new Error('bridge closed'))
     expect(await restoreSession()).toBe(false)
-    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(true)
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)).toBe(true)
 
     commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: session })
     expect(await retrySessionPersistence()).toBe(true)
     expect(useSettingsStore().sessionError).toBeNull()
-    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(false)
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRestore)).toBe(false)
   })
 })
 
@@ -272,7 +282,7 @@ describe('session persistence', () => {
 
   it('clears persistence and Settings read failures after a successful session write', async () => {
     const settings = useSettingsStore()
-    settings.reportSessionError()
+    settings.reportSessionError('save')
     settings.reportSessionReadError()
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
 
@@ -280,7 +290,7 @@ describe('session persistence', () => {
 
     expect(settings.sessionError).toBeNull()
     expect(settings.sessionReadError).toBeNull()
-    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(false)
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionSave)).toBe(false)
     expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
   })
 
@@ -289,7 +299,9 @@ describe('session persistence', () => {
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
 
     expect(await persistSession()).toBe(false)
-    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionSaveFailed)
+    expect(useMessagesStore().items.at(-1)).toMatchObject({ source: SETTINGS_COPY.sessionSaveSource,
+      text: SETTINGS_COPY.sessionSaveFailed, detail: 'disk full' })
   })
 
   it('surfaces a rejected write promise', async () => {
@@ -297,7 +309,17 @@ describe('session persistence', () => {
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
 
     expect(await persistSession()).toBe(false)
-    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionSaveFailed)
+    expect(useMessagesStore().items.at(-1)?.detail).toBe('bridge closed')
+  })
+
+  it('keeps the cause of a rejected string while saving the session', async () => {
+    commands.saveWorkspaceSession.mockRejectedValue('disk full')
+    useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
+
+    expect(await persistSession()).toBe(false)
+    expect(useMessagesStore().items.at(-1)).toMatchObject({ source: SETTINGS_COPY.sessionSaveSource,
+      text: SETTINGS_COPY.sessionSaveFailed, detail: 'disk full' })
   })
 
   it('collapses concurrent saves and writes the latest snapshot last', async () => {

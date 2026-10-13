@@ -34,7 +34,7 @@ const {
   selectedRunUnavailable, detail, partialHistory, recordedLog, completedSteps, artifactBytes,
   runList, matchingRuns, runningCount, queuedCount, attentionCount, currentStep,
   latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
-  authorPending, publishPending, authorMessage, returnAvailable, returnUnavailable,
+  authorPending, publishPending, authorMessage, returnAvailable,
   agentCost, isolationLabel, retryAgentRuns, selectRun, loadMoreHistory, openSelectedInWorkbench,
   runTitle, runGroup, openSelectedWorktree, viewFlowExecution, openMapFlowExecution,
   returnFromWorkspace, act, startAuthor, publishAuthor,
@@ -101,13 +101,6 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
           </GcButton>
         </div>
       </header>
-      <GcEmptyState
-        v-if="returnUnavailable"
-        data-ui="agent-workspace.return-unavailable"
-        role="status"
-        icon="warning"
-        :line="''"
-      />
       <GcTabs class="agents-nav" variant="underline" :label="AGENT_WORKSPACE_COPY.title" :tabs="surfaceTabs"
         :model-value="surface" @update:model-value="surface = $event; showFlowRun = $event === 'flows'" />
       <div class="agents-content">

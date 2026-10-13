@@ -308,11 +308,12 @@ test-ci:
 	$(DAGGER_RUN) ci-tests --source=.
 
 GUEST_IMAGE_ARCH ?=
+GUEST_IMAGE_REBUILD ?= false
 .PHONY: guest-image
 guest-image: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	mkdir -p dist/guest-images; \
-	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"
+	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" --rebuild="$(GUEST_IMAGE_REBUILD)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"
 
 GUEST_IMAGE_PINS_FILE ?=
 export GUEST_IMAGE_PINS_FILE

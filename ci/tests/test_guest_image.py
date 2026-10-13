@@ -391,7 +391,6 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
         self.assertIn('dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })', source)
         self.assertIn('nix build -L --no-link --print-out-paths', source)
-        self.assertIn('nix build -L --rebuild --no-link', source)
         self.assertIn('guest-image-report-python = pkgs.python3;', FLAKE.read_text())
         self.assertIn('.guest-image-report-python)', source)
         self.assertIn('"$python/bin/python3"', source)
@@ -405,6 +404,46 @@ class GuestImageDefinitionTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
+
+    def test_dagger_image_and_report_closures_use_locked_binary_cache(self):
+        source = DAGGER.read_text()
+        cache_paths = re.findall(r"const NIX_CACHE_PATH = '([^']+)'", source)
+        cache_volumes = re.findall(r"const NIX_CACHE_VOLUME = '([^']+)'", source)
+        self.assertEqual(len(cache_paths), 1)
+        self.assertEqual(len(cache_volumes), 1)
+        self.assertNotEqual(cache_paths[0], '/nix')
+        self.assertIn('CacheSharingMode.Locked', source)
+        self.assertIn(
+            '.withMountedCache(NIX_CACHE_PATH, dag.cacheVolume(NIX_CACHE_VOLUME), '
+            '{ sharing: CacheSharingMode.Locked })', source)
+        self.assertIn('`extra-substituters = file://${NIX_CACHE_PATH}`', source)
+        self.assertIn("'require-sigs = false'", source)
+        self.assertIn("const NIX_CACHE_STORE = `file://${NIX_CACHE_PATH}?compression=zstd`", source)
+        self.assertIn('nix-store -qR --include-outputs $(nix path-info --derivation', source)
+        self.assertIn('xargs nix-store --check-validity --print-invalid < /tmp/guest-build-closure', source)
+        copy = 'xargs nix copy --to "${NIX_CACHE_STORE}" < /tmp/guest-build-valid'
+        self.assertEqual(source.count(copy), 1)
+        self.assertLess(source.index('image=$(nix build'), source.index(copy))
+        self.assertLess(source.index('python=$(nix build'), source.index(copy))
+        self.assertLess(source.index(copy), source.index('cp -R "$image"/.'))
+
+    def test_rebuild_is_opt_in_and_matches_publish_condition(self):
+        source = DAGGER.read_text()
+        entrypoint = (ROOT / 'ci/src/index.ts').read_text()
+        makefile = (ROOT / 'Makefile').read_text()
+        workflow = WORKFLOW.read_text()
+        self.assertIn('rebuild: boolean = false', entrypoint)
+        self.assertIn('return guestImage(source, arch, rebuild)', entrypoint)
+        self.assertIn('rebuild: boolean', source)
+        self.assertRegex(source, r'if \$\{rebuild\}; then\s+nix build -L --rebuild --no-link [^\n]+\s+fi')
+        self.assertEqual(source.count('nix build -L --rebuild --no-link'), 1)
+        self.assertIn('GUEST_IMAGE_REBUILD ?= false', makefile)
+        self.assertIn('--rebuild="$(GUEST_IMAGE_REBUILD)"', makefile)
+        publish_conditions = re.findall(r'^    if: (.+)$', workflow, re.MULTILINE)
+        build_steps = re.findall(r'^        run: make guest-image (.+)$', workflow, re.MULTILINE)
+        self.assertEqual(len(publish_conditions), 1)
+        self.assertEqual(len(build_steps), 1)
+        self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
 
     def test_ptrace_smoke_runs_only_on_native_builds(self):
         flake = FLAKE.read_text()

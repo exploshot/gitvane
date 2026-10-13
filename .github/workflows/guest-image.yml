@@ -86,7 +86,7 @@ jobs:
           dagger version
 
       - name: Build native guest image
-        run: make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+        run: make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --progress plain'
 
       - name: Verify guest image
         env:

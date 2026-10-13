@@ -377,6 +377,7 @@ pub(crate) fn conditional() {}
                                 module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
                 self.assertIn('gitvane-cli discovered 1 tests', output.getvalue())
 
+    @mock.patch.object(module.sys, 'platform', 'linux')
     def test_removed_graph_test_changes_the_git_engine_inventory_digest(self):
         graph_name = 'graph_pages::filtered_graph_without_matching_direct_parents_draws_no_edges'
         restored = [f'commit_row_actions::{name}' for name in module.RESTORED_COMMIT_ROW_TESTS]

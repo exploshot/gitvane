@@ -28,6 +28,7 @@ MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 23
 AGENTS_INTEGRATION_MODULE_FILES = 17
 EXPECTED_AGENT_ROOT_FILES = 16
+EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 8
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
@@ -196,9 +197,14 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
             ['--locked', '-p', 'sample', '--test', 'sample_integration',
              '--', '--list', '--skip', 'hidden'], None)
 
+    @patch.object(population.sys, 'platform', 'linux')
     def test_runtime_population_rejects_a_missing_required_name_at_the_expected_count(self):
         names = population.REQUIRED_TEST_NAMES['git-engine']
-        self.assertEqual(len(names), 7)
+        self.assertEqual(len(names), EXPECTED_GIT_ENGINE_REQUIRED_TESTS)
+        self.assertIn(
+            'worktrees::prune_replays_registration_only_removal_with_inaccessible_checkout',
+            names,
+        )
         output = 'unrelated::test: test\n1 test, 0 benchmarks\n'
         with patch.object(population, 'cargo', return_value=output):
             with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):

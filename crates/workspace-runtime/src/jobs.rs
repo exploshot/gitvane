@@ -50,6 +50,10 @@ impl GitOperationKind {
         matches!(self, Self::Mutation | Self::TransportMutation | Self::BackgroundTransportMutation)
     }
 
+    fn excludes_refresh(self) -> bool {
+        matches!(self, Self::Mutation | Self::TransportMutation)
+    }
+
     fn is_transport(self) -> bool {
         matches!(self, Self::TransportMutation | Self::BackgroundTransportMutation)
     }
@@ -1072,7 +1076,7 @@ impl GitScheduler {
         } else {
             None
         };
-        let repository_slot = if kind.is_mutation() || kind == GitOperationKind::Refresh {
+        let repository_slot = if kind.excludes_refresh() || kind == GitOperationKind::Refresh {
             match repository {
                 None => None,
                 Some(path) => {

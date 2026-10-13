@@ -391,12 +391,16 @@ pub async fn drive_with_progress(
                     };
                 }
                 progress.ensure_active()?;
-                if result.is_err() {
-                    execution.state = FlowExecutionState::Unavailable;
-                    change_node(execution, FlowNodeState::Failed, None, now_ms)?;
-                } else {
-                    execution.state = FlowExecutionState::Completed;
-                    change_node(execution, FlowNodeState::Completed, None, now_ms)?;
+                match result {
+                    Ok(_) => {
+                        execution.state = FlowExecutionState::Completed;
+                        change_node(execution, FlowNodeState::Completed, None, now_ms)?;
+                    }
+                    Err(error) => {
+                        execution.state = FlowExecutionState::Unavailable;
+                        let reason = error.to_string();
+                        change_node(execution, FlowNodeState::Failed, Some(&reason), now_ms)?;
+                    }
                 }
             }
             _ => {
@@ -410,9 +414,10 @@ pub async fn drive_with_progress(
                 progress.ensure_active()?;
                 let result = match attempted {
                     Ok(result) => result,
-                    Err(_) => {
+                    Err(error) => {
                         execution.state = FlowExecutionState::Unavailable;
-                        change_node(execution, FlowNodeState::Failed, None, now_ms)?;
+                        let reason = error.to_string();
+                        change_node(execution, FlowNodeState::Failed, Some(&reason), now_ms)?;
                         progress.persist(execution).await?;
                         break;
                     }
@@ -489,9 +494,10 @@ pub async fn approve_with_progress(
                 };
             }
             progress.ensure_active()?;
-            if integrated.is_err() {
+            if let Err(error) = integrated {
                 execution.state = FlowExecutionState::Unavailable;
-                change_node(execution, FlowNodeState::Failed, None, now_ms)?;
+                let reason = error.to_string();
+                change_node(execution, FlowNodeState::Failed, Some(&reason), now_ms)?;
                 progress.persist(execution).await?;
                 return Ok(());
             }
@@ -641,9 +647,10 @@ pub async fn resume_with_progress(
             };
         }
         progress.ensure_active()?;
-        if integrated.is_err() {
+        if let Err(error) = integrated {
             execution.state = FlowExecutionState::Unavailable;
-            change_node(execution, FlowNodeState::Failed, None, now_ms)?;
+            let reason = error.to_string();
+            change_node(execution, FlowNodeState::Failed, Some(&reason), now_ms)?;
             progress.persist(execution).await?;
             return Ok(());
         }

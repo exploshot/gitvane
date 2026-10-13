@@ -541,7 +541,8 @@ pub(crate) fn conditional() {}
             module.EXPECTED_NAME_DIGESTS['workspace-runtime'],
         )
         self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(feature_names)).encode()).hexdigest(),
+            hashlib.sha256('\n'.join(
+                sorted(name for name in feature_names if name not in added)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
         )
 

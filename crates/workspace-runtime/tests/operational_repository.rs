@@ -52,6 +52,27 @@ fn rejected_scope_admission_does_not_persist_a_gui_grant() {
 }
 
 #[test]
+fn reopening_the_same_repository_keeps_existing_admissions_valid() {
+    let root = tempfile::tempdir().expect("root");
+    let directory = root.path().join("repository");
+    git2::Repository::init(&directory).expect("repository");
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    let scope = RepositoryScope::default();
+
+    let first = open_repository(&store, &scope, &directory).expect("first open");
+    let admission = scope.admit(&first).expect("first admission");
+    let second = open_repository(&store, &scope, &directory).expect("second open");
+
+    assert_eq!(second, first);
+    scope.validate_repository_admission(&admission).expect("admission survives reopen");
+    let current = scope.admit(&second).expect("current admission");
+    assert!(admission.same_grant(&current));
+    let grants = list_repository_grants(&store, &scope).expect("grants");
+    assert_eq!(grants.grants.len(), 1);
+    assert!(grants.grants[0].active);
+}
+
+#[test]
 fn failed_durable_write_removes_the_new_scope_grant() {
     let root = tempfile::tempdir().expect("root");
     let repository = root.path().join("repository\ninvalid");

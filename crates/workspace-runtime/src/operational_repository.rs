@@ -71,6 +71,23 @@ pub fn record_repository_grant_for_grantee(
     let text =
         canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
     let previous = scope.lookup(&identity)?;
+    if previous.as_ref().is_some_and(|entry| {
+        entry.canonical.as_path() == canonical && entry.granted == GrantSource::UserDialog
+    }) {
+        let needs_regrant = match scope
+            .admit(canonical)
+            .and_then(|admission| scope.validate_repository_admission(&admission))
+        {
+            Ok(()) => false,
+            Err(Error::RepositoryNotInSession { .. } | Error::RepositoryPathUnavailable { .. }) => {
+                true
+            }
+            Err(error) => return Err(error),
+        };
+        if !needs_regrant {
+            return store::record_authorized_repository(store, grantee, identity.as_str(), text);
+        }
+    }
     scope.grant_repository_identity(identity.clone(), canonical, GrantSource::UserDialog)?;
     let result = scope.admit(canonical).and_then(|admission| {
         scope.validate_repository_admission(&admission)?;

@@ -10,6 +10,7 @@ const MAIN_WINDOW_LABEL = 'main'
 const DIAGNOSTIC_UI_LIMIT = 80
 const DIAGNOSTIC_MESSAGE_LIMIT = 20
 const DIAGNOSTIC_TEXT_LIMIT = 240
+const DIAGNOSTIC_DETAIL_LIMIT = 1200
 
 const tauriServiceOptions = {
   appBinaryPath: binary,
@@ -49,6 +50,13 @@ export const config = {
         return { workspaceVisible: workspace !== null && visible(workspace), ui, messages }
       }, DIAGNOSTIC_UI_LIMIT, DIAGNOSTIC_MESSAGE_LIMIT, DIAGNOSTIC_TEXT_LIMIT)
       console.error(`WDIO UI state ${test.title}: ${JSON.stringify(state)}`)
+      await browser.execute(() => document.querySelector('[data-ui="messages.trigger"]')?.click())
+      await browser.$('[data-ui="messages.panel"]').waitForDisplayed()
+      const centre = await browser.execute((messageLimit, textLimit) => [...document.querySelectorAll('[data-ui="messages.item"]')]
+        .slice(0, messageLimit)
+        .map(element => element.textContent?.replace(/\s+/g, ' ').trim().slice(0, textLimit)), DIAGNOSTIC_MESSAGE_LIMIT, DIAGNOSTIC_DETAIL_LIMIT)
+      console.error(`WDIO message centre ${test.title}: ${JSON.stringify(centre)}`)
+      await browser.keys('Escape')
     } catch (error) {
       console.error(`WDIO UI state ${test.title}: ${String(error).slice(0, DIAGNOSTIC_TEXT_LIMIT)}`)
     }

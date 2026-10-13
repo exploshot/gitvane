@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineCommit": "627b9351b148382bc40cb1d06f2d9275f1e4f9d0",
+  "baselineCommit": "4e485360d215050f1c04f28b5c73cb1dbe364752",
   "commandCount": 391,
   "commands": [
     "list_flows",
@@ -395,6 +395,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 280350,
-  "sha256": "16cad4dd50e365a915a2a83dd2b1156d2c70af9117ee8b536d79bd01d51452d9"
+  "byteLength": 280408,
+  "sha256": "a304c9e010696f743ec3594aaa4aafc6e0d514ac4132a22f7eb599a62d217fd9"
 }

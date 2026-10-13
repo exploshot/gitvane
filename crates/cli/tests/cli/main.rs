@@ -78,6 +78,8 @@ mod job;
 mod job_remote;
 #[path = "../lease.rs"]
 mod lease;
+#[path = "../live_client.rs"]
+mod live_client;
 #[path = "../local_review_quality.rs"]
 mod local_review_quality;
 #[path = "../local_review_workflows.rs"]

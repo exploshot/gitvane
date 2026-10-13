@@ -1,0 +1,110 @@
+use crate::common::assert_failure;
+use gitvane_cli::reply::EXIT_UNAVAILABLE;
+use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
+use serde_json::Value;
+use shared_errors::Result;
+use shared_types::remote_protocol::{
+    ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RpcRequest, ServerWelcome,
+};
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::UnixListener;
+use tokio::sync::Notify;
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+const TOKEN_BYTES: usize = 32;
+const TOKEN: [u8; TOKEN_BYTES] = [79; TOKEN_BYTES];
+const RUNTIME_MODE: u32 = 0o700;
+const SESSION_TIMEOUT: Duration = Duration::from_secs(5);
+const INSTANCE: &str = "live-client-drop-instance";
+const VERSION: &str = "fixture-version";
+const DAEMON_SESSION_CODE: &str = "remote_session_unavailable";
+const HOST_CONTROLLER_CODE: &str = "process_state_unavailable";
+const UNAVAILABLE_CLASS: &str = "unavailable";
+const SUBSCRIPTION_ID: &str = "42";
+
+struct InterruptedHost {
+    request_started: Arc<Notify>,
+}
+
+impl ReadHandler for InterruptedHost {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+
+    fn session_opened(&self, _: &ServerWelcome) -> Result<()> {
+        Ok(())
+    }
+
+    fn session_closed(&self, _: &RemoteSessionId) {}
+
+    fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId> {
+        Ok(request.grant_id.clone())
+    }
+
+    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool {
+        result.matches(operation)
+    }
+
+    async fn execute(
+        &self,
+        _: RpcRequest<Self::Operation>,
+        _: Cancellation,
+    ) -> Result<Self::Output> {
+        self.request_started.notify_one();
+        std::future::pending().await
+    }
+}
+
+async fn interrupted_live_request(command: &[&str]) -> Value {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = directory.path().join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(RUNTIME_MODE)).unwrap();
+    std::fs::write(runtime.join("token"), TOKEN).unwrap();
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).unwrap();
+    let request_started = Arc::new(Notify::new());
+    let server = RemoteServer::new(
+        InterruptedHost { request_started: Arc::clone(&request_started) },
+        AuthSecret::from_bytes(TOKEN),
+        RemoteIncarnationId::try_from(INSTANCE.to_owned()).unwrap(),
+        ProtocolText::try_from(VERSION.to_owned()).unwrap(),
+        TransportLimits::default(),
+    )
+    .unwrap();
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        server.serve_private_stream(stream).await
+    });
+    let arguments = command.iter().map(|argument| (*argument).to_owned()).collect::<Vec<_>>();
+    let process = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--daemon")
+            .arg(runtime)
+            .arg("--json")
+            .args(arguments)
+            .output()
+            .unwrap()
+    });
+    tokio::time::timeout(SESSION_TIMEOUT, request_started.notified()).await.unwrap();
+    serving.abort();
+    let output = tokio::time::timeout(SESSION_TIMEOUT, process).await.unwrap().unwrap();
+    assert_eq!(output.status.code(), Some(i32::from(EXIT_UNAVAILABLE)));
+    assert!(output.stderr.is_empty());
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_daemon_drop_after_hello_reports_remote_session_unavailable() {
+    let reply =
+        interrupted_live_request(&["remote-host", "output", "--subscription", SUBSCRIPTION_ID])
+            .await;
+    assert_failure(&reply, DAEMON_SESSION_CODE, UNAVAILABLE_CLASS);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_host_controller_drop_after_hello_reports_process_state_unavailable() {
+    let reply = interrupted_live_request(&["layer", "status"]).await;
+    assert_failure(&reply, HOST_CONTROLLER_CODE, UNAVAILABLE_CLASS);
+}

@@ -2,7 +2,7 @@ use crate::GlobalArgs;
 use crate::reply::{Failure, result_mismatch, settle_live};
 use crate::target::{Client, open_host_client};
 use shared_errors::Error;
-use shared_types::remote_protocol::RpcResponse;
+use shared_types::remote_protocol::{RpcFailureCode, RpcResponse};
 use std::path::PathBuf;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -12,13 +12,19 @@ const DAEMON_STATE: &str = "live job controller";
 const DAEMON_OWNER: &str = "the running gitvane-daemon process";
 const LIVE_OPERATION: &str = "live controller";
 
+#[derive(Clone, Copy)]
+enum LiveTarget {
+    DaemonSession,
+    HostController,
+}
+
 pub(crate) async fn request(
     global: &GlobalArgs,
     operation: LiveOperation,
 ) -> Result<(LiveResult, Option<String>), Failure> {
     let runtime = runtime_directory(global)?;
     let client = open_host_client(&runtime).await?;
-    exchange(client, operation).await
+    exchange(client, operation, LiveTarget::DaemonSession).await
 }
 
 pub(crate) async fn request_host_controller(
@@ -30,26 +36,52 @@ pub(crate) async fn request_host_controller(
         Failure::Local(Error::RemoteSessionUnavailable) => controller_unavailable(),
         other => other,
     })?;
-    exchange(client, operation).await
+    exchange(client, operation, LiveTarget::HostController).await
 }
 
 async fn exchange(
     client: Client,
     operation: LiveOperation,
+    target: LiveTarget,
 ) -> Result<(LiveResult, Option<String>), Failure> {
     let response = client
         .request(client.host_grant().clone(), RepositoryOperation::LiveControl(operation.clone()))
         .await;
-    let closed = client.shutdown().await.map_err(|_| controller_unavailable());
+    let closed = client.shutdown().await;
+    let session_lost =
+        matches!(&closed, Err(Error::RemotePeerClosed | Error::RemoteSessionUnavailable));
     let response =
-        response.map_err(|_| controller_unavailable()).and_then(|response| match response {
-            RpcResponse::Success(success) => match success.result {
-                RepositoryResult::LiveControl(result) if result.matches(&operation) => Ok(result),
-                _ => Err(result_mismatch(LIVE_OPERATION)),
-            },
-            RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
+        response.map_err(|error| transport_failure(error, target)).and_then(|response| {
+            match response {
+                RpcResponse::Success(success) => match success.result {
+                    RepositoryResult::LiveControl(result) if result.matches(&operation) => {
+                        Ok(result)
+                    }
+                    _ => Err(result_mismatch(LIVE_OPERATION)),
+                },
+                RpcResponse::Failure(failure)
+                    if session_lost && failure.error.code == RpcFailureCode::OutcomeUnknown =>
+                {
+                    Err(session_unavailable(target))
+                }
+                RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
+            }
         });
-    settle_live(response, closed)
+    settle_live(response, closed.map_err(|error| transport_failure(error, target)))
+}
+
+fn transport_failure(error: Error, target: LiveTarget) -> Failure {
+    match error {
+        Error::RemotePeerClosed | Error::RemoteSessionUnavailable => session_unavailable(target),
+        other => other.into(),
+    }
+}
+
+fn session_unavailable(target: LiveTarget) -> Failure {
+    match target {
+        LiveTarget::DaemonSession => Error::RemoteSessionUnavailable.into(),
+        LiveTarget::HostController => controller_unavailable(),
+    }
 }
 
 fn runtime_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {

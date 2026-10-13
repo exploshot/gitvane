@@ -116,13 +116,17 @@ describe('GcSavedPrViewPanel', () => {
   })
 
   it('replaces the selected PR view row with its inline removal confirmation', async () => {
-    const { wrapper } = await mountPanel()
-    const row = wrapper.findAll('[data-ui="saved-pr-views.row"]')[0]
-    expect(row).toBeDefined()
-    await row!.get('[data-ui="saved-pr-views.row.select"]').trigger('click')
-    await row!.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
+    const { wrapper, store } = await mountPanel()
+    const rows = wrapper.findAll('[data-ui="saved-pr-views.row"][data-kind="evaluable"]')
+    expect(rows).toHaveLength(savedPrViewPage().views.length)
+    expect(rows.length).toBeGreaterThan(0)
+    const row = rows[0]!
+    const select = row.get('[data-ui="saved-pr-views.row.select"]')
+    await select.trigger('click')
+    expect(store.selectedViewId).toBe(select.attributes('data-saved-pr-view-id'))
+    await row.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
 
-    const frame = row!.get('[data-ui="saved-pr-views.row.frame"]')
+    const frame = row.get('[data-ui="saved-pr-views.row.frame"]')
     expect(frame.classes()).toContain('bg-acbg')
     expect(frame.find('[data-ui="saved-pr-views.row.select"]').exists()).toBe(false)
     expect(frame.find('[data-explorer-overlay-actions]').exists()).toBe(false)
@@ -229,22 +233,32 @@ describe('GcSavedPrViewPanel', () => {
     expect(wrapper.findAll('[data-ui="saved-pr-views.row.invalid-filter"]')).toHaveLength(0)
   })
 
-  it('names every owned id when Alt+ArrowDown reorders a rejected preset', async () => {
-    const { wrapper, store } = await mountPanel()
+  it.each([
+    ['ArrowUp', -1],
+    ['ArrowDown', 1],
+  ] as const)('names every owned id when Alt+%s on a focused row reorders a rejected preset', async (key, offset) => {
+    const { wrapper, store } = await mountPanel(document.body)
     const owned = [...store.orderedIds]
     expect(owned).toHaveLength(ownedIdCount(savedPrViewPage()))
-    const focused = store.entries[0]
+    expect(owned.length).toBeGreaterThan(2)
+    const focused = store.entries[1]!
     expect(focused.kind).toBe('rejected')
-    expect(focused.id).toBe(owned[0])
+    expect(focused.id).toBe(owned[1])
+    const row = wrapper.get<HTMLElement>(`[data-ui="saved-pr-views.row.select"][data-saved-pr-view-id="${focused.id}"]`)
+    row.element.focus()
+    expect(document.activeElement).toBe(row.element)
 
-    await wrapper.get('[data-ui="saved-pr-views.list"]').trigger('keydown', { key: 'ArrowDown', altKey: true })
+    const keydown = new KeyboardEvent('keydown', { key, altKey: true, bubbles: true, cancelable: true })
+    row.element.dispatchEvent(keydown)
     await flushPromises()
 
+    expect(keydown.defaultPrevented).toBe(true)
     expect(mockCommands.reorderSavedPrViews).toHaveBeenCalledTimes(1)
     const [, sent] = mockCommands.reorderSavedPrViews.mock.calls[0]
     expect(sent).toHaveLength(owned.length)
     expect(new Set(sent)).toEqual(new Set(owned))
-    expect(sent).toEqual(idsAfterMove(owned, focused.id, 1))
+    expect(sent).toEqual(idsAfterMove(owned, focused.id, offset))
+    expect(document.activeElement).toBe(wrapper.get(`[data-ui="saved-pr-views.row.select"][data-saved-pr-view-id="${focused.id}"]`).element)
   })
 
   it.each([
@@ -308,15 +322,39 @@ describe('GcSavedPrViewPanel', () => {
   })
 
   it('moves the roving focus on ArrowDown without reordering', async () => {
-    const { wrapper, store } = await mountPanel()
+    const { wrapper, store } = await mountPanel(document.body)
     expect(store.entries.length).toBeGreaterThan(1)
+    const rows = wrapper.findAll<HTMLElement>('[data-ui="saved-pr-views.row.select"]')
+    rows[0]!.element.focus()
+    expect(document.activeElement).toBe(rows[0]!.element)
 
-    await wrapper.get('[data-ui="saved-pr-views.list"]').trigger('keydown', { key: 'ArrowDown' })
+    const keydown = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+    rows[0]!.element.dispatchEvent(keydown)
     await flushPromises()
 
-    const rows = wrapper.findAll('[data-ui="saved-pr-views.row.select"]')
+    expect(keydown.defaultPrevented).toBe(true)
     expect(rows.at(1)?.attributes('tabindex')).toBe('0')
     expect(rows.at(0)?.attributes('tabindex')).toBe('-1')
+    expect(document.activeElement).toBe(rows[1]!.element)
+    expect(mockCommands.reorderSavedPrViews).not.toHaveBeenCalled()
+  })
+
+  it('moves a focused row with ArrowUp, End, and Home', async () => {
+    const { wrapper, store } = await mountPanel(document.body)
+    const rows = wrapper.findAll<HTMLElement>('[data-ui="saved-pr-views.row.select"]')
+    expect(rows).toHaveLength(store.entries.length)
+    expect(rows.length).toBeGreaterThan(2)
+    rows[1]!.element.focus()
+    expect(document.activeElement).toBe(rows[1]!.element)
+
+    for (const [key, target] of [['ArrowUp', 0], ['End', rows.length - 1], ['Home', 0]] as const) {
+      const keydown = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      document.activeElement!.dispatchEvent(keydown)
+      await flushPromises()
+      expect(keydown.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(rows[target]!.element)
+      expect(rows[target]!.attributes('tabindex')).toBe('0')
+    }
     expect(mockCommands.reorderSavedPrViews).not.toHaveBeenCalled()
   })
 

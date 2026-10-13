@@ -326,10 +326,10 @@ def populate(lane):
         consolidated[package] = (target, len(names))
         digests[package] = digest(names, package, lane.ADDED_TEST_NAMES.get(package, ()))
         all_names[package] = names
-        if package in ('git-engine', 'ngg', 'workspace-runtime', 'gitvane-cli'):
-            macos_names = target_tests(source, 'aarch64-apple-darwin', features)
-            if not macos_names or len(set(macos_names)) != len(macos_names):
-                raise ValueError(f'{package}/macos: empty or duplicate test names')
+        macos_names = target_tests(source, 'aarch64-apple-darwin', features)
+        if not macos_names or len(set(macos_names)) != len(macos_names):
+            raise ValueError(f'{package}/macos: empty or duplicate test names')
+        if sorted(macos_names) != sorted(names):
             macos_consolidated[package] = len(macos_names)
             macos_digests[package] = digest(
                 macos_names, package, lane.ADDED_TEST_NAMES.get(package, ()))

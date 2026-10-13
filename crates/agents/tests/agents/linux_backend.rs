@@ -4,14 +4,14 @@ use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Barrier, Mutex},
     time::{Duration, Instant},
 };
 
 use agents::microvm::{
     backend::{
         BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS,
-        RELAY_PORT,
+        RELAY_PORT, SnapshotFallbackReason, VmStartKind,
     },
     linux::{LinuxBackend, LinuxHost, LinuxSidecars},
 };
@@ -21,9 +21,11 @@ use shared_types::microvm::GuestArchitecture;
 use tempfile::TempDir;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const SECOND_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
 const KERNEL: &[u8] = b"linux kernel fixture";
 const BASE: &[u8] = b"base image fixture";
-const SCRATCH: &[u8] = b"scratch image fixture";
+const SCRATCH: &[u8] =
+    b"scratch image fixture scratch image fixture scratch image fixture scratch image fixture";
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
 const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
@@ -39,10 +41,19 @@ const ENFORCED_PARENT_PROFILE: &str = "gitvane (enforce)";
 const UNCONFINED_PARENT_PROFILE: &str = "unconfined";
 const COMPLAIN_PARENT_PROFILE: &str = "gitvane (complain)";
 const DIFFERENT_PARENT_PROFILE: &str = "another-profile (enforce)";
+const SNAPSHOT_MARKER: &str = "snapshot-enabled";
+const SNAPSHOT_REQUEST_LOG: &str = "snapshot-request";
+const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
+const SNAPSHOT_NONCE: &[u8] = b"snapshot-challenge-nonce";
+const EXPECTED_CACHE_ENTRIES: usize = 2;
+const EXPECTED_STATE_FILES: usize = 3;
+const SNAPSHOT_FILES: [&str; 4] =
+    ["scratch.raw", "snapshot/config.json", "snapshot/state.json", "snapshot/memory-ranges"];
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 exec python3 - "$@" <<'PY'
-import os, select, socket, sys
+import json, os, select, socket, sys
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 def option(name):
     index = sys.argv.index(name)
@@ -53,13 +64,20 @@ if '--shared-dir' in sys.argv:
     shared = option('--shared-dir')
     assert shared == '.'
     actual = os.stat(shared)
-    expected = tuple(map(int, Path('@EXPECTED_SHARE_IDENTITY@').read_text().split()))
-    assert (actual.st_dev, actual.st_ino) == expected
+    if Path.cwd().name != 'empty-share':
+        expected = tuple(map(int, Path('@EXPECTED_SHARE_IDENTITY@').read_text().split()))
+        assert (actual.st_dev, actual.st_ino) == expected
     Path('@VIRTIO_SHARE_IDENTITY@').write_text(f'{actual.st_dev} {actual.st_ino}')
 Path('@PID@').write_text(str(os.getpid()))
+if '--kernel' in sys.argv:
+    print('gitvane-service: task listening', flush=True)
 listeners = []
 if '--socket-path' in sys.argv:
     paths = [option('--socket-path')]
+elif '--restore' in sys.argv:
+    source = Path(unquote(urlparse(option('--restore').split('source_url=', 1)[1]).path))
+    config = json.loads((source / 'config.json').read_text())
+    paths = [option('--api-socket'), config['vsock']['socket']]
 else:
     paths = [option('--api-socket'), option('--vsock').split('socket=', 1)[1]]
 for path in paths:
@@ -80,6 +98,31 @@ while True:
             client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
             client.close()
             sys.exit(0)
+        elif Path('@SNAPSHOT_MARKER@').exists() and b'vm.pause' in message:
+            client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
+            client.close()
+        elif Path('@SNAPSHOT_MARKER@').exists() and b'vm.snapshot' in message:
+            Path('@SNAPSHOT_REQUEST_LOG@').write_bytes(message)
+            body = message.split(b'\r\n\r\n', 1)[1]
+            destination = Path(unquote(urlparse(json.loads(body)['destination_url']).path))
+            destination.mkdir()
+            disks = [argument.split(',')[0].split('=', 1)[1]
+                     for index, argument in enumerate(sys.argv[1:])
+                     if sys.argv[index] == '--disk']
+            configuration = {
+                'payload': {'kernel': option('--kernel')},
+                'disks': [{'path': path} for path in disks],
+                'fs': [{'socket': option('--fs').split('socket=', 1)[1]}],
+                'vsock': {'socket': option('--vsock').split('socket=', 1)[1]}
+            }
+            (destination / 'config.json').write_text(json.dumps(configuration))
+            (destination / 'state.json').write_bytes(b'pristine-vmm-state')
+            (destination / 'memory-ranges').write_bytes(b'pristine-guest-memory')
+            client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
+            client.close()
+        elif Path('@SNAPSHOT_MARKER@').exists() and b'vm.resume' in message:
+            client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
+            client.close()
         else:
             client.close()
 PY
@@ -240,6 +283,11 @@ fn fixture() -> Fixture {
             .replace("@ARGS@", &root.path().join(format!("{name}.args")).display().to_string())
             .replace("@PID@", &root.path().join(format!("{name}.pid")).display().to_string())
             .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string())
+            .replace("@SNAPSHOT_MARKER@", &root.path().join(SNAPSHOT_MARKER).display().to_string())
+            .replace(
+                "@SNAPSHOT_REQUEST_LOG@",
+                &root.path().join(SNAPSHOT_REQUEST_LOG).display().to_string(),
+            )
             .replace(
                 "@EXPECTED_SHARE_IDENTITY@",
                 &root.path().join(SHARE_IDENTITY_FILE).display().to_string(),
@@ -533,6 +581,131 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
         0o700
     );
     handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn snapshot_request_and_published_files_exclude_task_material() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let task_material = [SNAPSHOT_SECRET, SNAPSHOT_NONCE, SESSION_ID.as_bytes()].concat();
+    assert!(SCRATCH.len() >= task_material.len());
+    let mut task_scratch = vec![0_u8; SCRATCH.len()];
+    task_scratch[..task_material.len()].copy_from_slice(&task_material);
+    fs::write(fixture.root.path().join("scratch"), &task_scratch).expect("task scratch");
+    fs::write(fixture.root.path().join("share").join("task-material"), &task_material)
+        .expect("task share");
+    assert!(
+        fs::read(fixture.root.path().join("scratch"))
+            .expect("task scratch contents")
+            .windows(SNAPSHOT_SECRET.len())
+            .any(|window| window == SNAPSHOT_SECRET)
+    );
+    assert!(
+        fs::read(fixture.root.path().join("share").join("task-material"))
+            .expect("task share contents")
+            .windows(SNAPSHOT_NONCE.len())
+            .any(|window| window == SNAPSHOT_NONCE)
+    );
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("template snapshot and first restore");
+    assert_eq!(first.start_timing().expect("timing").kind, VmStartKind::ColdBoot);
+    let snapshot = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
+    let cache_entries = fs::read_dir(&snapshot).expect("snapshot cache").count();
+    let state_entries = fs::read_dir(snapshot.join("snapshot")).expect("state directory").count();
+    assert_eq!(cache_entries, EXPECTED_CACHE_ENTRIES);
+    assert_eq!(state_entries, EXPECTED_STATE_FILES);
+    let mut inspected = 0;
+    for path in SNAPSHOT_FILES
+        .iter()
+        .map(|name| snapshot.join(name))
+        .chain(std::iter::once(fixture.root.path().join(SNAPSHOT_REQUEST_LOG)))
+    {
+        let bytes = fs::read(&path).expect("snapshot material");
+        assert!(!bytes.is_empty(), "empty snapshot material: {}", path.display());
+        for forbidden in [SNAPSHOT_SECRET, SNAPSHOT_NONCE, SESSION_ID.as_bytes()] {
+            assert!(!bytes.windows(forbidden.len()).any(|window| window == forbidden));
+        }
+        inspected += 1;
+    }
+    assert_eq!(inspected, SNAPSHOT_FILES.len() + 1);
+    first.stop(Duration::from_secs(1)).expect("first stop");
+    let second = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cached restore");
+    assert_eq!(second.start_timing().expect("timing").kind, VmStartKind::Restore);
+    second.stop(Duration::from_secs(1)).expect("second stop");
+    fs::write(snapshot.join("snapshot/state.json"), b"").expect("invalidate cached state");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("invalid cache falls back to cold boot");
+    assert_eq!(
+        fallback.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid)
+    );
+    fallback.stop(Duration::from_secs(1)).expect("fallback stop");
+}
+
+#[test]
+fn concurrent_template_builds_publish_one_cache_entry_without_losing_startup() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let second_scratch = fixture.root.path().join("second-scratch");
+    fs::write(&second_scratch, SCRATCH).expect("second scratch");
+    let first = fixture.plan();
+    let second_spec = BackendSpec::new(
+        MicroVmSessionId::try_from(SECOND_SESSION_ID.to_owned()).expect("second session"),
+        arch(),
+        GuestArtifacts {
+            kernel: fixture.root.path().join("kernel"),
+            kernel_sha256: Sha256::digest(KERNEL).into(),
+            kernel_bytes: KERNEL.len() as u64,
+            base_disk: fixture.root.path().join("base"),
+            base_disk_sha256: Sha256::digest(BASE).into(),
+            base_disk_bytes: BASE.len() as u64,
+            scratch_disk: second_scratch,
+        },
+        fixture.root.path().join("share"),
+        GuestResources {
+            vcpus: MIN_VCPUS,
+            memory_bytes: MIN_MEMORY_BYTES,
+            scratch_bytes: SCRATCH.len() as u64,
+        },
+    )
+    .expect("second spec");
+    let second = DevicePlan::from_spec(&second_spec).expect("second plan");
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    assert_eq!(sidecars.snapshot_key(&first), sidecars.snapshot_key(&second));
+    let host = FakeHost::new();
+    let barrier = Barrier::new(2);
+    std::thread::scope(|scope| {
+        let first_start = scope.spawn(|| {
+            barrier.wait();
+            let handle = LinuxBackend::start_with_host(&first, &sidecars, &fixture.runtime, &host)
+                .expect("first startup");
+            let kind = handle.start_timing().expect("first timing").kind;
+            handle.stop(Duration::from_secs(1)).expect("first stop");
+            kind
+        });
+        let second_start = scope.spawn(|| {
+            barrier.wait();
+            let handle = LinuxBackend::start_with_host(&second, &sidecars, &fixture.runtime, &host)
+                .expect("second startup");
+            let kind = handle.start_timing().expect("second timing").kind;
+            handle.stop(Duration::from_secs(1)).expect("second stop");
+            kind
+        });
+        assert!(matches!(
+            first_start.join().expect("first thread"),
+            VmStartKind::ColdBoot | VmStartKind::Restore | VmStartKind::ColdBootFallback(_)
+        ));
+        assert!(matches!(
+            second_start.join().expect("second thread"),
+            VmStartKind::ColdBoot | VmStartKind::Restore | VmStartKind::ColdBootFallback(_)
+        ));
+    });
+    let entries = fs::read_dir(fixture.runtime.join("snapshots")).expect("snapshot root").count();
+    assert_eq!(entries, 1);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { computed } from 'vue'
 
-import GcButton from '@/components/atoms/GcButton.vue'
+import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import GcStackPreviewGraph from '@/components/molecules/GcStackPreviewGraph.vue'
@@ -21,6 +21,7 @@ import {
 } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES, stackPreviewHasGraph } from '@/composables/useStackPreviewGraph'
 import { STACK_MODE_COPY } from '@/constants/stackModes'
+import { STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI } from '@/constants/stackView'
 import { shortOid } from '@/constants/oid'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS } from '@/constants/stacks'
 import type { Stack, StackMergeBaseCollapse, StackNodePreviewVerdict, StackPreview } from '@/types/generated/bindings'
@@ -168,14 +169,12 @@ const hasGraph = computed(() => stackPreviewHasGraph(scopedPreview.value))
         </li>
       </ul>
     </div>
-    <div class="flex gap-gc-8">
-      <GcButton
-        data-stack-apply-restack variant="primary" :disabled="applying || blocked || rows.length === 0"
-        @click="$emit('apply')"
-      >
-        {{ applying ? STACK_COPY.applying : STACK_COPY.applyPreview }}
-      </GcButton>
-      <GcButton data-stack-cancel-restack :disabled="applying" @click="$emit('cancel')">{{ STACK_MODE_COPY.cancel }}</GcButton>
-    </div>
+    <GcConfirmationDialog
+      :busy="applying"
+      :confirm-disabled="blocked || rows.length === 0" :cancel-disabled="applying"
+      :cancel-label="STACK_MODE_COPY.cancel"
+      :confirm-label="applying ? STACK_COPY.applying : STACK_COPY.applyPreview"
+      :ui="STACK_CONFIRMATION_UI.restack" :hooks="STACK_CONFIRMATION_HOOKS.restack" @confirm="$emit('apply')" @cancel="$emit('cancel')"
+    />
   </section>
 </template>

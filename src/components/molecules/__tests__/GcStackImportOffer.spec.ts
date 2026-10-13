@@ -11,12 +11,13 @@ import { useMessagesStore } from '@/stores/messages'
 import { diamondStackFixture, graphiteImportPreviewFixture, GRAPHITE_TOOL, partiallyRetainedImportPreviewFixture } from '@/tests/support/stackFixtures'
 import type { IpcError } from '@/types/generated/bindings'
 
-const mockPreviewStackImport = vi.hoisted(() => vi.fn())
-vi.mock('@/types/generated/bindings', () => ({ commands: { previewStackImport: mockPreviewStackImport } }))
+const mocks = vi.hoisted(() => ({ previewStackImport: vi.fn(), confirmStackImport: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 
 enableAutoUnmount(afterEach)
 
 const REPO_PATH = '/qa/import-offers'
+const IMPORT_FAILURE_MESSAGE = 'Import confirmation failed'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -32,7 +33,8 @@ describe('foreign stack import offer priority', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     setActivePinia(createPinia())
-    mockPreviewStackImport.mockReset()
+    mocks.previewStackImport.mockReset()
+    mocks.confirmStackImport.mockReset()
   })
 
   it('shows a pending import before the handoff and exposes Dismiss when the offer is dismissed', async () => {
@@ -61,7 +63,7 @@ describe('foreign stack import offer priority', () => {
     state.importDetectionError = { code: 'ipc', message: 'detection unavailable' }
     const confirm = vi.spyOn(store, 'confirmImport')
     const preview = graphiteImportPreviewFixture()
-    mockPreviewStackImport.mockImplementation(async (_path: string, tool: string) => ({
+    mocks.previewStackImport.mockImplementation(async (_path: string, tool: string) => ({
       status: 'ok', data: tool === GRAPHITE_TOOL ? preview : null,
     }))
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
@@ -69,11 +71,11 @@ describe('foreign stack import offer priority', () => {
     expect(wrapper.get('[data-ui="stacks.import-handoff"]').text()).toContain(STACK_COPY.importHandoff('gh-stack'))
     expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-import-error]').exists()).toBe(false)
-    expect(wrapper.find('[data-stack-confirm-import]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.import.confirm"]').exists()).toBe(false)
     await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
     await flushPromises()
 
-    expect(mockPreviewStackImport).toHaveBeenCalledTimes(3)
+    expect(mocks.previewStackImport).toHaveBeenCalledTimes(3)
     expect(confirm).not.toHaveBeenCalled()
     expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
@@ -99,6 +101,7 @@ describe('foreign stack import offer priority', () => {
         const latestError: IpcError = { code: 'ipc', message: 'latest scan failed' }
         const olderError: IpcError = { code: 'ipc', message: 'older scan failed' }
         const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+        const messageCount = useMessagesStore().items.length
 
         await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
         expect(detect).toHaveBeenCalledTimes(1)
@@ -127,7 +130,13 @@ describe('foreign stack import offer priority', () => {
         expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(latestResult === 'offer')
         expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(false)
         if (latestResult === 'error') {
+          const entry = useMessagesStore().items.at(-1)
+          expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+          expect(entry?.severity).toBe('error')
+          expect(entry?.text).toBe(latestError.message)
+          expect(wrapper.find('[role="alert"]').exists()).toBe(false)
           expect(wrapper.text()).not.toContain(latestError.message)
+          expect(wrapper.text()).not.toContain(entry?.text)
           expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(false)
         }
       },
@@ -140,11 +149,13 @@ describe('foreign stack import offer priority', () => {
     state.importDetectionError = { code: 'ipc', message: 'retry needed' }
     const older = deferred<ForeignStackProbeResult[]>()
     const newer = deferred<ForeignStackProbeResult[]>()
+    const latestFailureMessage = 'latest failure'
     const detect = vi.spyOn(ipcForeignStackSource, 'detect')
       .mockReturnValueOnce(older.promise)
       .mockReturnValueOnce(newer.promise)
       .mockResolvedValueOnce([])
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    const messageCount = useMessagesStore().items.length
 
     await wrapper.get('[data-stack-retry-import-detection]').trigger('click')
     expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(true)
@@ -160,13 +171,20 @@ describe('foreign stack import offer priority', () => {
     expect(state.importDetectionBusy).toBe(true)
     expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(true)
     expect(state.importDetectionError?.message).toBe('retry needed')
-    newer.reject({ code: 'ipc', message: 'latest failure' })
+    newer.reject({ code: 'ipc', message: latestFailureMessage })
     await latestScan
     await flushPromises()
 
     expect(state.importDetectionBusy).toBe(false)
-    expect(state.importDetectionError?.message).toBe('latest failure')
+    expect(state.importDetectionError?.message).toBe(latestFailureMessage)
     expect(wrapper.get<HTMLButtonElement>('[data-stack-retry-import-detection]').element.disabled).toBe(false)
+    const entry = useMessagesStore().items.at(-1)
+    expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+    expect(entry?.severity).toBe('error')
+    expect(entry?.text).toBe(latestFailureMessage)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(latestFailureMessage)
+    expect(wrapper.text()).not.toContain(entry?.text)
   })
 
   it.each(['rejected', 'error', 'malformed'] as const)(
@@ -177,7 +195,7 @@ describe('foreign stack import offer priority', () => {
       const preview = graphiteImportPreviewFixture()
       expect(preview.stacks.length).toBeGreaterThan(0)
       const failure = { code: 'ipc', message: 'first tool unavailable' }
-      mockPreviewStackImport.mockImplementation(async (_path: string, tool: string) => {
+      mocks.previewStackImport.mockImplementation(async (_path: string, tool: string) => {
         if (tool === 'ghStack') {
           if (failureKind === 'rejected') throw failure
           if (failureKind === 'error') return { status: 'error', error: failure }
@@ -188,18 +206,22 @@ describe('foreign stack import offer priority', () => {
       state.showHandoffNotice = true
       state.handoffTool = 'ghStack'
       const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+      const errorCount = useMessagesStore().items.filter(item => item.severity === 'error').length
 
       await store.detectImportable(REPO_PATH)
       await flushPromises()
 
-      expect(mockPreviewStackImport.mock.calls).toEqual([
+      expect(mocks.previewStackImport.mock.calls).toEqual([
         [REPO_PATH, 'ghStack'], [REPO_PATH, GRAPHITE_TOOL], [REPO_PATH, 'gitButler'],
       ])
       expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview })
       expect(wrapper.find('[data-stack-import-detection-error]').exists()).toBe(false)
-      expect(useMessagesStore().items.some(item => item.text.includes(
-        failureKind === 'malformed' ? STACK_COPY.ipcFailed : failure.message,
-      ))).toBe(true)
+      const entry = useMessagesStore().items.find(item => item.severity === 'error')
+      expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(errorCount + 1)
+      expect(entry?.text).toContain(failureKind === 'malformed' ? STACK_COPY.ipcFailed : failure.message)
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain(failure.message)
+      expect(wrapper.text()).not.toContain(entry?.text)
       expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
       expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
       await wrapper.get('[data-stack-open-import-preview]').trigger('click')
@@ -339,7 +361,9 @@ describe('foreign stack import offer priority', () => {
     const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
     await wrapper.get('[data-stack-open-import-preview]').trigger('click')
     await wrapper.get('[data-stack-import-membership-option="feature/a:existing"]').trigger('click')
-    await wrapper.get('[data-stack-confirm-import]').trigger('click')
+    expect(wrapper.find('[data-stack-confirm-import]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-cancel-import-preview]').exists()).toBe(true)
+    await wrapper.get('[data-ui="stacks.import.confirm"]').trigger('click')
     await flushPromises()
 
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -347,6 +371,67 @@ describe('foreign stack import offer priority', () => {
       { ...preview.membershipChoices[0], keep: 'existing' },
     ])
     expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+  })
+
+  it('cancels an open import confirmation without calling the store', async () => {
+    const state = useStacksStore().repoState(REPO_PATH)
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview: graphiteImportPreviewFixture() }
+    const confirm = vi.spyOn(useStacksStore(), 'confirmImport')
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await wrapper.get('[data-ui="stacks.import.cancel"]').trigger('click')
+
+    expect(confirm).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+  })
+
+  it('keeps import cancellation available while confirmation is busy', async () => {
+    const store = useStacksStore()
+    const state = store.repoState(REPO_PATH)
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview: graphiteImportPreviewFixture() }
+    const pending = deferred<boolean>()
+    vi.spyOn(store, 'confirmImport').mockReturnValue(pending.promise)
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    const confirming = wrapper.get('[data-ui="stacks.import.confirm"]').trigger('click')
+    state.importBusy = true
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="stacks.import.cancel"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="stacks.import.cancel"]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+    pending.resolve(false)
+    await confirming
+  })
+
+  it('routes import confirmation failures to the message centre once', async () => {
+    const store = useStacksStore()
+    const state = store.repoState(REPO_PATH)
+    const preview = graphiteImportPreviewFixture()
+    state.importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    vi.spyOn(store, 'load').mockResolvedValue(undefined)
+    mocks.confirmStackImport.mockResolvedValue({
+      status: 'error', error: { code: 'ipc', message: IMPORT_FAILURE_MESSAGE },
+    })
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+    const messageCount = useMessagesStore().items.length
+
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await wrapper.get('[data-ui="stacks.import.confirm"]').trigger('click')
+    await flushPromises()
+
+    const messages = useMessagesStore().items
+    expect(mocks.confirmStackImport).toHaveBeenCalledTimes(1)
+    expect(messages).toHaveLength(messageCount + 1)
+    expect(messages.at(-1)?.source).toBe(STACK_COPY.importPreviewHeading)
+    expect(messages.at(-1)?.severity).toBe('error')
+    expect(messages.at(-1)?.text).toBe(IMPORT_FAILURE_MESSAGE)
+    expect(wrapper.find('[data-stack-import-error]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(IMPORT_FAILURE_MESSAGE)
+    expect(wrapper.text()).not.toContain(messages.at(-1)?.text)
   })
 
 
@@ -364,7 +449,7 @@ describe('foreign stack import offer priority', () => {
       expect(wrapper.emitted('review')).toEqual([[true]])
       expect(target.querySelector('[data-ui="stacks.import-preview"]')).not.toBeNull()
       expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
-      const cancel = target.querySelector<HTMLButtonElement>('[data-stack-cancel-import-preview]')
+      const cancel = target.querySelector<HTMLButtonElement>('[data-ui="stacks.import.cancel"]')
       expect(cancel).not.toBeNull()
       cancel!.click()
       await flushPromises()

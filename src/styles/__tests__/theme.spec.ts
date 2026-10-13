@@ -111,6 +111,7 @@ describe('appearance theme tokens', () => {
       'src/components/organisms/GcRemoteConnectDialog.vue',
       'src/components/organisms/GcFeedbackButton.vue',
       'src/components/molecules/GcStackSubmissionPreview.vue',
+      'src/components/molecules/GcConfirmationDialog.vue',
     ].map(path => readFileSync(resolve(path), 'utf8'))
     const solidAccentControls = controls.flatMap(source => source.match(/<GcButton\b[^>]*\bvariant="primary"/g) ?? [])
     expect(solidAccentControls.length).toBeGreaterThanOrEqual(4)

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcButton from '@/components/atoms/GcButton.vue'
+import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { computed } from 'vue'
 
 import { STACK_COPY } from '@/constants/stacks'
+import { STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI } from '@/constants/stackView'
 import { STACK_MODE_COPY } from '@/constants/stackModes'
 import type {
   StackSubmissionAction,
@@ -114,14 +115,12 @@ function actionLabel(action: StackSubmissionAction): string {
         </li>
       </ol>
     </div>
-    <div class="flex gap-gc-8">
-      <GcButton size="sm" variant="primary" data-stack-submission-confirm type="button" :disabled="busy" @click="$emit('confirm')">
-        {{ busy ? STACK_COPY.submissionConfirming : STACK_COPY.submissionConfirm }}
-      </GcButton>
-      <GcButton size="sm" variant="secondary" data-stack-submission-cancel type="button" :disabled="busy" @click="$emit('cancel')">
-        {{ STACK_COPY.submissionCancel }}
-      </GcButton>
-    </div>
+    <GcConfirmationDialog
+      :busy="busy" :cancel-disabled="busy" button-size="sm"
+      :cancel-label="STACK_COPY.submissionCancel"
+      :confirm-label="busy ? STACK_COPY.submissionConfirming : STACK_COPY.submissionConfirm"
+      :ui="STACK_CONFIRMATION_UI.submission" :hooks="STACK_CONFIRMATION_HOOKS.submission" @confirm="$emit('confirm')" @cancel="$emit('cancel')"
+    />
   </section>
 
   <section v-if="receipt?.outcome.kind === 'completed'" data-stack-submission-receipt role="status" class="flex flex-col gap-gc-6 border-t border-bd pt-gc-12">

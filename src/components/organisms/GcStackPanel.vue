@@ -8,6 +8,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
@@ -25,7 +26,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcStackConflictAgentHook from '@/components/organisms/GcStackConflictAgentHook.vue'
 import GcStackRail from '@/components/organisms/GcStackRail.vue'
 import { useStackPanel } from '@/composables/useStackPanel'
-import { STACK_COLUMN_HEADER_CLASSES, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
+import { STACK_COLUMN_HEADER_CLASSES, STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
 import { SECTION_LABEL_CLASSES } from '@/constants/shell'
 
 const props = defineProps<{ repoPath: string | null }>()
@@ -328,17 +329,13 @@ function toggleRestorePoint(operationId: string) {
                   v-if="!confirmingUndo" data-stack-undo :disabled="mutationBusy"
                   @click="confirmingUndo = true"
                 >{{ STACK_COPY.undo }}</GcButton>
-                <div v-else data-ui="stacks.undo-confirm" class="flex flex-col gap-gc-6">
-                  <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
-                  <div class="flex gap-gc-8">
-                    <GcButton data-stack-undo-confirm variant="primary" :disabled="mutationBusy" @click="undoRestack">
-                      {{ state.restoreBusy ? STACK_COPY.undoing : STACK_COPY.undoConfirm }}
-                    </GcButton>
-                    <GcButton data-stack-undo-cancel :disabled="mutationBusy" @click="confirmingUndo = false">
-                      {{ STACK_COPY.undoCancel }}
-                    </GcButton>
-                  </div>
-                </div>
+                <GcConfirmationDialog
+                  v-else :body="STACK_COPY.undoConfirmQuestion"
+                  :busy="mutationBusy" :cancel-disabled="mutationBusy"
+                  :cancel-label="STACK_COPY.undoCancel"
+                  :confirm-label="state.restoreBusy ? STACK_COPY.undoing : STACK_COPY.undoConfirm"
+                  :ui="STACK_CONFIRMATION_UI.undo" :hooks="STACK_CONFIRMATION_HOOKS.undo" @confirm="undoRestack" @cancel="confirmingUndo = false"
+                />
               </template>
             </div>
 
@@ -391,17 +388,13 @@ function toggleRestorePoint(operationId: string) {
               v-if="!confirmingCheckoutRefresh" data-stack-refresh-checkout :disabled="mutationBusy"
               @click="confirmingCheckoutRefresh = true"
             >{{ STACK_COPY.refreshCheckout }}</GcButton>
-            <div v-else data-ui="stacks.refresh-checkout-confirm" class="flex flex-col gap-gc-6">
-              <p class="text-gc-12 text-tx2">{{ STACK_COPY.refreshCheckoutConfirmQuestion }}</p>
-              <div class="flex gap-gc-8">
-                <GcButton data-stack-refresh-checkout-confirm variant="primary" :disabled="mutationBusy" @click="refreshStaleCheckout">
-                  {{ state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm }}
-                </GcButton>
-                <GcButton data-stack-refresh-checkout-cancel :disabled="mutationBusy" @click="confirmingCheckoutRefresh = false">
-                  {{ STACK_COPY.refreshCheckoutCancel }}
-                </GcButton>
-              </div>
-            </div>
+            <GcConfirmationDialog
+              v-else :body="STACK_COPY.refreshCheckoutConfirmQuestion"
+              :busy="mutationBusy" :cancel-disabled="mutationBusy"
+              :cancel-label="STACK_COPY.refreshCheckoutCancel"
+              :confirm-label="state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm"
+              :ui="STACK_CONFIRMATION_UI.refreshCheckout" :hooks="STACK_CONFIRMATION_HOOKS.refreshCheckout" @confirm="refreshStaleCheckout" @cancel="confirmingCheckoutRefresh = false"
+            />
           </template>
           <GcIsland data-stack-restore-points class="sp-detail sp-restore-points flex flex-col gap-gc-8">
             <GcSectionHeader variant="eyebrow" :title="STACK_COPY.restorePointsHeading" />
@@ -420,29 +413,28 @@ function toggleRestorePoint(operationId: string) {
               </div>
               <GcButton class="sp-restore-disclosure" size="textXs" variant="ghost" :aria-expanded="expandedRestorePoints.includes(point.operationId)" @click="toggleRestorePoint(point.operationId)"><GcIcon :name="expandedRestorePoints.includes(point.operationId) ? 'chevronDown' : 'chevronRight'" size="tiny" aria-hidden="true" />{{ STACK_VIEW_COPY.showBranches(point.branches.length) }}</GcButton>
               <ul v-if="expandedRestorePoints.includes(point.operationId)" class="sp-restore-branches"><li v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">{{ STACK_COPY.restorePointBranch(branch.branchName, '') }}<GcOidToken :oid="branch.targetOid" mode="compact" /></li></ul>
-              <div v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId === point.operationId" data-stack-restore-confirm class="flex flex-col gap-gc-6">
-                <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
-                <div class="flex gap-gc-8">
-                  <GcButton data-stack-restore-confirm-action variant="primary" :disabled="mutationBusy" @click="restorePoint(point.operationId)">{{ STACK_COPY.undoConfirm }}</GcButton>
-                  <GcButton data-stack-restore-cancel :disabled="mutationBusy" @click="confirmingRestorePointId = null">{{ STACK_COPY.undoCancel }}</GcButton>
-                </div>
-              </div>
+              <GcConfirmationDialog
+                v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId === point.operationId"
+                :body="STACK_COPY.undoConfirmQuestion" :busy="mutationBusy"
+                :cancel-disabled="mutationBusy"
+                :cancel-label="STACK_COPY.undoCancel" :confirm-label="STACK_COPY.undoConfirm"
+                :ui="STACK_CONFIRMATION_UI.restorePoint" :hooks="STACK_CONFIRMATION_HOOKS.restorePoint" @confirm="restorePoint(point.operationId)"
+                @cancel="confirmingRestorePointId = null"
+              />
               <template v-if="point.status.kind === 'refused' && point.status.reason === STACK_RESTORE_POINT_CHECKOUT_STALE">
                 <GcButton
                   v-if="confirmingRestorePointRefreshId !== point.operationId" data-stack-restore-point-refresh :disabled="mutationBusy"
                   @click="confirmingRestorePointRefreshId = point.operationId"
                 >{{ STACK_COPY.refreshCheckout }}</GcButton>
-                <div v-else data-stack-restore-point-refresh-confirm class="flex flex-col gap-gc-6">
-                  <p class="text-gc-12 text-tx2">{{ STACK_COPY.refreshCheckoutConfirmQuestion }}</p>
-                  <div class="flex gap-gc-8">
-                    <GcButton data-stack-restore-point-refresh-confirm-action variant="primary" :disabled="mutationBusy" @click="refreshRestorePointCheckout(point.operationId)">
-                      {{ state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm }}
-                    </GcButton>
-                    <GcButton data-stack-restore-point-refresh-cancel :disabled="mutationBusy" @click="confirmingRestorePointRefreshId = null">
-                      {{ STACK_COPY.refreshCheckoutCancel }}
-                    </GcButton>
-                  </div>
-                </div>
+                <GcConfirmationDialog
+                  v-else :body="STACK_COPY.refreshCheckoutConfirmQuestion"
+                  :busy="mutationBusy" :cancel-disabled="mutationBusy"
+                  :cancel-label="STACK_COPY.refreshCheckoutCancel"
+                  :confirm-label="state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm"
+                  :ui="STACK_CONFIRMATION_UI.restorePointRefresh" :hooks="STACK_CONFIRMATION_HOOKS.restorePointRefresh"
+                  @confirm="refreshRestorePointCheckout(point.operationId)"
+                  @cancel="confirmingRestorePointRefreshId = null"
+                />
               </template>
             </li></ol>
             <GcButton v-if="restorePoints.length > STACK_RESTORE_POINT_PREVIEW_LIMIT" class="sp-restore-show-all" size="textXs" variant="ghost" :aria-expanded="showAllRestorePoints" @click="showAllRestorePoints = !showAllRestorePoints">{{ showAllRestorePoints ? STACK_VIEW_COPY.showFewerRestorePoints : STACK_VIEW_COPY.showAllRestorePoints(restorePoints.length) }}</GcButton>

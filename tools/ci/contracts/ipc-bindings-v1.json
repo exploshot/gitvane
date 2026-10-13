@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "0bc236291ec079a847b995153a2b58049229a81c",
-  "commandCount": 398,
+  "baselineCommit": "22181c0976851954e74c08100a6bfc010440071f",
+  "commandCount": 400,
   "commands": [
     "list_flows",
     "list_flow_executions",
@@ -306,6 +306,7 @@
     "list_agent_worktree_leases",
     "break_agent_worktree_lease",
     "list_remote_worker_profiles",
+    "provision_remote_worker_resources",
     "launch_remote_worker",
     "get_worktree_state",
     "get_worktree_states",
@@ -344,6 +345,7 @@
     "start_local_clone",
     "cancel_local_clone",
     "prepare_remote_deployment_consent",
+    "prepare_remote_worker_consent",
     "grant_remote_deployment_consent",
     "revoke_remote_deployment_consent",
     "list_remote_deployment_consent",
@@ -402,6 +404,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 283421,
-  "sha256": "3ef20b9112e99fcd1ff0cd5deaab661bbe5ef492d84577e3ebfaea3f391ba8ab"
+  "byteLength": 284321,
+  "sha256": "396b1821b1965aa95463794bad98d5766d9874bada4646b0e98a92978fa3f7dd"
 }

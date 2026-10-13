@@ -20,7 +20,6 @@ const emit = defineEmits<{ inspect: [path: string] }>()
     :data-worktree-path="path"
     :aria-label="`${EXPLORER_COPY.inspect(visibleRepositoryText(path))} · ${status}`"
     :aria-describedby="describedBy"
-    :title="`${visibleRepositoryText(path)} · ${status}`"
     class="inline-flex shrink-0 rounded-gc-20 focus-visible:outline focus-visible:outline-ac"
     @click="emit('inspect', props.path)"
   >

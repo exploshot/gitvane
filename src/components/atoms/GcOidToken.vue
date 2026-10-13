@@ -6,7 +6,7 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { shortOid } from '@/constants/oid'
 import { SUBMODULE_COPY as copy } from '@/constants/submodules'
 
-const props = withDefaults(defineProps<{ oid: string; mode?: 'token' | 'short' | 'compact' | 'full' }>(), { mode: 'token' })
+const props = withDefaults(defineProps<{ oid: string; mode?: 'token' | 'short' | 'compact' | 'full'; tooltip?: boolean }>(), { mode: 'token', tooltip: true })
 const emit = defineEmits<{ copyError: [] }>()
 const feedback = ref<'idle' | 'copied'>('idle')
 let copyRequest = 0
@@ -26,9 +26,15 @@ async function copyOid(): Promise<void> {
 </script>
 
 <template>
-  <code v-if="mode !== 'token'" data-ui="oid-token.value" :title="oid">{{ mode === 'full' ? oid : shortOid(oid, mode === 'compact' ? 'compact' : 'regular') }}</code>
+  <GcTooltip v-if="mode !== 'token' && mode !== 'full' && tooltip" :text="oid">
+    <code data-ui="oid-token.value">{{ shortOid(oid, mode === 'compact' ? 'compact' : 'regular') }}</code>
+  </GcTooltip>
+  <code v-else-if="mode !== 'token'" data-ui="oid-token.value">{{ mode === 'full' ? oid : shortOid(oid, mode === 'compact' ? 'compact' : 'regular') }}</code>
   <span v-else class="inline-flex items-center gap-gc-4">
-    <code data-ui="oid-token.value" :title="oid" class="rounded-gc-3 bg-elev px-gc-4 font-mono text-gc-11 text-tx2">{{ shortOid(oid) }}</code>
+    <GcTooltip v-if="tooltip" :text="oid">
+      <code data-ui="oid-token.value" class="rounded-gc-3 bg-elev px-gc-4 font-mono text-gc-11 text-tx2">{{ shortOid(oid) }}</code>
+    </GcTooltip>
+    <code v-else data-ui="oid-token.value" class="rounded-gc-3 bg-elev px-gc-4 font-mono text-gc-11 text-tx2">{{ shortOid(oid) }}</code>
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.copyOid}\n${oid}`">
       <button
         type="button"

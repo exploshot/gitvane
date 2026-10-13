@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useToastStore } from '@/stores/toasts'
 
 const commands = vi.hoisted(() => ({
@@ -46,6 +47,27 @@ describe('GcFileInspection', () => {
     await wrapper.findAll('button').find(button => button.text() === 'Blame before this change')?.trigger('click')
     await flushPromises()
     expect(commands.getFileBlame).toHaveBeenLastCalledWith('/repo', 'old.txt', 'parent')
+  })
+
+  it('keeps native titles off the blame tooltip trigger and its button ancestors', async () => {
+    commands.getFileBlame.mockResolvedValue({ status: 'ok', data: {
+      revision: 'revision', path: 'new.txt', lines: [{ number: 1, content: 'line', sha: '1234567890',
+        originalPath: 'new.txt', originalLine: 1, timestamp: 100, summary: 'changed', parentSha: null, parentPath: null }],
+    } })
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'Blame')?.trigger('click')
+    await flushPromises()
+    const button = wrapper.findAll('button').find(candidate => candidate.text() === '12345678')
+    expect(button).toBeDefined()
+    if (button === undefined) return
+    const trigger = button.findComponent(GcTooltip).get('span').element
+    let ancestor: Element | null = trigger
+    while (ancestor !== null && ancestor !== button.element) {
+      expect(ancestor.hasAttribute('title')).toBe(false)
+      ancestor = ancestor.parentElement
+    }
+    expect(ancestor).toBe(button.element)
+    expect(button.element.hasAttribute('title')).toBe(false)
   })
 
   it('shows an unavailable state when the repository disappears', async () => {

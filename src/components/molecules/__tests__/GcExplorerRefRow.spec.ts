@@ -393,6 +393,14 @@ async function submitPrompt(wrapper: VueWrapper, value: string, annotation: stri
 }
 
 describe('GcExplorerRefRow', () => {
+  it('does not render native or forwarded titles inside the custom tooltip trigger', async () => {
+    const wrapper = mountRow(localBranch)
+    await wrapper.setProps({ treeItem: { title: 'native title must not render' } })
+    const trigger = wrapper.get('[data-ui="explorer-select-ref"]').element.parentElement
+    expect(trigger).not.toBeNull()
+    expect(trigger?.querySelectorAll('[title]')).toHaveLength(0)
+  })
+
   it('toggles the explorer pin in the shared worktree view state without mutating refs', async () => {
     seedGraphPin('/other', headBranch.fullName)
     const { wrapper, items } = await openMenu(localBranch)

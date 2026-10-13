@@ -5,6 +5,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import {
   INSIGHTS_CALENDAR_MAX_CELL, INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS,
   INSIGHTS_COPY, INSIGHTS_DATE_PRESETS, INSIGHTS_DAY_MS, INSIGHTS_HOURS, INSIGHTS_MINUTES_PER_HOUR,
@@ -52,6 +53,19 @@ function mountInsights(repoPath: string | null = '/repo') {
 }
 
 describe('repository insights', () => {
+  it('shows one OID tooltip without a native title on the largest commit row', async () => {
+    const wrapper = mountInsights()
+    await flushPromises()
+    const row = wrapper.get('.insights-largest-list .gc-list-row')
+    const token = row.getComponent(GcOidToken)
+    expect(token.element.closest('[title]')).toBeNull()
+    await token.get('span').trigger('mouseenter')
+    await flushPromises()
+    const tooltips = document.querySelectorAll('[role="tooltip"]')
+    expect(tooltips).toHaveLength(1)
+    expect(tooltips[0]?.textContent).toBe(sha)
+  })
+
   it('keeps commit charts available while line statistics build', async () => {
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: {
       ...activity(), isComplete: false, countsComplete: true, lineIndexedCount: 0, linesComplete: false,

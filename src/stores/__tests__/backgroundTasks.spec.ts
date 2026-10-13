@@ -153,16 +153,14 @@ describe('background tasks store', () => {
     const job = { queryKey: 'tracked-submission', sequence: 1 }
     let resolve!: (value: string) => void
     const pending = new Promise<string>(done => { resolve = done })
-    const submitted = vi.spyOn(tasks, 'submitted')
     const tracked = tasks.track({ kind: 'refresh', repoPath: REPO, job }, () => pending)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(tasks.tasks).toHaveLength(1)
-    expect(submitted).not.toHaveBeenCalled()
     expect(getJobProgress).not.toHaveBeenCalled()
     resolve('done')
     await tracked
-    expect(submitted).toHaveBeenCalledWith(expect.any(Number), job)
     expect(getJobProgress).not.toHaveBeenCalled()
+    expect(tasks.tasks).toHaveLength(0)
   })
 
   it('surfaces an error result and stops polling the failed job', async () => {

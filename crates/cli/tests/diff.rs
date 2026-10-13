@@ -235,6 +235,25 @@ fn deleted_tracked_path_with_two_dots_is_not_a_revision_range() {
 }
 
 #[test]
+fn local_diff_treats_a_blob_tag_range_token_as_a_path() {
+    let fixture = common::repository();
+    let path = "blobtag..HEAD";
+    let blob = fixture.repo.blob(b"blob").unwrap();
+    let object = fixture.repo.find_object(blob, None).unwrap();
+    fixture.repo.tag_lightweight("blobtag", &object, false).unwrap();
+    std::fs::write(fixture.path.join(path), "before\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    std::fs::write(fixture.path.join(path), "after\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", path]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFile");
+    assert_eq!(reply["result"]["data"]["newPath"], path);
+}
+
+#[test]
 fn malformed_positional_range_returns_a_typed_error() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["diff", "HEAD...HEAD"]);

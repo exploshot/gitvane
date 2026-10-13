@@ -27,6 +27,8 @@ const AMBIGUOUS_REVISION_PATH: &str =
 const REVISION_NOT_FOUND_CODE: &str = "revision_not_found";
 const REVISION_NOT_COMMIT_CODE: &str = "revision_not_commit";
 const REVISION_INVALID_CODE: &str = "revision_invalid";
+const REVISION_VALIDATION_CODE: &str = "validation";
+const INVALID_REVISION_MESSAGE: &str = "revision is invalid";
 
 #[derive(Serialize)]
 struct HunkListing {
@@ -127,7 +129,7 @@ async fn validate_paths(
             continue;
         }
         let known = path_is_known(target, diff_target, path).await?;
-        if index < revision_path_count && classify_revision(target, path).await?.is_some() && known
+        if index < revision_path_count && known && classify_revision(target, path).await?.is_some()
         {
             return Err(ambiguous_revision_path(path));
         }
@@ -189,11 +191,12 @@ async fn positional_range(
     }
     let first = &paths[0];
     if first.contains(RANGE_SEPARATOR) {
+        let normalized = diff_path_argument(target, first)?;
+        let known_path = path_is_known(target, &DiffTarget::WorkdirToIndex, &normalized).await?;
         let selected = match parse_range(first) {
             Ok(selected) => selected,
             Err(Error::Validation { reason }) if reason == MALFORMED_RANGE => {
-                let normalized = diff_path_argument(target, first)?;
-                if path_is_known(target, &DiffTarget::WorkdirToIndex, &normalized).await? {
+                if known_path {
                     return Ok(None);
                 }
                 return Err(Error::Validation { reason }.into());
@@ -315,7 +318,8 @@ async fn classify_revision(target: &Target, revision: &str) -> Result<Option<Str
             if matches!(
                 failure.code(),
                 REVISION_NOT_FOUND_CODE | REVISION_NOT_COMMIT_CODE | REVISION_INVALID_CODE
-            ) =>
+            ) || (failure.code() == REVISION_VALIDATION_CODE
+                && failure.message().contains(INVALID_REVISION_MESSAGE)) =>
         {
             Ok(None)
         }

@@ -107,9 +107,9 @@ const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} -- env HOME=${RUST_TEST_H
 const CARGO_TARGET_TMP_PATH = `${CARGO_TARGET_PATH}/tmp`
 const GNU_RUST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
-const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_permissions', '--', ROOT_OWNERSHIP_TEST, '--exact']
+const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'store_integration', '--', `sql_permissions::${ROOT_OWNERSHIP_TEST}`, '--exact']
 const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
-const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'ssh_transport', '--', ROOT_SSH_OWNERSHIP_TEST, '--exact']
+const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--', `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}`, '--exact']
 const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST]
 const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
@@ -422,7 +422,10 @@ export class Ci {
   }
 
   private daemonArtifactTestArguments(name: string, target: string): string[] {
-    return [...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST, '--no-fail-fast']
+    const testArgs = name === DAEMON_ARTIFACT_SHARED_TYPES
+      ? ['--test', 'shared_types_integration', '--no-fail-fast', '--', `${DAEMON_ARTIFACT_TEST}::`]
+      : ['--test', DAEMON_ARTIFACT_TEST, '--no-fail-fast']
+    return [...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', name, '--target', target, ...testArgs]
   }
 
   @func()
@@ -581,7 +584,7 @@ export class Ci {
     const overlay = await source.file('src-tauri/tauri.mcp.conf.json').contents()
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_TAURI_MCP_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::'])
       .withEnvVariable('TAURI_CONFIG', overlay)
       .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg', '--features', 'mcp-bridge'])
       .stdout()
@@ -706,7 +709,7 @@ export class Ci {
       `PATH=${GIT_CREDENTIAL_PREFIX}/bin:$PATH`,
       'export PATH',
       `test "$(git --version)" = "git version ${GIT_CREDENTIAL_VERSION}"`,
-      `exec ${[...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST, '--no-fail-fast'].join(' ')}`,
+      `exec ${[...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_integration', '--no-fail-fast', '--', `${GIT_CREDENTIAL_TEST}::`].join(' ')}`,
     ].join('; ')
     return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
       .withDirectory(GIT_CREDENTIAL_PREFIX, this.gitCredentialBinary())
@@ -908,7 +911,7 @@ export class Ci {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--lib', 'desktop_'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--test', 'desktop_workers_uninitialized', '--test', 'desktop_transport', '--test', 'core_commands', '--test', 'context_menu_commands', '--test', 'checkout', '--test', 'ipc_dispatch', '--test', 'jobs', '--test', 'repository_scope', '--test', 'repository_scope_coverage', '--no-fail-fast'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'desktop_workers_uninitialized::', 'desktop_transport::', 'core_commands::', 'context_menu_commands::', 'checkout::', 'ipc_dispatch::', 'jobs::', 'repository_scope::', 'repository_scope_coverage::'])
       .stdout()
   }
 
@@ -920,11 +923,12 @@ export class Ci {
 
   private async reviewIntegrationTestsBody(source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'local_pull_request', '--test', 'review_diff_evidence', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_stack_retarget', '--test', 'review_capture', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'local_pull_request::', 'review_diff_evidence::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_integration', '--no-fail-fast', '--', 'providers_stack_retarget::', 'review_capture::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'review-analysis', '--test', 'reconciliation', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', '--test', 'repository_scope_coverage', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store', '--test', 'sql_migration_login_case', '--test', 'sql_migration_pull_request_inbox', '--test', 'sql_migration_stack_operation_collapse', '--test', 'sql_migration_stack_persistence', '--test', 'sql_migration_stack_step_resolution', '--test', 'sql_migration_stack_submission_actions', '--test', 'sql_saved_pr_view_scope', '--test', 'sql_review_analysis', '--test', 'sql_migration_review_analysis', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'repository_scope_coverage::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store', '--test', 'store_integration', '--no-fail-fast', '--', 'sql_migration_login_case::', 'sql_migration_pull_request_inbox::', 'sql_migration_stack_operation_collapse::', 'sql_migration_stack_persistence::', 'sql_migration_stack_step_resolution::', 'sql_migration_stack_submission_actions::', 'sql_saved_pr_view_scope::', 'sql_review_analysis::', 'sql_migration_review_analysis::'])
       .stdout()
   }
 
@@ -937,11 +941,12 @@ export class Ci {
   private async storeSqlTestsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store',
-        '--test', 'sql_schema', '--test', 'sql_pull_request_sync', '--test', 'sql_migrations',
-        '--test', 'sql_roundtrip', '--test', 'sql_types', '--test', 'sql_permissions',
-        '--test', 'sql_worker', '--test', 'sql_backup', '--test', 'sql_invariants',
-        '--test', 'sql_schema_conformance', '--test', 'sql_review_analysis',
-        '--test', 'sql_migration_review_analysis', '--no-fail-fast'])
+        '--test', 'store_integration', '--no-fail-fast', '--',
+        'sql_schema::', 'sql_pull_request_sync::', 'sql_migrations::',
+        'sql_roundtrip::', 'sql_types::', 'sql_permissions::',
+        'sql_worker::', 'sql_backup::', 'sql_invariants::',
+        'sql_schema_conformance::', 'sql_review_analysis::',
+        'sql_migration_review_analysis::'])
       .stdout()
   }
 
@@ -956,8 +961,8 @@ export class Ci {
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'lease_control', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agent-mcp', '--test', 'agent_mcp_integration', '--no-fail-fast'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'agent_lease_advisory'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'lease_gate', '--test', 'mutations', '--test', 'guarded_transport', '--test', 'dependency_boundary', '--no-fail-fast'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--', 'agent_lease_advisory::'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--no-fail-fast', '--', 'lease_gate::', 'mutations::', 'guarded_transport::', 'dependency_boundary::'])
       .stdout()
   }
 
@@ -983,9 +988,9 @@ export class Ci {
   private async reviewContractsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'local_review', '--test', 'repository_provider_link', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'lease_settlement', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'lease_settlement_error', '--test', 'pull_request_sync', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--no-fail-fast', '--', 'local_review::', 'repository_provider_link::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--no-fail-fast', '--', 'lease_settlement::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'lease_settlement_error::', 'pull_request_sync::'])
       .stdout()
   }
 
@@ -998,8 +1003,8 @@ export class Ci {
 
   private async watchRecoveryTestsBody(source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'watch_paths_recovery_roots', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'workspace-runtime', '--test', 'repository_watch', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'watch_paths_recovery_roots::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--no-fail-fast', '--', 'repository_watch::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'daemon-binding', '--test', 'pull_watch_recovery', '--no-fail-fast'])
       .stdout()
   }
@@ -1029,7 +1034,7 @@ export class Ci {
   private async daemonBootstrapContractBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'daemon_bootstrap', '--test', 'remote_connect', '--no-fail-fast'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--no-fail-fast', '--', 'daemon_bootstrap::', 'remote_connect::'])
       .stdout()
   }
 
@@ -1043,7 +1048,8 @@ export class Ci {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', 'agents', '--all-targets', '--', '-D', 'warnings'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--lib', '--test', 'worker', '--test', 'leases', '--test', 'process', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--lib', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'worker', '--test', 'leases', '--test', 'process', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'daemon-binding', '--test', 'lease_gate', '--test', 'worker_binding', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'lease_transport', '--test', 'worker_transport', '--no-fail-fast'])
       .stdout()
@@ -1058,8 +1064,8 @@ export class Ci {
   private async runtimeOwnershipTestsBody(source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'worker'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--lib', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_bootstrap', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--', 'worker::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_bootstrap', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', 'remote_connections::'])
       .stdout()
   }
@@ -1073,8 +1079,8 @@ export class Ci {
   private async restackRenameMeasurementBody(source: Directory, runId: string): Promise<string> {
     if (runId.length === 0) throw new Error('Restack rename measurement run ID is required')
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source)), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack_renames', '--', '--test-threads=1'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack_renames', 'measure_rename_detection_cost', '--', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'git_engine_integration', '--', 'stack_restack_renames::', '--test-threads=1'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'git_engine_integration', '--', 'stack_restack_renames::measure_rename_detection_cost', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
       .stdout()
   }
 
@@ -1093,7 +1099,7 @@ export class Ci {
       .withExec(['tar', '--extract', '--file=/tmp/restack-snapshot.tar', '--directory=/tmp/restack-snapshot', '--no-same-owner'])
       .withEnvVariable('NGG_RESTACK_SNAPSHOT', '/tmp/restack-snapshot')
       .withExec(['sh', '-ec', 'uname -sm; rustc --version'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack', 'representative::measure_project_histories', '--', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'git_engine_integration', '--', 'stack_restack::representative::measure_project_histories', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
       .stdout()
   }
 
@@ -1120,14 +1126,14 @@ export class Ci {
 
   private async historyIndexTestsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'jobs', '--test', 'graph_cache'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream', '--test', 'first_parent_history', '--test', 'seed_header_snapshot', '--test', 'initial_commit_graph', '--no-fail-fast'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'jobs::', 'graph_cache::'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'history_stream::', 'first_parent_history::', 'seed_header_snapshot::', 'initial_commit_graph::'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--lib', 'history_topology::tests'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'commit_index'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'store_integration', '--', 'commit_index::'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--lib', 'history_index::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'indexed_read_dispatch_tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'history_status_dispatch_tests'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--test', 'repository_scope_coverage'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--test', 'ngg_integration', '--', 'repository_scope_coverage::'])
       .stdout()
   }
 
@@ -1307,7 +1313,7 @@ export class Ci {
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       mcpRust = rust
-        .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
+        .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::'])
     }
     const runRust = async (): Promise<string> => {
       const outputs = await Promise.all([

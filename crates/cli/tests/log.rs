@@ -49,7 +49,6 @@ const LANE_HIDDEN: &str = "^old";
 const LANE_UNTIL: &str = "--until=2028-01-05";
 const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
 const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
-const NEAR_CAP_CLI_HIDDEN_REF: &str = "^HEAD~2";
 #[cfg(unix)]
 const LONG_REF_SEGMENT_BYTES: usize = 200;
 #[cfg(unix)]

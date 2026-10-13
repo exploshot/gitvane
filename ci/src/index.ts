@@ -968,7 +968,7 @@ export class Ci {
   }
 
   private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--test', 'lease_gate', '--no-fail-fast']
+    const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'workspace_runtime_integration', '--no-fail-fast', '--', 'repository_leases::', 'lease_gate::']
     return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
       .stdout()

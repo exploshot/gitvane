@@ -38,6 +38,71 @@ it('caps visible notifications and links to the Messages list', async () => {
   await vi.advanceTimersByTimeAsync(TOAST_ERROR_MS)
   expect(store.items).toHaveLength(0)
 })
+it('clears a stacked warning group after the notice timeout while retaining Messages', async () => {
+  const pinia = createPinia()
+  const store = useToastStore(pinia)
+  const warningCount = TOAST_VISIBLE_LIMIT + 1
+  for (let index = 0; index < warningCount; index += 1) {
+    store.show({ key: `warning-${index}`, kind: 'warning', message: `Warning ${index}` })
+  }
+  const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
+  expect(wrapper.findAll('[role="status"]')).toHaveLength(TOAST_VISIBLE_LIMIT)
+  expect(wrapper.text()).toContain('+1 more')
+  expect(useMessagesStore(pinia).items).toHaveLength(warningCount)
+  await vi.advanceTimersByTimeAsync(TOAST_NOTICE_MS)
+  expect(store.items).toHaveLength(0)
+  expect(wrapper.text()).not.toContain('+1 more')
+  expect(useMessagesStore(pinia).items).toHaveLength(warningCount)
+})
+it('keeps the original deadline when a hidden warning becomes visible', async () => {
+  const pinia = createPinia()
+  const store = useToastStore(pinia)
+  const warningCount = TOAST_VISIBLE_LIMIT + 1
+  for (let index = 0; index < warningCount; index += 1) {
+    store.show({ key: `warning-${index}`, kind: 'warning', message: `Warning ${index}` })
+  }
+  const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
+  const hiddenId = store.items[0]?.id
+  const elapsedMs = TOAST_NOTICE_MS / 2
+  expect(hiddenId).toBeDefined()
+  expect(wrapper.text()).toContain('+1 more')
+  await vi.advanceTimersByTimeAsync(elapsedMs)
+  const visibleId = store.items[warningCount - 1]?.id
+  if (visibleId === undefined) throw new Error('Missing visible warning')
+  store.dismiss(visibleId)
+  await nextTick()
+  expect(wrapper.text()).not.toContain('+1 more')
+  expect(store.items.some(item => item.id === hiddenId)).toBe(true)
+  await vi.advanceTimersByTimeAsync(TOAST_NOTICE_MS - elapsedMs)
+  expect(store.items).toHaveLength(0)
+  expect(useMessagesStore(pinia).items).toHaveLength(warningCount)
+})
+it('restarts visible and hidden timers when warnings become errors', async () => {
+  const pinia = createPinia()
+  const store = useToastStore(pinia)
+  const warningCount = TOAST_VISIBLE_LIMIT + 1
+  for (let index = 0; index < warningCount; index += 1) {
+    store.show({ key: `warning-${index}`, kind: 'warning', message: `Warning ${index}`, journaled: true })
+  }
+  const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
+  const hidden = store.items[0]
+  const visible = store.items[warningCount - 1]
+  if (hidden === undefined || visible === undefined) throw new Error('Missing warnings')
+  const elapsedMs = TOAST_NOTICE_MS / 2
+  await vi.advanceTimersByTimeAsync(elapsedMs)
+  store.update({ key: hidden.key, kind: 'error', message: 'Hidden error' })
+  store.update({ key: visible.key, kind: 'error', message: 'Visible error' })
+  await nextTick()
+  const deadline = Date.now() + TOAST_ERROR_MS
+  expect(store.items.find(item => item.id === hidden.id)?.expiresAt).toBe(deadline)
+  expect(store.items.find(item => item.id === visible.id)?.expiresAt).toBe(deadline)
+  await vi.advanceTimersByTimeAsync(TOAST_NOTICE_MS - elapsedMs)
+  expect(store.items.some(item => item.id === hidden.id)).toBe(true)
+  expect(store.items.some(item => item.id === visible.id)).toBe(true)
+  expect(wrapper.findAll('[role="alert"]')).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(TOAST_ERROR_MS - (TOAST_NOTICE_MS - elapsedMs))
+  expect(store.items).toHaveLength(0)
+})
 it('pauses warning dismissal while hovered', async () => {
   const pinia = createPinia()
   const store = useToastStore(pinia)

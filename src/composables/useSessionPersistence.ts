@@ -14,12 +14,19 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { TabId } from '@/stores/workspace'
 import type { WorkspaceSession, WorkspaceTab } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
+import { SETTINGS_COPY } from '@/constants/settings'
+import { errorMessage } from '@/utils/ipcError'
 
 export const SESSION_READ_MAX_ATTEMPTS = 2
 
 let restoreSettled = false
 let saveInFlight: Promise<boolean> | null = null
 let savePending = false
+
+function sessionFailureDetail(reason: unknown): string | undefined {
+  if (typeof reason === 'string' && reason.trim().length > 0) return reason
+  return errorMessage(reason, null) ?? undefined
+}
 
 function knownSurface(value: string): RepositorySurface {
   const match = REPOSITORY_SURFACES.find((surface) => surface.id === value)
@@ -54,11 +61,11 @@ async function writeSession(): Promise<boolean> {
   try {
     const result = await commands.saveWorkspaceSession(snapshot)
     if (result.status === 'error') {
-      settings.reportSessionError()
+      settings.reportSessionError('save', result.error.message)
       return false
     }
-  } catch {
-    settings.reportSessionError()
+  } catch (reason: unknown) {
+    settings.reportSessionError('save', sessionFailureDetail(reason))
     return false
   }
   settings.setSavedWorkspaceTabCount(snapshot.tabs.length)
@@ -86,12 +93,12 @@ async function readSession(settings: ReturnType<typeof useSettingsStore>): Promi
   try {
     const result = await commands.getWorkspaceSession()
     if (result.status === 'error') {
-      settings.reportSessionError()
+      settings.reportSessionError('restore', result.error.message)
       return undefined
     }
     return result.data
-  } catch {
-    settings.reportSessionError()
+  } catch (reason: unknown) {
+    settings.reportSessionError('restore', sessionFailureDetail(reason))
     return undefined
   }
 }
@@ -143,7 +150,7 @@ export async function restoreSession(): Promise<boolean> {
     }
     return hasRepository === (tab.review != null)
   })) {
-    settings.reportSessionError()
+    settings.reportSessionError('restore', SETTINGS_COPY.sessionInvalid)
     return false
   }
   const restored = new Map<string, TabId>()
@@ -155,7 +162,7 @@ export async function restoreSession(): Promise<boolean> {
     } else if (tab.review != null) id = workspace.openReviewTab(tab.review, tab.title)
     else if (tab.repositoryPath != null) id = workspace.openRepositoryTab(tab.repositoryPath)
     else {
-      settings.reportSessionError()
+      settings.reportSessionError('restore', SETTINGS_COPY.sessionInvalid)
       return false
     }
     restored.set(tab.id, id)
@@ -175,7 +182,7 @@ export async function restoreSession(): Promise<boolean> {
   }
   restoreSettled = true
   if (restoredAvailable) settings.clearSessionError()
-  else settings.reportSessionError()
+  else settings.reportSessionError('restore', SETTINGS_COPY.sessionRestoredTabUnavailable)
   return true
 }
 

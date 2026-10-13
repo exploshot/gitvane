@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { MESSAGE_COPY } from '@/constants/messages'
-import { TOAST_COPY, TOAST_LIMIT } from '@/constants/toasts'
+import { TOAST_COPY, TOAST_DURATION_MS, TOAST_LIMIT } from '@/constants/toasts'
 import { useMessagesStore, type MessageFailure } from '@/stores/messages'
 export { TOAST_COPY, TOAST_SUCCESS_MS, TOAST_NOTICE_MS, TOAST_ERROR_MS, TOAST_VISIBLE_LIMIT, TOAST_LIMIT } from '@/constants/toasts'
 
@@ -10,11 +10,12 @@ export interface ToastInput {
   failure?: MessageFailure
   kind: ToastKind
   message: string
+  source?: string
   details?: string
   action?: { label: string; run: () => Promise<void>; disabled?: () => boolean }
   journaled?: boolean
 }
-export interface Toast extends ToastInput { id: number; busy: boolean }
+export interface Toast extends ToastInput { id: number; busy: boolean; expiresAt: number }
 
 
 export const useToastStore = defineStore('toasts', {
@@ -22,17 +23,19 @@ export const useToastStore = defineStore('toasts', {
   actions: {
     update(input: ToastInput): void {
       const toast = this.items.find(item => item.key === input.key)
-      if (toast !== undefined) Object.assign(toast, input)
+      if (toast === undefined) return
+      if (toast.kind !== input.kind) toast.expiresAt = Date.now() + TOAST_DURATION_MS[input.kind]
+      Object.assign(toast, input)
     },
     show(input: ToastInput): number {
       if (!input.journaled && input.kind !== 'success') return useMessagesStore().add({
         key: input.key, identity: input.failure === undefined ? { kind: 'toast', subject: input.key } : undefined,
         failure: input.failure,
-        severity: input.kind, source: MESSAGE_COPY.operationSource,
+        severity: input.kind, source: input.source ?? MESSAGE_COPY.operationSource,
         text: input.message, detail: input.details, action: input.action,
       })
       const id = ++this.sequence
-      this.items = [...this.items.filter(item => item.key !== input.key), { ...input, id, busy: false }]
+      this.items = [...this.items.filter(item => item.key !== input.key), { ...input, id, busy: false, expiresAt: Date.now() + TOAST_DURATION_MS[input.kind] }]
         .slice(-TOAST_LIMIT)
       return id
     },

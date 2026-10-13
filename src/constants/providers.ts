@@ -40,6 +40,7 @@ export const PROVIDER_COPY = {
   gitlabApproval: 'GitLab approvals do not include a comment. Submit your comment separately before approving.',
   openProvider: 'Open in provider', closeConnect: 'Close connection form',
   connectFailed: 'Could not connect the account.', operationFailed: 'Provider operation failed.',
+  operationFailedTitle: 'Provider operation failed',
   pageLimit: 'The page limit was reached. Narrow the selection or open the provider.',
   reviewUnavailable: 'This account does not have permission for that review action.',
   emptyReview: 'Enter a review comment.', head: 'Head',

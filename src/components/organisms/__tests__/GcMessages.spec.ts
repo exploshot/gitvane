@@ -4,10 +4,56 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcMessages from '@/components/organisms/GcMessages.vue'
+import { PROVIDER_COPY } from '@/constants/providers'
+import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useMessagesStore } from '@/stores/messages'
+import { useSettingsStore } from '@/stores/settings'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
+
+it('shows a provider failure title without trailing punctuation', async () => {
+  const pinia = createPinia()
+  const messages = useMessagesStore(pinia)
+  messages.add({ key: 'provider-failure', severity: 'error', source: PROVIDER_COPY.operationFailedTitle,
+    text: PROVIDER_COPY.operationFailed })
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  const title = document.body.querySelector<HTMLElement>('[data-ui="messages.item"] .font-semibold')
+  expect(title?.textContent).toBe(PROVIDER_COPY.operationFailedTitle)
+  expect(title?.textContent?.endsWith('.')).toBe(false)
+})
+
+it('names the failed workspace session operation and exposes its cause', async () => {
+  const pinia = createPinia()
+  const settings = useSettingsStore(pinia)
+  const detail = 'Storage is locked'
+  settings.reportSessionError('restore', detail)
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  const entry = document.body.querySelector<HTMLElement>('[data-ui="messages.item"]')
+  expect(entry?.querySelector('.font-semibold')?.textContent).toBe(SETTINGS_COPY.sessionRestoreSource)
+  expect(entry?.textContent).toContain(SETTINGS_COPY.sessionRestoreFailed)
+  expect(entry?.textContent).toContain(detail)
+  expect(useMessagesStore(pinia).items[0]?.key).toBe(SETTINGS_TOAST_KEYS.sessionRestore)
+})
+
+it('names a workspace session save failure separately from restore', async () => {
+  const pinia = createPinia()
+  const settings = useSettingsStore(pinia)
+  const detail = 'Storage is full'
+  settings.reportSessionError('save', detail)
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  const entry = document.body.querySelector<HTMLElement>('[data-ui="messages.item"]')
+  expect(entry?.querySelector('.font-semibold')?.textContent).toBe(SETTINGS_COPY.sessionSaveSource)
+  expect(entry?.textContent).toContain(SETTINGS_COPY.sessionSaveFailed)
+  expect(entry?.textContent).toContain(detail)
+  expect(useMessagesStore(pinia).items[0]?.key).toBe(SETTINGS_TOAST_KEYS.sessionSave)
+})
 
 it('opens a keyboard accessible history and dismisses one message', async () => {
   const pinia = createPinia()

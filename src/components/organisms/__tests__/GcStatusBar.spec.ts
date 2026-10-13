@@ -97,12 +97,12 @@ describe('GcStatusBar', () => {
     const messages = useMessagesStore(pinia)
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
-    settings.reportSessionError()
+    settings.reportSessionError('restore')
     await nextTick()
 
-    expect(messages.items.at(-1)?.text).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(messages.items.at(-1)?.text).toBe(SETTINGS_COPY.sessionRestoreFailed)
     expect(messages.items.at(-1)?.action?.label).toBe(SETTINGS_COPY.retrySession)
-    expect(wrapper.text()).not.toContain(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(wrapper.text()).not.toContain(SETTINGS_COPY.sessionRestoreFailed)
 
     settings.clearSessionError()
     await nextTick()
@@ -114,11 +114,11 @@ describe('GcStatusBar', () => {
     const messages = useMessagesStore(pinia)
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
-    settings.reportSessionError()
-    settings.reportSessionError()
+    settings.reportSessionError('restore')
+    settings.reportSessionError('restore')
     await nextTick()
-    expect(messages.items.filter(item => item.text === SETTINGS_COPY.sessionPersistenceFailed)).toHaveLength(1)
-    expect(wrapper.text()).not.toContain(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(messages.items.filter(item => item.text === SETTINGS_COPY.sessionRestoreFailed)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(SETTINGS_COPY.sessionRestoreFailed)
   })
 })
 

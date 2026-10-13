@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { TOAST_COPY, TOAST_NOTICE_MS, TOAST_SUCCESS_MS, TOAST_ERROR_MS, useToastStore, type Toast } from '@/stores/toasts'
+import { TOAST_COPY, useToastStore, type Toast } from '@/stores/toasts'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTechnicalDetails from '@/components/molecules/GcTechnicalDetails.vue'
 const props = defineProps<{ toast: Toast }>()
@@ -9,21 +9,18 @@ const store = useToastStore()
 const hovered = ref(false)
 const focused = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
-let remainingMs = duration(props.toast.kind)
+let remainingMs = Math.max(0, props.toast.expiresAt - Date.now())
 let startedAt = 0
 let activeId = props.toast.id
-let activeKind = props.toast.kind
-function duration(kind: Toast['kind']): number {
-  return kind === 'error' ? TOAST_ERROR_MS : kind === 'warning' ? TOAST_NOTICE_MS : TOAST_SUCCESS_MS
-}
+let activeExpiresAt = props.toast.expiresAt
 function clear(): void { if (timer !== null) clearTimeout(timer); timer = null }
-watch([() => props.toast.id, () => props.toast.kind, hovered, focused], ([id, kind]) => {
+watch([() => props.toast.id, () => props.toast.expiresAt, hovered, focused], ([id, expiresAt]) => {
   if (timer !== null) remainingMs = Math.max(0, remainingMs - (Date.now() - startedAt))
   clear()
-  if (id !== activeId || kind !== activeKind) {
-    remainingMs = duration(kind)
+  if (id !== activeId || expiresAt !== activeExpiresAt) {
+    remainingMs = Math.max(0, expiresAt - Date.now())
     activeId = id
-    activeKind = kind
+    activeExpiresAt = expiresAt
   }
   if (!hovered.value && !focused.value) {
     startedAt = Date.now()

@@ -2,7 +2,7 @@ use crate::GlobalArgs;
 use crate::reply::{Failure, result_mismatch, settle_live};
 use crate::target::{Client, open_host_client};
 use shared_errors::Error;
-use shared_types::remote_protocol::{RpcFailureCode, RpcResponse};
+use shared_types::remote_protocol::RpcResponse;
 use std::path::PathBuf;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -23,7 +23,10 @@ pub(crate) async fn request(
     operation: LiveOperation,
 ) -> Result<(LiveResult, Option<String>), Failure> {
     let runtime = runtime_directory(global)?;
-    let client = open_host_client(&runtime).await?;
+    let client = open_host_client(&runtime).await.map_err(|failure| match failure {
+        Failure::Local(error) => transport_failure(error, LiveTarget::DaemonSession),
+        other => other,
+    })?;
     exchange(client, operation, LiveTarget::DaemonSession).await
 }
 
@@ -33,7 +36,7 @@ pub(crate) async fn request_host_controller(
 ) -> Result<(LiveResult, Option<String>), Failure> {
     let runtime = runtime_directory(global)?;
     let client = open_host_client(&runtime).await.map_err(|failure| match failure {
-        Failure::Local(Error::RemoteSessionUnavailable) => controller_unavailable(),
+        Failure::Local(error) => transport_failure(error, LiveTarget::HostController),
         other => other,
     })?;
     exchange(client, operation, LiveTarget::HostController).await
@@ -48,8 +51,6 @@ async fn exchange(
         .request(client.host_grant().clone(), RepositoryOperation::LiveControl(operation.clone()))
         .await;
     let closed = client.shutdown().await;
-    let session_lost =
-        matches!(&closed, Err(Error::RemotePeerClosed | Error::RemoteSessionUnavailable));
     let response =
         response.map_err(|error| transport_failure(error, target)).and_then(|response| {
             match response {
@@ -59,11 +60,6 @@ async fn exchange(
                     }
                     _ => Err(result_mismatch(LIVE_OPERATION)),
                 },
-                RpcResponse::Failure(failure)
-                    if session_lost && failure.error.code == RpcFailureCode::OutcomeUnknown =>
-                {
-                    Err(session_unavailable(target))
-                }
                 RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
             }
         });

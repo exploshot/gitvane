@@ -52,6 +52,7 @@ const commands = vi.hoisted(() => ({
   resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(),
   getWorktreeState: vi.fn(),
   getRepositorySettings: vi.fn(),
+  getAgentSettingsStatus: vi.fn(),
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
@@ -112,6 +113,10 @@ beforeEach(() => {
   commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pull-request' })
   commands.getRepositorySettings.mockResolvedValue({ status: 'ok', data: {
     structuralMergeEnabled: true, osSandboxAgentsEnabled: false,
+  } })
+  commands.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
+    codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'microVm', fallbackReason: null,
+    mcpEndpointEnabled: false, mcpEndpointAddress: null,
   } })
 })
 
@@ -689,6 +694,42 @@ describe('GcAgentsView', () => {
       kind: 'author', taskRef: `author:${'a'.repeat(40)}:Agent change`, requiredIsolation: 'microVm',
       displayName: null, provider: null, ticketRef: null,
     }))
+  })
+
+  it('starts an author run with the available OS sandbox', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'osSandbox', fallbackReason: null,
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const { wrapper, repository } = mountView()
+    repository.branches = [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
+      remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 }]
+    mocks.startAgentRun.mockResolvedValue(agentRun({ kind: 'author', requiredIsolation: 'osSandbox' }))
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
+    await wrapper.get('[data-ui="agent-author.title"]').setValue('Sandbox change')
+    await wrapper.get('[data-ui="agent-author.instructions"]').setValue('Implement the change')
+    await wrapper.get('[data-ui="agent-author.start"]').trigger('click')
+    await flushPromises()
+    expect(mocks.startAgentRun).toHaveBeenCalledWith(expect.objectContaining({ requiredIsolation: 'osSandbox' }))
+  })
+
+  it('reports unavailable isolation without starting an author run', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null, fallbackReason: null,
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const { wrapper, repository } = mountView()
+    repository.branches = [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
+      remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 }]
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
+    await wrapper.get('[data-ui="agent-author.title"]').setValue('Sandbox change')
+    await wrapper.get('[data-ui="agent-author.instructions"]').setValue('Implement the change')
+    await wrapper.get('[data-ui="agent-author.start"]').trigger('click')
+    await flushPromises()
+    expect(mocks.startAgentRun).not.toHaveBeenCalled()
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.authorIsolationUnavailable)).toBe(true)
   })
 
   it('selects a searched run from the workbench rail', async () => {

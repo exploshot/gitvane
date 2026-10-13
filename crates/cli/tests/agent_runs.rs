@@ -1745,6 +1745,15 @@ fn model_snapshot_works_without_a_repository() {
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["command"], "agent.model.snapshot");
     assert!(reply["result"]["accounts"].as_array().unwrap().is_empty());
+    let human = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["agent", "model", "snapshot"])
+        .current_dir(directory.path())
+        .env("GITVANE_DATA_DIR", directory.path().join("app-data"))
+        .output()
+        .unwrap();
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert!(human.stdout.ends_with(b"\n"));
+    assert!(human.stdout.contains(&b'\t'));
 }
 
 #[test]

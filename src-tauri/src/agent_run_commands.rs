@@ -55,13 +55,7 @@ fn cli_installed(program: &str) -> bool {
 pub async fn get_agent_settings_status(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentSettingsStatus, IpcError> {
-    let effective_backend = if services.select_runner(IsolationClass::MicroVm).is_ok() {
-        Some(IsolationClass::MicroVm)
-    } else if services.select_runner(IsolationClass::OsSandbox).is_ok() {
-        Some(IsolationClass::OsSandbox)
-    } else {
-        None
-    };
+    let effective_backend = services.effective_isolation().ok();
     let fallback_reason = if effective_backend != Some(IsolationClass::MicroVm) {
         Some(match agents::microvm::session::native_virtualization_available() {
             Err(Error::MicroVmRefused { reason, .. }) => reason,
@@ -152,9 +146,12 @@ pub fn initialize(
 #[tauri::command]
 #[specta::specta]
 pub async fn start_agent_run(
-    request: AgentRunRequest,
+    mut request: AgentRunRequest,
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRun, IpcError> {
+    if request.kind == shared_types::agent_runtime::RunKind::Author {
+        request.required_isolation = services.effective_isolation().map_err(IpcError::from)?;
+    }
     gitvane_core::agent_run_setup::submit_agent_run(services.inner(), request)
         .await
         .map_err(IpcError::from)

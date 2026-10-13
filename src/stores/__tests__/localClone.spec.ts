@@ -7,7 +7,9 @@ import type { LocalCloneProgressEvent } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({
   startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
 }))
+const recent = vi.hoisted(() => ({ recordRepository: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/composables/useRecentRepositories', () => ({ useRecentRepositories: () => recent }))
 
 const { MAX_PENDING_EVENTS_PER_JOB, MAX_PENDING_JOB_IDS, MAX_RETAINED_TERMINAL_JOBS, useLocalCloneStore } = await import('@/stores/localClone')
 
@@ -27,7 +29,33 @@ beforeEach(() => {
   setActivePinia(createPinia())
 })
 
+it('adds a completed GUI clone to recent repositories', async () => {
+  commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+  const store = useLocalCloneStore()
+  await store.startClone(DRAFT)
+  store.applyProgressEvent(event({ update: { kind: 'finished', value: {
+    type: 'succeeded', headOid: null, destination: DRAFT.destination,
+  } } }))
+  expect(recent.recordRepository).toHaveBeenCalledOnce()
+  expect(recent.recordRepository).toHaveBeenCalledWith(DRAFT.destination)
+})
+
 describe('useLocalCloneStore startClone', () => {
+  it('adds a buffered successful clone to recent repositories', async () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useLocalCloneStore()
+    const startPromise = store.startClone(DRAFT)
+    store.applyProgressEvent(event({ update: { kind: 'finished', value: {
+      type: 'succeeded', headOid: null, destination: DRAFT.destination,
+    } } }))
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    expect(await startPromise).toBe(JOB)
+    expect(store.jobFor(JOB)?.status).toBe('succeeded')
+    expect(recent.recordRepository).toHaveBeenCalledOnce()
+    expect(recent.recordRepository).toHaveBeenCalledWith(DRAFT.destination)
+  })
+
   it('caps terminal jobs completed before each start response', async () => {
     const store = useLocalCloneStore()
     const jobCount = MAX_RETAINED_TERMINAL_JOBS + 2

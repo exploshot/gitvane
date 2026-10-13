@@ -261,7 +261,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
                           {{ AGENT_WORKBENCH_COPY.isolation }}
                         </dt>
                         <dd>
-                          {{ isolationLabel(detail.run.actualIsolation) }}
+                          {{ isolationLabel(detail.run.actualIsolation ?? detail.run.requiredIsolation) }}
                         </dd>
                       </div>
                       <div>

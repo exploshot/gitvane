@@ -63,9 +63,10 @@ pub fn admission_unavailability(
 impl LocalReviewer for RunServices {
     fn review<'a>(
         &'a self,
-        request: AgentRunRequest,
+        mut request: AgentRunRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
         Box::pin(async move {
+            request.required_isolation = self.effective_isolation()?;
             let run = self.submit(request).await?;
             let waited = tokio::time::timeout(RUN_WAIT, async {
                 loop {

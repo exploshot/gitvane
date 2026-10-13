@@ -295,6 +295,7 @@ export const AGENT_RUN_COPY = {
   authorStarted: 'Author run started. A committed result will open a local pull request.',
   authorUnavailable: 'An available repository and checked out branch are required.',
   authorFailed: 'The author run could not start.',
+  authorIsolationUnavailable: 'No agent isolation is available on this host.',
   authorInstructionsTooLong: 'Task instructions are too long.',
   authorTitleTooLong: 'The pull request title is too long.',
   publish: 'Open local pull request',

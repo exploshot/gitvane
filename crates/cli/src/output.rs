@@ -7,7 +7,7 @@ pub const CLOSED_OUTPUT_EXIT_CODE: u8 = 141;
 pub fn terminal_safe(output: &str) -> String {
     let mut safe = String::new();
     for character in output.chars() {
-        if character == '\n' {
+        if character == '\n' || character == '\t' {
             safe.push(character);
         } else if character.is_control()
             || matches!(
@@ -28,7 +28,7 @@ pub fn terminal_safe(output: &str) -> String {
 }
 
 pub fn terminal_safe_field(value: &str) -> String {
-    terminal_safe(value).replace('\n', "\\n")
+    terminal_safe(value).replace('\n', "\\n").replace('\t', "\\t")
 }
 
 pub fn write_output(mut writer: impl Write, output: impl AsRef<[u8]>) -> Result<(), Error> {

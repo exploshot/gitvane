@@ -36,6 +36,7 @@ use shared_types::agent_tooling::{
     AgentRole, CliSessionId, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
     PositiveTimestamp, ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
 };
+use shared_types::flow::{FlowExecutionState, FlowNodeState, FlowPackage};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, GuestArchitecture, GuestExit, MicroVmState, SessionDescription,
     SessionEvent, TeardownReport,
@@ -71,6 +72,8 @@ use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_
 use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
 };
+use workspace_runtime::flow_live::LiveFlowRunner;
+use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
@@ -101,6 +104,7 @@ const SECRET_REFERENCE: &str = "keychain:mcp_token";
 const FIRST_EVENT_SEQUENCE: u64 = 0;
 const PAGE_LIMIT: u32 = 10;
 const TASK_REF: &str = "fixture-task";
+const FLOW_TARGET_BRANCH: &str = "HEAD";
 const DIFFERENT_TASK_REF: &str = "fixture-task-different";
 const OWNER: &str = "fixture-owner";
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -1318,6 +1322,10 @@ async fn live_fixture() -> Fixture {
 async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation() {
     let fixture = live_fixture().await;
     let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
+    assert_eq!(
+        services.effective_isolation().expect("effective isolation"),
+        IsolationClass::OsSandbox
+    );
     let mut run_request = request(&fixture.path);
     run_request.required_isolation = IsolationClass::MicroVm;
     let denied = services.submit(run_request.clone()).await;
@@ -1333,10 +1341,58 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
         true,
     )
     .expect("enable OS sandbox");
+    assert!(matches!(
+        services.submit(run_request.clone()).await,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    run_request.required_isolation = services.effective_isolation().expect("available isolation");
     let _submitted = services.submit(run_request.clone()).await;
     let stored = fixture.store.get_agent_run(run_request.run_id).await.expect("run admitted");
     assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
     assert_ne!(stored.run.actual_isolation, Some(IsolationClass::DirectProcess));
+}
+
+#[tokio::test]
+async fn flow_author_uses_available_os_sandbox_runner() {
+    let fixture = live_fixture().await;
+    let services = Arc::new(fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner)));
+    let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
+        .expect("repository metadata");
+    workspace_runtime::repository_settings::set_os_sandbox_agents(
+        fixture.store.as_ref(),
+        metadata.common(),
+        true,
+    )
+    .expect("enable OS sandbox");
+    let flow = FlowService::new(
+        Arc::clone(&fixture.store),
+        Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&fixture.store), None)),
+    );
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let execution = tokio::time::timeout(
+        TEST_OPERATION_DEADLINE,
+        flow.start(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: repository_path.clone(),
+                title: AUTHOR_TITLE.to_owned(),
+                brief: "Plan the fixture task".to_owned(),
+                target_branch: FLOW_TARGET_BRANCH.to_owned(),
+                plan: Some(vec!["Implement the fixture task".to_owned()]),
+            },
+        ),
+    )
+    .await
+    .expect("flow deadline")
+    .expect("flow execution");
+    assert_eq!(execution.state, FlowExecutionState::Unavailable);
+    assert_eq!(execution.current_node_id, "implement");
+    assert!(execution.events.iter().any(|event| event.state == FlowNodeState::Failed));
+    let runs = services.list(repository_path, None, PAGE_LIMIT).await.expect("flow agent runs");
+    assert_eq!(runs.rows().len(), 1);
+    assert!(runs.rows()[0].task_ref.starts_with("author:"));
+    assert_eq!(runs.rows()[0].required_isolation, IsolationClass::OsSandbox);
 }
 
 async fn direct_runner_fixture(argument: &str) -> (Fixture, Arc<DirectProcessRunner>) {

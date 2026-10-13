@@ -4,7 +4,7 @@ use gitvane_cli::commands::{
     Command,
     flow::{FlowCommand, FlowRunCommand},
 };
-use shared_types::flow::{FlowExecutionState, FlowPackage};
+use shared_types::flow::{FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage};
 use std::process::Command as ProcessCommand;
 
 #[test]
@@ -64,6 +64,14 @@ fn flow_mutations_match_gui_flow_actions() {
 
     let created = run(&["flow", "create", yaml_path]);
     assert_eq!(created["result"]["summary"]["id"], definition.id);
+    let listed = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "list"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("human flow list");
+    assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
+    let listed = String::from_utf8(listed.stdout).expect("UTF-8 flow list");
+    assert!(listed.contains("cli-flow\tCLI flow\tv0\n"), "{listed}");
     let parsed = run(&["flow", "parse", yaml_path]);
     assert_eq!(parsed["result"]["id"], definition.id);
     let rendered = run(&["flow", "render", yaml_path]);
@@ -236,6 +244,94 @@ fn gv_flow_run_start_status_and_stop_preserve_unavailable_execution() {
 }
 
 #[tokio::test]
+async fn flow_run_status_human_output_names_failed_node_and_reason() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("open flow store");
+    workspace_runtime::flows::ensure_builtin(&sql).await.expect("built-in flow");
+    let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let package = FlowPackage {
+        repository_path: directory.path().join("repository").to_str().expect("path").to_owned(),
+        title: "Status probe".to_owned(),
+        brief: "Check failure output".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: None,
+    };
+    let mut execution = workspace_runtime::flow_execution::start(
+        id.clone(),
+        1,
+        workspace_runtime::flows::built_in_definition(),
+        package,
+        1,
+    )
+    .expect("execution");
+    execution.state = FlowExecutionState::Unavailable;
+    execution.current_node_id = "plan".to_owned();
+    execution.events.push(FlowExecutionEvent {
+        sequence: 1,
+        node_id: "plan".to_owned(),
+        state: FlowNodeState::Failed,
+        outcome: Some("agent isolation unavailable".to_owned()),
+        attempt: 1,
+        at_ms: 2,
+    });
+    let plan = execution.nodes.iter_mut().find(|node| node.node_id == "plan").expect("plan node");
+    plan.state = FlowNodeState::Failed;
+    plan.attempts = 1;
+    sql.create_flow_execution(execution).await.expect("save execution");
+    drop(sql);
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "run", "status", &id])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("flow status");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).expect("UTF-8 status");
+    assert!(text.contains("\tplan\tagent isolation unavailable\n"), "{text}");
+    assert!(!text.contains("\\t"), "{text}");
+
+    let sql = store::open_app_sql_store(directory.path()).expect("reopen flow store");
+    let completed_id = shared_types::agent_runtime::AgentRunId::generate()
+        .expect("completed execution id")
+        .to_hex();
+    let mut completed = sql.get_flow_execution(id).await.expect("failed execution");
+    completed.id = completed_id.clone();
+    completed.state = FlowExecutionState::Completed;
+    completed.current_node_id = "cleanup".to_owned();
+    let cleanup =
+        completed.nodes.iter_mut().find(|node| node.node_id == "cleanup").expect("cleanup node");
+    cleanup.state = FlowNodeState::Completed;
+    cleanup.attempts = 1;
+    sql.create_flow_execution(completed).await.expect("save completed execution");
+    let no_reason_id = shared_types::agent_runtime::AgentRunId::generate()
+        .expect("execution without reason id")
+        .to_hex();
+    let mut no_reason = sql.get_flow_execution(id).await.expect("failed execution");
+    no_reason.id = no_reason_id.clone();
+    no_reason.events.last_mut().expect("failed event").outcome = None;
+    let no_reason_revision = no_reason.revision;
+    sql.create_flow_execution(no_reason).await.expect("save execution without reason");
+    drop(sql);
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "run", "status", &completed_id])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("completed flow status");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).expect("UTF-8 completed status");
+    assert!(text.contains("\tCompleted\t"), "{text}");
+    assert!(!text.contains("agent isolation unavailable"), "{text}");
+
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "run", "status", &no_reason_id])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("flow status without reason");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).expect("UTF-8 status without reason");
+    assert_eq!(text, format!("{no_reason_id}\tUnavailable\tr{no_reason_revision}\n"));
+}
+
+#[tokio::test]
 async fn gv_flow_run_stop_cannot_complete_cleanup_for_a_missing_repository() {
     let directory = tempfile::tempdir().expect("flow data directory");
     let sql = store::open_app_sql_store(directory.path()).expect("open flow store");
@@ -270,6 +366,15 @@ async fn gv_flow_run_stop_cannot_complete_cleanup_for_a_missing_repository() {
     assert_eq!(stopped["result"]["state"], "unavailable");
     let saved = run_flow_json(directory.path(), &["flow", "run", "status", &id]);
     assert_eq!(saved["result"]["state"], "unavailable");
+    let revision = saved["result"]["revision"].as_u64().expect("execution revision");
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "run", "status", &id])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("missing repository status");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).expect("UTF-8 missing repository status");
+    assert_eq!(text, format!("{id}\tUnavailable\tr{revision}\n"));
 }
 
 #[tokio::test]

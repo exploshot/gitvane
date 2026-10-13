@@ -1344,6 +1344,12 @@ fn terminal_output_escapes_bidirectional_formatting_characters() {
 }
 
 #[test]
+fn terminal_output_keeps_column_tabs_and_escapes_field_tabs() {
+    assert_eq!(gitvane_cli::output::terminal_safe("flow\tstatus\n"), "flow\tstatus\n");
+    assert_eq!(gitvane_cli::output::terminal_safe_field("untrusted\tvalue"), "untrusted\\tvalue");
+}
+
+#[test]
 fn terminal_output_escapes_flow_name_line_breaks() {
     assert_eq!(
         gitvane_cli::output::terminal_safe_field("deploy\nforged-row\u{001b}[31m"),

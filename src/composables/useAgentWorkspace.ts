@@ -31,6 +31,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
+import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
@@ -176,7 +177,7 @@ watch(() => [surface.value, repository.repoPath, runList.value.map(run => run.ru
 const metricIsolation = computed(() => {
   const counts = new Map<string, number>()
   for (const run of runList.value) {
-    const label = isolationLabel(run.actualIsolation)
+    const label = isolationLabel(run.actualIsolation ?? run.requiredIsolation)
     counts.set(label, (counts.get(label) ?? 0) + 1)
   }
   return [...counts].map(([label, count]) => ({ label, count }))
@@ -453,6 +454,14 @@ async function startAuthor(): Promise<void> {
   authorPending.value = true
   authorMessage.value = null
   try {
+    const status = await commands.getAgentSettingsStatus()
+    if (status.status === 'error') throw status.error
+    const isolation = status.data.effectiveBackend
+    if (isolation === null) {
+      backgroundTasks.warn({ kind: 'agentRuns', repoPath: path,
+        subject: AGENT_RUN_COPY.authorTitle, identityKey: 'isolation' }, AGENT_RUN_COPY.authorIsolationUnavailable)
+      return
+    }
     await startAgentRun({
       runId: crypto.randomUUID().replace(AGENT_AUTHOR_RUN_ID_PATTERN, ''),
       repositoryPath: path,
@@ -461,16 +470,16 @@ async function startAuthor(): Promise<void> {
       displayName: null,
       provider: null,
       ticketRef: null,
-      requiredIsolation: 'microVm',
+      requiredIsolation: isolation,
       input: { instructions: task, contextRefs: [], providerModel: null, accountPin: null },
     })
     instructions.value = ''
     authorTitle.value = ''
     authorMessage.value = AGENT_RUN_COPY.authorStarted
     taskModalOpen.value = false
-  } catch {
+  } catch (error) {
     backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
-      subject: AGENT_RUN_COPY.authorTitle, identityKey: 'start' }, AGENT_RUN_COPY.authorFailed, null)
+      subject: AGENT_RUN_COPY.authorTitle, identityKey: 'start' }, errorMessage(error, AGENT_RUN_COPY.authorFailed), null)
   } finally {
     authorPending.value = false
   }

@@ -439,9 +439,15 @@ async fn unusable_packaged_resources_disable_isolation_like_an_explicit_resource
             RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: Some(bus) },
         )
         .expect("run services survive an unreadable guest image");
-        outcomes.push((runner.is_none(), services.conflict_available()));
+        outcomes.push((
+            runner.is_none(),
+            services.conflict_available(),
+            services.effective_isolation().ok(),
+        ));
     }
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0], outcomes[1]);
-    assert_eq!(outcomes[0], (true, false));
+    let fallback =
+        if agents::os_sandbox::available() { Some(IsolationClass::OsSandbox) } else { None };
+    assert_eq!(outcomes[0], (true, false, fallback));
 }

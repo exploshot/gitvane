@@ -279,26 +279,18 @@ pub fn initialize_run_services(
             services = services.with_micro_vm_runner(Arc::clone(&runner));
             local_check_vm = Some(runner);
         }
-        (
-            Err(Error::MicroVmRefused {
-                reason:
-                    MicroVmRefusal::MissingKvm
-                    | MicroVmRefusal::MissingEntitlement
-                    | MicroVmRefusal::UserNamespaceDenied,
-                ..
-            }),
-            _,
-        ) => {
-            if agents::os_sandbox::available()
-                && services.select_runner(IsolationClass::DirectProcess).is_err()
-            {
-                services = services.with_os_sandbox_runner()?;
-            }
-        }
+        (Err(Error::MicroVmRefused { .. }), _) => {}
         (Ok(()), Ok(None)) => {}
         (Ok(()), Err(error)) | (Err(error), _) => {
             eprintln!("{ISOLATION_UNAVAILABLE}: {error}");
         }
+    }
+    if services.effective_isolation().is_err()
+        && agents::os_sandbox::available()
+        && services.select_runner(IsolationClass::DirectProcess).is_err()
+    {
+        services = services.with_os_sandbox_runner()?;
+        local_check_vm = None;
     }
     Ok((Arc::new(services), local_check_vm))
 }

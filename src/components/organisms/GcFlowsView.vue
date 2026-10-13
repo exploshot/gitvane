@@ -24,7 +24,7 @@ const emit = defineEmits<FlowViewEmit>()
 const workspace = useFlowWorkspace(props, emit)
 provide(flowWorkspaceKey, workspace)
 const { phase, record, draft, query, tab, nameDialog, newName, importOpen, importText,
-  pending, filteredSummaries, dirty, runModalOpen, packageTitle, packageBrief, packagePlan,
+  pending, filteredSummaries, dirty, runModalOpen, packageTitle, packageBrief, packagePlan, packageTargetBranch,
   checkpointPending, refresh, create, importYaml, readImportFile, openFlow, duplicate,
   setArchived, back, startExecution } = workspace
 const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.tab.${id}` }))
@@ -84,7 +84,8 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
       <GcFlowVersions v-else />
       <GcModal :open="runModalOpen" :title="FLOW_COPY.runFlow" @close="runModalOpen = false">
         <GcFlowStartExecution v-model:title="packageTitle" v-model:brief="packageBrief" v-model:plan="packagePlan"
-          :open="runModalOpen" :unavailable="!record.versions.length || !props.repositoryPath || !props.targetBranch || checkpointPending"
+          v-model:target-branch="packageTargetBranch"
+          :open="runModalOpen" :unavailable="!record.versions.length || !props.repositoryPath || checkpointPending"
           @cancel="runModalOpen = false" @start="startExecution" />
       </GcModal>
     </template>

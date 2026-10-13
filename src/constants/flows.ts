@@ -113,6 +113,7 @@ export const FLOW_COPY = {
   filterFailed: 'Failed',
   selectExecution: 'Select an execution to inspect it.',
   startedAt: 'Started',
+  targetBranch: 'Target branch',
   duration: 'Duration',
   nodeTrail: 'Node trail',
   stepTrace: 'Step trace',

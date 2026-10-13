@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "278fc215b6ce766cc526866832f028988db6c6bf",
-  "commandCount": 396,
+  "baselineCommit": "13fa36f4f2ceff798741be804facdaa03d5d12ba",
+  "commandCount": 397,
   "commands": [
     "list_flows",
     "list_flow_executions",
@@ -298,6 +298,7 @@
     "add_worktree",
     "add_detached_worktree",
     "remove_worktree",
+    "remove_worktree_registration",
     "remove_worktree_with_branch",
     "set_worktree_lock",
     "prune_worktrees",
@@ -400,6 +401,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 282507,
-  "sha256": "4e8c2c3c1baa3988aad2509771a0610c1a68716be640afba4a68148ce972639f"
+  "byteLength": 282860,
+  "sha256": "c0ce9faf1fb02d594b47575cf52cc81ca32634383b8f0349c792883d72835d5c"
 }

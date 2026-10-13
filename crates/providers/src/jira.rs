@@ -348,24 +348,21 @@ impl JiraClient {
         };
         if let Some(fields) =
             issue.details.as_mut().and_then(|details| details.custom_fields.as_mut())
+            && !fields.is_empty()
         {
-            if !fields.is_empty() {
-                let (names, truncated) = match self.field_names().await {
-                    Ok(names) => names,
-                    Err(error) => {
-                        return preview_error_outcome(&error, connection_id, issue_id);
-                    }
-                };
-                for field in fields {
-                    if let Some(name) = names.get(&field.name) {
-                        field.name = name.clone();
-                    }
+            let (names, truncated) = match self.field_names().await {
+                Ok(names) => names,
+                Err(error) => {
+                    return preview_error_outcome(&error, connection_id, issue_id);
                 }
-                if truncated {
-                    if let Some(details) = issue.details.as_mut() {
-                        details.partial = true;
-                    }
+            };
+            for field in fields {
+                if let Some(name) = names.get(&field.name) {
+                    field.name = name.clone();
                 }
+            }
+            if truncated && let Some(details) = issue.details.as_mut() {
+                details.partial = true;
             }
         }
         Ok(TrackerIssueOutcome::Found { issue: Box::new(issue) })

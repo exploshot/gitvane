@@ -82,6 +82,9 @@ const FEEDBACK_TIME: i64 = 1;
 const STATE_POLL: Duration = Duration::from_millis(20);
 const STATE_DEADLINE: Duration = Duration::from_secs(10);
 const FLOW_REVIEW_OUTPUT: &str = r#"{"dependencyAudit":"No dependencies changed.","apiAudit":"Independent files.","suggestions":[]}"#;
+const FLOW_RETRY_TASK: &str = "revise fixture";
+const FLOW_RETRY_REVIEW_COUNT: usize = 2;
+const FLOW_RETRY_AUTHOR_COUNT: usize = 2;
 const FLOW_TASKS: [&str; 3] = ["first", "second", "third"];
 const FLOW_DEADLINE: Duration = Duration::from_secs(30);
 const FLOW_CHECK_NAME: &str = "fixture-check";
@@ -425,6 +428,8 @@ fn commit_in_worktree(path: &Path, content: &str) {
 struct FlowAuthorRunner {
     active: Arc<AtomicUsize>,
     peak: Arc<AtomicUsize>,
+    retry_review: bool,
+    reviews: Arc<AtomicUsize>,
 }
 
 impl AgentRunner for FlowAuthorRunner {
@@ -435,36 +440,54 @@ impl AgentRunner for FlowAuthorRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let active = Arc::clone(&self.active);
         let peak = Arc::clone(&self.peak);
+        let retry_review = self.retry_review;
+        let reviews = Arc::clone(&self.reviews);
         Box::pin(async move {
             let reviewer = context.task.starts_with(REVIEW_TASK_PREFIX);
             if !reviewer {
                 let count = active.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(count, Ordering::SeqCst);
-                assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
-                let file_name = format!("task-{}.txt", context.run_id.to_hex());
-                let repository = Repository::open(&context.worktree.canonical_path)
-                    .expect("flow author worktree");
-                std::fs::write(
-                    context.worktree.canonical_path.join(&file_name),
-                    file_name.as_bytes(),
-                )
-                .expect("write independent task");
-                let mut index = repository.index().expect("flow author index");
-                index.add_path(Path::new(&file_name)).expect("stage independent task");
-                index.write().expect("write author index");
-                let tree = repository
-                    .find_tree(index.write_tree().expect("author tree ID"))
-                    .expect("author tree");
-                let parent = repository
-                    .head()
-                    .expect("author HEAD")
-                    .peel_to_commit()
-                    .expect("author parent");
-                let signature =
-                    Signature::now("Flow fixture", "flow@example.test").expect("flow signature");
-                repository
-                    .commit(Some("HEAD"), &signature, &signature, &file_name, &tree, &[&parent])
-                    .expect("commit independent task");
+                if retry_review {
+                    if context.task.starts_with(REVISION_AUTHOR_PREFIX) {
+                        assert!(
+                            context
+                                .input
+                                .instructions()
+                                .as_str()
+                                .contains("Check the revised behavior.")
+                        );
+                        commit_in_worktree(&context.worktree.canonical_path, REVISION_CONTENT);
+                    } else {
+                        assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
+                        commit_in_worktree(&context.worktree.canonical_path, AUTHOR_CONTENT);
+                    }
+                } else {
+                    assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
+                    let file_name = format!("task-{}.txt", context.run_id.to_hex());
+                    let repository = Repository::open(&context.worktree.canonical_path)
+                        .expect("flow author worktree");
+                    std::fs::write(
+                        context.worktree.canonical_path.join(&file_name),
+                        file_name.as_bytes(),
+                    )
+                    .expect("write independent task");
+                    let mut index = repository.index().expect("flow author index");
+                    index.add_path(Path::new(&file_name)).expect("stage independent task");
+                    index.write().expect("write author index");
+                    let tree = repository
+                        .find_tree(index.write_tree().expect("author tree ID"))
+                        .expect("author tree");
+                    let parent = repository
+                        .head()
+                        .expect("author HEAD")
+                        .peel_to_commit()
+                        .expect("author parent");
+                    let signature = Signature::now("Flow fixture", "flow@example.test")
+                        .expect("flow signature");
+                    repository
+                        .commit(Some("HEAD"), &signature, &signature, &file_name, &tree, &[&parent])
+                        .expect("commit independent task");
+                }
             }
             let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
             let (status, _) = watch::channel(RunnerLiveness::Alive);
@@ -480,10 +503,15 @@ impl AgentRunner for FlowAuthorRunner {
                     active.fetch_sub(1, Ordering::SeqCst);
                 }
                 if reviewer {
+                    let output = if retry_review && reviews.fetch_add(1, Ordering::SeqCst) == 0 {
+                        REVIEW_OUTPUT
+                    } else {
+                        FLOW_REVIEW_OUTPUT
+                    };
                     sender
                         .send(SessionEvent::Stdout {
                             sequence: EXIT_SEQUENCE,
-                            bytes: FLOW_REVIEW_OUTPUT
+                            bytes: output
                                 .as_bytes()
                                 .to_vec()
                                 .try_into()
@@ -1288,6 +1316,183 @@ fn live_flow_runs_authors_concurrently_and_delivers_three_pull_requests() {
 }
 
 #[test]
+fn live_flow_retries_review_feedback_before_approved_delivery_and_cleanup() {
+    run_live_flow_test(retry_review_feedback_and_deliver);
+}
+
+async fn retry_review_feedback_and_deliver() {
+    let scratch = tempfile::tempdir().expect("flow scratch");
+    let path = scratch.path().join("repository");
+    let mut options = RepositoryInitOptions::new();
+    options.initial_head("workspace");
+    let repository = Repository::init_opts(&path, &options).expect("flow repository");
+    std::fs::write(path.join(FILE), BASE_CONTENT).expect("base file");
+    let mut index = repository.index().expect("base index");
+    index.add_path(Path::new(FILE)).expect("stage base");
+    index.write().expect("write base index");
+    let tree = repository.find_tree(index.write_tree().expect("base tree ID")).expect("base tree");
+    let signature = Signature::now("Flow fixture", "flow@example.test").expect("flow signature");
+    let base = repository
+        .commit(Some("HEAD"), &signature, &signature, "base", &tree, &[])
+        .expect("base commit");
+    let base_commit = repository.find_commit(base).expect("base branch commit");
+    repository.branch("main", &base_commit, false).expect("target branch");
+    let path = path.canonicalize().expect("canonical repository");
+    let repository_path = path.to_str().expect("repository path").to_owned();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("flow store"));
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("flow leases"),
+    );
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(HOST_PROGRAM),
+            Vec::<OsString>::new(),
+            Vec::new(),
+        )
+        .expect("host profile");
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let reviews = Arc::new(AtomicUsize::new(0));
+    let services = Arc::new(
+        RunServices::new(
+            scope,
+            Arc::clone(&store),
+            GitScheduler::new(Default::default()).unwrap(),
+            leases,
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )
+        .expect("flow run services")
+        .with_runner_for_test(Arc::new(FlowAuthorRunner {
+            active: Arc::new(AtomicUsize::new(0)),
+            peak: Arc::new(AtomicUsize::new(0)),
+            retry_review: true,
+            reviews: Arc::clone(&reviews),
+        })),
+    );
+    services.reconcile().await.expect("flow startup reconciliation");
+    let common =
+        git_engine::repository_identity(&repository_path).expect("check repository identity");
+    store
+        .put_local_check_definition(
+            LocalRepositoryIdentity::new(common.to_str().expect("check identity path")),
+            LocalCheckDefinition {
+                name: FLOW_CHECK_NAME.to_owned(),
+                program: FLOW_CHECK_PROGRAM.to_owned(),
+                args: Vec::new(),
+                timeout_secs: FLOW_CHECK_TIMEOUT_SECS,
+            },
+        )
+        .await
+        .expect("check definition");
+    let guest: Arc<dyn LocalCheckGuest> = Arc::new(super::local_checks::FakeGuest::passing());
+    let runner =
+        Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&store), Some(guest)));
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let package = FlowPackage {
+        repository_path: repository_path.clone(),
+        title: TITLE.to_owned(),
+        brief: INSTRUCTIONS.to_owned(),
+        target_branch: "refs/heads/main".to_owned(),
+        plan: Some(vec![FLOW_RETRY_TASK.to_owned()]),
+    };
+    let review = tokio::time::timeout(
+        FLOW_DEADLINE,
+        service.start(built_in_definition().id, FLOW_DEFINITION_VERSION, package),
+    )
+    .await
+    .expect("review deadline")
+    .expect("start retry flow");
+    assert_waiting_review(&review, store.as_ref()).await;
+    assert_eq!(reviews.load(Ordering::SeqCst), FLOW_RETRY_REVIEW_COUNT);
+    let authors = review.nodes.iter().find(|entry| entry.node_id == "implement").expect("authors");
+    assert_eq!(authors.attempts as usize, FLOW_RETRY_AUTHOR_COUNT);
+    assert_eq!(authors.agent_run_ids.len(), FLOW_RETRY_AUTHOR_COUNT);
+    assert_eq!(authors.local_pull_request_ids.len(), FLOW_RETRY_AUTHOR_COUNT);
+    assert_eq!(authors.local_pull_request_ids[0], authors.local_pull_request_ids[1]);
+    let review_node =
+        review.nodes.iter().find(|entry| entry.node_id == "review").expect("review node");
+    assert_eq!(review_node.review_verdicts.len(), FLOW_RETRY_REVIEW_COUNT);
+    assert!(review_node.review_verdicts[0].starts_with("changes_needed:"));
+    assert!(review_node.review_verdicts[1].starts_with("accepted:"));
+    assert!(review.events.iter().any(|event| {
+        event.node_id == "review" && event.outcome.as_deref() == Some("changes_needed")
+    }));
+    let target_before = repository.find_reference("refs/heads/main").expect("target before");
+    assert_eq!(target_before.target(), Some(base));
+    let delivery =
+        tokio::time::timeout(FLOW_DEADLINE, service.approve(review.id.clone(), review.revision))
+            .await
+            .expect("review approval deadline")
+            .expect("approve review");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    assert_eq!(
+        delivery.nodes.iter().find(|entry| entry.node_id == "harvest").expect("harvest").state,
+        shared_types::flow::FlowNodeState::Completed
+    );
+    let gate = delivery.nodes.iter().find(|entry| entry.node_id == "integrate").expect("gate");
+    assert_eq!(gate.gate_results.len(), 1);
+    assert_eq!(gate.gate_results[0], format!("{:?}", LocalCheckVerdict::Green));
+    assert_eq!(
+        repository.find_reference("refs/heads/main").expect("unmerged target").target(),
+        Some(base)
+    );
+    let completed = tokio::time::timeout(
+        FLOW_DEADLINE,
+        service.approve(delivery.id.clone(), delivery.revision),
+    )
+    .await
+    .expect("delivery approval deadline")
+    .expect("approve delivery");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    assert_eq!(
+        completed.nodes.iter().find(|entry| entry.node_id == "cleanup").expect("cleanup").state,
+        shared_types::flow::FlowNodeState::Completed
+    );
+    let id =
+        LocalPullRequestId::parse(&authors.local_pull_request_ids[1]).expect("pull request ID");
+    let OpenLocalPullRequestOutcome::Found(pull_request) =
+        open_local_pull_request(&repository_path, &id).expect("delivered pull request")
+    else {
+        panic!("delivered pull request missing");
+    };
+    assert_eq!(pull_request.state, LocalPullRequestState::Merged);
+    let target = repository.find_reference("refs/heads/main").expect("target after");
+    assert_ne!(target.target(), Some(base));
+    let target_tree = target.peel_to_tree().expect("delivered tree");
+    let blob = target_tree.get_name(FILE).expect("delivered file");
+    let content = repository.find_blob(blob.id()).expect("delivered blob");
+    assert_eq!(content.content(), REVISION_CONTENT.as_bytes());
+    for run_id in &authors.agent_run_ids {
+        let run_id = AgentRunId::try_from(run_id.clone()).expect("author ID");
+        let run = services.get(run_id).await.expect("cleaned author");
+        assert_eq!(run.disposition, WorktreeDisposition::Removed);
+        assert!(!Path::new(run.worktree_path.as_deref().expect("author path")).exists());
+    }
+    assert_eq!(
+        store.get_flow_execution(completed.id.clone()).await.expect("persisted flow"),
+        completed
+    );
+}
+
+#[test]
 fn failed_author_cancels_concurrent_authors_and_preserves_flow_failure() {
     run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(false));
 }
@@ -1632,7 +1837,12 @@ async fn deliver_three_independent_author_pull_requests() {
             launch,
         )
         .expect("flow run services")
-        .with_runner_for_test(Arc::new(FlowAuthorRunner { active, peak: Arc::clone(&peak) })),
+        .with_runner_for_test(Arc::new(FlowAuthorRunner {
+            active,
+            peak: Arc::clone(&peak),
+            retry_review: false,
+            reviews: Arc::new(AtomicUsize::new(0)),
+        })),
     );
     services.reconcile().await.expect("flow startup reconciliation");
     let runner = Arc::new(LiveFlowRunner::new(services, Arc::clone(&store), None));

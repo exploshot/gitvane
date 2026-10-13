@@ -1344,6 +1344,10 @@ impl FakeGuest {
     pub(super) fn hanging() -> Self {
         Self::new(Some(GUEST_PROGRAM), Mode::Hang)
     }
+
+    pub(super) fn passing() -> Self {
+        Self::new(Some(GUEST_PROGRAM), Mode::Exit)
+    }
 }
 
 impl LocalCheckGuest for FakeGuest {

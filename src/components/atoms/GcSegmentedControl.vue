@@ -1,6 +1,9 @@
 <script setup lang="ts" generic="T extends string">
-import { ref, useId, watch } from 'vue'
+import { inject, ref, useId, watch } from 'vue'
+import type { Ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import { FORM_FIELD_HINT_ID } from '@/constants/formField'
+const hintId = inject<Ref<string | undefined> | undefined>(FORM_FIELD_HINT_ID, undefined)
 const props = withDefaults(defineProps<{ label: string; modelValue: T; options: readonly { value: T; label: string; disabled?: boolean; dataUi?: string; dataIntegrationOption?: string; dataStackImportMembershipOption?: string; status?: 'available' | 'missing'; statusLabel?: string; hint?: string; description?: string }[]; disabled?: boolean; selectionRole?: 'group' | 'radiogroup'; layout?: 'inline' | 'equal' | 'stacked'; nativeRadio?: boolean }>(), { selectionRole: 'group', layout: 'inline', nativeRadio: false })
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 const group = ref<HTMLElement | null>(null)
@@ -36,7 +39,7 @@ function onKeydown(event: KeyboardEvent): void {
     <span v-for="option in options" :key="option.value" :title="option.statusLabel" :data-integration-option="option.dataIntegrationOption">
       <label v-if="nativeRadio" class="gc-segmented-radio" :class="{ 'gc-segmented-radio--selected': modelValue === option.value }">
         <input type="radio" :name="radioName" :value="option.value" :checked="modelValue === option.value"
-          :data-segment-value="option.value"
+          :data-segment-value="option.value" :aria-describedby="hintId"
           :disabled="disabled || option.disabled" :data-stack-import-membership-option="option.dataStackImportMembershipOption"
           @change="emit('update:modelValue', option.value)">
         <span>{{ option.label }}<small v-if="option.description">{{ option.description }}</small></span>
@@ -45,7 +48,7 @@ function onKeydown(event: KeyboardEvent): void {
         :aria-pressed="selectionRole === 'group' ? modelValue === option.value : undefined"
         :aria-checked="selectionRole === 'radiogroup' ? modelValue === option.value : undefined"
         :tabindex="selectionRole === 'radiogroup' ? (modelValue === option.value ? 0 : -1) : undefined"
-        :aria-description="option.hint" :title="option.hint ?? option.statusLabel"
+        :aria-describedby="hintId" :aria-description="option.hint" :title="option.hint ?? option.statusLabel"
         :data-segment-value="option.value" :data-ui="option.dataUi"
         :data-integration-option="option.dataIntegrationOption"
         :data-stack-import-membership-option="option.dataStackImportMembershipOption"

@@ -86,6 +86,24 @@ describe('GcSettingsEngine', () => {
     expect(wrapper.findAll('select[aria-label="Remote"] option')).toHaveLength(3)
   })
 
+  it('associates the push button with the current row instructions', async () => {
+    const { wrapper } = mountEngine()
+    await flushPromises()
+    const push = wrapper.get('[data-settings-engine-push]')
+    const description = push.element.closest('.gc-settings-row')?.querySelector('.gc-settings-description')
+    expect(description?.textContent).toBe(SETTINGS_ENGINE_COPY.pushHint)
+    expect(description?.id).toBeTruthy()
+    expect(push.attributes('aria-describedby')).toBe(description?.id)
+
+    const detached = mountEngine({ status: { head, headSha: head, detached: true, entries: [] }, branches: [localBranch(false)] }).wrapper
+    await flushPromises()
+    const detachedPush = detached.get('[data-settings-engine-push]')
+    const detachedDescription = detachedPush.element.closest('.gc-settings-row')?.querySelector('.gc-settings-description')
+    expect(detachedDescription?.textContent).toBe(SETTINGS_ENGINE_COPY.detachedHint)
+    expect(detachedDescription?.id).toBeTruthy()
+    expect(detachedPush.attributes('aria-describedby')).toBe(detachedDescription?.id)
+  })
+
   it('renders only the sanitized URL returned by the engine', async () => {
     const credentials = 'https://marc:secret-token@forge.example/repo.git'
     mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ ...origin, url: credentials }] })

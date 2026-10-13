@@ -14,7 +14,7 @@ EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 3),
     'crates/git-engine': ('git-engine', 156),
     'crates/store': ('store', 114),
-    'src-tauri': ('ngg', 84),
+    'src-tauri': ('ngg', 85),
     'crates/providers': ('providers', 53),
     'crates/shared-types': ('shared-types', 61),
     'crates/workspace-runtime': ('workspace-runtime', 80),
@@ -198,7 +198,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
 
     def test_runtime_population_rejects_a_missing_required_name_at_the_expected_count(self):
         names = population.REQUIRED_TEST_NAMES['git-engine']
-        self.assertEqual(len(names), 5)
+        self.assertEqual(len(names), 7)
         output = 'unrelated::test: test\n1 test, 0 benchmarks\n'
         with patch.object(population, 'cargo', return_value=output):
             with patch.dict(population.CONSOLIDATED_TESTS, {'git-engine': ('integration', 1)}):

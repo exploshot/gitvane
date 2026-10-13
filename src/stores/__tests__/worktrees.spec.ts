@@ -2,7 +2,7 @@ import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { worktreeError } from '@/composables/useWorktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -10,7 +10,7 @@ import type { IpcError, RepositoryStatus, Result, Worktree, WorktreeState } from
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), addWorktree: vi.fn(),
-  removeWorktree: vi.fn(), pruneWorktrees: vi.fn(), listAgentWorktreeLeases: vi.fn(),
+  removeWorktree: vi.fn(), removeWorktreeRegistration: vi.fn(), pruneWorktrees: vi.fn(), listAgentWorktreeLeases: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -45,6 +45,7 @@ beforeEach(() => {
   }))
   commands.addWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
+  commands.removeWorktreeRegistration.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [stale] })
   commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
@@ -312,7 +313,8 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.length).toBeGreaterThan(1)
     await store.loadLazyWorktreeStatuses()
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
-    expect(store.worktreeRows[0]?.error).toEqual({ code: 'worktree_not_a_working_tree', message: WORKTREE_UNAVAILABLE_REASON_COPY.missing })
+    expect(store.worktreeRows[0]?.error).toBeNull()
+    expect(store.worktreeRows[0]?.worktree.unavailableReason).toBe('missing')
     expect(useMessagesStore().items).toHaveLength(0)
     expect(store.worktreeRows[1]?.error?.code).toBe('validation')
     expect(store.worktreeRows[2]?.error).toEqual({ code: 'worktree', message: WORKTREE_COPY.unavailable })

@@ -321,7 +321,7 @@ def populate(lane):
         consolidated[package] = (target, len(names))
         digests[package] = digest(names, package)
         all_names[package] = names
-        if package in ('ngg', 'workspace-runtime'):
+        if package in ('git-engine', 'ngg', 'workspace-runtime'):
             macos_names = target_tests(source, 'aarch64-apple-darwin', features)
             if not macos_names or len(set(macos_names)) != len(macos_names):
                 raise ValueError(f'{package}/macos: empty or duplicate test names')

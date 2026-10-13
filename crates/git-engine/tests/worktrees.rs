@@ -1721,6 +1721,71 @@ fn prune_replays_recorded_admin_removal_before_and_after_admin_rename() {
 
 #[cfg(unix)]
 #[test]
+fn prune_replays_registration_only_removal_with_inaccessible_checkout() {
+    let crash_points = [false, true];
+    assert_eq!(crash_points.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD);
+    for access_restored in [false, true] {
+        for admin_staged in crash_points {
+            let fixture =
+                build_fixture(&format!("registration-only-admin-{access_restored}-{admin_staged}"));
+            let outside = tempfile::tempdir().expect("outside parent must be created");
+            let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
+            let removal = recorded_removal_at(&fixture, checkout.to_str().unwrap());
+            std::fs::remove_file(&removal.marker).expect("checkout record must be removed");
+            std::fs::remove_dir(&removal.staging).expect("empty staging must be removed");
+            let marker =
+                removal.marker.parent().unwrap().join(removal.staged_admin.file_name().unwrap());
+            let record = serde_json::json!({
+                "version": REMOVAL_RECORD_VERSION,
+                "checkout": removal.checkout,
+                "admin": removal.admin,
+                "staged_admin": removal.staged_admin,
+                "admin_identity": removal_identity(&removal.admin),
+                "registration_only": true,
+            });
+            std::fs::write(&marker, serde_json::to_vec(&record).unwrap())
+                .expect("registration record must be written");
+            if admin_staged {
+                std::fs::rename(&removal.admin, &removal.staged_admin)
+                    .expect("admin must be staged");
+            }
+            let mut denied = Some(RestorePermissions::deny(removal.checkout.clone()));
+            if access_restored {
+                drop(denied.take());
+            }
+
+            let result =
+                git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must recover");
+
+            assert_eq!(
+                result.recovered_staged_paths,
+                vec![removal.staged_admin.to_str().unwrap().to_owned()]
+            );
+            assert!(result.unrecovered_staged_paths.is_empty());
+            assert!(!marker.exists());
+            assert_eq!(removal.admin.exists(), access_restored);
+            assert!(!removal.staged_admin.exists());
+            drop(denied);
+            assert!(removal.checkout.is_dir(), "registration recovery must preserve checkout");
+            let records = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
+            let expected_count = if access_restored {
+                EXPECTED_WORKTREE_COUNT_AFTER_ADD
+            } else {
+                EXPECTED_PRUNED_WORKTREE_COUNT
+            };
+            assert_eq!(records.len(), expected_count);
+            if access_restored {
+                assert!(records.iter().any(|record| {
+                    record.path == removal.checkout.to_str().unwrap()
+                        && record.unavailable_reason.is_none()
+                }));
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn prune_reports_a_symlinked_recovery_directory_without_reading_its_markers() {
     let fixture = build_fixture("symlinked-removal-recovery");
     let outside = tempfile::tempdir().expect("outside directory must be created");

@@ -13,6 +13,7 @@ const LIST_ABOUT: &str = "List worktrees";
 const ADD_ABOUT: &str = "Add a linked worktree";
 const ADD_DETACHED_ABOUT: &str = "Add a detached worktree at a commit";
 const REMOVE_ABOUT: &str = "Remove a linked worktree";
+const REMOVE_REGISTRATION_ABOUT: &str = "Remove an inaccessible worktree registration";
 const PRUNE_ABOUT: &str = "Prune missing worktrees and recover recorded removals";
 const LOCK_ABOUT: &str = "Lock a worktree against removal";
 const UNLOCK_ABOUT: &str = "Unlock a worktree";
@@ -21,6 +22,7 @@ const LIST_COMMAND: &str = "worktree.list";
 const ADD_COMMAND: &str = "worktree.add";
 const ADD_DETACHED_COMMAND: &str = "worktree.add-detached";
 const REMOVE_COMMAND: &str = "worktree.remove";
+const REMOVE_REGISTRATION_COMMAND: &str = "worktree.remove-registration";
 const PRUNE_COMMAND: &str = "worktree.prune";
 const UNRECOVERED_STAGING_PATH: &str = "Unrecovered staging path";
 const RECOVERED_STAGED_DIRECTORY: &str = "Recovered staged directory";
@@ -68,6 +70,11 @@ pub enum WorktreeCommand {
         #[arg(help = "Force removal; repeat for a locked worktree", short = 'f', long, action = clap::ArgAction::Count)]
         force: u8,
     },
+    #[command(about = REMOVE_REGISTRATION_ABOUT)]
+    RemoveRegistration {
+        #[arg(help = "Inaccessible worktree directory to unregister", value_parser = crate::parse_text)]
+        path: String,
+    },
     #[command(about = PRUNE_ABOUT)]
     Prune,
     #[command(about = LOCK_ABOUT)]
@@ -100,6 +107,7 @@ pub async fn run(
         WorktreeCommand::Remove { path, with_branch, force } => {
             remove(target, path, with_branch, force).await
         }
+        WorktreeCommand::RemoveRegistration { path } => remove_registration(target, path).await,
         WorktreeCommand::Prune => prune(target).await,
         WorktreeCommand::Lock { path, reason } => lock(target, path, reason).await,
         WorktreeCommand::Unlock { path } => unlock(target, path).await,
@@ -269,6 +277,20 @@ async fn remove(
         views::sanitize(&branch_name)
     );
     Output::new(REMOVE_COMMAND, &result, human)
+}
+
+async fn remove_registration(target: &Target, path: String) -> Result<Output, Failure> {
+    let worktree_path = target.worktree_path_argument(&path)?;
+    let result = target
+        .mutate(MutationOperation::RemoveWorktreeRegistration { worktree_path })
+        .await
+        .map_err(|err| echo_worktree_argument(err, &path))?;
+    let MutationResult::RemoveWorktree(state) = &result else {
+        return Err(result_mismatch(REMOVE_REGISTRATION_COMMAND));
+    };
+    let human =
+        format!("Removed worktree registration {}\n", views::sanitize(&state.worktree.path));
+    Output::new(REMOVE_REGISTRATION_COMMAND, &result, human)
 }
 
 fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {

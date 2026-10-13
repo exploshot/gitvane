@@ -25,7 +25,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 77),
-    'git-engine': ('git_engine_integration', 2206),
+    'git-engine': ('git_engine_integration', 2209),
     'agents': ('agents_integration', 325),
     'gitvane-core': ('issue_tracker_origin', 29),
     'store': ('store_integration', 1000),
@@ -34,9 +34,9 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 29),
     'shared-types': ('shared_types_integration', 431),
     'workspace-runtime': ('workspace_runtime_integration', 1110),
-    'gitvane-cli': ('gitvane_cli_integration', 1265),
+    'gitvane-cli': ('gitvane_cli_integration', 1266),
 }
-MACOS_CONSOLIDATED_TESTS = {'ngg': 614, 'workspace-runtime': 1112}
+MACOS_CONSOLIDATED_TESTS = {'git-engine': 2206, 'ngg': 614, 'workspace-runtime': 1113}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -51,8 +51,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 342
-TOOLS_CI_TEST_DIGEST = 'cd41db2e2b9170437c8ac9e9c44422ad25f00fbfda89d0ec364796473fb713a0'
+TOOLS_CI_TEST_COUNT = 345
+TOOLS_CI_TEST_DIGEST = '529c2ec1a44dc203bd0c4874a06827296c822b3b911cb4db596705b5fcd7ad3d'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -73,7 +73,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1129)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
-    'git-engine': 'f52e9a06ccc47fbfed6a90ae9660c0dae4c722623b901623385196c8af49f653',
+    'git-engine': 'd842f9b35c5309eb4d63c490a3b0e87a6694acf7a498608fae5db165fa33a9c6',
     'agents': 'f036f291c1cc3d24348b98ece602d22292cc54b19675c91227289848fcaf7fab',
     'ngg': '72aeb3d248cd7ba476cbb2ccd6a6ce112e7ac6313ed683b2c2c00c151a64e870',
     'gitvane-core': '58f35c144b2f16db5c42158042cc42f4c474674db17327a4688e95a42ed6e5e1',
@@ -94,12 +94,12 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': 'c4734c072acb1c542a5821e2f735fab51c7c0beae5fae0659ec369fc23ccbe55',
     'workspace-runtime': '8bc629f3fa610d29cd6904d257bdd612c7d390c6132b762c01487563afcc34f7',
     'workspace-runtime+lease-test-support': 'ffa30ca3431f963e00aa2e8a60464b58e3806e092005e5057edc667f0742c362',
-    'gitvane-cli': 'f9529e5196ec696ccf8b5c66bcbfacd3c0723c8600f53f9975836b3a61d4fdc0',
+    'gitvane-cli': '790ecc82ff9d7d3d25bcb223e514cd96023cba0d0ca4a9e1406f8c6335254710',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
-MACOS_NAME_DIGESTS = {'ngg': 'd3456cc22862322e3c9ac0962e7c6c4281929911ce917a6beb5444f5af77b899', 'workspace-runtime': '758918be3001592593532c186b1733eec0c94154f0a45548a383ba8f965d55ba'}
+MACOS_NAME_DIGESTS = {'git-engine': '8a74ada6fac5fe35d6d89408ec8a60fdcf85d36afebeeddf66c6910d0d960aa8', 'ngg': 'd3456cc22862322e3c9ac0962e7c6c4281929911ce917a6beb5444f5af77b899', 'workspace-runtime': 'a8ca22e22400d5709591bac7e9a17ea04b20491556c01f44e17159afaf368a00'}
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2205),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2208),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 999),
 }
 REQUIRED_TEST_NAMES = {
@@ -109,6 +109,9 @@ REQUIRED_TEST_NAMES = {
         'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
         'conflicts::resolve_started_merge_accepts_ours_and_continues',
         'conflicts::resolve_started_merge_accepts_theirs_and_continues',
+        'change_token::worktree_lifecycle_invalidates_the_token_while_linked_content_edits_do_not',
+        'change_token::registration_removal_preserves_accessible_checkout_with_unreadable_gitlink',
+        'worktrees::prune_replays_registration_only_removal_with_inaccessible_checkout',
     ),
 }
 
@@ -293,8 +296,12 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     arguments.extend(['--test', target, '--', '--list'])
     if skip is not None:
         arguments.extend(['--skip', skip])
-    if sys.platform == 'darwin':
-        expected = MACOS_CONSOLIDATED_TESTS.get(package, expected)
+    if sys.platform == 'darwin' and package in MACOS_CONSOLIDATED_TESTS:
+        expected = MACOS_CONSOLIDATED_TESTS[package]
+        if skip is not None:
+            unfiltered = CONSOLIDATED_TESTS[package][1]
+            filtered = FILTERED_TESTS[package][1]
+            expected -= unfiltered - filtered
     output = cargo(arguments, launcher)
     names = DISCOVERED_TEST.findall(output)
     summaries = DISCOVERED_SUMMARY.findall(output)

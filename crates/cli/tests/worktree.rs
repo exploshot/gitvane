@@ -963,6 +963,11 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
     assert_eq!(reply["message"], expected_message);
     assert!(Path::new(&path).exists());
 
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove-registration", &path]);
+    assert_ne!(exit, 0);
+    assert_failure(&reply, "worktree", "internal");
+    assert!(Path::new(&path).exists());
+
     let stock = Command::new("git")
         .arg("-C")
         .arg(&fixture.path)
@@ -978,6 +983,43 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.remove", "removeWorktree");
     assert!(!Path::new(&path).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_remove_registration_preserves_a_permission_denied_checkout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const INACCESSIBLE_DIRECTORY_MODE: u32 = 0o000;
+    const READABLE_DIRECTORY_MODE: u32 = 0o755;
+
+    let fixture = common::repository();
+    let parent = fixture.temp.path().join("denied-parent");
+    std::fs::create_dir(&parent).unwrap();
+    let checkout = parent.join("denied-linked");
+    let path = checkout.to_str().unwrap();
+    let (exit, added) = json_in(&fixture.path, ["worktree", "add", path]);
+    assert_eq!(exit, 0, "{added}");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let expected_population = repo.worktrees().unwrap().len() + 1;
+    assert!(expected_population > 1);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(INACCESSIBLE_DIRECTORY_MODE))
+        .unwrap();
+
+    let (exit, listed) = json_in(&fixture.path, ["worktree", "list"]);
+    assert_eq!(exit, 0, "{listed}");
+    let rows = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(rows.len(), expected_population);
+    let denied = rows.iter().find(|row| row["path"] == path).unwrap();
+    assert_eq!(denied["unavailableReason"], "permissionDenied");
+
+    let (exit, removed) = json_in(&fixture.path, ["worktree", "remove-registration", path]);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(READABLE_DIRECTORY_MODE))
+        .unwrap();
+    assert_eq!(exit, 0, "{removed}");
+    assert_success(&removed, "worktree.remove-registration", "removeWorktree");
+    assert!(checkout.is_dir());
+    assert_eq!(repo.worktrees().unwrap().len() + 1, expected_population - 1);
 }
 
 #[test]

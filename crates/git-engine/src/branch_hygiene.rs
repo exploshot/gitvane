@@ -218,7 +218,10 @@ pub fn classify_local_branch(
         BranchListing::Listed(current_branch) => {
             if current_branch.tip == base_tip {
                 for worktree in list_worktrees(repo_path)? {
-                    if worktree.prunable || worktree.branch_name.as_deref() != Some(branch_name) {
+                    if worktree.prunable
+                        || worktree.unavailable_reason.is_some()
+                        || worktree.branch_name.as_deref() != Some(branch_name)
+                    {
                         continue;
                     }
                     if open_repository(&worktree.path)?.is_worktree() {
@@ -1019,7 +1022,8 @@ fn worktree_bindings(
         let Some(branch_name) = worktree.branch_name.clone() else {
             continue;
         };
-        let outcome = worktree_cleanliness(&worktree.path, worktree.prunable);
+        let outcome =
+            worktree_cleanliness(&worktree.path, worktree.prunable, worktree.unavailable_reason);
         let is_main = if outcome.cleanliness == BranchWorktreeCleanliness::Unavailable {
             false
         } else {
@@ -1049,11 +1053,15 @@ struct WorktreeCleanlinessOutcome {
     unavailable_reason: Option<String>,
 }
 
-fn worktree_cleanliness(worktree_path: &str, prunable: bool) -> WorktreeCleanlinessOutcome {
-    if prunable {
+fn worktree_cleanliness(
+    worktree_path: &str,
+    prunable: bool,
+    unavailable_reason: Option<shared_types::WorktreeUnavailableReason>,
+) -> WorktreeCleanlinessOutcome {
+    if prunable || unavailable_reason.is_some() {
         return WorktreeCleanlinessOutcome {
             cleanliness: BranchWorktreeCleanliness::Unavailable,
-            unavailable_reason: None,
+            unavailable_reason: unavailable_reason.map(|reason| format!("{reason:?}")),
         };
     }
     let result = open_repository(worktree_path)

@@ -5,11 +5,12 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { useMessagesStore } from '@/stores/messages'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
-import { useToastStore } from '@/stores/toasts'
 
 export const PR_FACT_REFRESH_EVENT = 'pr-facts-refreshed'
-const PR_FACT_REFRESH_ERROR_TOAST_KEY = 'pr-fact-refresh-error'
+const PR_FACT_REFRESH_ERROR_KEY = 'pr-fact-refresh-error'
+const PR_FACT_REFRESH_LISTENER_SUBJECT = 'listener'
 
 export interface PrFactRefreshEvent {
   providerAccountId: string
@@ -35,7 +36,14 @@ export function usePullRequestFactRefresh(): Promise<void> {
   const dashboard = usePullRequestDashboardStore()
   const inbox = usePullRequestInboxStore()
   const views = useSavedPrViewsStore()
-  const toasts = useToastStore()
+  const messages = useMessagesStore()
+  const reportFailure = (subject: string, outcome: 'syncFailed' | 'targetListingFailed' | 'listener', errorCode?: string): void => {
+    const failureSubject = JSON.stringify([subject, outcome, errorCode ?? null])
+    messages.add({ key: `${PR_FACT_REFRESH_ERROR_KEY}:${failureSubject}`,
+      identity: { kind: 'pr-fact-refresh', subject: failureSubject },
+      failure: errorCode === undefined ? undefined : { kind: 'pr-fact-refresh', code: errorCode },
+      severity: 'error', source: PR_DASHBOARD_COPY.heading, text: PR_DASHBOARD_COPY.syncError }, { toast: false })
+  }
   let alive = true
   let unlisten: (() => void) | undefined
   let listenerReady!: () => void
@@ -46,7 +54,10 @@ export function usePullRequestFactRefresh(): Promise<void> {
     void listen<unknown>(PR_FACT_REFRESH_EVENT, event => {
       if (!alive || !isPrFactRefreshEvent(event.payload)) return
       if (event.payload.outcome !== 'succeeded') {
-        toasts.show({ key: PR_FACT_REFRESH_ERROR_TOAST_KEY, kind: 'error', message: PR_DASHBOARD_COPY.syncError })
+        const errorCode = typeof event.payload.outcome === 'object'
+          ? event.payload.outcome.syncFailed.errorCode ?? undefined : undefined
+        reportFailure(event.payload.providerAccountId,
+          typeof event.payload.outcome === 'object' ? 'syncFailed' : 'targetListingFailed', errorCode)
       }
       if (event.payload.outcome === 'succeeded') void inbox.load()
       if (views.providerAccountId === event.payload.providerAccountId) void views.refreshMatchCounts()
@@ -58,7 +69,7 @@ export function usePullRequestFactRefresh(): Promise<void> {
       unlisten = stop
       listenerReady()
     }).catch(() => {
-      if (alive) toasts.show({ key: PR_FACT_REFRESH_ERROR_TOAST_KEY, kind: 'error', message: PR_DASHBOARD_COPY.syncError })
+      if (alive) reportFailure(PR_FACT_REFRESH_LISTENER_SUBJECT, 'listener')
       listenerReady()
     })
   })

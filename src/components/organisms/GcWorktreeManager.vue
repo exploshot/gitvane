@@ -58,19 +58,6 @@ watch(worktreeError, failure => {
     severity: 'error', source: WORKTREE_COPY.heading, text: failure.message,
   })
 })
-watch(worktreeRows, rows => {
-  for (const row of rows) {
-    const reason = row.worktree.unavailableReason === undefined || row.worktree.unavailableReason === null
-      ? row.error?.code === 'worktree_not_a_working_tree' ? WORKTREE_UNAVAILABLE_REASON_COPY.missing : null
-      : WORKTREE_UNAVAILABLE_REASON_COPY[row.worktree.unavailableReason]
-    if (reason === null || reason === undefined) continue
-    const subject = `${repoPath.value}:${row.worktree.path}`
-    if (messages.items.some(item => item.identity.kind === 'worktree-inspection'
-      && item.identity.subject === subject && item.text === reason)) continue
-    messages.add({ key: `worktree-inspection:${subject}`, identity: { kind: 'worktree-inspection', subject },
-      severity: 'warning', source: WORKTREE_COPY.heading, text: reason, detail: row.worktree.path })
-  }
-}, { immediate: true })
 const actions = useWorktreeActions()
 const {
   pending: actionPending, actionError, notice: actionNotice, partialRemoval,
@@ -120,7 +107,16 @@ function remainingLabel(lease: AgentWorktreeLease): string {
 }
 
 function worktreeActions(row: WorktreeRow, blockedReason: string | null): ContextMenuAction[] {
-  if (!repositoryReady.value || row.worktree.unavailableReason != null) return []
+  if (!repositoryReady.value) return []
+  if (row.worktree.unavailableReason != null) {
+    if (blockedReason !== null) return []
+    if (row.worktree.locked) return [conditionalItem(!busy.value, 'unlock', WORKTREE_COPY.unlock, menuUnavailable.worktreeBusy)]
+    if (row.worktree.unavailableReason === 'permissionDenied') {
+      return [conditionalItem(!busy.value, 'remove-registration', WORKTREE_COPY.removeRegistration,
+        menuUnavailable.worktreeBusy, true)]
+    }
+    return []
+  }
   const removable = !row.worktree.locked && canPrepareRemoval(row) && blockedReason === null
   const branchName = row.worktree.branchName
   const removalReason = blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval)
@@ -197,7 +193,9 @@ async function createWorktree(): Promise<void> {
 }
 
 async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {
-  if (!repositoryReady.value || row.worktree.unavailableReason != null) return
+  if (!repositoryReady.value || (row.worktree.unavailableReason != null
+    && action !== 'unlock' && !(row.worktree.unavailableReason === 'permissionDenied' && action === 'remove-registration'))
+    || (action === 'unlock' && !row.worktree.locked)) return
   const path = row.worktree.path
   const branchName = row.worktree.branchName
   if (action === 'open') {
@@ -212,6 +210,7 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
     }
   }
   else if (action === 'remove') await store.prepareWorktreeRemoval(path)
+  else if (action === 'remove-registration') store.requestWorktreeRegistrationRemoval(path)
   else if (action === 'lock') await actions.setLock(path, true)
   else if (action === 'unlock') await actions.setLock(path, false)
   else if (action === 'remove-with-branch' && branchName !== null) actions.requestRemovalWithBranch(path, branchName)
@@ -293,7 +292,7 @@ function requestBreakLease(leaseId: string): void {
                   <GcStatusPill v-if="entry.row.state?.isCurrent" tone="success" :label="WORKTREE_COPY.current" data-worktree-state="current" />
                   <GcStatusPill v-if="entry.row.worktree.locked" tone="neutral" :label="WORKTREE_COPY.locked" data-worktree-state="locked" />
                   <GcStatusPill v-if="entry.row.worktree.prunable" tone="neutral" :label="WORKTREE_COPY.prunable" data-worktree-state="prunable" />
-                  <GcStatusPill v-if="entry.row.worktree.unavailableReason != null" tone="danger" label="" data-worktree-state="unavailable" />
+                  <GcStatusPill v-if="entry.row.worktree.unavailableReason != null" tone="danger" :label="WORKTREE_UNAVAILABLE_REASON_COPY[entry.row.worktree.unavailableReason]" data-worktree-state="unavailable" />
                 </div>
                 <div v-if="entry.lease !== null" data-ui="worktree-lease-badge" :data-lease-status="entry.lease.status" class="flex flex-col gap-gc-4 rounded-gc-8 border border-ac bg-acbg p-gc-8">
                   <GcStatusPill :tone="leaseStatusTone(entry.lease.status)" :label="AGENT_LEASE_COPY.statusTag(entry.lease.status)" data-worktree-state="leased" />

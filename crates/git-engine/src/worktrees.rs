@@ -100,6 +100,8 @@ const INVALID_WORKTREE_COMMON_DIRECTORY: &str = "worktree common directory is in
 const INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION: &str =
     "worktree common directory resolves outside the git directory";
 const INVALID_WORKTREE_GITLINK: &str = "worktree .git file does not point to its registration";
+const WORKTREE_REGISTRATION_CHANGED: &str =
+    "worktree availability changed during registration removal";
 const INVALID_WORKTREE_METADATA_FILE: &str = "worktree metadata file is not a regular file";
 const INVALID_REMOVAL_STAGING_DIRECTORY: &str = "worktree removal staging directory is invalid";
 const INVALID_REMOVAL_PROVENANCE: &str = "worktree removal provenance is invalid";
@@ -159,6 +161,8 @@ struct AdminRemovalRecord {
     admin: PathBuf,
     staged_admin: PathBuf,
     admin_identity: RemovalIdentity,
+    #[serde(default)]
+    registration_only: bool,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -1296,14 +1300,21 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false)
+    remove_worktree_internal(repo_path, worktree_path, force, false, false)
+}
+
+pub fn remove_worktree_registration(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<WorktreeState, Error> {
+    remove_worktree_internal(repo_path, worktree_path, 0, false, true)
 }
 
 pub(crate) fn remove_ignored_only_worktree(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true)
+    remove_worktree_internal(repo_path, worktree_path, 0, true, false)
 }
 
 fn remove_worktree_internal(
@@ -1311,6 +1322,7 @@ fn remove_worktree_internal(
     worktree_path: &str,
     force: u8,
     allow_ignored: bool,
+    registration_only: bool,
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
@@ -1319,16 +1331,26 @@ fn remove_worktree_internal(
     let worktree =
         require_linked_worktree(&repo, &target_path, REMOVE_OPERATION, MAIN_WORKTREE_NOT_REMOVABLE)
             .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
+    let record = worktree_record(&repo, &worktree)?;
+    if registration_only
+        && record.unavailable_reason != Some(WorktreeUnavailableReason::PermissionDenied)
+    {
+        return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_REGISTRATION_CHANGED));
+    }
     let checkout = worktree.path();
-    let checkout_exists = match std::fs::symlink_metadata(checkout) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(Error::WorktreeRemoveSymlink {
-                worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,
-            });
+    let checkout_exists = if registration_only {
+        false
+    } else {
+        match std::fs::symlink_metadata(checkout) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(Error::WorktreeRemoveSymlink {
+                    worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,
+                });
+            }
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
         }
-        Ok(_) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
     };
     let name = worktree
         .name()
@@ -1354,7 +1376,11 @@ fn remove_worktree_internal(
         }
     }
     let state = worktree_state(&repo, &worktree)?;
-
+    if registration_only
+        && state.worktree.unavailable_reason != Some(WorktreeUnavailableReason::PermissionDenied)
+    {
+        return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_REGISTRATION_CHANGED));
+    }
     if state.is_current {
         return Err(invalid_worktree(REMOVE_OPERATION, CURRENT_WORKTREE_NOT_REMOVABLE));
     }
@@ -1378,6 +1404,20 @@ fn remove_worktree_internal(
         }
     }
 
+    if registration_only {
+        match std::fs::read_dir(checkout) {
+            Ok(_) => return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_REGISTRATION_CHANGED)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::PermissionDenied
+                        | std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+        }
+    }
+
     let admin_staging = tempfile::Builder::new()
         .prefix(REMOVAL_ADMIN_STAGING_PREFIX)
         .tempdir_in(repo.commondir())
@@ -1393,6 +1433,7 @@ fn remove_worktree_internal(
             admin: admin.clone(),
             staged_admin: staged_admin.clone(),
             admin_identity: removal_identity(&admin, REMOVE_OPERATION)?,
+            registration_only,
         };
         let name = staged_admin
             .file_name()
@@ -2293,15 +2334,58 @@ fn recover_staged_admin(
     record: &AdminRemovalRecord,
     marker: &Path,
 ) -> Result<Option<String>, Error> {
-    let checkout = observe_removal_directory(&record.checkout)?;
     let admin = match_removal_directory(&record.admin, &record.admin_identity)?;
     let staged_admin = match_removal_directory(&record.staged_admin, &record.admin_identity)?;
-    if !matches!(checkout, RemovalObservation::Missing)
+    if (!record.registration_only
+        && !matches!(observe_removal_directory(&record.checkout)?, RemovalObservation::Missing))
         || admin == RemovalMatch::Mismatch
         || staged_admin == RemovalMatch::Mismatch
         || (admin == RemovalMatch::Present && staged_admin == RemovalMatch::Present)
     {
         return Ok(None);
+    }
+    if record.registration_only {
+        let checkout_accessible = match std::fs::read_dir(&record.checkout) {
+            Ok(_) => true,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::PermissionDenied
+                        | std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                false
+            }
+            Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+        };
+        if checkout_accessible {
+            let expected_gitdir = format!("{GITDIR_PREFIX}{}", record.admin.display());
+            let checkout_gitlink = record.checkout.join(GITLINK_FILE);
+            let expected_gitlink = path_as_string(&checkout_gitlink, PRUNE_OPERATION)?;
+            let registered_admin = if staged_admin == RemovalMatch::Present {
+                &record.staged_admin
+            } else if admin == RemovalMatch::Present {
+                &record.admin
+            } else {
+                return Ok(None);
+            };
+            if !removal_link_matches(&checkout_gitlink, &expected_gitdir, false)
+                || !removal_link_matches(
+                    &registered_admin.join(GITDIR_FILE),
+                    &expected_gitlink,
+                    false,
+                )
+            {
+                return Ok(None);
+            }
+            if staged_admin == RemovalMatch::Present {
+                std::fs::rename(&record.staged_admin, &record.admin)
+                    .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+            }
+            remove_removal_record(marker, PRUNE_OPERATION)?;
+            return Ok(Some(path_as_string(&record.staged_admin, PRUNE_OPERATION)?));
+        }
     }
     if admin == RemovalMatch::Present {
         let expected = path_as_string(&record.checkout.join(GITLINK_FILE), PRUNE_OPERATION)?;
@@ -3433,17 +3517,6 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
 }
 
 fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree, Error> {
-    if linked_worktree_access_denied(repo, worktree)? {
-        return Ok(Worktree {
-            path: path_as_string(worktree.path(), STATE_OPERATION)?,
-            branch_name: None,
-            head_oid: None,
-            locked: false,
-            lock_reason: None,
-            prunable: false,
-            unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
-        });
-    }
     let (locked, lock_reason, lock_unavailable) = match worktree.is_locked() {
         Ok(WorktreeLockStatus::Unlocked) => (false, None, false),
         Ok(WorktreeLockStatus::Locked(reason)) => (true, reason, false),
@@ -3452,6 +3525,17 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             (false, None, true)
         }
     };
+    if linked_worktree_access_denied(repo, worktree)? {
+        return Ok(Worktree {
+            path: path_as_string(worktree.path(), STATE_OPERATION)?,
+            branch_name: None,
+            head_oid: None,
+            locked,
+            lock_reason,
+            prunable: false,
+            unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
+        });
+    }
     let (prunable, metadata_unavailable) = match worktree.is_prunable(None) {
         Ok(prunable) => (prunable, false),
         Err(error) => {
@@ -3663,6 +3747,12 @@ fn resolve_worktree_path(
     }
 
     if input_path.is_absolute() {
+        if worktree_records(repo)?
+            .iter()
+            .any(|worktree| worktree.unavailable_reason.is_some() && worktree.path == input)
+        {
+            return Ok(input_path.to_path_buf());
+        }
         // NGG-293: a deleted registered worktree resolves by its record path.
         let Some(canonical_input) = canonicalize_or_missing(input_path, operation)? else {
             let records = worktree_records(repo)?;

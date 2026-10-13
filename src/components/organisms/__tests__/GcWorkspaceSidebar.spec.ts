@@ -37,7 +37,7 @@ import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostS
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), removeWorktree: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), checkoutBranch: vi.fn(),
-  setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
+  setWorktreeLock: vi.fn(), pruneWorktrees: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   remoteHostSpecs: vi.fn(),
   listAgentWorktreeOwners: vi.fn(), listAgentWorktreeLeases: vi.fn(),
   listRemotes: vi.fn(), fetchRemote: vi.fn(), previewBranchIntegration: vi.fn(),
@@ -966,11 +966,10 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const rows = wrapper.findAll(ui('explorer-worktree'))
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(worktrees.length)
-    const linkedRow = rows.find((row) => row.text().includes(LINKED_BRANCH))
+    const linkedRow = rows.find((row) => row.text().includes(LINKED_PATH))
     expect(linkedRow).toBeDefined()
-    expect(linkedRow!.text()).toContain(EXPLORER_COPY.statusUnknown)
-    expect(linkedRow!.get('[data-ui="explorer-worktree-badge"]').attributes('aria-label')).toContain(EXPLORER_COPY.statusUnknown)
-    expect(useMessagesStore().items.some(item => item.text === WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)).toBe(true)
+    expect(linkedRow!.find('[data-ui="explorer-worktree-badge"]').exists()).toBe(false)
+    expect(useMessagesStore().items.some(item => item.text === WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)).toBe(false)
     for (const row of rows) expect(row.text()).not.toContain(EXPLORER_COPY.clean)
   })
 
@@ -1729,6 +1728,49 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
     expect(commands.setWorktreeLock).toHaveBeenCalledWith(REPO_PATH, { worktreePath: LOCKED_PATH, locked: false, reason: null })
+  })
+
+  it('unlocks a missing locked manager row before offering prune', async () => {
+    const missing = { ...lockedWorktree, unavailableReason: 'missing' as const }
+    const prunable = { ...missing, locked: false, prunable: true }
+    seedWorktrees([worktrees[0], missing])
+    commands.setWorktreeLock.mockImplementationOnce(async () => {
+      seedWorktrees([worktrees[0], prunable])
+      return { status: 'ok', data: { worktree: prunable, isCurrent: false, status: linkedStatus } }
+    })
+    commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [prunable] })
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.$patch({ repoPath: REPO_PATH, loadState: 'ready' })
+    const manager = mount(GcWorktreeManager, {
+      global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    await flushPromises()
+    const row = manager.get(`[data-worktree-path="${LOCKED_PATH}"]`)
+    expect(row.find('[data-worktree-state="unavailable"]').exists()).toBe(true)
+    expect(row.find('[data-worktree-state="locked"]').exists()).toBe(true)
+    expect(manager.findAll('[role="alertdialog"]')).toHaveLength(0)
+    await row.trigger('contextmenu')
+    const entries = manager.get('[role="menu"]').findAll('button')
+    expect(entries.map(entry => entry.text())).toContain(WORKTREE_COPY.unlock)
+    await menuEntry(entries, WORKTREE_COPY.unlock).trigger('click')
+    await flushPromises()
+    expect(commands.setWorktreeLock).toHaveBeenCalledWith(REPO_PATH, {
+      worktreePath: LOCKED_PATH, locked: false, reason: null,
+    })
+    expect(manager.get(`[data-worktree-path="${LOCKED_PATH}"] [data-worktree-state="prunable"]`).exists()).toBe(true)
+    const prune = manager.findAll('button').find(button => button.text() === WORKTREE_COPY.prune)
+    if (prune === undefined) throw new Error('Missing prune action')
+    expect(prune.attributes('disabled')).toBeUndefined()
+    await prune.trigger('click')
+    await flushPromises()
+    const dialog = manager.get('[role="alertdialog"]')
+    expect(dialog.text()).toContain(LOCKED_PATH)
+    const confirm = dialog.findAll('button').find(button => button.text() === WORKTREE_COPY.confirm)
+    if (confirm === undefined) throw new Error('Missing prune confirmation')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(commands.pruneWorktrees).toHaveBeenCalledWith(REPO_PATH)
   })
 
   it('surfaces a lock refusal instead of a silent no-op', async () => {

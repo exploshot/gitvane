@@ -3,12 +3,12 @@ use std::path::Path;
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
+use shared_types::WorktreeUnavailableReason;
 
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::worktrees::list_worktrees;
 
-// Bounded git metadata only; working-tree content is covered by the native
-// watcher and the frontend reconciliation refresh. see NGG-172
+// see NGG-172
 const CHANGE_TOKEN_OPERATION: &str = "repository_change_token";
 
 pub(crate) const WORKTREE_ENTRIES: [&str; 15] = [
@@ -52,7 +52,15 @@ pub fn get_repository_change_token(repo_path: &str) -> Result<String, Error> {
             bytes.extend_from_slice(&[u8::from(worktree.locked), u8::from(worktree.prunable)]);
             append_optional_text(&mut bytes, worktree.branch_name.as_deref());
             append_optional_text(&mut bytes, worktree.head_oid.as_deref());
-            if !worktree.prunable {
+            append_optional_text(
+                &mut bytes,
+                worktree.unavailable_reason.map(|reason| match reason {
+                    WorktreeUnavailableReason::PermissionDenied => "permissionDenied",
+                    WorktreeUnavailableReason::Missing => "missing",
+                    WorktreeUnavailableReason::InvalidRepository => "invalidRepository",
+                }),
+            );
+            if !worktree.prunable && worktree.unavailable_reason.is_none() {
                 if worktree.path == repo_path {
                     append_repository_metadata(active, &mut bytes)?;
                 } else {

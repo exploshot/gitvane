@@ -14,6 +14,7 @@ import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/re
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -23,7 +24,7 @@ import type { AgentWorktreeLease, DestructiveOperation, OperationConsequence, Re
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), addWorktree: vi.fn(),
-  removeWorktree: vi.fn(), pruneWorktrees: vi.fn(),
+  removeWorktree: vi.fn(), removeWorktreeRegistration: vi.fn(), pruneWorktrees: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   listAgentWorktreeLeases: vi.fn(), breakAgentWorktreeLease: vi.fn(),
 }))
@@ -102,6 +103,7 @@ beforeEach(() => {
   }))
   commands.addWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
+  commands.removeWorktreeRegistration.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [prunable] })
   commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: locked, isCurrent: false, status } })
   commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
@@ -160,7 +162,7 @@ it('escapes bidi controls in manager path text while retaining the worktree iden
 
 type ManagerWrapper = Awaited<ReturnType<typeof mountManager>>['wrapper']
 
-it('shows an unreadable linked worktree with its typed reason', async () => {
+it('shows an unreadable linked worktree without a message or toast', async () => {
   const unavailable = { ...linked, unavailableReason: 'permissionDenied' as const }
   commands.listAgentWorktreeLeases.mockResolvedValueOnce({ status: 'ok', data: [AGENT_LEASE] })
   commands.listWorktrees.mockResolvedValueOnce({ status: 'ok', data: records.map(record =>
@@ -173,14 +175,52 @@ it('shows an unreadable linked worktree with its typed reason', async () => {
 
   const { wrapper } = await mountManager()
   const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
-  expect(row.get('[data-worktree-state="unavailable"]').text()).toBe('')
-  expect(row.text()).not.toContain(WORKTREE_COPY.permissionDenied)
-  expect(useMessagesStore().items.some(item => item.text === WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)).toBe(true)
+  expect(row.get('[data-worktree-state="unavailable"]').text()).toBe(WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
   expect(row.find('[data-worktree-remove]').exists()).toBe(false)
   expect(row.find('[data-worktree-break-lease]').exists()).toBe(false)
   expect(row.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
   await row.trigger('contextmenu')
   expect(document.body.querySelector('[data-ui="context-menu"]')).toBeNull()
+})
+
+it('unlocks a permission-denied worktree and confirms registration-only removal', async () => {
+  const inaccessible = { ...locked, branchName: null, headOid: null, lockReason: 'agent session', unavailableReason: 'permissionDenied' as const }
+  const unlocked = { ...inaccessible, locked: false, lockReason: null }
+  let active: Worktree = inaccessible
+  commands.listWorktrees.mockImplementation(async () => ({ status: 'ok', data: records.map(record =>
+    record.path === locked.path ? active : record) }))
+  commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
+    const worktree = path === locked.path ? active : records.find(record => record.path === path)
+    if (worktree === undefined) throw new Error('Missing test record')
+    return { status: 'ok', data: { worktree, isCurrent: path === current.path, status } }
+  })
+  commands.setWorktreeLock.mockImplementationOnce(async () => {
+    active = unlocked
+    return { status: 'ok', data: { worktree: unlocked, isCurrent: false, status } }
+  })
+  const { wrapper } = await mountManager()
+  const row = wrapper.get(`[data-worktree-path="${locked.path}"]`)
+  expect(row.get('[data-worktree-state="locked"]').exists()).toBe(true)
+  expect(row.get('[data-worktree-state="unavailable"]').text()).toBe(WORKTREE_UNAVAILABLE_REASON_COPY.permissionDenied)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
+  await menuEntry(await openRowMenu(wrapper, locked.path), WORKTREE_COPY.unlock).trigger('click')
+  await flushPromises()
+  expect(commands.setWorktreeLock).toHaveBeenCalledWith(current.path, {
+    worktreePath: locked.path, locked: false, reason: null,
+  })
+  const entries = await openRowMenu(wrapper, locked.path)
+  expect(entries.map(entry => entry.text())).toContain(WORKTREE_COPY.removeRegistration)
+  await menuEntry(entries, WORKTREE_COPY.removeRegistration).trigger('click')
+  expect(wrapper.get('[role="alertdialog"]').text()).toContain(WORKTREE_COPY.confirmRemoveRegistration)
+  expect(commands.removeWorktree).not.toHaveBeenCalled()
+  await button(wrapper, WORKTREE_COPY.confirm).trigger('click')
+  await flushPromises()
+  expect(commands.removeWorktreeRegistration).toHaveBeenCalledWith(current.path, locked.path)
+  expect(commands.removeWorktree).not.toHaveBeenCalled()
+  expect(commands.pruneWorktrees).not.toHaveBeenCalled()
 })
 
 async function mountTabbedManager() {
@@ -571,16 +611,18 @@ describe('GcWorktreeManager', () => {
     expect(draftValues(wrapper)).toEqual(DRAFT_A)
   })
 
-  it('renders missing-directory status errors while retaining the prune action', async () => {
+  it('renders missing-directory status as unavailable without a toast', async () => {
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
     const { wrapper } = await mountManager()
     const rows = wrapper.findAll('[data-worktree-path]')
     expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) {
       expect(row.find('[role="alert"]').exists()).toBe(false)
-      expect(useMessagesStore().items.some(item => item.text.includes(WORKTREE_UNAVAILABLE_REASON_COPY.missing))).toBe(true)
+      expect(row.get('[data-worktree-state="unavailable"]').text()).toBe(WORKTREE_UNAVAILABLE_REASON_COPY.missing)
       expect(row.find('[data-worktree-remove]').exists()).toBe(false)
     }
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
     expect(button(wrapper, WORKTREE_COPY.prune).attributes('disabled')).toBeUndefined()
   })
 

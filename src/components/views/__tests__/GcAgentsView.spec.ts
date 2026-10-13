@@ -1173,6 +1173,23 @@ describe('GcAgentsView', () => {
     expect(panel.find('.agents-metrics-columns').exists()).toBe(true)
   })
 
+  it('renders four KPI tiles directly inside the metrics stats grid', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    const stats = wrapper.get('[data-ui="agent-workspace.metrics.stats"]')
+    expect(stats.classes()).toContain('agents-stats')
+    const tiles = stats.findAll('.gc-island')
+    expect(tiles).toHaveLength(4)
+    expect(tiles.every(tile => tile.element.parentElement === stats.element)).toBe(true)
+    expect(tiles.map(tile => tile.get('small').text())).toEqual([
+      AGENT_WORKBENCH_COPY.runLedger,
+      AGENT_RUN_COPY.groups.running,
+      AGENT_WORKBENCH_COPY.attention,
+      AGENT_RUN_COPY.groups.queued,
+    ])
+  })
+
   it('shows the accessible run list until the shared canvas is mounted', async () => {
     const { wrapper } = mountView()
     await flushPromises()

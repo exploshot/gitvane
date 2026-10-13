@@ -8,7 +8,6 @@ import type { AgentRunDetail, AgentRunId, RepositoryAgentRunStatsOutcome } from 
 defineProps<{
   phase: string
   runStats: RepositoryAgentRunStatsOutcome | null
-  runStatsFailed: boolean
   runCount: number
   runningCount: number
   queuedCount: number
@@ -43,6 +42,7 @@ defineProps<{
           <div
             v-else-if="runStats?.state !== 'repositoryUnavailable'"
             class="agents-stats"
+            data-ui="agent-workspace.metrics.stats"
           >
             <GcIsland>
               <small>
@@ -117,11 +117,6 @@ defineProps<{
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-unavailable"
             ><GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.typeStatistics" class="mb-gc-12" /><GcEmptyState icon="agents" :line="AGENT_WORKBENCH_COPY.statsEmpty" /></GcIsland>
-            <GcIsland
-              v-else-if="runStatsFailed"
-              class="agents-metric-card"
-              data-ui="agent-workspace.metrics.types-error"
-            ><GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.typeStatistics" class="mb-gc-12" /><p>{{ AGENT_WORKBENCH_COPY.statsFailed }}</p></GcIsland>
             <GcIsland v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
               <GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.whereWorkRan" class="mb-gc-12" />
               <div
@@ -240,8 +235,15 @@ defineProps<{
 </template>
 
 <style scoped>
+.agents-page { display: flex; flex-direction: column; gap: var(--gc-size-16); min-height: 0; height: 100%; overflow-y: auto; padding: var(--gc-size-16); }
 .agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-panel-head p { color: var(--gc-tx3); }
+.agents-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-12); }
+.agents-stats > * { display: flex; flex-direction: column; gap: var(--gc-size-6); padding: var(--gc-size-14); }
+.agents-stats small { color: var(--gc-tx3); font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); }
+.agents-stats strong { font-size: calc(var(--gc-size-22) + var(--gc-ui-font-offset)); font-variant-numeric: tabular-nums; }
+.agents-metrics-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-size-12); }
+.agents-metric-card { padding: var(--gc-size-16); }
 .agents-metric-throughput { grid-column: 1 / -1; }
 .agents-meter-row { display: grid; grid-template-columns: 1fr auto; gap: var(--gc-size-4); margin: var(--gc-size-8) 0; }
 .agents-meter { width: 100%; height: var(--gc-size-4); background: var(--gc-bd); border-radius: var(--gc-size-4); align-self: end; }
@@ -250,5 +252,5 @@ defineProps<{
 .agents-metric-values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-size-12); }
 .agents-metric-values dt { color: var(--gc-tx3); }
 .agents-metric-values dd { font-weight: 650; }
-@media (max-width: 900px) { .agents-metric-values { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .agents-stats, .agents-metrics-columns, .agents-metric-values { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

@@ -30,7 +30,7 @@ defineProps<{ busPrincipalId: BusPrincipalId | null }>()
 const {
   repository, agentRuns, agentBus, viewElement, selectedRunId, surface, showFlowRun,
   selectedFlowExecutionId, flowMapUnavailable, mapFlows, detailTab, runQuery, taskModalOpen,
-  ownershipOpen, history, historyPanel, runStats, runStatsFailed, selectedRun,
+  ownershipOpen, history, historyPanel, runStats, selectedRun,
   selectedRunUnavailable, detail, partialHistory, recordedLog, completedSteps, artifactBytes,
   runList, matchingRuns, runningCount, queuedCount, attentionCount, currentStep,
   latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
@@ -375,7 +375,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
           @open-flow-execution="openMapFlowExecution"
         />
         <GcAgentMetrics v-if="surface === 'metrics'" :phase="agentRuns.phase" :run-stats="runStats"
-          :run-stats-failed="runStatsFailed" :run-count="runList.length" :running-count="runningCount"
+          :run-count="runList.length" :running-count="runningCount"
           :queued-count="queuedCount" :attention-count="attentionCount" :metric-isolation="metricIsolation"
           :metric-throughput="metricThroughput" :detail="detail" :selected-run-id="selectedRunId"
           :selected-run-unavailable="selectedRunUnavailable" :history-phase="history.phase"

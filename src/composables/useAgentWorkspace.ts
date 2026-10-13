@@ -106,7 +106,6 @@ const mapFlows = computed<AgentMapFlowExecution[]>(() => {
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
 const historyPanel = ref<InstanceType<typeof GcAgentHistoryPanel> | null>(null)
 const runStats = ref<RepositoryAgentRunStatsOutcome | null>(null)
-const runStatsFailed = ref(false)
 let runStatsGeneration = 0
 const agentCostFormatter = new Intl.NumberFormat(undefined, {
   style: 'currency', currency: 'USD', maximumFractionDigits: AGENT_STATS_USD_FRACTION_DIGITS,
@@ -231,7 +230,6 @@ watch([surface, () => repository.repoPath, () => agentRuns.phase, () => agentRun
   ([selectedSurface, path, phase]) => {
     const generation = ++runStatsGeneration
     runStats.value = null
-    runStatsFailed.value = false
     if (selectedSurface !== 'metrics' || path === null || phase !== 'ready') return
     void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'agentRuns', repoPath: path, subject: AGENT_WORKBENCH_COPY.typeStatistics }, async () => {
       try {
@@ -239,7 +237,6 @@ watch([surface, () => repository.repoPath, () => agentRuns.phase, () => agentRun
         if (generation === runStatsGeneration && repository.repoPath === path) runStats.value = outcome
       } catch {
         if (generation === runStatsGeneration && repository.repoPath === path) {
-          runStatsFailed.value = true
           backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
             subject: AGENT_WORKBENCH_COPY.typeStatistics, identityKey: AGENT_WORKBENCH_COPY.typeStatistics }, AGENT_WORKBENCH_COPY.statsFailed, null)
         }
@@ -564,7 +561,7 @@ return {
   repository, agentRuns, agentBus, backgroundTasks, shell, workspace, viewElement,
   selectedRunId, surface, showFlowRun, selectedFlowExecutionId, flowMapUnavailable, mapFlows,
   detailTab, runQuery, taskModalOpen, ownershipOpen, history, historyPanel, runStats,
-  runStatsFailed, selectedRun, selectedRunUnavailable, detail, partialHistory, recordedLog,
+  selectedRun, selectedRunUnavailable, detail, partialHistory, recordedLog,
   completedSteps, artifactBytes, runList, matchingRuns, runningCount, queuedCount, attentionCount,
   currentStep, latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
   authorPending, publishPending, authorMessage, returnAvailable, returnUnavailable,

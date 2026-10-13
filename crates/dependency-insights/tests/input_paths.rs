@@ -33,14 +33,15 @@ fn cargo_and_npm_reject_the_same_unsafe_path_forms() {
         "folder\nname/Cargo.toml",
     ];
 
-    assert!(!invalid_paths.is_empty());
-
+    let mut rejected = 0;
     for path in invalid_paths {
         let cargo_path = path;
         let npm_path = path.replace("Cargo.toml", "package.json");
         assert!(!cargo_path_is_accepted(cargo_path));
         assert!(!npm_path_is_accepted(&npm_path));
+        rejected += 1;
     }
+    assert_eq!(rejected, 7);
 
     let oversized = format!("{}/Cargo.toml", "a".repeat(MAX_DEPENDENCY_PATH_BYTES));
     let oversized_npm = oversized.replace("Cargo.toml", "package.json");

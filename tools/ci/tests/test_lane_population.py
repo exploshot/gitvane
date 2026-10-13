@@ -351,6 +351,7 @@ pub(crate) fn conditional() {}
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):
             module.assert_restored_commit_row_tests(names[1:])
 
+    @mock.patch.dict(module.ADDED_TEST_NAMES, {'workspace-runtime': ()})
     def test_new_workspace_runtime_test_name_changes_the_inventory_digest(self):
         name = 'branch_hygiene::cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches'
         listing = f'{name}: test\n\n1 test, 0 benchmarks\n'
@@ -377,6 +378,7 @@ pub(crate) fn conditional() {}
                                 module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
                 self.assertIn('gitvane-cli discovered 1 tests', output.getvalue())
 
+    @mock.patch.dict(module.ADDED_TEST_NAMES, {'git-engine': ()})
     @mock.patch.object(module.sys, 'platform', 'linux')
     def test_removed_graph_test_changes_the_git_engine_inventory_digest(self):
         graph_name = 'graph_pages::filtered_graph_without_matching_direct_parents_draws_no_edges'
@@ -527,11 +529,15 @@ pub(crate) fn conditional() {}
         self.assertIn('model_account_lease_releases_on_pause_resume_and_cancel', names)
         self.assertIn('model_account_lease_releases_on_completed_and_failed_processes', names)
         self.assertIn('all_cooling_model_accounts_refuse_dispatch_with_typed_state', names)
+        self.assertIn('retained_plain_log_cursor_round_trips_through_admitted_reads', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertGreaterEqual(len(feature_names), len(names))
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
+        added = {name.rsplit('::', 1)[-1] for name in module.ADDED_TEST_NAMES['workspace-runtime']}
+        baseline_names = sorted(name for name in names if name not in added)
+        self.assertGreater(len(baseline_names), 0)
         self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            hashlib.sha256('\n'.join(baseline_names).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['workspace-runtime'],
         )
         self.assertEqual(

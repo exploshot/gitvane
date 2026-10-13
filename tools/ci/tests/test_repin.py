@@ -158,8 +158,9 @@ fn unix_only() {}
                 self.assertNotEqual(linux, macos)
                 self.assertEqual(repin.assignment_value(source, 'CONSOLIDATED_TESTS')[package][1], len(linux))
                 self.assertEqual(repin.assignment_value(source, 'MACOS_CONSOLIDATED_TESTS')[package], len(macos))
-                self.assertEqual(repin.assignment_value(source, 'EXPECTED_NAME_DIGESTS')[package], repin.digest(linux, package))
-                self.assertEqual(repin.assignment_value(source, 'MACOS_NAME_DIGESTS')[package], repin.digest(macos, package))
+                added = repin.assignment_value(source, 'ADDED_TEST_NAMES').get(package, ())
+                self.assertEqual(repin.assignment_value(source, 'EXPECTED_NAME_DIGESTS')[package], repin.digest(linux, package, added))
+                self.assertEqual(repin.assignment_value(source, 'MACOS_NAME_DIGESTS')[package], repin.digest(macos, package, added))
 
     def test_unsupported_target_triple_is_refused(self):
         with self.assertRaises(ValueError):

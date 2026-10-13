@@ -274,6 +274,12 @@ fn pin_commit_parents(commit: &Commit<'_>) -> Result<Vec<Oid>, Error> {
 struct StreamedPageFrame<'a> {
     pinned_sha: Option<&'a str>,
     response_envelope_bytes: usize,
+    response_bytes: usize,
+}
+
+enum GraphRenderInput<'a> {
+    Cursor(Option<&'a GraphCursor>),
+    State(Option<&'a GraphRenderState>),
 }
 
 struct StreamedPageBody {
@@ -1002,8 +1008,7 @@ pub fn render_graph_page_with_input_state(
 ) -> Result<String, Error> {
     render_graph_page_with_details_from_state(
         repo_path,
-        None,
-        input,
+        GraphRenderInput::State(input),
         page,
         oneline,
         hidden_refs,
@@ -1037,8 +1042,7 @@ pub fn render_graph_page_with_details(
 ) -> Result<RenderedGraphPage, Error> {
     render_graph_page_with_details_from_state(
         repo_path,
-        cursor,
-        None,
+        GraphRenderInput::Cursor(cursor),
         page,
         oneline,
         hidden_refs,
@@ -1049,8 +1053,7 @@ pub fn render_graph_page_with_details(
 
 fn render_graph_page_with_details_from_state(
     repo_path: &str,
-    cursor: Option<&GraphCursor>,
-    input: Option<&GraphRenderState>,
+    source: GraphRenderInput<'_>,
     page: &GraphPage,
     oneline: bool,
     hidden_refs: &[String],
@@ -1059,20 +1062,22 @@ fn render_graph_page_with_details_from_state(
 ) -> Result<RenderedGraphPage, Error> {
     let mut selection_steps = 0;
     let repo = open_repository(repo_path)?;
-    let captured = match (cursor, input) {
-        (Some(cursor), None) => {
+    let (captured, input) = match source {
+        GraphRenderInput::Cursor(Some(cursor)) => {
             if cursor.snapshot_id != page.snapshot_id {
                 return Err(rejected(cursor, "graph page snapshot changed"));
             }
             let key = streamed_cursor_key(&repo)?;
-            Some(GraphRenderState {
-                snapshot_id: cursor.snapshot_id.clone(),
-                position: decode_streamed_position(&repo, cursor, &page.snapshot_id, &key)?,
-            })
+            (
+                Some(GraphRenderState {
+                    snapshot_id: cursor.snapshot_id.clone(),
+                    position: decode_streamed_position(&repo, cursor, &page.snapshot_id, &key)?,
+                }),
+                None,
+            )
         }
-        (None, Some(input)) => None,
-        (None, None) => None,
-        (Some(_), Some(_)) => return Err(invalid("graph render input is ambiguous")),
+        GraphRenderInput::Cursor(None) => (None, None),
+        GraphRenderInput::State(input) => (None, input),
     };
     let input = input.or(captured.as_ref());
     if input.is_some_and(|input| input.snapshot_id != page.snapshot_id) {
@@ -2992,9 +2997,9 @@ impl GraphPageStore {
             StreamedPageFrame {
                 pinned_sha: session.pinned_sha.as_deref(),
                 response_envelope_bytes,
+                response_bytes: self.limits.max_response_bytes,
             },
             &mut checkpoint,
-            self.limits.max_response_bytes,
         )?;
         let next_index = position
             .index
@@ -3161,9 +3166,9 @@ impl GraphPageStore {
                 StreamedPageFrame {
                     pinned_sha: None,
                     response_envelope_bytes: RESPONSE_ENVELOPE_BYTES,
+                    response_bytes,
                 },
                 &mut checkpoint,
-                response_bytes,
             )?;
             if had_fitting_node && nodes.is_empty() {
                 return Err(invalid("log response cannot hold a commit and its cursor"));
@@ -3232,12 +3237,11 @@ impl GraphPageStore {
         limit: u32,
         frame: StreamedPageFrame<'_>,
         checkpoint: &mut F,
-        response_bytes: usize,
     ) -> Result<StreamedPageBody, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
-        let StreamedPageFrame { pinned_sha, response_envelope_bytes } = frame;
+        let StreamedPageFrame { pinned_sha, response_envelope_bytes, response_bytes } = frame;
         let count = usize::try_from(limit)
             .map_err(|_| invalid("log page limit is not representable"))?
             .checked_add(PAGE_LOOKAHEAD_NODES)

@@ -236,6 +236,16 @@ impl RateLimitLedger {
             Some(resource) => resource,
             None => expected_resource,
         };
+        self.observe_key(&ledger_key(scope, resource), status, headers, now)
+    }
+
+    pub fn observe_key(
+        &self,
+        key: &str,
+        status: StatusCode,
+        headers: &HeaderMap,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
         let mut header_faults = Vec::new();
         record_fault(
             headers,
@@ -254,12 +264,7 @@ impl RateLimitLedger {
             || (status == StatusCode::FORBIDDEN && exhausted)
             || is_secondary_rate_limit(status, headers);
         let cool_off = cool_off_seconds(headers, now, &mut header_faults)?;
-        self.record(
-            scope,
-            resource,
-            RateLimitObservation { remaining, limited, cool_off, header_faults },
-            now,
-        )
+        self.record(key, RateLimitObservation { remaining, limited, cool_off, header_faults }, now)
     }
 
     // see NGG-336: a body-only GitHub secondary limit gets the minimum cool-off.
@@ -295,8 +300,7 @@ impl RateLimitLedger {
             None => MIN_RATE_LIMIT_COOLOFF_SECONDS,
         };
         self.record(
-            scope,
-            resource,
+            &ledger_key(scope, resource),
             RateLimitObservation { remaining, limited: true, cool_off, header_faults },
             now,
         )
@@ -304,16 +308,14 @@ impl RateLimitLedger {
 
     fn record(
         &self,
-        scope: &AccountScope,
-        resource: &str,
+        key: &str,
         observation: RateLimitObservation,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
         let RateLimitObservation { remaining, limited, cool_off, header_faults } = observation;
         let mut accounts = self.locked()?;
-        let key = ledger_key(scope, resource);
         let in_force = accounts
-            .get(&key)
+            .get(key)
             .and_then(|state| state.limited_until.clone())
             .filter(|until| until.epoch_seconds() > now.epoch_seconds());
         let limited_until = match (limited, in_force) {
@@ -333,7 +335,7 @@ impl RateLimitLedger {
             limited_until: limited_until.clone(),
             header_faults: header_faults.clone(),
         };
-        if !accounts.insert_evicting_expired(&key, state, |existing| existing.is_expired(now)) {
+        if !accounts.insert_evicting_expired(key, state, |existing| existing.is_expired(now)) {
             return Err(Error::Validation { reason: FULL_LEDGER.to_owned() });
         }
         drop(accounts);
@@ -350,8 +352,12 @@ impl RateLimitLedger {
         resource: &str,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
+        self.verdict_key(&ledger_key(scope, resource), now)
+    }
+
+    pub fn verdict_key(&self, key: &str, now: &Timestamp) -> Result<RateLimitVerdict> {
         let accounts = self.locked()?;
-        let Some(state) = accounts.get(&ledger_key(scope, resource)) else {
+        let Some(state) = accounts.get(key) else {
             return Ok(RateLimitVerdict {
                 status: RateLimitStatus::Available { remaining: None },
                 header_faults: Vec::new(),

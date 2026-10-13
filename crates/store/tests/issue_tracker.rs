@@ -5,6 +5,7 @@ use diesel::sql_types::{Binary, Text};
 use serde_json::json;
 use shared_types::{
     MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection,
+    TrackerSource,
 };
 use store::*;
 
@@ -13,6 +14,7 @@ fn connection(id: &str) -> TrackerConnection {
         connection_id: id.into(),
         base_url: "https://tracker.example/youtrack/".into(),
         label: "Work tracker".into(),
+        source: Default::default(),
     }
 }
 fn binding(path: &std::path::Path, id: &str, prefixes: &[&str]) -> RepositoryTrackerBinding {
@@ -24,6 +26,22 @@ fn binding(path: &std::path::Path, id: &str, prefixes: &[&str]) -> RepositoryTra
 }
 fn sql_store(root: &std::path::Path) -> SqlStore {
     open_app_sql_store(root).unwrap()
+}
+
+#[test]
+fn jira_cloud_source_round_trips_without_credentials() {
+    let root = tempfile::tempdir().unwrap();
+    let sql = sql_store(root.path());
+    let mut jira = connection("jira-cloud");
+    jira.base_url = "https://fixture.atlassian.net/".to_owned();
+    jira.source = TrackerSource::Jira;
+    put_tracker_connection(&sql, &jira).unwrap();
+    assert_eq!(get_tracker_connection(&sql, "jira-cloud").unwrap(), Some(jira.clone()));
+    let encoded = serde_json::to_string(&jira).unwrap();
+    assert!(!encoded.contains("token"));
+    let mut invalid = jira;
+    invalid.base_url = "https://tracker.example/".to_owned();
+    assert!(put_tracker_connection(&sql, &invalid).is_err());
 }
 
 #[test]

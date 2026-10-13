@@ -95,6 +95,8 @@ mod sql_microvm;
 mod sql_migration_dependency_insights;
 #[path = "../sql_migration_dropped_entity_change.rs"]
 mod sql_migration_dropped_entity_change;
+#[path = "../sql_migration_jira_tracker_source.rs"]
+mod sql_migration_jira_tracker_source;
 #[path = "../sql_migration_local_checks.rs"]
 mod sql_migration_local_checks;
 #[path = "../sql_migration_lock.rs"]

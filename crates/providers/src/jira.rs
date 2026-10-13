@@ -1,0 +1,1128 @@
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use base64::Engine;
+use reqwest::{Client, Method, Response, StatusCode, header::AUTHORIZATION, redirect::Policy};
+use serde_json::{Value, json};
+use shared_errors::{Error, Result};
+use shared_types::{
+    IssueComment, IssueCustomField, IssueDetails, IssueRelation, IssueSource, JiraTransition,
+    TrackerAssignee, TrackerConnection, TrackerField, TrackerIssueOutcome, TrackerIssuePreview,
+    TrackerLinkedIssue, TrackerProject, TrackerSource, TrackerStateCategory,
+    TrackerSubtaskProgress, TrackerUnavailableReason,
+};
+
+use crate::contract::auth::ApiToken;
+use crate::contract::time::Timestamp;
+use crate::credential_store;
+use crate::issue_retry_after;
+use crate::issue_tracker::{ValidatedTrackerConnection, validate_issue_id, validate_prefix};
+use crate::transport::tracker;
+use crate::wire;
+
+const PROVIDER: &str = "Jira Cloud";
+const RATE_LIMIT_SCOPE: &str = "jira-cloud";
+const KEYCHAIN_SERVICE: &str = "com.gitvane.issue-tracker.jira-cloud.v1";
+const EMAIL_SEPARATOR: u8 = b'\n';
+const MAX_EMAIL_BYTES: usize = 254;
+const MAX_RESPONSE_BYTES: usize = 262_144;
+const MAX_FIELD_RESPONSE_BYTES: usize = 1_048_576;
+pub const JIRA_FIELD_DEFINITION_LIMIT: usize = 5_000;
+const MAX_JQL_BYTES: usize = 512;
+const MAX_SEARCH_RESULTS: u32 = 50;
+const PROJECT_PAGE_SIZE: usize = 1_000;
+const PROJECT_TOTAL_CAP: usize = 10_000;
+const COMMENT_PAGE_SIZE: usize = 100;
+const COMMENT_TOTAL_CAP: usize = 500;
+pub const JIRA_PAGE_SIZE: u32 = 20;
+pub const JIRA_FIELD_VALUE_LIMIT: usize = wire::MAX_LIST_ITEMS;
+pub const JIRA_CUSTOM_FIELD_TEXT_LIMIT: usize = wire::MAX_TEXT_BYTES;
+const TIMEOUT_SECONDS: u64 = 15;
+const ISSUE_FIELDS: &str = "summary,description,status,priority,issuetype,assignee,reporter,labels,project,comment,issuelinks,subtasks,created,updated,resolutiondate,duedate";
+const PREVIEW_FIELDS: &str = "*all";
+const SEARCH_ENDPOINT: &str = "rest/api/3/search/jql";
+const JSON_ACCEPT: &str = "application/json";
+const ADF_BULLET_MARKER: &str = "- ";
+const ADF_DEFAULT_ORDER: u64 = 1;
+const BASIC_PREFIX: &[u8] = b"Basic ";
+const MILLIS_PER_SECOND: i64 = 1_000;
+const JIRA_TIMESTAMP_PREFIX_BYTES: usize = 19;
+const JIRA_OFFSET_DIGITS: usize = 4;
+const JIRA_FRACTION_DIGITS: usize = 3;
+const JIRA_DATE_BYTES: usize = 10;
+pub const JIRA_RELATION_LIMIT: usize = 64;
+const EMPTY_CUSTOM_FIELD: &str = "null";
+const EMPTY_CUSTOM_FIELD_ARRAY: &str = "[]";
+const EMPTY_CUSTOM_FIELD_STRING: &str = "\"\"";
+const EMPTY_ADF_DOCUMENT: &str = "[empty document]";
+
+pub struct JiraCredential {
+    email: String,
+    token: ApiToken,
+}
+
+impl JiraCredential {
+    pub fn new(email: &str, token: ApiToken) -> Result<Self> {
+        if email.is_empty()
+            || email.len() > MAX_EMAIL_BYTES
+            || email.trim() != email
+            || !email.is_ascii()
+            || email.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+            || !email.contains('@')
+        {
+            return Err(wire::invalid("invalid Jira account email"));
+        }
+        Ok(Self { email: email.to_owned(), token })
+    }
+
+    fn authorization(&self) -> Result<reqwest::header::HeaderValue> {
+        let mut raw = Vec::with_capacity(self.email.len() + self.token.expose_bytes().len() + 1);
+        raw.extend_from_slice(self.email.as_bytes());
+        raw.push(b':');
+        raw.extend_from_slice(self.token.expose_bytes());
+        let mut encoded = base64::engine::general_purpose::STANDARD.encode(&raw).into_bytes();
+        raw.fill(0);
+        let mut header_bytes = Vec::with_capacity(BASIC_PREFIX.len() + encoded.len());
+        header_bytes.extend_from_slice(BASIC_PREFIX);
+        header_bytes.extend_from_slice(&encoded);
+        encoded.fill(0);
+        let header = reqwest::header::HeaderValue::from_bytes(&header_bytes);
+        header_bytes.fill(0);
+        let mut header = header.map_err(|_| wire::invalid("invalid Jira credentials"))?;
+        header.set_sensitive(true);
+        Ok(header)
+    }
+}
+
+pub struct OsJiraCredentialStore;
+
+pub trait JiraCredentialBackend {
+    fn read(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>>;
+    fn write(&self, service: &str, account: &str, bytes: &[u8]) -> Result<()>;
+    fn delete(&self, service: &str, account: &str) -> Result<()>;
+}
+
+impl JiraCredentialBackend for OsJiraCredentialStore {
+    fn read(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>> {
+        credential_store::read(service, account)
+    }
+
+    fn write(&self, service: &str, account: &str, bytes: &[u8]) -> Result<()> {
+        credential_store::write(service, account, bytes)
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<()> {
+        credential_store::delete(service, account)
+    }
+}
+
+pub fn load_credential(
+    backend: &impl JiraCredentialBackend,
+    connection: &ValidatedTrackerConnection,
+) -> Result<Option<JiraCredential>> {
+    let Some(mut bytes) = backend.read(KEYCHAIN_SERVICE, &connection.credential_account())? else {
+        return Ok(None);
+    };
+    let parsed = (|| {
+        let separator = bytes
+            .iter()
+            .position(|byte| *byte == EMAIL_SEPARATOR)
+            .ok_or_else(|| wire::invalid("invalid Jira keychain record"))?;
+        let email = std::str::from_utf8(&bytes[..separator])
+            .map_err(|_| wire::invalid("invalid Jira keychain record"))?;
+        let token = ApiToken::from_secret(bytes[separator + 1..].to_vec())?;
+        JiraCredential::new(email, token)
+    })();
+    bytes.fill(0);
+    parsed.map(Some)
+}
+
+pub fn save_credential(
+    backend: &impl JiraCredentialBackend,
+    connection: &ValidatedTrackerConnection,
+    credential: &JiraCredential,
+) -> Result<()> {
+    let mut bytes =
+        Vec::with_capacity(credential.email.len() + credential.token.expose_bytes().len() + 1);
+    bytes.extend_from_slice(credential.email.as_bytes());
+    bytes.push(EMAIL_SEPARATOR);
+    bytes.extend_from_slice(credential.token.expose_bytes());
+    let result = backend.write(KEYCHAIN_SERVICE, &connection.credential_account(), &bytes);
+    bytes.fill(0);
+    result
+}
+
+pub fn delete_credential(
+    backend: &impl JiraCredentialBackend,
+    connection: &ValidatedTrackerConnection,
+) -> Result<()> {
+    backend.delete(KEYCHAIN_SERVICE, &connection.credential_account())
+}
+
+impl OsJiraCredentialStore {
+    pub fn load(connection: &ValidatedTrackerConnection) -> Result<Option<JiraCredential>> {
+        load_credential(&Self, connection)
+    }
+
+    pub fn save(
+        connection: &ValidatedTrackerConnection,
+        credential: &JiraCredential,
+    ) -> Result<()> {
+        save_credential(&Self, connection, credential)
+    }
+
+    pub fn disconnect(connection: &ValidatedTrackerConnection) -> Result<()> {
+        delete_credential(&Self, connection)
+    }
+}
+
+pub struct JiraClient {
+    connection: ValidatedTrackerConnection,
+    credential: JiraCredential,
+    client: Client,
+}
+
+impl JiraClient {
+    pub fn new(connection: ValidatedTrackerConnection, credential: JiraCredential) -> Result<Self> {
+        if connection.connection().source != TrackerSource::Jira {
+            return Err(wire::invalid("connection is not Jira Cloud"));
+        }
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(TIMEOUT_SECONDS))
+            .build()
+            .map_err(|_| failure("could not initialize Jira transport"))?;
+        Ok(Self { connection, credential, client })
+    }
+
+    pub fn with_client(
+        connection: ValidatedTrackerConnection,
+        credential: JiraCredential,
+        client: Client,
+    ) -> Result<Self> {
+        if connection.connection().source != TrackerSource::Jira {
+            return Err(wire::invalid("connection is not Jira Cloud"));
+        }
+        Ok(Self { connection, credential, client })
+    }
+
+    pub fn from_keychain(connection: &TrackerConnection) -> Result<Option<Self>> {
+        let connection = ValidatedTrackerConnection::new(connection)?;
+        OsJiraCredentialStore::load(&connection)?
+            .map(|credential| Self::new(connection, credential))
+            .transpose()
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        endpoint: &str,
+        body: Option<Value>,
+    ) -> Result<Response> {
+        let retryable = method == Method::GET || endpoint == SEARCH_ENDPOINT;
+        let url = self.connection.endpoint(endpoint)?;
+        let mut request = self
+            .client
+            .request(method, url)
+            .header(AUTHORIZATION, self.credential.authorization()?)
+            .header(reqwest::header::ACCEPT, JSON_ACCEPT);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let request = request.build().map_err(|_| failure("invalid Jira request"))?;
+        let key = format!("{RATE_LIMIT_SCOPE}:{}", self.connection.credential_account());
+        tracker::send(&self.client, request, &key, retryable).await
+    }
+
+    pub async fn verify_account(&self) -> Result<()> {
+        let response = self.request(Method::GET, "rest/api/3/myself", None).await?;
+        self.require_status(response, StatusCode::OK).await.map(|_| ())
+    }
+
+    pub async fn list_project_short_names(&self) -> Result<HashSet<String>> {
+        let mut names = HashSet::new();
+        let mut offset = 0;
+        loop {
+            let remaining = PROJECT_TOTAL_CAP - offset;
+            if remaining == 0 {
+                return Err(wire::rejected("projects"));
+            }
+            let page_size = PROJECT_PAGE_SIZE.min(remaining);
+            let endpoint =
+                format!("rest/api/3/project/search?startAt={offset}&maxResults={page_size}");
+            let response = self.request(Method::GET, &endpoint, None).await?;
+            let value = tracker::read_json(
+                self.require_status(response, StatusCode::OK).await?,
+                MAX_RESPONSE_BYTES,
+            )
+            .await?;
+            let rows = wire::list(&value, "values")?;
+            if rows.len() > page_size {
+                return Err(wire::rejected("projects"));
+            }
+            for project in rows {
+                let key = wire::text(project, "key")?;
+                validate_prefix(&key)?;
+                if !names.insert(key) {
+                    return Err(wire::rejected("projects"));
+                }
+            }
+            let is_last = value
+                .get("isLast")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| wire::rejected("isLast"))?;
+            if is_last {
+                return Ok(names);
+            }
+            if rows.is_empty() {
+                return Err(wire::rejected("projects"));
+            }
+            offset += rows.len();
+        }
+    }
+
+    pub async fn issue_preview(&self, issue_id: &str) -> Result<TrackerIssueOutcome> {
+        validate_issue_id(issue_id)?;
+        let connection_id = self.connection.connection().connection_id.clone();
+        let endpoint = format!("rest/api/3/issue/{issue_id}?fields={PREVIEW_FIELDS}");
+        let response = match self.request(Method::GET, &endpoint, None).await {
+            Ok(response) => response,
+            Err(error) => {
+                return preview_error_outcome(&error, connection_id, issue_id);
+            }
+        };
+        let reason = match response.status() {
+            StatusCode::OK => None,
+            StatusCode::NOT_FOUND => {
+                return Ok(TrackerIssueOutcome::NotFound {
+                    connection_id,
+                    issue_id: issue_id.to_owned(),
+                });
+            }
+            StatusCode::UNAUTHORIZED => {
+                return Ok(TrackerIssueOutcome::SignInRequired {
+                    connection_id,
+                    issue_id: issue_id.to_owned(),
+                });
+            }
+            StatusCode::FORBIDDEN => Some(TrackerUnavailableReason::PermissionDenied),
+            StatusCode::TOO_MANY_REQUESTS => Some(TrackerUnavailableReason::RateLimited {
+                retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+            }),
+            _ => Some(TrackerUnavailableReason::ConnectionUnavailable),
+        };
+        if let Some(reason) = reason {
+            return Ok(TrackerIssueOutcome::Unavailable {
+                connection_id,
+                issue_id: issue_id.to_owned(),
+                reason,
+            });
+        }
+        let mut value = match tracker::read_json(response, MAX_RESPONSE_BYTES).await {
+            Ok(value) => value,
+            Err(_) => {
+                return Ok(TrackerIssueOutcome::Unavailable {
+                    connection_id,
+                    issue_id: issue_id.to_owned(),
+                    reason: TrackerUnavailableReason::InvalidResponse,
+                });
+            }
+        };
+        if let Err(error) = self.complete_comments(issue_id, &mut value).await {
+            return preview_error_outcome(&error, connection_id, issue_id);
+        }
+        let mut issue = match parse_issue_preview(self.connection.connection(), issue_id, &value) {
+            Ok(issue) => issue,
+            Err(_) => {
+                return Ok(TrackerIssueOutcome::Unavailable {
+                    connection_id,
+                    issue_id: issue_id.to_owned(),
+                    reason: TrackerUnavailableReason::InvalidResponse,
+                });
+            }
+        };
+        if let Some(fields) =
+            issue.details.as_mut().and_then(|details| details.custom_fields.as_mut())
+        {
+            if !fields.is_empty() {
+                let (names, truncated) = match self.field_names().await {
+                    Ok(names) => names,
+                    Err(error) => {
+                        return preview_error_outcome(&error, connection_id, issue_id);
+                    }
+                };
+                for field in fields {
+                    if let Some(name) = names.get(&field.name) {
+                        field.name = name.clone();
+                    }
+                }
+                if truncated {
+                    if let Some(details) = issue.details.as_mut() {
+                        details.partial = true;
+                    }
+                }
+            }
+        }
+        Ok(TrackerIssueOutcome::Found { issue: Box::new(issue) })
+    }
+
+    pub async fn field_names(&self) -> Result<(HashMap<String, String>, bool)> {
+        let response = self.request(Method::GET, "rest/api/3/field", None).await?;
+        let value = tracker::read_json(
+            self.require_status(response, StatusCode::OK).await?,
+            MAX_FIELD_RESPONSE_BYTES,
+        )
+        .await?;
+        let rows = value.as_array().ok_or_else(|| wire::rejected("fields"))?;
+        let truncated = rows.len() > JIRA_FIELD_DEFINITION_LIMIT;
+        let mut names = HashMap::new();
+        for row in rows.iter().take(JIRA_FIELD_DEFINITION_LIMIT) {
+            let id = wire::text(row, "id")?;
+            let name = wire::text(row, "name")?;
+            if names.insert(id, name).is_some() {
+                return Err(wire::rejected("fields.id"));
+            }
+        }
+        Ok((names, truncated))
+    }
+
+    async fn complete_comments(&self, issue_id: &str, issue: &mut Value) -> Result<()> {
+        let comment = issue.get("fields").and_then(|fields| fields.get("comment"));
+        let Some(comment @ Value::Object(_)) = comment else {
+            return Ok(());
+        };
+        let total = comment
+            .get("total")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| wire::rejected("comment.total"))?;
+        let total = usize::try_from(total).map_err(|_| wire::rejected("comment.total"))?;
+        let supplied = comment
+            .get("comments")
+            .and_then(Value::as_array)
+            .ok_or_else(|| wire::rejected("comment.comments"))?;
+        let limit = total.min(COMMENT_TOTAL_CAP);
+        if supplied.len() == limit {
+            return Ok(());
+        }
+        let mut rows = Vec::with_capacity(limit);
+        let mut offset = 0;
+        while offset < limit {
+            let page_size = COMMENT_PAGE_SIZE.min(limit - offset);
+            let endpoint = format!(
+                "rest/api/3/issue/{issue_id}/comment?startAt={offset}&maxResults={page_size}"
+            );
+            let response = self.request(Method::GET, &endpoint, None).await?;
+            let page = tracker::read_json(
+                self.require_status(response, StatusCode::OK).await?,
+                MAX_RESPONSE_BYTES,
+            )
+            .await?;
+            if page.get("total").and_then(Value::as_u64) != Some(total as u64) {
+                return Err(wire::rejected("comment.total"));
+            }
+            let found = wire::list(&page, "comments")?;
+            if found.is_empty() || found.len() > page_size {
+                return Err(wire::rejected("comments"));
+            }
+            rows.extend(found.iter().cloned());
+            offset += found.len();
+        }
+        let comments = issue
+            .get_mut("fields")
+            .and_then(Value::as_object_mut)
+            .and_then(|fields| fields.get_mut("comment"))
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| wire::rejected("comment"))?;
+        comments.insert("comments".to_owned(), Value::Array(rows));
+        Ok(())
+    }
+
+    pub async fn search_issues(&self, jql: &str, top: u32) -> Result<Vec<TrackerIssuePreview>> {
+        self.search_issues_page(jql, top, 0).await.map(|(issues, _)| issues)
+    }
+
+    pub async fn search_issues_page(
+        &self,
+        jql: &str,
+        top: u32,
+        offset: u32,
+    ) -> Result<(Vec<TrackerIssuePreview>, bool)> {
+        if jql.is_empty()
+            || jql.len() > MAX_JQL_BYTES
+            || jql.chars().any(char::is_control)
+            || top == 0
+            || top > MAX_SEARCH_RESULTS
+            || offset > crate::issue_tracker::ISSUE_MAX_OFFSET
+            || !offset.is_multiple_of(top)
+        {
+            return Err(wire::invalid("invalid Jira JQL search"));
+        }
+        let mut next_token: Option<String> = None;
+        let mut position = 0;
+        loop {
+            let mut body = json!({
+                "jql": jql, "maxResults": top, "fields": ISSUE_FIELDS.split(',').collect::<Vec<_>>()
+            });
+            if let Some(token) = &next_token {
+                body["nextPageToken"] = json!(token);
+            }
+            let response = self.request(Method::POST, SEARCH_ENDPOINT, Some(body)).await?;
+            let value = tracker::read_json(
+                self.require_status(response, StatusCode::OK).await?,
+                MAX_RESPONSE_BYTES,
+            )
+            .await?;
+            let issues = parse_search_results(self.connection.connection(), &value, top)?;
+            let token = match value.get("nextPageToken") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(token)) => Some(wire::bounded_text(token, "nextPageToken")?),
+                Some(_) => return Err(wire::rejected("nextPageToken")),
+            };
+            if position == offset {
+                return Ok((issues, token.is_some()));
+            }
+            if issues.len() != top as usize {
+                return Err(wire::rejected("issues"));
+            }
+            next_token = Some(token.ok_or_else(|| wire::rejected("nextPageToken"))?);
+            position += top;
+        }
+    }
+
+    pub async fn transitions(&self, issue_id: &str) -> Result<Vec<JiraTransition>> {
+        validate_issue_id(issue_id)?;
+        let endpoint = format!("rest/api/3/issue/{issue_id}/transitions");
+        let response = self.request(Method::GET, &endpoint, None).await?;
+        let value = tracker::read_json(
+            self.require_status(response, StatusCode::OK).await?,
+            MAX_RESPONSE_BYTES,
+        )
+        .await?;
+        value
+            .get("transitions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| wire::rejected("transitions"))?
+            .iter()
+            .map(|row| {
+                let id = wire::text(row, "id")?;
+                if !id.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(wire::rejected("transitions.id"));
+                }
+                Ok(JiraTransition { id, name: wire::text(row, "name")? })
+            })
+            .collect()
+    }
+
+    pub async fn transition(&self, issue_id: &str, transition_id: &str) -> Result<()> {
+        validate_issue_id(issue_id)?;
+        if transition_id.is_empty()
+            || transition_id.len() > wire::MAX_TEXT_BYTES
+            || !transition_id.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(wire::invalid("invalid Jira transition"));
+        }
+        let endpoint = format!("rest/api/3/issue/{issue_id}/transitions");
+        let response = self
+            .request(Method::POST, &endpoint, Some(json!({"transition": {"id": transition_id}})))
+            .await?;
+        self.require_status(response, StatusCode::NO_CONTENT).await.map(|_| ())
+    }
+
+    pub async fn comment(&self, issue_id: &str, body: &str) -> Result<()> {
+        validate_issue_id(issue_id)?;
+        let body = wire::outgoing_prose(body, "comment")?;
+        let endpoint = format!("rest/api/3/issue/{issue_id}/comment");
+        let response =
+            self.request(Method::POST, &endpoint, Some(json!({"body": adf_text(&body)}))).await?;
+        self.require_status(response, StatusCode::CREATED).await.map(|_| ())
+    }
+
+    pub async fn remote_pr_link(&self, issue_id: &str, url: &str, title: &str) -> Result<()> {
+        validate_issue_id(issue_id)?;
+        let target =
+            reqwest::Url::parse(url).map_err(|_| wire::invalid("invalid pull request URL"))?;
+        if target.scheme() != "https"
+            || target.host_str().is_none()
+            || !target.username().is_empty()
+            || target.password().is_some()
+            || target.fragment().is_some()
+        {
+            return Err(wire::invalid("invalid pull request URL"));
+        }
+        let title = wire::bounded_text(title, "pull request title")?;
+        let endpoint = format!("rest/api/3/issue/{issue_id}/remotelink");
+        let response = self.request(Method::POST, &endpoint, Some(json!({
+            "globalId": format!("gitvane:pr:{target}"), "object": {"url": target.as_str(), "title": title}
+        }))).await?;
+        if response.status() == StatusCode::OK {
+            return Ok(());
+        }
+        self.require_status(response, StatusCode::CREATED).await.map(|_| ())
+    }
+
+    async fn require_status(&self, response: Response, expected: StatusCode) -> Result<Response> {
+        if response.status() == expected {
+            return Ok(response);
+        }
+        let error = match response.status() {
+            StatusCode::UNAUTHORIZED => Error::Authentication {
+                host: self.connection.host()?,
+                username: Some(self.credential.email.clone()),
+            },
+            StatusCode::FORBIDDEN => {
+                Error::ProviderPermissionDenied { provider: PROVIDER.to_owned() }
+            }
+            StatusCode::TOO_MANY_REQUESTS => Error::RateLimited {
+                provider: PROVIDER.to_owned(),
+                detail: format!(
+                    "retry after {} seconds",
+                    issue_retry_after::cooldown(response.headers())
+                ),
+            },
+            _ => failure("Jira Cloud rejected the request"),
+        };
+        Err(error)
+    }
+}
+
+pub fn adf_text(text: &str) -> Value {
+    json!({"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]})
+}
+
+pub fn adf_to_markdown(value: &Value) -> Result<String> {
+    fn escape_markdown(text: &str) -> String {
+        let mut escaped = String::with_capacity(text.len());
+        for character in text.chars() {
+            if character.is_ascii_punctuation() {
+                escaped.push('\\');
+            }
+            escaped.push(character);
+        }
+        escaped
+    }
+
+    fn render(node: &Value, depth: usize, marker: Option<&str>, output: &mut String) -> Result<()> {
+        if depth > wire::MAX_PATH_SEGMENTS || output.len() > wire::MAX_PROSE_BYTES {
+            return Err(wire::rejected("ADF"));
+        }
+        if let Some(text) = node.get("text") {
+            let text = text.as_str().ok_or_else(|| wire::rejected("ADF.text"))?;
+            let marks = match node.get("marks") {
+                None => &[][..],
+                Some(Value::Array(marks)) => marks.as_slice(),
+                Some(_) => return Err(wire::rejected("ADF.marks")),
+            };
+            let mut rendered = escape_markdown(text);
+            for mark in marks {
+                rendered = match mark.get("type").and_then(Value::as_str) {
+                    Some("strong") => format!("**{rendered}**"),
+                    Some("em") => format!("*{rendered}*"),
+                    Some("code") if !text.contains('`') => format!("`{text}`"),
+                    Some("code") => rendered,
+                    Some("link") => {
+                        let href = mark
+                            .get("attrs")
+                            .and_then(|attrs| attrs.get("href"))
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| wire::rejected("ADF.link"))?;
+                        let url =
+                            reqwest::Url::parse(href).map_err(|_| wire::rejected("ADF.link"))?;
+                        if url.scheme() != "https" {
+                            return Err(wire::rejected("ADF.link"));
+                        }
+                        let safe_url = url.as_str().replace('(', "%28").replace(')', "%29");
+                        format!("[{rendered}]({safe_url})")
+                    }
+                    _ => rendered,
+                };
+            }
+            output.push_str(&rendered);
+        }
+        match node.get("type").and_then(Value::as_str) {
+            Some("hardBreak") => output.push('\n'),
+            Some("paragraph" | "heading") => {
+                if !output.is_empty()
+                    && !output.ends_with('\n')
+                    && !marker.is_some_and(|marker| output.ends_with(marker))
+                {
+                    output.push('\n');
+                }
+            }
+            Some("listItem") => {
+                output.push_str(marker.ok_or_else(|| wire::rejected("ADF.listItem"))?)
+            }
+            _ => {}
+        }
+        if let Some(content) = node.get("content") {
+            let content = content.as_array().ok_or_else(|| wire::rejected("ADF.content"))?;
+            if content.len() > wire::MAX_LIST_ITEMS {
+                return Err(wire::rejected("ADF.content"));
+            }
+            let list_type = node.get("type").and_then(Value::as_str);
+            let first_number = if list_type == Some("orderedList") {
+                match node.get("attrs") {
+                    None => ADF_DEFAULT_ORDER,
+                    Some(attrs) => {
+                        let order = wire::count(attrs, "order")?;
+                        if order == 0 {
+                            return Err(wire::rejected("ADF.attrs.order"));
+                        }
+                        order
+                    }
+                }
+            } else {
+                ADF_DEFAULT_ORDER
+            };
+            let list_indent = " ".repeat(marker.map_or(0, str::len));
+            for (index, child) in content.iter().enumerate() {
+                if list_type == Some("orderedList") {
+                    let number = first_number
+                        .checked_add(index as u64)
+                        .ok_or_else(|| wire::rejected("ADF.attrs.order"))?;
+                    let item_marker = format!("{list_indent}{number}. ");
+                    render(child, depth + 1, Some(&item_marker), output)?;
+                } else if list_type == Some("bulletList") {
+                    let item_marker = format!("{list_indent}{ADF_BULLET_MARKER}");
+                    render(child, depth + 1, Some(&item_marker), output)?;
+                } else {
+                    render(child, depth + 1, marker, output)?;
+                }
+            }
+        }
+        if matches!(
+            node.get("type").and_then(Value::as_str),
+            Some("paragraph" | "heading" | "listItem")
+        ) && !output.ends_with('\n')
+        {
+            output.push('\n');
+        }
+        Ok(())
+    }
+    if value.get("type").and_then(Value::as_str) != Some("doc") {
+        return Err(wire::rejected("ADF.type"));
+    }
+    let mut output = String::new();
+    render(value, 0, None, &mut output)?;
+    if output.trim().is_empty() {
+        return Ok(EMPTY_ADF_DOCUMENT.to_owned());
+    }
+    wire::outgoing_prose(output.trim(), "ADF")
+}
+
+pub fn parse_search_results(
+    connection: &TrackerConnection,
+    value: &Value,
+    top: u32,
+) -> Result<Vec<TrackerIssuePreview>> {
+    let rows = wire::list(value, "issues")?;
+    if rows.len() > top as usize {
+        return Err(wire::rejected("issues"));
+    }
+    rows.iter()
+        .map(|row| {
+            let key = wire::text(row, "key")?;
+            parse_issue_preview(connection, &key, row)
+        })
+        .collect()
+}
+
+pub fn parse_issue_preview(
+    connection: &TrackerConnection,
+    requested: &str,
+    value: &Value,
+) -> Result<TrackerIssuePreview> {
+    validate_issue_id(requested)?;
+    let key = wire::text(value, "key")?;
+    if key != requested {
+        return Err(wire::rejected("key"));
+    }
+    let fields = wire::object(value, "fields")?;
+    let project = wire::object(fields, "project")?;
+    let project_key = wire::text(project, "key")?;
+    validate_prefix(&project_key)?;
+    if !key.starts_with(&format!("{project_key}-")) {
+        return Err(wire::rejected("project.key"));
+    }
+    let status = wire::object(fields, "status")?;
+    let status_name = wire::text(status, "name")?;
+    let category =
+        status.get("statusCategory").and_then(|value| value.get("key")).and_then(Value::as_str);
+    let state_category = match category {
+        Some("done") => TrackerStateCategory::Closed,
+        Some("indeterminate") => TrackerStateCategory::InProgress,
+        Some("new") => TrackerStateCategory::Open,
+        _ => return Err(wire::rejected("status.statusCategory.key")),
+    };
+    let description = match fields.get("description") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(adf_to_markdown(value)?),
+    };
+    let comment_total = match fields.get("comment") {
+        None | Some(Value::Null) => None,
+        Some(comment) => Some(wire::count(comment, "total")?),
+    };
+    let mut comments_partial = comment_total.is_some_and(|total| total > COMMENT_TOTAL_CAP as u64);
+    let comments = match fields.get("comment").and_then(|value| value.get("comments")) {
+        Some(Value::Array(rows)) => {
+            comments_partial |= rows.len() > COMMENT_TOTAL_CAP;
+            Some(
+                rows.iter()
+                    .take(COMMENT_TOTAL_CAP)
+                    .map(|row| {
+                        let body = adf_to_markdown(wire::present(row, "body")?)?;
+                        let author = match row.get("author") {
+                            None | Some(Value::Null) => None,
+                            Some(value @ Value::Object(_)) => {
+                                wire::optional_text(value, "displayName")?
+                            }
+                            Some(_) => return Err(wire::rejected("comment.author")),
+                        };
+                        let created_at_millis =
+                            jira_timestamp(wire::text(row, "created")?.as_str())?;
+                        Ok(IssueComment { body, author, created_at_millis })
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            )
+        }
+        Some(_) => return Err(wire::rejected("comment.comments")),
+        None => None,
+    };
+    let comments = match (comment_total, comments) {
+        (Some(total), Some(rows))
+            if total != rows.len() as u64
+                && !(total > COMMENT_TOTAL_CAP as u64 && rows.len() == COMMENT_TOTAL_CAP) =>
+        {
+            comments_partial = true;
+            None
+        }
+        (_, rows) => rows,
+    };
+    let mut partial = comments_partial;
+    let labels = match fields.get("labels") {
+        Some(Value::Array(rows)) => {
+            partial |= rows.len() > wire::MAX_LIST_ITEMS;
+            rows.iter()
+                .take(wire::MAX_LIST_ITEMS)
+                .map(|row| {
+                    row.as_str()
+                        .ok_or_else(|| wire::rejected("labels"))
+                        .and_then(|label| wire::bounded_text(label, "labels"))
+                })
+                .collect::<Result<Vec<_>>>()?
+        }
+        None | Some(Value::Null) => Vec::new(),
+        Some(_) => return Err(wire::rejected("labels")),
+    };
+    let assignees = match fields.get("assignee") {
+        Some(value @ Value::Object(_)) => vec![TrackerAssignee {
+            login: wire::text(value, "accountId")?,
+            name: wire::optional_text(value, "displayName")?,
+            avatar: None,
+        }],
+        None | Some(Value::Null) => Vec::new(),
+        Some(_) => return Err(wire::rejected("assignee")),
+    };
+    let priority = optional_tracker_field(fields, "priority")?;
+    let issue_type = optional_tracker_field(fields, "issuetype")?;
+    let reporter = match fields.get("reporter") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(TrackerAssignee {
+            login: wire::text(value, "accountId")?,
+            name: wire::optional_text(value, "displayName")?,
+            avatar: None,
+        }),
+    };
+    ValidatedTrackerConnection::new(connection)?;
+    let custom_fields = fields
+        .as_object()
+        .ok_or_else(|| wire::rejected("fields"))?
+        .iter()
+        .filter(|(name, _)| name.starts_with("customfield_"))
+        .map(|(name, value)| {
+            if name.len() > wire::MAX_TEXT_BYTES
+                || !name["customfield_".len()..].bytes().all(|byte| byte.is_ascii_digit())
+                || name.len() == "customfield_".len()
+            {
+                return Err(wire::rejected("customfield.id"));
+            }
+            let (values, truncated) = custom_field_values(value, name)?;
+            partial |= truncated;
+            Ok(IssueCustomField { name: name.clone(), values })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let (linked_issues, links_partial) = jira_linked_issues(fields)?;
+    partial |= links_partial;
+    let (subtask_progress, subtasks_partial) = jira_subtask_progress(fields)?;
+    partial |= subtasks_partial;
+    let issue_relations = linked_issues
+        .iter()
+        .map(|link| IssueRelation {
+            source: IssueSource::Jira,
+            id: link.issue_id.clone(),
+            title: link.summary.clone(),
+            relationship: link.link_type.clone(),
+            web_url: None,
+        })
+        .collect();
+    Ok(TrackerIssuePreview {
+        connection_id: connection.connection_id.clone(),
+        issue_id: key,
+        summary: wire::text(fields, "summary")?,
+        project: TrackerProject {
+            key: project_key,
+            name: wire::text(project, "name")?,
+            icon: None,
+        },
+        issue_type,
+        state: Some(TrackerField { name: status_name, color: None }),
+        state_category,
+        priority,
+        assignees,
+        labels,
+        due_date_millis: jira_due_date(fields)?,
+        resolved_at_millis: optional_timestamp(fields, "resolutiondate")?,
+        description_excerpt: description
+            .as_ref()
+            .map(|text| text.chars().take(wire::MAX_TEXT_BYTES / 2).collect()),
+        reporter,
+        created_at_millis: optional_timestamp(fields, "created")?,
+        updated_at_millis: optional_timestamp(fields, "updated")?,
+        linked_issues,
+        subtask_progress,
+        estimate_minutes: None,
+        spent_minutes: None,
+        comment_count: comment_total.or_else(|| comments.as_ref().map(|rows| rows.len() as u64)),
+        latest_comment: None,
+        details: Some(IssueDetails {
+            description,
+            comments,
+            custom_fields: Some(custom_fields),
+            linked_issues: Some(issue_relations),
+            linked_pull_requests: None,
+            partial,
+        }),
+    })
+}
+
+fn failure(detail: &str) -> Error {
+    Error::Provider { provider: PROVIDER.to_owned(), detail: detail.to_owned() }
+}
+
+fn preview_error_outcome(
+    error: &Error,
+    connection_id: String,
+    issue_id: &str,
+) -> Result<TrackerIssueOutcome> {
+    if matches!(error, Error::Authentication { .. } | Error::MissingCredential { .. }) {
+        return Ok(TrackerIssueOutcome::SignInRequired {
+            connection_id,
+            issue_id: issue_id.to_owned(),
+        });
+    }
+    if let Some(seconds) = tracker::rate_limit_seconds(error)? {
+        return Ok(TrackerIssueOutcome::Unavailable {
+            connection_id,
+            issue_id: issue_id.to_owned(),
+            reason: TrackerUnavailableReason::RateLimited { retry_after_seconds: seconds },
+        });
+    }
+    let reason = match error {
+        Error::Validation { .. } | Error::ProviderResponseField { .. } => {
+            TrackerUnavailableReason::InvalidResponse
+        }
+        Error::ProviderPermissionDenied { .. } => TrackerUnavailableReason::PermissionDenied,
+        _ => TrackerUnavailableReason::Network,
+    };
+    Ok(TrackerIssueOutcome::Unavailable { connection_id, issue_id: issue_id.to_owned(), reason })
+}
+
+fn custom_field_values(value: &Value, path: &str) -> Result<(Vec<String>, bool)> {
+    let Value::Array(rows) = value else {
+        let (value, partial) = custom_field_value(value, path)?;
+        return Ok((vec![value], partial));
+    };
+    if rows.is_empty() {
+        return Ok((vec![EMPTY_CUSTOM_FIELD_ARRAY.to_owned()], false));
+    }
+    let mut partial = rows.len() > JIRA_FIELD_VALUE_LIMIT;
+    let mut values = Vec::with_capacity(rows.len().min(JIRA_FIELD_VALUE_LIMIT));
+    for row in rows.iter().take(JIRA_FIELD_VALUE_LIMIT) {
+        let (value, truncated) = custom_field_value(row, path)?;
+        partial |= truncated;
+        values.push(value);
+    }
+    Ok((values, partial))
+}
+
+fn truncate_custom_field_value(value: String) -> (String, bool) {
+    if value.len() <= JIRA_CUSTOM_FIELD_TEXT_LIMIT {
+        return (value, false);
+    }
+    let mut end = JIRA_CUSTOM_FIELD_TEXT_LIMIT;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    (value[..end].to_owned(), true)
+}
+
+fn bounded_custom_field_value(value: &str, path: &str) -> Result<(String, bool)> {
+    if value.chars().any(char::is_control) {
+        return Err(wire::rejected(path));
+    }
+    Ok(truncate_custom_field_value(value.to_owned()))
+}
+
+fn custom_field_value(value: &Value, path: &str) -> Result<(String, bool)> {
+    match value {
+        Value::Null => Ok((EMPTY_CUSTOM_FIELD.to_owned(), false)),
+        Value::String(text) if text.is_empty() => Ok((EMPTY_CUSTOM_FIELD_STRING.to_owned(), false)),
+        Value::String(text) => bounded_custom_field_value(text, path),
+        Value::Number(number) => bounded_custom_field_value(&number.to_string(), path),
+        Value::Bool(boolean) => Ok((boolean.to_string(), false)),
+        Value::Object(object) => {
+            if object.get("type").and_then(Value::as_str) == Some("doc") {
+                return adf_to_markdown(value).map(truncate_custom_field_value);
+            }
+            for key in ["value", "name", "displayName"] {
+                if let Some(value @ (Value::String(_) | Value::Number(_) | Value::Bool(_))) =
+                    object.get(key)
+                {
+                    return custom_field_value(value, path);
+                }
+            }
+            bounded_custom_field_value(&value.to_string(), path)
+        }
+        Value::Array(_) => bounded_custom_field_value(&value.to_string(), path),
+    }
+}
+
+fn jira_due_date(fields: &Value) -> Result<Option<i64>> {
+    match fields.get("duedate") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(date)) => {
+            if date.len() != JIRA_DATE_BYTES {
+                return Err(wire::rejected("duedate"));
+            }
+            let timestamp = format!("{date}T00:00:00Z");
+            jira_timestamp(&timestamp).map(Some).map_err(|_| wire::rejected("duedate"))
+        }
+        Some(_) => Err(wire::rejected("duedate")),
+    }
+}
+
+fn jira_linked_issues(fields: &Value) -> Result<(Vec<TrackerLinkedIssue>, bool)> {
+    let rows = match fields.get("issuelinks") {
+        None | Some(Value::Null) => return Ok((Vec::new(), false)),
+        Some(Value::Array(rows)) => rows,
+        Some(_) => return Err(wire::rejected("issuelinks")),
+    };
+    let links = rows
+        .iter()
+        .take(JIRA_RELATION_LIMIT)
+        .map(|row| {
+            let link_type = wire::object(row, "type")?;
+            let (linked, direction) = match (row.get("outwardIssue"), row.get("inwardIssue")) {
+                (Some(linked), None) => (linked, "outward"),
+                (None, Some(linked)) => (linked, "inward"),
+                _ => return Err(wire::rejected("issuelinks.issue")),
+            };
+            let issue_id = wire::text(linked, "key")?;
+            validate_issue_id(&issue_id)?;
+            let linked_fields = wire::object(linked, "fields")?;
+            let state = optional_tracker_field(linked_fields, "status")?;
+            Ok(TrackerLinkedIssue {
+                issue_id,
+                summary: wire::text(linked_fields, "summary")?,
+                link_type: wire::text(link_type, direction)?,
+                state,
+                resolved_at_millis: optional_timestamp(linked_fields, "resolutiondate")?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((links, rows.len() > JIRA_RELATION_LIMIT))
+}
+
+fn jira_subtask_progress(fields: &Value) -> Result<(Option<TrackerSubtaskProgress>, bool)> {
+    let rows = match fields.get("subtasks") {
+        None | Some(Value::Null) => return Ok((None, false)),
+        Some(Value::Array(rows)) => rows,
+        Some(_) => return Err(wire::rejected("subtasks")),
+    };
+    if rows.is_empty() {
+        return Ok((None, false));
+    }
+    if rows.len() > JIRA_RELATION_LIMIT {
+        return Ok((None, true));
+    }
+    let mut resolved = 0;
+    for row in rows {
+        let issue_id = wire::text(row, "key")?;
+        validate_issue_id(&issue_id)?;
+        let subtask_fields = wire::object(row, "fields")?;
+        let status = wire::object(subtask_fields, "status")?;
+        let category = wire::object(status, "statusCategory")?;
+        match wire::text(category, "key")?.as_str() {
+            "done" => resolved += 1,
+            "new" | "indeterminate" => {}
+            _ => return Err(wire::rejected("subtasks.status.statusCategory.key")),
+        }
+    }
+    Ok((Some(TrackerSubtaskProgress { resolved, total: rows.len() as u32 }), false))
+}
+
+fn optional_timestamp(fields: &Value, name: &str) -> Result<Option<i64>> {
+    match fields.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => jira_timestamp(raw).map(Some),
+        Some(_) => Err(wire::rejected(name)),
+    }
+}
+
+fn optional_tracker_field(fields: &Value, name: &str) -> Result<Option<TrackerField>> {
+    match fields.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => Ok(Some(TrackerField { name: wire::text(value, "name")?, color: None })),
+    }
+}
+
+fn jira_timestamp(raw: &str) -> Result<i64> {
+    let invalid = || wire::rejected("Jira timestamp");
+    let tail = raw.get(JIRA_TIMESTAMP_PREFIX_BYTES..).ok_or_else(invalid)?;
+    let zone_position = tail.find(['+', '-']);
+    let fraction_end = zone_position
+        .map(|position| JIRA_TIMESTAMP_PREFIX_BYTES + position)
+        .or_else(|| raw.strip_suffix('Z').map(str::len))
+        .ok_or_else(invalid)?;
+    let fraction = raw.get(JIRA_TIMESTAMP_PREFIX_BYTES..fraction_end).ok_or_else(invalid)?;
+    let millis = if fraction.is_empty() {
+        0
+    } else {
+        let digits = fraction.strip_prefix('.').ok_or_else(invalid)?;
+        if digits.len() != JIRA_FRACTION_DIGITS || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(invalid());
+        }
+        digits.parse::<i64>().map_err(|_| invalid())?
+    };
+    let normalized = match zone_position {
+        None => raw.to_owned(),
+        Some(position) => {
+            let position = JIRA_TIMESTAMP_PREFIX_BYTES + position;
+            let zone = raw.get(position + 1..).ok_or_else(invalid)?;
+            if zone.len() == JIRA_OFFSET_DIGITS && zone.bytes().all(|byte| byte.is_ascii_digit()) {
+                format!(
+                    "{}:{}",
+                    raw.get(..position + 3).ok_or_else(invalid)?,
+                    raw.get(position + 3..).ok_or_else(invalid)?
+                )
+            } else {
+                raw.to_owned()
+            }
+        }
+    };
+    let seconds = Timestamp::parse(&normalized, "Jira timestamp")?.epoch_seconds();
+    seconds
+        .checked_mul(MILLIS_PER_SECOND)
+        .and_then(|base| base.checked_add(millis))
+        .ok_or_else(invalid)
+}

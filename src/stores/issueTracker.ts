@@ -75,10 +75,12 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
       }
     }
   }
-  async function connect(connection: TrackerConnection, token: string): Promise<void> {
+  async function connect(connection: TrackerConnection, token: string, email: string): Promise<void> {
     if (recovery.value !== null && (recovery.value.connection.connectionId !== connection.connectionId || recovery.value.connection.baseUrl !== connection.baseUrl)) { error.value = copy.partial; return }
     await mutate(async isCurrent => {
-      const result = await commands.connectIssueTracker(connection, token)
+      const result = connection.source === 'jira'
+        ? await commands.connectJiraIssueTracker(connection, email, token)
+        : await commands.connectIssueTracker(connection, token)
       if (!isCurrent()) return
       if (result.status === 'error') { error.value = message(result.error); return }
       if (result.data.kind === 'partial') { recovery.value = result.data; return }

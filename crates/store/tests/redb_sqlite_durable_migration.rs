@@ -239,6 +239,7 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
         connection_id: "tracker".to_owned(),
         base_url: "https://tracker.example/youtrack/".to_owned(),
         label: "Tracker".to_owned(),
+        source: Default::default(),
     };
     let repository_identity = RepositoryIdentity::from_directory(&worktree).unwrap();
     let binding = RepositoryTrackerBinding {

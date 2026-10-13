@@ -7,6 +7,7 @@ pub enum IssueSource {
     GitHub,
     GitLab,
     YouTrack,
+    Jira,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -42,6 +43,12 @@ pub struct IssueDetails {
     pub custom_fields: Option<Vec<IssueCustomField>>,
     pub linked_issues: Option<Vec<IssueRelation>>,
     pub linked_pull_requests: Option<Vec<IssueRelation>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub partial: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl From<crate::provider::ProviderKind> for IssueSource {

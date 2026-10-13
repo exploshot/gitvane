@@ -1,0 +1,39 @@
+{
+  "key": "PROJ-123",
+  "fields": {
+    "summary": "Ship the Jira adapter",
+    "project": {"key": "PROJ", "name": "Project"},
+    "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+    "priority": {"name": "High"},
+    "issuetype": {"name": "Task"},
+    "assignee": {"accountId": "fixture-account", "displayName": "Fixture User"},
+    "labels": ["integration"],
+    "duedate": "2026-10-20",
+    "issuelinks": [{"type": {"outward": "blocks"}, "outwardIssue": {
+      "key": "PROJ-124", "fields": {"summary": "Publish adapter", "status": {"name": "Open"}, "resolutiondate": null}
+    }}],
+    "subtasks": [
+      {"key": "PROJ-125", "fields": {"status": {"statusCategory": {"key": "done"}}}},
+      {"key": "PROJ-126", "fields": {"status": {"statusCategory": {"key": "new"}}}}
+    ],
+    "created": "2026-10-13T08:00:00.000+0200",
+    "updated": "2026-10-13T09:30:00.000+0200",
+    "description": {
+      "type": "doc", "version": 1,
+      "content": [
+        {"type": "paragraph", "content": [
+          {"type": "text", "text": "Implement "},
+          {"type": "text", "text": "Cloud", "marks": [{"type": "strong"}]},
+          {"type": "text", "text": " issue support."}
+        ]}
+      ]
+    },
+    "comment": {"total": 1, "comments": [
+      {"created": "2026-10-13T09:00:00.000+0200", "author": {"displayName": "Fixture User"},
+       "body": {"type": "doc", "version": 1, "content": [
+         {"type": "paragraph", "content": [{"type": "text", "text": "Reviewed"}]}
+       ]}}
+    ]},
+    "customfield_10001": "Review ready"
+  }
+}

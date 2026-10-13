@@ -21,6 +21,12 @@ describe('configured issue references', () => {
   })
 })
 
+it('detects Jira project keys and derives a branch name', () => {
+  const references = issueReferences('Complete PROJECT-123', [{ connectionId: 'jira-cloud', prefixes: ['PROJECT'] }])
+  expect(references.map(reference => [reference.connectionId, reference.issueId])).toEqual([['jira-cloud', 'PROJECT-123']])
+  expect(issueWorkBranchName('PROJECT-123', 'jira-cloud')).toBe('issue/PROJECT-123-jira-cloud')
+})
+
 it('resolves numeric references only against the repository provider and recognizes merge requests separately', () => {
   const provider = { connectionId: 'github', fullPath: 'owner/repo' }
   expect(issueReferences('Fix #973 owner/repo#123 other/repo#7', [], provider).map(reference => reference.issueId)).toEqual(['#973', '#123'])

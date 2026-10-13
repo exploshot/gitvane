@@ -30,6 +30,7 @@ import { errorMessage } from '@/utils/ipcError'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { errorMessage } from '@/utils/ipcError'
@@ -77,7 +78,9 @@ watch(() => agentRuns.phase, phase => {
 const viewElement = ref<HTMLElement | null>(null)
 const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
 shell.agentRunTarget = null
-const surface = ref<AgentWorkspaceSurface>('workbench')
+const issueFlowDraft = useIssueFlowDraftStore()
+const surface = ref<AgentWorkspaceSurface>(issueFlowDraft.draft === null ? 'workbench' : 'flows')
+watch(() => issueFlowDraft.draft, value => { if (value !== null) surface.value = 'flows' })
 const showFlowRun = ref(false)
 const selectedFlowExecutionId = ref<string | null>(null)
 const flowLinks = ref<Record<string, FlowExecution>>({})

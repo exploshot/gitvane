@@ -27,16 +27,17 @@ CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 77),
     'git-engine': ('git_engine_integration', 2206),
     'agents': ('agents_integration', 325),
-    'gitvane-core': ('issue_tracker_origin', 29),
-    'store': ('store_integration', 1000),
-    'ngg': ('ngg_integration', 616),
-    'providers': ('providers_integration', 899),
+    'gitvane-core': ('issue_tracker_origin', 30),
+    'store': ('store_integration', 1002),
+    'ngg': ('ngg_integration', 620),
+    'providers': ('providers_integration', 929),
     'shared-errors': ('shared_errors_integration', 29),
     'shared-types': ('shared_types_integration', 431),
-    'workspace-runtime': ('workspace_runtime_integration', 1110),
-    'gitvane-cli': ('gitvane_cli_integration', 1265),
+    'workspace-runtime': ('workspace_runtime_integration', 1111),
+    'gitvane-cli': ('gitvane_cli_integration', 1273),
 }
-MACOS_CONSOLIDATED_TESTS = {'ngg': 614, 'workspace-runtime': 1113}
+MACOS_CONSOLIDATED_TESTS = {'ngg': 618, 'workspace-runtime': 1114, 'gitvane-cli': 1272}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1133}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -70,13 +71,13 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1129)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1130)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': 'f52e9a06ccc47fbfed6a90ae9660c0dae4c722623b901623385196c8af49f653',
     'agents': 'f036f291c1cc3d24348b98ece602d22292cc54b19675c91227289848fcaf7fab',
-    'ngg': '72aeb3d248cd7ba476cbb2ccd6a6ce112e7ac6313ed683b2c2c00c151a64e870',
-    'gitvane-core': '58f35c144b2f16db5c42158042cc42f4c474674db17327a4688e95a42ed6e5e1',
+    'ngg': '4bee2f8465e4b27ca59a6a5ac4e807e63adee347fd003970729ea68b69f36d7e',
+    'gitvane-core': '899848e23208343b8cb3057f7d21f5467a55e551ff03ca8b314286c684e81329',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
@@ -88,19 +89,24 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': 'd66a479bb15f0bea244376adac9cc3caa1b131dccf7d2752dfcf507ebd06e6c5',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '485cf936df71bdffb8741307dcc0e57dafafc119d6ef31bb9f07b0914e6ec393',
-    'store': '95b755bd64a2035001ce40dd9ff84f5d446170c0f33a604cea675f75e6095e9e',
-    'providers': '3485200a2ddd088b472432cdb732c0f045706203579af1bf068610837738fa95',
+    'store': 'cd62ae0060cffa2f1ff9cf198b3b0393d324ee56b2fafbc322ef062a1060e022',
+    'providers': '22b89c3175e1d5b7e7f794842f1112856b6a8fd5ff66c004b6cb4d4e8eb76e1b',
     'shared-errors': 'b1c86137d20aa24921b6ead30757a6c7f13774913075242ffeba105f50c4529c',
     'shared-types': 'c4734c072acb1c542a5821e2f735fab51c7c0beae5fae0659ec369fc23ccbe55',
-    'workspace-runtime': '8bc629f3fa610d29cd6904d257bdd612c7d390c6132b762c01487563afcc34f7',
-    'workspace-runtime+lease-test-support': 'ffa30ca3431f963e00aa2e8a60464b58e3806e092005e5057edc667f0742c362',
-    'gitvane-cli': 'f9529e5196ec696ccf8b5c66bcbfacd3c0723c8600f53f9975836b3a61d4fdc0',
+    'workspace-runtime': '3755607a68303940fbec5d89735d9ab8c577a95f7a1d6d04e4cc6c62c981fe53',
+    'workspace-runtime+lease-test-support': 'dd8a2b40b70615f9d7c6582f67a68e8d7bfd7d27a25d819d01969abdd2f7f399',
+    'gitvane-cli': 'fb6f4111e5fcc538b5e46a3c2474f6edb17a6f1c0a224bd60dd8b75ea1292b37',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
-MACOS_NAME_DIGESTS = {'ngg': 'd3456cc22862322e3c9ac0962e7c6c4281929911ce917a6beb5444f5af77b899', 'workspace-runtime': 'a8ca22e22400d5709591bac7e9a17ea04b20491556c01f44e17159afaf368a00'}
+MACOS_NAME_DIGESTS = {
+    'ngg': 'cb992fa25260a33d8efc72028b9e6d49edc8933b8297aacc3247e12be3bf2930',
+    'workspace-runtime': '391d9135ea050982ae190f0e396c5829886b3a8304e2724b60038427adf600dd',
+    'workspace-runtime+lease-test-support': '4f3ff0fb68368b715d8f5132c74266b1ee1a64161406f914a30e39dcad1f78b8',
+    'gitvane-cli': '3edc427604065113aa3e625e1f9f6d978d469ba14e289a0a5d82f70dd0ebd858',
+}
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2205),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 999),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1001),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -109,6 +115,28 @@ REQUIRED_TEST_NAMES = {
         'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
         'conflicts::resolve_started_merge_accepts_ours_and_continues',
         'conflicts::resolve_started_merge_accepts_theirs_and_continues',
+    ),
+}
+ADDED_TEST_NAMES = {
+    'store': (
+        'sql_migration_jira_tracker_source::jira_source_migration_rewrites_a_legacy_tracker_and_keeps_it_readable',
+    ),
+    'providers': (
+        'jira::adf_nested_lists_indent_from_their_parent_markers',
+        'jira::cloud_v3_custom_field_shapes_preserve_every_value',
+        'jira::oversized_custom_field_array_keeps_issue_and_reports_partial',
+        'jira::oversized_custom_field_string_keeps_issue_and_reports_partial',
+        'jira::oversized_issue_lists_keep_issue_and_report_partial',
+        'jira::project_short_names_follow_fixture_pages',
+        'jira::account_verification_preserves_authentication_failure',
+        'jira::adf_link_parentheses_cannot_break_markdown_target',
+        'jira::field_definition_cap_marks_issue_partial',
+        'jira::transitions_return_entire_bounded_response',
+    ),
+    'gitvane-cli': (
+        'jira_commands::jira_list_renders_fixture_success_and_next_page',
+        'jira_commands::jira_show_renders_fixture_success',
+        'jira_commands::jira_search_renders_fixture_success',
     ),
 }
 
@@ -294,7 +322,11 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     if skip is not None:
         arguments.extend(['--skip', skip])
     if sys.platform == 'darwin':
-        expected = MACOS_CONSOLIDATED_TESTS.get(package, expected)
+        expected = (
+            MACOS_CONSOLIDATED_TESTS.get(package, expected)
+            if features is None
+            else MACOS_FEATURE_TESTS.get((package, features), expected)
+        )
     output = cargo(arguments, launcher)
     names = DISCOVERED_TEST.findall(output)
     summaries = DISCOVERED_SUMMARY.findall(output)
@@ -308,6 +340,9 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     missing = set(REQUIRED_TEST_NAMES.get(package, ())) - set(names)
     if missing:
         raise ValueError(f'{package}: required tests absent: {", ".join(sorted(missing))}')
+    missing_added = set(ADDED_TEST_NAMES.get(package, ())) - set(names)
+    if missing_added:
+        raise ValueError(f'{package}: added tests absent: {", ".join(sorted(missing_added))}')
     if package == 'git-engine':
         assert_restored_commit_row_tests(names)
     if skip is None:
@@ -324,7 +359,12 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
             expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
-        baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
+        added = set(ADDED_TEST_NAMES.get(package, ()))
+        baseline_names = (
+            name for name in names
+            if name not in added
+            and (package != 'git-engine' or not name.startswith('commit_row_actions::'))
+        )
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:

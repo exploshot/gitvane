@@ -1551,11 +1551,12 @@ pub use issue_source::{
     ConnectedIssue, IssueComment, IssueCustomField, IssueDetails, IssueRelation, IssueSource,
 };
 pub use issue_tracker::{
-    MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome,
-    TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection, TrackerField,
-    TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview,
-    TrackerLatestComment, TrackerLinkedIssue, TrackerProject, TrackerProjectLookupFailure,
-    TrackerStateCategory, TrackerSubtaskProgress, TrackerUnavailableReason,
+    JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding,
+    RepositoryTrackerBindingsOutcome, TrackerAsset, TrackerAssignee, TrackerColor,
+    TrackerConnection, TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome,
+    TrackerIssueOutcome, TrackerIssuePreview, TrackerLatestComment, TrackerLinkedIssue,
+    TrackerProject, TrackerProjectLookupFailure, TrackerSource, TrackerStateCategory,
+    TrackerSubtaskProgress, TrackerUnavailableReason,
 };
 
 mod repository_provider_link;

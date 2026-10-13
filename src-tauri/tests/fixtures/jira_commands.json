@@ -1,0 +1,20 @@
+{
+  "connection": {
+    "connectionId": "jira-fixture",
+    "baseUrl": "https://fixture.atlassian.net/",
+    "label": "Fixture Jira",
+    "source": "jira"
+  },
+  "email": "reviewer@example.com",
+  "accessToken": "fixture-token",
+  "repositoryPath": "/fixture/repository",
+  "issueId": "PROJ-123",
+  "transitionId": "31",
+  "comment": "Reviewed",
+  "pullRequestUrl": "https://example.com/pull/1",
+  "pullRequestTitle": "Review",
+  "transitions": [
+    {"id": "31", "name": "In Progress"},
+    {"id": "41", "name": "Done"}
+  ]
+}

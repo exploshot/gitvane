@@ -72,6 +72,8 @@ mod history;
 mod interface_scale_settings;
 #[path = "../issue_browse.rs"]
 mod issue_browse;
+#[path = "../jira_commands.rs"]
+mod jira_commands;
 #[path = "../job.rs"]
 mod job;
 #[path = "../job_remote.rs"]

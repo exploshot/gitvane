@@ -23,7 +23,7 @@ TRIPLE_OS = 2
 TRIPLE_ENV = 3
 APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
-PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
+PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'MACOS_FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
 REQUIRED_ADDITIONAL_TARGETS = (('gitvane-core', 'review_analysis'), ('review-analysis', 'ordering'))
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
@@ -278,8 +278,13 @@ def skip_item(items, index):
     return index
 
 
-def digest(names, package):
-    baseline = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
+def digest(names, package, added=()):
+    added = set(added)
+    baseline = (
+        name for name in names
+        if name not in added
+        and (package != 'git-engine' or not name.startswith('commit_row_actions::'))
+    )
     basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline)
     if not basenames:
         raise ValueError(f'{package}: empty digest population')
@@ -319,14 +324,15 @@ def populate(lane):
         if len(set(names)) != len(names):
             raise ValueError(f'{package}: duplicate test names')
         consolidated[package] = (target, len(names))
-        digests[package] = digest(names, package)
+        digests[package] = digest(names, package, lane.ADDED_TEST_NAMES.get(package, ()))
         all_names[package] = names
-        if package in ('ngg', 'workspace-runtime'):
+        if package in ('ngg', 'workspace-runtime', 'gitvane-cli'):
             macos_names = target_tests(source, 'aarch64-apple-darwin', features)
             if not macos_names or len(set(macos_names)) != len(macos_names):
                 raise ValueError(f'{package}/macos: empty or duplicate test names')
             macos_consolidated[package] = len(macos_names)
-            macos_digests[package] = digest(macos_names, package)
+            macos_digests[package] = digest(
+                macos_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
     for package, target, _ in lane.ADDITIONAL_TESTS:
         crate = {'gitvane-daemon': 'daemon'}.get(package, package)
         names = source_tests(ROOT / 'crates' / crate / 'tests' / f'{target}.rs')
@@ -345,6 +351,13 @@ def populate(lane):
         raise ValueError(f'{package}+{feature}: duplicate test names')
     feature_tests = (package, target, feature, len(feature_names))
     digests[f'{package}+{feature}'] = digest(feature_names, package)
+    macos_feature_names = target_tests(
+        feature_crate / 'tests/workspace-runtime/main.rs', 'aarch64-apple-darwin',
+        dev_features(feature_crate) | {feature})
+    if not macos_feature_names or len(set(macos_feature_names)) != len(macos_feature_names):
+        raise ValueError(f'{package}+{feature}/macos: empty or duplicate test names')
+    macos_feature_tests = {(package, feature): len(macos_feature_names)}
+    macos_digests[f'{package}+{feature}'] = digest(macos_feature_names, package)
     filtered = {}
     for package, (skip, _) in lane.FILTERED_TESTS.items():
         names = [name for name in all_names[package] if skip not in name]
@@ -358,7 +371,7 @@ def populate(lane):
     python_names = sorted(node.name for path in paths for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'))
     if not python_names:
         raise ValueError('tools/ci/tests: empty population')
-    return consolidated, macos_consolidated, tuple(additional), feature_tests, digests, macos_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
+    return consolidated, macos_consolidated, tuple(additional), feature_tests, macos_feature_tests, digests, macos_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
 
 
 def replace_assignment(source, name, value):

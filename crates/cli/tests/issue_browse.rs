@@ -485,6 +485,7 @@ async fn tracker_browse_preserves_repository_binding_and_reports_opener_failure(
             connection_id: "tracker".to_owned(),
             base_url: "https://tracker.example/".to_owned(),
             label: "Tracker".to_owned(),
+            source: Default::default(),
         },
     )
     .unwrap();

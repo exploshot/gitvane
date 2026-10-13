@@ -207,6 +207,7 @@ fn issue_details(value: &Value, preview: &TrackerIssuePreview) -> Result<IssueDe
         custom_fields,
         linked_issues,
         linked_pull_requests: None,
+        partial: false,
     })
 }
 

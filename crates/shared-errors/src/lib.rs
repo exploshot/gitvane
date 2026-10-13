@@ -456,6 +456,9 @@ pub enum Error {
     #[error("authentication for '{host}' failed; check credentials and repository access")]
     Authentication { host: String, username: Option<String> },
 
+    #[error("{provider} denied access")]
+    ProviderPermissionDenied { provider: String },
+
     #[error("checkout of '{target}' refused: dirty worktree")]
     CheckoutRefused { target: String },
 

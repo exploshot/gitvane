@@ -1,0 +1,10 @@
+{
+  "issues": [
+    {"key": "PROJ-123", "fields": {
+      "summary": "Ship the Jira adapter", "project": {"key": "PROJ", "name": "Project"},
+      "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+      "labels": []
+    }}
+  ],
+  "isLast": true
+}

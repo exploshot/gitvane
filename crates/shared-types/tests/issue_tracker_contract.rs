@@ -145,7 +145,7 @@ fn list_rate_limit_round_trips_with_retry_seconds() {
 #[test]
 fn nonsecret_connection_and_repository_bindings_round_trip_and_reject_tokens() {
     let connection = json!({
-        "connectionId": "tracker-1", "baseUrl": "https://tracker.example/youtrack/", "label": "Work"
+        "connectionId": "tracker-1", "baseUrl": "https://tracker.example/youtrack/", "label": "Work", "source": "youTrack"
     });
     let decoded: TrackerConnection = serde_json::from_value(connection.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), connection);

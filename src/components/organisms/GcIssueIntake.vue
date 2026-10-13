@@ -10,6 +10,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
+import GcJiraIssueActions from '@/components/molecules/GcJiraIssueActions.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
 import { useMessagesStore } from '@/stores/messages'
@@ -20,12 +21,12 @@ const menuAnchor = ref<HTMLElement | null>(null)
 const props = defineProps<{ repoPath: string | null }>()
 const messages = useMessagesStore()
 const {
-  state, issues, trackerBindings, trackerLoading, trackerError, trackerHosts, trackerListReady,
+  state, issues, trackerBindings, trackerLoading, trackerError, trackerHosts, trackerSources, trackerListReady,
   source, filter, issueState, sort, search, selectedKey, menuKey,
   listElement, now, visibleIssues, entryId, entryTitle, entryState, displayIssues,
-  selected, detailLoading, detailUnavailable, loadTrackerDetail, syncTooltip, syncIndicator, hasTrackerPages,
+  selected, detailLoading, detailUnavailable, loadTrackerDetail, refreshTrackerList, syncTooltip, syncIndicator, hasTrackerPages,
   nextCursor, history, loading, loadError, opening, starting, shell,
-  resolve, refresh, next, previous, moreTrackers, selectEntry, onRowClick,
+  resolve, refresh, next, previous, moreTrackers, prepareJiraFlow, selectEntry, onRowClick,
   toggleMenu, openEntry, startEntry, entryAssignee, entryInitials, entryStateLabel, sourceLabel,
   linkedBranches, linkedPullRequests, updatedLabel, onRowKeydown, retryCredentialStore, renderSafeMarkdown,
   relativeShort, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_TIME_UNIT_MS, copy,
@@ -36,6 +37,10 @@ watch(state, current => {
   if (messages.items.some(item => item.text === current.message)) return
   messages.add({ key: `repository-issues:state:${props.repoPath ?? ''}`, severity: props.repoPath === null ? 'warning' : 'error', source: copy.title, text: current.message })
 }, { immediate: true })
+function onJiraUpdated(): void {
+  void loadTrackerDetail()
+  refreshTrackerList()
+}
 </script>
 
 <template>
@@ -90,7 +95,7 @@ watch(state, current => {
               </GcPopover>
             </li>
           </ul>
-          <div v-else-if="state.kind === 'ready' && source === ISSUE_SOURCE_IDS.youtrack && trackerListReady && !trackerLoading && trackerBindings.length === 0 && trackerError === null" class="issue-message">
+          <div v-else-if="state.kind === 'ready' && (source === ISSUE_SOURCE_IDS.youtrack || source === ISSUE_SOURCE_IDS.jira) && trackerListReady && !trackerLoading && !trackerBindings.some(binding => trackerSources.get(binding.connectionId) === source) && trackerError === null" class="issue-message">
             <GcButton size="sm" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
           </div>
           <GcEmptyState v-else-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && trackerError === null && nextCursor === null"
@@ -122,6 +127,10 @@ watch(state, current => {
             <section v-if="!detailLoading"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.linkedPullRequests" class="mb-gc-6" /><ul v-if="selected.issue.details?.linkedPullRequests?.length || linkedPullRequests(selected).length"><li v-for="link in selected.issue.details?.linkedPullRequests ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.id }} · {{ link.title }}</li><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><GcEmptyState v-else-if="selected.issue.details?.linkedPullRequests" icon="pullRequests" :line="copy.noLinkedPullRequests" /></section>
             <section v-if="!detailLoading"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.linkedIssues" class="mb-gc-6" /><ul v-if="selected.issue.details?.linkedIssues?.length"><li v-for="link in selected.issue.details?.linkedIssues ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.relationship }} · {{ link.id }} {{ link.title }}</li></ul><GcEmptyState v-else-if="selected.issue.details?.linkedIssues" icon="file" :line="copy.noLinkedIssues" /></section>
             <div class="issue-detail-actions"><GcButton size="sm" type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</GcButton><GcButton size="sm" type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</GcButton></div>
+            <GcButton v-if="selected.kind === 'tracker' && selected.source === ISSUE_SOURCE_IDS.jira" size="sm" type="button" @click="prepareJiraFlow(selected.issue)">{{ copy.prepareFlow }}</GcButton>
+            <GcJiraIssueActions v-if="selected.kind === 'tracker' && selected.source === ISSUE_SOURCE_IDS.jira && repoPath !== null"
+              :repo-path="repoPath" :connection-id="selected.issue.connectionId" :issue-id="selected.issue.issueId"
+              @updated="onJiraUpdated" />
           </div>
         </aside>
       </GcIsland>

@@ -1,6 +1,8 @@
 use shared_errors::Result;
 use shared_types::provider::{ProviderIssue, ProviderRequestState};
-use shared_types::{ConnectedIssue, IssueSource, TrackerConnection, TrackerIssuePreview};
+use shared_types::{
+    ConnectedIssue, IssueSource, TrackerConnection, TrackerIssuePreview, TrackerSource,
+};
 
 use crate::issue_tracker::ValidatedTrackerConnection;
 
@@ -28,7 +30,7 @@ pub fn provider(issue: &ProviderIssue) -> ConnectedIssue {
     }
 }
 
-pub fn youtrack(
+pub fn tracker(
     connection: &TrackerConnection,
     issue: &TrackerIssuePreview,
 ) -> Result<ConnectedIssue> {
@@ -43,6 +45,9 @@ pub fn youtrack(
         assignee: issue.assignees.first().map(|assignee| assignee.login.clone()),
         labels: issue.labels.clone(),
         url: ValidatedTrackerConnection::new(connection)?.issue_url(&issue.issue_id)?,
-        source: IssueSource::YouTrack,
+        source: match connection.source {
+            TrackerSource::YouTrack => IssueSource::YouTrack,
+            TrackerSource::Jira => IssueSource::Jira,
+        },
     })
 }

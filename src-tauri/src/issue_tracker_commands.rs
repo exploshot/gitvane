@@ -1,8 +1,10 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use shared_errors::Error;
 use shared_types::{
-    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
+    JiraTransition, RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
     TrackerIssueListOutcome, TrackerIssueOutcome,
 };
 use tauri::State;
@@ -12,7 +14,74 @@ use crate::ipc::dispatch::{
     GitOperationKind, run_repository_operation, run_repository_workdir_operation,
 };
 
+pub use gitvane_core::issue_trackers::{JiraIssueAction, TrackerPersistence};
 pub type TrackerService = gitvane_core::issue_trackers::TrackerService;
+
+pub trait JiraCommandBackend: Send + Sync {
+    fn connect(
+        &self,
+        connection: TrackerConnection,
+        email: String,
+        access_token: String,
+    ) -> Pin<Box<dyn Future<Output = Result<TrackerPersistence, Error>> + Send + '_>>;
+
+    fn action(
+        &self,
+        repo_path: String,
+        connection_id: String,
+        issue_id: String,
+        action: JiraIssueAction,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<JiraTransition>, IpcError>> + Send + '_>>;
+}
+
+pub struct LiveJiraCommandBackend {
+    service: Arc<TrackerService>,
+}
+
+impl LiveJiraCommandBackend {
+    pub fn new(service: Arc<TrackerService>) -> Self {
+        Self { service }
+    }
+}
+
+impl JiraCommandBackend for LiveJiraCommandBackend {
+    fn connect(
+        &self,
+        connection: TrackerConnection,
+        email: String,
+        access_token: String,
+    ) -> Pin<Box<dyn Future<Output = Result<TrackerPersistence, Error>> + Send + '_>> {
+        Box::pin(async move {
+            gitvane_core::issue_trackers::connect_jira_impl(
+                &self.service,
+                connection,
+                email,
+                access_token,
+            )
+            .await
+        })
+    }
+
+    fn action(
+        &self,
+        repo_path: String,
+        connection_id: String,
+        issue_id: String,
+        action: JiraIssueAction,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<JiraTransition>, IpcError>> + Send + '_>> {
+        Box::pin(async move {
+            gitvane_core::issue_trackers::jira_action_admitted(
+                &self.service,
+                repo_path,
+                connection_id,
+                issue_id,
+                action,
+                admitted_bindings,
+            )
+            .await
+        })
+    }
+}
 
 const ISSUE_BROWSER_FAILED: &str = "could not open the issue in your browser";
 const ISSUE_TRACKER_REPOSITORY_PATH_INVALID: &str =
@@ -111,6 +180,21 @@ pub async fn connect_issue_tracker(
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerConnectOutcome, IpcError> {
     gitvane_core::issue_trackers::connect_impl(&service, connection, access_token)
+        .await
+        .map(TrackerConnectOutcome::from)
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn connect_jira_issue_tracker(
+    connection: TrackerConnection,
+    email: String,
+    access_token: String,
+    backend: State<'_, Arc<dyn JiraCommandBackend>>,
+) -> Result<TrackerConnectOutcome, IpcError> {
+    backend
+        .connect(connection, email, access_token)
         .await
         .map(TrackerConnectOutcome::from)
         .map_err(IpcError::from)
@@ -289,4 +373,61 @@ pub async fn get_issue_tracker_asset(
         admitted_bindings,
     )
     .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_jira_transitions(
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    backend: State<'_, Arc<dyn JiraCommandBackend>>,
+) -> Result<Vec<JiraTransition>, IpcError> {
+    backend.action(repo_path, connection_id, issue_id, JiraIssueAction::Transitions).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn transition_jira_issue(
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    transition_id: String,
+    backend: State<'_, Arc<dyn JiraCommandBackend>>,
+) -> Result<(), IpcError> {
+    backend
+        .action(repo_path, connection_id, issue_id, JiraIssueAction::Transition(transition_id))
+        .await
+        .map(|_| ())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn comment_on_jira_issue(
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    body: String,
+    backend: State<'_, Arc<dyn JiraCommandBackend>>,
+) -> Result<(), IpcError> {
+    backend
+        .action(repo_path, connection_id, issue_id, JiraIssueAction::Comment(body))
+        .await
+        .map(|_| ())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_jira_pull_request(
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    url: String,
+    title: String,
+    backend: State<'_, Arc<dyn JiraCommandBackend>>,
+) -> Result<(), IpcError> {
+    backend
+        .action(repo_path, connection_id, issue_id, JiraIssueAction::RemotePrLink { url, title })
+        .await
+        .map(|_| ())
 }

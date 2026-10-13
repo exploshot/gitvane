@@ -10,6 +10,7 @@ fn connection(base: &str) -> TrackerConnection {
         connection_id: "tracker-1".into(),
         base_url: base.into(),
         label: "Work".into(),
+        source: Default::default(),
     }
 }
 
@@ -417,8 +418,7 @@ fn real_issue_shape_preserves_optional_fields_assignees_and_dates_without_asset_
     assert_eq!(preview.due_date_millis, Some(1_800_000_000_000));
     assert_eq!(preview.resolved_at_millis, None);
     let normalized =
-        issue_sources::youtrack(&connection("https://tracker.example/youtrack/"), &preview)
-            .unwrap();
+        issue_sources::tracker(&connection("https://tracker.example/youtrack/"), &preview).unwrap();
     assert_eq!(normalized.labels, vec!["triage".to_owned()]);
     assert_eq!(normalized.assignee.as_deref(), Some("alice"));
     assert!(normalized.url.ends_with("/issue/PROJECT_KEY-239"));

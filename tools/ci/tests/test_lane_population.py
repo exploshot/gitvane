@@ -35,11 +35,13 @@ class LanePopulationTests(unittest.TestCase):
         self.assertIsNotNone(spec.loader)
         repin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(repin)
-        consolidated, _, _, feature, digests, _, _, _, _, _ = repin.populate(module)
+        consolidated, _, _, feature, macos_feature, digests, _, _, _, _, _ = repin.populate(module)
         self.assertGreater(consolidated['workspace-runtime'][1], 0)
         self.assertGreater(feature[3], 0)
+        self.assertGreater(macos_feature[('workspace-runtime', 'lease-test-support')], 0)
         self.assertEqual(module.CONSOLIDATED_TESTS['workspace-runtime'], consolidated['workspace-runtime'])
         self.assertEqual(module.FEATURE_TESTS, feature)
+        self.assertEqual(module.MACOS_FEATURE_TESTS, macos_feature)
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['workspace-runtime'], digests['workspace-runtime'])
         self.assertEqual(
             module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
@@ -290,7 +292,7 @@ pub(crate) fn conditional() {}
         root = Path(__file__).resolve().parents[3]
         cases = (
             ('shared-errors', 'crates/shared-errors/tests/main.rs', 9),
-            ('providers', 'crates/providers/tests/providers/main.rs', 53),
+            ('providers', 'crates/providers/tests/providers/main.rs', 54),
         )
         for package, main_path, expected_modules in cases:
             main = root / main_path
@@ -306,7 +308,8 @@ pub(crate) fn conditional() {}
                 self.assertIn('egress::production_gateway_public_tls_denial_rebinding_and_redirect', names)
             self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
             self.assertEqual(len(set(names)), len(names))
-            basenames = [name.rsplit('::', 1)[-1] for name in names]
+            added = set(module.ADDED_TEST_NAMES.get(package, ()))
+            basenames = [name.rsplit('::', 1)[-1] for name in names if name not in added]
             self.assertGreater(len(basenames), 0)
             self.assertEqual(
                 hashlib.sha256('\n'.join(sorted(basenames)).encode()).hexdigest(),
@@ -367,8 +370,11 @@ pub(crate) fn conditional() {}
         digest = hashlib.sha256(name.rsplit('::', 1)[-1].encode()).hexdigest()
         with mock.patch.object(module, 'cargo', return_value=listing):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'gitvane-cli': digest}):
-                with redirect_stdout(io.StringIO()) as output:
-                    module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
+                with mock.patch.dict(module.ADDED_TEST_NAMES, {'gitvane-cli': ()}):
+                    with mock.patch.dict(module.MACOS_CONSOLIDATED_TESTS, {'gitvane-cli': 1}):
+                        with mock.patch.dict(module.MACOS_NAME_DIGESTS, {'gitvane-cli': digest}):
+                            with redirect_stdout(io.StringIO()) as output:
+                                module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
                 self.assertIn('gitvane-cli discovered 1 tests', output.getvalue())
 
     def test_removed_graph_test_changes_the_git_engine_inventory_digest(self):
@@ -396,16 +402,18 @@ pub(crate) fn conditional() {}
     def test_store_inventory_matches_the_merged_modules(self):
         root = Path(__file__).resolve().parents[3]
         main = root / 'crates/store/tests/store/main.rs'
-        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+(\w+);', main.read_text())
         declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
         names = []
-        for relative in modules:
+        qualified_names = []
+        for relative, module_name in modules:
             source = (main.parent / relative).read_text()
             for attributes, name in declarations.findall(source):
                 if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
                     continue
                 if 'target_os = "macos"' not in attributes:
                     names.append(name)
+                    qualified_names.append(f'{module_name}::{name}')
         self.assertGreaterEqual(len(names), 598)
         self.assertIn('model_account_pool_migration_preserves_existing_agent_runs', names)
         self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
@@ -419,8 +427,12 @@ pub(crate) fn conditional() {}
         self.assertIn('normalized_name_migration_down_clears_derived_corpus', names)
         self.assertIn('corpus_budget_stops_grouping_before_consuming_the_iterator', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
+        added = set(module.ADDED_TEST_NAMES['store'])
+        self.assertTrue(added.issubset(qualified_names))
+        baseline = sorted(name.rsplit('::', 1)[-1] for name in qualified_names if name not in added)
+        self.assertGreater(len(baseline), 0)
         self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            hashlib.sha256('\n'.join(baseline).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['store'],
         )
 
@@ -448,7 +460,7 @@ pub(crate) fn conditional() {}
         )
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['gitvane-cli'][1])
         self.assertEqual(
-            repin.digest(names, 'gitvane-cli'),
+            repin.digest(names, 'gitvane-cli', module.ADDED_TEST_NAMES['gitvane-cli']),
             module.EXPECTED_NAME_DIGESTS['gitvane-cli'],
         )
 

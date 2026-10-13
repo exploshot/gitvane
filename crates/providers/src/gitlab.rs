@@ -11,16 +11,17 @@ use shared_types::provider::{
 };
 
 use crate::contract::{
+    account::verify_account as verify_account_value,
     capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
+    description::{prepare_description, update_description as update_description_workflow},
     dto::*,
     identity::*,
     time::Timestamp,
 };
 use crate::github::{
-    borrow_path, confirm_description, confirm_retarget, description_body_stale, map_page,
-    map_write, page_query, positive_number, validate_outgoing_description,
+    borrow_path, confirm_retarget, map_page, map_write, page_query, positive_number,
 };
-use crate::token_scope::{TokenWriteAccess, account_mismatch};
+use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
     ApiClient,
     pagination::{Page, PageCursor},
@@ -304,11 +305,7 @@ impl GitlabAdapter {
 
     pub async fn verify_account(&self) -> Result<AccountId> {
         let value = self.client.get(&["user"]).await?;
-        let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
-        if &account != self.scope().account() {
-            return Err(account_mismatch(self.scope().instance().kind()));
-        }
-        Ok(account)
+        verify_account_value(&value, self.scope())
     }
     pub async fn token_write_access(&self) -> Result<TokenWriteAccess> {
         if let Some(session) = self.client.session() {
@@ -628,10 +625,7 @@ impl GitlabAdapter {
 
     pub async fn authenticated_user(&self) -> Result<AuthenticatedUser> {
         let (value, server_unix_seconds) = self.client.get_with_server_date(&["user"]).await?;
-        let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
-        if &account != self.scope().account() {
-            return Err(account_mismatch(self.scope().instance().kind()));
-        }
+        verify_account_value(&value, self.scope())?;
         Ok(AuthenticatedUser { username: wire::text(&value, "username")?, server_unix_seconds })
     }
 
@@ -1115,31 +1109,25 @@ impl GitlabAdapter {
         expected_body: &str,
         body: &str,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
-        let body = validate_outgoing_description(body)?;
+        let (expected_head, body) = prepare_description(expected_head, body)?;
         let current = self.change_request(repository, number).await?;
-        if current.head_oid != expected_head {
-            return Err(wire::rejected("review head changed"));
-        }
-        if current.body != expected_body {
-            return Err(description_body_stale(number, self.scope().instance().kind().label()));
-        }
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
-        let outcome = self.client.put(&borrow_path(&path), json!({ "description": body })).await?;
-        let (_written, fault) = match outcome.into_parts() {
-            Ok(parts) => parts,
-            Err(uncertain) => return Ok(uncertain),
-        };
-        let verified = self.change_request(repository, number).await?;
-        confirm_description(
-            verified,
+        let provider = self.scope().instance().kind().label();
+        let client = &self.client;
+        update_description_workflow(
+            current,
             &expected_head,
+            expected_body,
             &body,
             number,
-            fault,
-            self.scope().instance().kind().label(),
+            provider,
+            move |body| async move {
+                client.put(&borrow_path(&path), json!({ "description": body })).await
+            },
+            move || async move { self.change_request(repository, number).await },
         )
+        .await
     }
 }
 

@@ -244,11 +244,17 @@ function loadAnalysis(): void {
   const current = providerTab.value
   if (current === null) { analysis.deactivate(); return }
   const headOid = record.value?.detail?.request.headOid ?? null
+  if (headOid === null) {
+    const active = analysis.activeReview
+    if (active !== null && (active.connectionId !== current.review.connectionId
+      || active.remoteId !== current.review.remoteId || active.number !== current.review.number)) analysis.deactivate()
+    return
+  }
   if (analysis.activeReview?.connectionId === current.review.connectionId
     && analysis.activeReview.remoteId === current.review.remoteId
     && analysis.activeReview.number === current.review.number
     && (analysis.active.loading || analysis.active.analyzing || analysis.active.preferencesLoading)) {
-    if (headOid === null || analysis.activeHeadOid === headOid) return
+    if (analysis.activeHeadOid === headOid) return
     void analysis.restartForNewHead(current.review, headOid)
     return
   }
@@ -457,6 +463,7 @@ onMounted(() => {
 onUnmounted(() => analysis.updateFailureToast({ kind: 'unmount' }))
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
   if (providers.accountsLoading || !record.value || !providerTab.value) return
+  if (account.value === null && (providers.accountsLoaded || providers.error !== null)) return
   if (!record.value.detail && !record.value.busy) load()
 }, { immediate: true })
 watch(() => localTab.value?.id, () => {

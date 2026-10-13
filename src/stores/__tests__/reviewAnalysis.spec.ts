@@ -51,6 +51,7 @@ const mockCommands = vi.hoisted(() => ({
   rankPullRequestInbox: vi.fn(),
   getReviewFileDiff: vi.fn(),
   issueJobSequence: vi.fn(),
+  listProviderAccounts: vi.fn(),
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
@@ -187,18 +188,26 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 it('publishes a missing review account explanation to the message centre', async () => {
+  const explanation = 'Saved account credentials are unavailable.'
+  mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [
+    { connectionId: review.connectionId, detail: explanation, canDisconnect: true },
+  ] }))
   const pinia = createPinia()
   setActivePinia(pinia)
   const workspace = useWorkspaceStore()
   workspace.tabs = [{ id: 'provider-tab', kind: 'review', reviewSource: 'provider', repoPath: null,
     review, localReview: null, label: 'Provider review', available: true }]
   workspace.activeTabId = 'provider-tab'
-  useProvidersStore().accountsLoading = true
+  const providers = useProvidersStore()
+  providers.accountsLoading = true
   useReviewTabsStore().register('provider-tab', review)
   const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+  await providers.loadAccounts()
   await flushPromises()
+  expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
   expect(wrapper.find('.recovery[role="alert"]').exists()).toBe(false)
   expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.detail).toBe(explanation)
   wrapper.unmount()
 })
 
@@ -1382,9 +1391,31 @@ describe('review analysis store', () => {
     await store.analyze(review, headOid)
     expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.recovery).toBe('linkLocalRepository')
-    expect(useToastStore().items).toMatchObject([{
-      kind: 'error', message: REVIEW_REPOSITORY_UNAVAILABLE,
+    expect(store.active.repositoryUnavailable).toBe(true)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('reports a validation page failure while another page has a repository unavailable state', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ordinal === REVIEW_FIRST_PAGE_ORDINAL
+      ? { status: 'error', error: { code: 'repository_not_in_session', message: 'Repository grant lost' } }
+      : { status: 'error', error: { code: 'validation', message: 'Invalid page payload' } })
+
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+
+    expect(store.active.repositoryUnavailable).toBe(true)
+    expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(store.active.pageErrors[REVIEW_SECOND_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
+    expect(useMessagesStore().items).toMatchObject([{
+      failure: { kind: 'review-analysis', code: 'validation' },
+      text: REVIEW_ANALYSIS_COPY.invalidPayload,
+      detail: 'Invalid page payload',
     }])
+    expect(useToastStore().items).toHaveLength(1)
   })
 
   it('keeps the provider summary in the toast and the diagnostic in message detail', async () => {
@@ -1615,6 +1646,7 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   setActivePinia(pinia)
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
   const store = useReviewAnalysisStore()
+  store.updateFailureToast({ kind: 'mount' })
   await store.load(review, headOid)
   const wrapper = mountAnalysisSurfaces(pinia)
   mockCommands.getReviewFileDiff
@@ -1624,6 +1656,11 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   await store.ensureFileDiff('a')
   await store.ensureFileDiff('b')
   await flushPromises()
+  expect(useMessagesStore().items).toMatchObject([{
+    failure: { kind: 'review-analysis', code: 'transport' },
+    text: REVIEW_ANALYSIS_COPY.connectionFailed,
+    detail: 'Second diff failed',
+  }])
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Repository grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')

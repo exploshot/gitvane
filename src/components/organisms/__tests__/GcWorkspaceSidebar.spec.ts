@@ -18,6 +18,7 @@ import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { matchPreview, savedPrViewPage } from '@/tests/support/savedPrViewFixtures'
 import GcSubtreeDialogs from '@/components/organisms/GcSubtreeDialogs.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
@@ -928,7 +929,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const action = row.get(ui('explorer-inspect-worktree'))
     expect(action.attributes('title')).toBe('/tmp/\\u202Elinked')
     const badge = row.get(ui('explorer-worktree-badge'))
-    expect(badge.attributes('title')).toContain('/tmp/\\u202Elinked')
+    expect(badge.attributes('title')).toBeUndefined()
+    expect(row.findAllComponents(GcTooltip).find(tooltip => tooltip.find(ui('explorer-worktree-badge')).exists())?.props('text')).toContain('/tmp/\\u202Elinked')
     expect(badge.attributes('aria-label')).toContain('/tmp/\\u202Elinked')
     expect(badge.attributes('data-worktree-path')).toBe(path)
     await action.trigger('click')
@@ -1163,13 +1165,13 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.findAll('.overflow-y-auto').map(node => node.attributes('data-ui'))).toEqual(['explorer-content'])
     expect(sectionCount(wrapper, 'worktrees')).toBe(String(population.length + 1))
     const last = population[population.length - 1]!
-    expect(wrapper.find(`[title="${last.path}"]`).exists()).toBe(false)
+    expect(wrapper.find(`[data-worktree-path="${last.path}"]`).exists()).toBe(false)
     const scroller = wrapper.get(ui('explorer-content'))
     const treeHeight = Number.parseFloat(wrapper.get<HTMLElement>(ui('explorer-tree')).element.style.height)
     expect(treeHeight).toBeGreaterThan(TREE_VIEWPORT_PX)
     scroller.element.scrollTop = treeHeight - TREE_VIEWPORT_PX
     await scroller.trigger('scroll')
-    expect(wrapper.find(`[title="${last.path}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-worktree-path="${last.path}"]`).exists()).toBe(true)
     expect(wrapper.find(ui('explorer-subtrees.toggle')).exists()).toBe(true)
     expect(wrapper.find(ui('saved-pr-views.toggle')).exists()).toBe(true)
   })
@@ -1347,7 +1349,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const integration = useBranchIntegrationStore(pinia)
     const drop = vi.spyOn(integration, 'drop').mockResolvedValue()
     const rowFor = (path: string) => {
-      const row = wrapper.findAll(ui('explorer-worktree')).find(candidate => candidate.find(`[title="${path}"]`).exists())
+      const row = wrapper.findAll(ui('explorer-worktree')).find(candidate => candidate.find(`[data-worktree-path="${path}"]`).exists())
       if (row === undefined) throw new Error(`Missing worktree row: ${path}`)
       return row
     }
@@ -1536,7 +1538,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
   async function openWorktreeMenu(wrapper: SidebarWrapper, path: string): Promise<DOMWrapper<HTMLButtonElement>[]> {
     const rows = wrapper.findAll(ui('explorer-worktree'))
     expect(rows.length).toBeGreaterThan(0)
-    const row = rows.find((candidate) => candidate.find(`[title="${path}"]`).exists())
+    const row = rows.find((candidate) => candidate.find(`[data-worktree-path="${path}"]`).exists())
     if (row === undefined) throw new Error(`Missing worktree row: ${path}`)
     await row.trigger('contextmenu', { clientX: 40, clientY: 40 })
     const entries = wrapper.get('[role="menu"]').findAll('button')
@@ -1672,8 +1674,8 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     const remaining = wrapper.findAll(ui('explorer-worktree'))
     expect(remaining).toHaveLength(worktrees.length - 1)
-    expect(remaining.filter(row => row.find(`[title="${REPO_PATH}"]`).exists())).toHaveLength(1)
-    expect(wrapper.find(`[title="${LINKED_PATH}"]`).exists()).toBe(false)
+    expect(remaining.filter(row => row.find(`[data-worktree-path="${REPO_PATH}"]`).exists())).toHaveLength(1)
+    expect(wrapper.find(`[data-worktree-path="${LINKED_PATH}"]`).exists()).toBe(false)
   })
 
   it('surfaces dirty worktree refusal and retains the sidebar row', async () => {
@@ -1691,7 +1693,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(wrapper.get(ui('explorer-worktrees.toggle')).attributes('aria-expanded')).toBe('true')
     const retained = wrapper.findAll(ui('explorer-worktree'))
     expect(retained).toHaveLength(worktrees.length)
-    expect(retained.filter(row => row.find(`[title="${LINKED_PATH}"]`).exists())).toHaveLength(1)
+    expect(retained.filter(row => row.find(`[data-worktree-path="${LINKED_PATH}"]`).exists())).toHaveLength(1)
   })
 
   it.each([REPO_PATH, LOCKED_PATH])('refuses ordinary removal of protected worktree %s', async (path) => {
@@ -1917,28 +1919,28 @@ describe('GcWorkspaceSidebar header label presentation', () => {
       },
     })
     await flushPromises()
-    const heading = wrapper.get('header span')
+    const heading = wrapper.get('header span[title]')
     expect(heading.text()).toBe('Worker QA')
     expect(heading.attributes('title')).toBe(ENDPOINT)
 
     connections.connections[ENDPOINT]!.label = 'Worker QA Updated'
     await nextTick()
-    expect(wrapper.get('header span').text()).toBe('Worker QA Updated')
-    expect(wrapper.get('header span').attributes('title')).toBe(ENDPOINT)
+    expect(wrapper.get('header span[title]').text()).toBe('Worker QA Updated')
+    expect(wrapper.get('header span[title]').attributes('title')).toBe(ENDPOINT)
     expect(store.repoPath).toBe(ENDPOINT)
   })
 
   it('falls back to repositoryName or default copy when record is unavailable', async () => {
     const { store, wrapper } = mountSidebar(true, { repoPath: 'remote://unknown/grant' })
     await flushPromises()
-    const heading = wrapper.get('header span')
+    const heading = wrapper.get('header span[title]')
     expect(heading.text()).toBe(store.repositoryName ?? REPOSITORY_COPY.noRepositoryOpen)
   })
 
   it('retains local repository name for local repositories without remote catalog lookup', async () => {
     const { store, wrapper } = mountSidebar(true, { repoPath: REPO_PATH })
     await flushPromises()
-    expect(wrapper.get('header span').text()).toBe(store.repositoryName)
-    expect(wrapper.get('header span').attributes('title')).toBe(REPO_PATH)
+    expect(wrapper.get('header span[title]').text()).toBe(store.repositoryName)
+    expect(wrapper.get('header span[title]').attributes('title')).toBe(REPO_PATH)
   })
 })

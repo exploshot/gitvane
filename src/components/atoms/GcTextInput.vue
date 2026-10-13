@@ -2,7 +2,7 @@
 import { inject, ref } from 'vue'
 import type { Ref } from 'vue'
 import { FORM_FIELD_HINT_ID } from '@/constants/formField'
-const hintId = inject<Ref<string | undefined>>(FORM_FIELD_HINT_ID)
+const hintId = inject<Ref<string | undefined> | undefined>(FORM_FIELD_HINT_ID, undefined)
 const emit = defineEmits<{ 'update:modelValue': [value: string]; 'update:checked': [value: boolean] }>()
 const props = withDefaults(defineProps<{ modelValue?: string | number; value?: string | number; checked?: boolean; modelModifiers?: { trim?: boolean; number?: boolean }; label?: string; variant?: 'default' | 'settings'; surface?: 'raised' | 'sunken'; mono?: boolean; invalid?: boolean; disabled?: boolean }>(), { variant: 'default' })
 const element = ref<HTMLInputElement | null>(null)

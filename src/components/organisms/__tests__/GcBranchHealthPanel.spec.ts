@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { BRANCH_HEALTH_COPY, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -118,7 +119,9 @@ it('reloads against a selected base and configurable stale threshold', async () 
   await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).trigger('blur')
   await flushPromises()
   expect(commands.classifyBranchHygiene).toHaveBeenLastCalledWith('/repo', 'refs/heads/other', 7)
-  expect(wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.refresh}"]`).attributes('title')).toBe(BRANCH_HEALTH_COPY.refresh)
+  const refresh = wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.refresh}"]`)
+  expect(refresh.attributes('title')).toBeUndefined()
+  expect(wrapper.findAllComponents(GcTooltip).find(tooltip => tooltip.find('[data-ui="branch-health.refresh"]').exists())?.props('text')).toBe(BRANCH_HEALTH_COPY.refresh)
   await wrapper.get('[data-ui="branch-health.refresh"]').trigger('click')
   await flushPromises()
   expect(commands.classifyBranchHygiene).toHaveBeenCalledTimes(4)

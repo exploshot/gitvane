@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_REVIEW_DECISION_COPY, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
 import type { PrEmptyStateKind } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -259,11 +260,14 @@ describe('GcPullRequestList', () => {
     expect(rows.length).toBe(expectedRows)
     expect(rows[0]?.text()).toContain(shortOid(headOid, 'compact'))
     expect(rows[0]?.text()).toContain(shortOid(baseOid, 'compact'))
-    expect(rows[0]?.find(`code[title="${headOid}"]`).exists()).toBe(true)
-    expect(rows[0]?.find(`code[title="${baseOid}"]`).exists()).toBe(true)
+    const rowTooltips = (index: number) => rows[index]?.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text')) ?? []
+    expect(rowTooltips(0)).toContain(headOid)
+    expect(rowTooltips(0)).toContain(baseOid)
+    expect(rows[0]?.find('code[title]').exists()).toBe(false)
     expect(rows[1]?.text()).toContain('feature')
     expect(rows[1]?.text()).toContain(shortOid(baseOid, 'compact'))
-    expect(rows[1]?.find(`code[title="${baseOid}"]`).exists()).toBe(true)
+    expect(rowTooltips(1)).toContain(baseOid)
+    expect(rows[1]?.find('code[title]').exists()).toBe(false)
   })
 
   it('opens a cached preview on selection and opens the review only on request', async () => {

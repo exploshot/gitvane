@@ -62,7 +62,7 @@ const credentialStoreWaiting = computed(() => !accountsLoading.value && (
   (accounts.value.length === 0 && providerCredentialUnavailable.value)
   || (rows.value.length === 0 && inboxCredentialPending.value)
 ))
-useCredentialStoreFocusRetry(() => credentialStoreWaiting.value, () => store.load())
+useCredentialStoreFocusRetry(() => credentialStoreWaiting.value, () => store.retryLoad())
 const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')
 const allCount = computed(() => {
   if (bucket.value === null) return rows.value.length
@@ -278,7 +278,7 @@ async function saveFilter(): Promise<void> {
 
     <div v-if="rows.length === 0 && loading" />
     <div v-else-if="rows.length === 0 && displayedError !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
-      <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>
+      <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.retryLoad()">{{ copy.refresh }}</GcButton>
     </div>
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />

@@ -7,7 +7,7 @@ import {
   CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
 } from '@/constants/credentialStore'
 import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
-import { prInboxAccountMessageKey } from '@/constants/pullRequestInbox'
+import { prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
 } from '@/constants/providers'

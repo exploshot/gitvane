@@ -367,17 +367,17 @@ describe('GcPullRequestsView', () => {
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
 
-    expect(wrapper.text()).not.toContain(LOCAL_PULL_REQUEST_COPY.loadFailed)
+    expect(wrapper.text()).not.toContain(LOCAL_PULL_REQUEST_COPY.loadFailed(details))
     expect(wrapper.text()).not.toContain(details)
     expect(wrapper.find('.local-pr-error').exists()).toBe(false)
-    expect(useToastStore().items).toEqual(expect.arrayContaining([
+    expect(useToastStore().items.filter((toast) => toast.key === `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:/work/repository`)).toEqual([
       expect.objectContaining({
         key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:/work/repository`,
         kind: 'error',
-        message: LOCAL_PULL_REQUEST_COPY.loadFailed,
+        message: LOCAL_PULL_REQUEST_COPY.loadFailed(details),
         details,
       }),
-    ]))
+    ])
   })
 
   it('toasts local pull request creation failures with mapped copy and the backend diagnostic in details', async () => {

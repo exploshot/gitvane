@@ -13,6 +13,8 @@ import {
   PR_INBOX_LIST_LIMIT,
   PullRequestInboxApiError,
 } from '@/api/pullRequestInbox'
+import { retryCredentialStore } from '@/api/credentialStore'
+import { prInboxAccountMessageKey } from '@/constants/pullRequestInboxMessages'
 import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
 import {
@@ -31,7 +33,6 @@ import {
   PR_INBOX_STALE_REASON_COPY,
   PR_INBOX_SYNC_ERROR_TOAST_KEY,
   PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
-  prInboxAccountMessageKey,
   providerFailureCopy,
 } from '@/constants/pullRequestInbox'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -261,6 +262,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     },
   },
   actions: {
+    async retryLoad(): Promise<void> {
+      await retryCredentialStore(() => this.load())
+    },
     async initialize(): Promise<void> {
       if (!this.restored) await this.restoreLastUsed()
       await this.load()
@@ -375,7 +379,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           useMessagesStore().add({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY,
             identity: { kind: 'pr-inbox-load', subject: bucket ?? 'all' },
             failure: { kind: 'pr-inbox-load', code, provider: 'inbox' },
-            severity: 'error', source: PR_INBOX_COPY.tabs, text: message })
+            severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
+            action: code === CREDENTIAL_STORE_UNAVAILABLE_CODE
+              ? {
+                label: CREDENTIAL_STORE_COPY.retryAccounts,
+                run: async () => { await this.retryLoad() },
+              }
+              : undefined })
         }
       } finally {
         if (generation === this.generation) this.loading = false

@@ -26,9 +26,6 @@ export const PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY = 'pr-inbox-save-filter'
 export const PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY = 'pr-inbox-delete-filter'
 export const PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY = 'pr-inbox-last-used-filter'
 export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRequested']
-export function prInboxAccountMessageKey(connectionId: string, bucket: PrInboxBucket | null): string {
-  return JSON.stringify([connectionId, bucket])
-}
 export const PR_INBOX_CI_FAILURE_STATES = new Set(['failure', 'failed', 'error'])
 
 export const PR_INBOX_POLL = {

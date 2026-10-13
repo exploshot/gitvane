@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -28,11 +28,13 @@ const mockCommands = vi.hoisted(() => ({
   setPrInboxLastUsedFilter: vi.fn(),
   rankPullRequestInbox: vi.fn(),
 }))
+const retryCredentialStoreMock = vi.hoisted(() => vi.fn(async (reload: () => void | Promise<void>) => reload()))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
 })
+vi.mock('@/api/credentialStore', () => ({ retryCredentialStore: retryCredentialStoreMock }))
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
@@ -56,6 +58,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia())
   for (const command of Object.values(mockCommands)) command.mockReset()
+  retryCredentialStoreMock.mockClear()
   useProvidersStore().accounts = [account]
   mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, statuses)))
   mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: statuses, changed: false }))
@@ -81,15 +84,56 @@ describe('GcPullRequestInbox', () => {
     } })
     const wrapper = await mountInbox()
     expect(wrapper.getComponent(GcSectionHeader).props('variant')).toBe('panel')
-    const waiting = wrapper.get('[data-ui="pr-inbox.credential-store-unavailable"]')
-    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
-    expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(1)
-    expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.detail)
-    expect(waiting.classes()).toContain('gc-empty-state--stage')
-    expect(waiting.element.closest('.pr-inbox-card')).not.toBeNull()
-    expect(waiting.findAll('button')).toHaveLength(2)
-    expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
-    expect(waiting.get('button').classes()).toContain('bg-ac')
+    expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
+    expect(useMessagesStore().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: PR_INBOX_LOAD_ERROR_TOAST_KEY,
+        text: CREDENTIAL_STORE_COPY.unavailable,
+        action: expect.objectContaining({ label: CREDENTIAL_STORE_COPY.retryAccounts }),
+      }),
+    ]))
+    expect(useToastStore().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ message: CREDENTIAL_STORE_COPY.unavailable, action: expect.any(Object) }),
+    ]))
+  })
+  it('keeps inbox retry available when one account is pending and another is available', async () => {
+    const providers = useProvidersStore()
+    providers.accounts = [account]
+    providers.accountStates = [
+      { kind: 'available', account },
+      { kind: 'credentialPending', account: {
+        connectionId: 'github|pending-account', detail: CREDENTIAL_STORE_COPY.unavailable,
+        errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true,
+      } },
+    ]
+    useMessagesStore().add({ key: 'provider-account:github|pending-account',
+      identity: { kind: 'provider-account', subject: 'github|pending-account' },
+      failure: { kind: 'provider-account', code: CREDENTIAL_STORE_UNAVAILABLE_CODE },
+      severity: 'warning', source: 'GitHub', text: CREDENTIAL_STORE_COPY.unavailable }, { toast: false })
+    mockCommands.listPullRequestInbox
+      .mockResolvedValueOnce({ status: 'error', error: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'pending' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'pending' } })
+      .mockResolvedValueOnce(ok(inboxPage('authored', rows, statuses)))
+
+    const wrapper = await mountInbox()
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(2)
+    const inboxErrors = messages.filter(message => message.identity.kind === 'pr-inbox-load')
+    expect(inboxErrors).toHaveLength(1)
+    expect(inboxErrors[0]?.action?.label).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
+
+    await wrapper.get('[data-ui="pr-inbox.retry"]').trigger('click')
+    expect(retryCredentialStoreMock).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+
+    const retriedInboxErrors = useMessagesStore().items.filter(message => message.identity.kind === 'pr-inbox-load')
+    expect(retriedInboxErrors).toHaveLength(1)
+    const retryMessage = retriedInboxErrors[0]
+    expect(retryMessage?.action).toBeDefined()
+    if (retryMessage === undefined) throw new Error('Inbox retry message was not retained')
+    await useMessagesStore().act(retryMessage.id)
+    expect(retryCredentialStoreMock).toHaveBeenCalledTimes(2)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(3)
   })
   it('shows the typed pending account status without reconnect guidance', async () => {
     const status = inboxAccountStatus({ bucket: null, state: { kind: 'credentialPending' } })

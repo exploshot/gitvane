@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
 
 import type { LocalCloneProgressEvent } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const commands = vi.hoisted(() => ({
   startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
@@ -38,6 +39,20 @@ it('adds a completed GUI clone to recent repositories', async () => {
   } } }))
   expect(recent.recordRepository).toHaveBeenCalledOnce()
   expect(recent.recordRepository).toHaveBeenCalledWith(DRAFT.destination)
+})
+
+it('tracks local clone progress and retains its finished Background jobs outcome', async () => {
+  commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+  const store = useLocalCloneStore()
+  const tasks = useBackgroundTasksStore()
+  await store.startClone(DRAFT)
+  expect(tasks.tasks).toHaveLength(1)
+  expect(tasks.tasks[0]).toMatchObject({ kind: 'clone', phase: 'running', subject: DRAFT.destination })
+  store.applyProgressEvent(event({ update: { kind: 'progress', value: { stage: 'receiving', completedUnits: 3, totalUnits: 9 } } }))
+  expect(tasks.tasks[0]?.progress).toEqual({ completed: 3, total: 9 })
+  store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } } }))
+  expect(tasks.tasks).toHaveLength(1)
+  expect(tasks.tasks[0]?.outcome).toBe('finished')
 })
 
 describe('useLocalCloneStore startClone', () => {

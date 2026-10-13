@@ -9,6 +9,7 @@ export type BackgroundTaskKind =
   | 'workspace-restore' | 'component-progress'
   | 'repository-load' | 'repository-status'
   | 'history-search' | 'worktree-prune'
+  | 'clone'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_JOB_POLL_MS = 40
@@ -16,6 +17,7 @@ export const BACKGROUND_TASK_UNSCHEDULED_PHASE = 'running' as const
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
 export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
 export const BACKGROUND_TASK_FAILURE_LIMIT = 5
+export const BACKGROUND_TASK_TERMINAL_LIMIT = 5
 export const BACKGROUND_TASK_PERCENT = 100
 
 const SECONDS_PER_MINUTE = 60
@@ -33,6 +35,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'indexing': return 'Indexing history'
     case 'history-search': return 'Searching code history'
     case 'worktree-prune': return 'Pruning stale worktrees'
+    case 'clone': return subject === null ? 'Cloning repository' : `Cloning ${subject}`
     case 'localPullRequests': return 'Loading local pull requests'
     case 'pr-sync': return subject === null ? 'Syncing pull requests' : `Syncing pull requests for ${subject}`
     case 'agentRuns': return 'Loading agent runs'
@@ -62,7 +65,6 @@ function formatElapsed(milliseconds: number): string {
 
 export const BACKGROUND_TASK_COPY = {
   label: taskLabel,
-  failed: (kind: BackgroundTaskKind, subject: string | null) => `${taskLabel(kind, subject)} failed`,
   more: (count: number) => `+${count}`,
   failureCount: (count: number) => `${count} failed`,
   trigger: 'Background tasks',
@@ -70,8 +72,12 @@ export const BACKGROUND_TASK_COPY = {
   running: 'Running',
   queued: QUEUED_LABEL,
   failures: 'Recent failures',
+  outcomes: 'Recent outcomes',
+  finished: 'Finished',
+  finishedAnnouncement: 'Background tasks finished',
+  cancelled: 'Cancelled',
+  failed: 'Failed',
   idle: 'No background tasks',
-  finished: 'Background tasks finished',
   cancel: 'Cancel',
   cancelling: 'Cancelling…',
   retry: 'Retry',

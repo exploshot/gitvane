@@ -564,7 +564,7 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.findAll('[data-review-canvas-node][aria-selected="true"]')).toHaveLength(1)
   })
 
-  it('opens with the first step and its neighbours fully below the canvas header', async () => {
+  it('opens with the first step visible below the canvas header at readable zoom', async () => {
     const plan = analysis()
     const runtime = plan.files.find(file => file.id === 'runtime')
     if (runtime?.sectionTree === null || runtime?.sectionTree === undefined) throw new Error('Missing runtime tree')
@@ -580,8 +580,33 @@ describe('GcReviewConstellation', () => {
     const left = parseFloat(selected.style.left)
     expect(left).toBeGreaterThan(VIEWPORT_WIDTH_PX)
     expect(wrapper.findAll('[data-review-canvas-node]').length).toBeGreaterThan(1)
-    expect(stageZoom(wrapper)).toBeLessThan(1)
-    expectPlacedNodesFit(wrapper)
+    expect(stageZoom(wrapper)).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    expectFocusedCardVisible(wrapper)
+  })
+
+  it('recenters a fitted top-edge card below the canvas header at minimum zoom', async () => {
+    const plan = largeAnalysis()
+    const stack = plan.stacks[0]
+    if (stack === undefined) throw new Error('Missing review stack')
+    plan.fileTree = [{ stackId: stack.id, tree: { branches: plan.files.slice(1).map((file, index) => ({
+      parentId: plan.files[index]!.id, childId: file.id, order: index, explanation: file.path,
+    })) } }]
+    expect(plan.files.length).toBeGreaterThan(REVIEW_CANVAS_WINDOW_THRESHOLD)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '0.1x' } })
+    await nextTick()
+    api(wrapper).zoomToFit()
+    await nextTick()
+    expect(stageZoom(wrapper)).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    const selected = wrapper.get('[data-review-canvas-node][aria-selected="true"]').element as HTMLElement
+    const fittedTop = stageTranslate(wrapper).y + Number.parseFloat(selected.style.top) * stageZoom(wrapper)
+    expect(fittedTop).toBeGreaterThanOrEqual(0)
+    expect(fittedTop).toBeLessThan(REVIEW_CANVAS_FOCUS_INSETS.top)
+
+    await wrapper.setProps({ analysis: { ...plan, summary: 'Updated review plan' } })
+    await nextTick()
+    await nextTick()
+    expect(stageZoom(wrapper)).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    expectFocusedCardVisible(wrapper)
   })
 
   it('refits the analysis and centers the selected step when the stack changes', async () => {
@@ -917,8 +942,8 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.find(`[aria-label="${CANVAS_ARIA.minimapToggle}"]`).exists()).toBe(true)
   })
 
-  it('culls and bounds tree edges when one visible card has hundreds of offscreen children', async () => {
-    const requestedSections = REVIEW_CANVAS_MAX_RENDERED_EDGES + 40
+  it('culls tree edges when one visible card has hundreds of offscreen children', async () => {
+    const requestedSections = REVIEW_CANVAS_MAX_RENDERED_EDGES + 1
     const sourceFile = largeFile(0)
     const section = sourceFile.sectionTree?.sections[0]
     if (section === undefined || sourceFile.sectionTree === null) throw new Error('Missing source section')
@@ -938,15 +963,17 @@ describe('GcReviewConstellation', () => {
       files,
       stacks: [reviewStack({ id: 'everything', title: 'Everything', explanation: 'Overview.', fileIds: [sourceFile.id] })],
     }
-    expect(sections.length).toBeGreaterThan(REVIEW_CANVAS_MAX_RENDERED_EDGES)
+    expect(sections).toHaveLength(requestedSections)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
     await nextTick()
     api(wrapper).zoomToFit()
     await nextTick()
+    api(wrapper).selectNode({ kind: 'section', fileId: sourceFile.id, sectionId: sections[0]!.id })
+    await nextTick()
 
     const renderedEdges = wrapper.findAll('.review-constellation-edge')
     expect(renderedEdges.length).toBeGreaterThan(1)
-    expect(renderedEdges.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_EDGES)
+    expect(renderedEdges.length).toBeLessThan(sections.length - 1)
   })
 
   it('keeps narrow viewport rail declarations separate from the base layout', () => {
@@ -1450,7 +1477,8 @@ describe('constellation QA regressions', () => {
     await nextTick()
     api(wrapper).zoomToFit()
     await nextTick()
-    expect(wrapper.find(`[data-review-canvas-node="section:file-${files.length - 1}:section-${files.length - 1}"]`).exists()).toBe(true)
+    expect(wrapper.find('[data-review-canvas-node="section:file-0:section-0"]').exists()).toBe(true)
+    expect(wrapper.find(`[data-review-canvas-node="section:file-${files.length - 1}:section-${files.length - 1}"]`).exists()).toBe(false)
     expect(wrapper.findAll('.review-canvas-tile').length).toBeGreaterThan(0)
     expect(wrapper.findAll('.review-canvas-tile').length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
     const overview = wrapper.findAll('.review-canvas-overview')

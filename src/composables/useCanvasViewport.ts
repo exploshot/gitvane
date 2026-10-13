@@ -77,7 +77,7 @@ export function canvasRectIntersects(a: CanvasRect, b: CanvasRect): boolean {
   return a.left < b.left + b.width && a.left + a.width > b.left && a.top < b.top + b.height && a.top + a.height > b.top
 }
 
-function canvasRectContains(outer: CanvasRect, inner: CanvasRect, insets: CanvasFitInsets, zoomValue: number): boolean {
+export function canvasRectContains(outer: CanvasRect, inner: CanvasRect, insets: CanvasFitInsets, zoomValue: number): boolean {
   return inner.left >= outer.left + insets.left / zoomValue
     && inner.top >= outer.top + insets.top / zoomValue
     && inner.left + inner.width <= outer.left + outer.width - insets.right / zoomValue

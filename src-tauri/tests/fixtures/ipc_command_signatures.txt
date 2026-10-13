@@ -204,6 +204,7 @@ async getGraphDateMap(repoPath: string, snapshot: string, job: JobId) : Promise<
 async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest, job: JobId) : Promise<Result<GraphDateSelectionOutcome, IpcError>> {
 async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest, job: JobId) : Promise<Result<GraphHeatRangeOutcome, IpcError>> {
 async getCommitGraphPage(repoPath: string, request: GraphPageRequest, job: JobId) : Promise<Result<GraphPage, IpcError>> {
+async getCommitGraphRefsPage(repoPath: string, request: GraphRefsPageRequest, job: JobId) : Promise<Result<GraphRefsPage, IpcError>> {
 async searchHistory(repoPath: string, request: HistorySearchRequest, job: JobId) : Promise<Result<HistorySearchOutcome, IpcError>> {
 async issueJobSequence() : Promise<Result<number, IpcError>> {
 async getJobProgress(job: JobId) : Promise<Result<JobProgress, IpcError>> {

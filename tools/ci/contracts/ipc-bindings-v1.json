@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "4e485360d215050f1c04f28b5c73cb1dbe364752",
-  "commandCount": 391,
+  "commandCount": 392,
   "commands": [
     "list_flows",
     "list_flow_executions",
@@ -209,6 +209,7 @@
     "get_graph_date_selection",
     "get_graph_heat_range",
     "get_commit_graph_page",
+    "get_commit_graph_refs_page",
     "search_history",
     "issue_job_sequence",
     "get_job_progress",

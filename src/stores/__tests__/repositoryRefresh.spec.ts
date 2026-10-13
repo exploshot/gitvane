@@ -19,7 +19,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), cancelJob: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
+  getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), cancelJob: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
   issueJobSequence: vi.fn(),
 }))
@@ -198,6 +198,7 @@ describe('repository refresh reconciliation', () => {
       snapshotId, nodes: second.nodes, layout: second.layout, refs: [], openingRails: [],
       nextCursor: null, hasMore: false, truncation: null,
     } })
+    commands.getCommitGraphRefsPage.mockResolvedValue({ status: 'ok', data: { snapshotId, refs: [], totalRefs: 0, nextOffset: null } })
     const scope = effectScope()
     try {
       const pages = scope.run(useGraphPages)!

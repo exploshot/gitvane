@@ -1021,6 +1021,22 @@ pub struct HistorySearchOutcome {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GraphRefsPageRequest {
+    pub snapshot_id: String,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphRefsPage {
+    pub snapshot_id: String,
+    pub refs: Vec<GraphPageRef>,
+    pub total_refs: u32,
+    pub next_offset: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum GraphTruncation {

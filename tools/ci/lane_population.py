@@ -25,7 +25,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 77),
-    'git-engine': ('git_engine_integration', 2206),
+    'git-engine': ('git_engine_integration', 2207),
     'agents': ('agents_integration', 325),
     'gitvane-core': ('issue_tracker_origin', 29),
     'store': ('store_integration', 1000),
@@ -33,10 +33,10 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 899),
     'shared-errors': ('shared_errors_integration', 29),
     'shared-types': ('shared_types_integration', 431),
-    'workspace-runtime': ('workspace_runtime_integration', 1110),
+    'workspace-runtime': ('workspace_runtime_integration', 1111),
     'gitvane-cli': ('gitvane_cli_integration', 1265),
 }
-MACOS_CONSOLIDATED_TESTS = {'ngg': 614, 'workspace-runtime': 1113}
+MACOS_CONSOLIDATED_TESTS = {'ngg': 614, 'workspace-runtime': 1114}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -70,7 +70,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1129)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1130)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': 'f52e9a06ccc47fbfed6a90ae9660c0dae4c722623b901623385196c8af49f653',
@@ -99,9 +99,15 @@ EXPECTED_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {'ngg': 'd3456cc22862322e3c9ac0962e7c6c4281929911ce917a6beb5444f5af77b899', 'workspace-runtime': 'a8ca22e22400d5709591bac7e9a17ea04b20491556c01f44e17159afaf368a00'}
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2205),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2206),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 999),
 }
+APPROVED_GIT_ENGINE_ADDITIONS = (
+    'graph_pages::desktop_graph_pages_with_many_refs_stay_within_the_response_budget',
+)
+APPROVED_WORKSPACE_RUNTIME_ADDITIONS = (
+    'reads::graph_refs_page_dispatches_through_runtime_for_a_captured_snapshot',
+)
 REQUIRED_TEST_NAMES = {
     'git-engine': (
         'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
@@ -324,7 +330,14 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
             expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
-        baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
+        baseline_names = (
+            name for name in names
+            if (package != 'git-engine'
+                or (not name.startswith('commit_row_actions::')
+                    and name not in APPROVED_GIT_ENGINE_ADDITIONS))
+            and (package != 'workspace-runtime'
+                 or name not in APPROVED_WORKSPACE_RUNTIME_ADDITIONS)
+        )
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:

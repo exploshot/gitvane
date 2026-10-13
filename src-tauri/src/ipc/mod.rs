@@ -20,18 +20,18 @@ use shared_types::{
     DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
     FileBlame, FileHistoryEntry, GraphDateMap, GraphDateMapOutcome, GraphDateSelection,
     GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRange, GraphHeatRangeOutcome,
-    GraphInsightUnavailableReason, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
-    HistoryIndexStatus, HistorySearchOutcome, HistorySearchRequest, HunkSelection,
-    JobCancelRequest, JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome,
-    PatchApplyRequest, PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest,
-    RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositorySettings, RepositoryStatus,
-    ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing,
-    StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing,
-    SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome,
-    TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
-    Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
-    WorktreeStateRead,
+    GraphInsightUnavailableReason, GraphPage, GraphPageRequest, GraphRefsPage,
+    GraphRefsPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HistorySearchOutcome,
+    HistorySearchRequest, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
+    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
+    PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution, RebasePause,
+    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
+    RepositorySettings, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
+    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
+    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
+    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
 };
 use shared_types::{MessageInsights, MessageUnavailableReason};
 use tauri::State;
@@ -1717,6 +1717,33 @@ pub async fn get_commit_graph_page(
     )
     .await?
     .into_graph_page()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_commit_graph_refs_page(
+    repo_path: String,
+    request: GraphRefsPageRequest,
+    job: JobId,
+    pages: State<'_, Arc<std::sync::Mutex<git_engine::GraphPageStore>>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<GraphRefsPage, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::GraphRefsPage { request },
+        ReadServices {
+            graph_cache: None,
+            graph_pages: Some(Arc::clone(pages.inner())),
+            history_index: None,
+        },
+        Some(job),
+    )
+    .await?
+    .into_graph_refs_page()
     .map_err(IpcError::from)
 }
 

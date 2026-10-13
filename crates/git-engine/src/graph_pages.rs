@@ -16,8 +16,8 @@ use git2::{Commit, ErrorCode, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
-    CommitNode, GraphCursor, GraphLayoutRow, GraphPage, GraphPageRequest, GraphSeedFilter,
-    GraphTruncation,
+    CommitNode, GraphCursor, GraphLayoutRow, GraphPage, GraphPageRequest, GraphRefsPage,
+    GraphRefsPageRequest, GraphSeedFilter, GraphTruncation,
 };
 
 use crate::commit_graph::{
@@ -2629,6 +2629,66 @@ impl GraphPageStore {
         self.insert(session, request.limit)
     }
 
+    pub fn desktop_graph_refs_page(
+        &self,
+        repo_path: &str,
+        request: &GraphRefsPageRequest,
+    ) -> Result<GraphRefsPage, Error> {
+        let session = self
+            .desktop_sessions
+            .get(&request.snapshot_id)
+            .ok_or_else(|| invalid("graph snapshot expired or unknown; reload history"))?;
+        if Instant::now().duration_since(session.inserted) >= self.limits.max_age {
+            return Err(invalid("graph snapshot expired or unknown; reload history"));
+        }
+        let repo = open_repository(repo_path)?;
+        if repo.path().canonicalize().map_err(git_log_failure)?
+            != std::path::Path::new(session.snapshot.repository_id())
+                .canonicalize()
+                .map_err(git_log_failure)?
+        {
+            return Err(invalid("graph snapshot belongs to another repository"));
+        }
+        let refs = session.snapshot.graph_refs();
+        let total = refs.len();
+        let offset = usize::try_from(request.offset)
+            .map_err(|_| invalid("graph reference offset is invalid"))?;
+        if offset > refs.len() {
+            return Err(invalid("graph reference offset is invalid"));
+        }
+        let mut page = GraphRefsPage {
+            snapshot_id: request.snapshot_id.clone(),
+            refs: Vec::new(),
+            total_refs: u32::try_from(total)
+                .map_err(|_| invalid("graph reference count overflow"))?,
+            next_offset: Some(u32::MAX),
+        };
+        let mut bytes = encoded_size(&page)?;
+        for reference in refs.into_iter().skip(offset) {
+            let reference_bytes = encoded_size(&reference)? + usize::from(!page.refs.is_empty());
+            if bytes + reference_bytes > self.limits.max_response_bytes {
+                if page.refs.is_empty() {
+                    return Err(invalid("graph reference exceeds the response byte budget"));
+                }
+                break;
+            }
+            bytes += reference_bytes;
+            page.refs.push(reference);
+        }
+        let next = offset
+            .checked_add(page.refs.len())
+            .ok_or_else(|| invalid("graph reference offset overflow"))?;
+        page.next_offset = if next < total {
+            Some(u32::try_from(next).map_err(|_| invalid("graph reference offset overflow"))?)
+        } else {
+            None
+        };
+        if encoded_size(&page)? > self.limits.max_response_bytes {
+            return Err(invalid("graph references exceed the response byte budget"));
+        }
+        Ok(page)
+    }
+
     pub fn desktop_graph_page<F>(
         &mut self,
         repo_path: &str,
@@ -2756,7 +2816,7 @@ impl GraphPageStore {
         if starts.is_empty() {
             return Ok(GraphPage {
                 snapshot_id: id,
-                refs: session.snapshot.graph_refs(),
+                refs: Vec::new(),
                 nodes: Vec::new(),
                 layout: Vec::new(),
                 opening_rails: Vec::new(),
@@ -2776,12 +2836,32 @@ impl GraphPageStore {
         };
         let remaining = self.limits.max_nodes - position.index;
         let limit = request.limit.min(remaining as u32);
+        let empty_page = GraphPage {
+            snapshot_id: id.clone(),
+            refs: Vec::new(),
+            nodes: Vec::new(),
+            layout: Vec::new(),
+            opening_rails: Vec::new(),
+            next_cursor: Some(GraphCursor {
+                snapshot_id: id.clone(),
+                position: portable_position_token(&id, self.limits.max_nodes, &session.key),
+            }),
+            has_more: true,
+            truncation: Some(GraphTruncation::ResponseSizeBudgetExhausted),
+        };
+        let response_envelope_bytes = (encoded_size(&empty_page)?
+            - encoded_size(&empty_page.opening_rails)?)
+        .max(RESPONSE_ENVELOPE_BYTES);
+        if response_envelope_bytes >= self.limits.max_response_bytes {
+            return Err(invalid("graph references exceed the response byte budget"));
+        }
         let body = self.streamed_page_body(
             &walk,
             &session.snapshot,
             &position,
             limit,
             session.pinned_sha.as_deref(),
+            response_envelope_bytes,
             &mut checkpoint,
         )?;
         let next_index = position
@@ -2812,7 +2892,7 @@ impl GraphPageStore {
         };
         let page = GraphPage {
             snapshot_id: id,
-            refs: session.snapshot.graph_refs(),
+            refs: Vec::new(),
             nodes: body.nodes,
             layout: body.layout,
             opening_rails: body.opening_rails,
@@ -2918,6 +2998,7 @@ impl GraphPageStore {
             &position,
             request.limit,
             None,
+            RESPONSE_ENVELOPE_BYTES,
             &mut checkpoint,
         )?;
         let next = position
@@ -2973,6 +3054,7 @@ impl GraphPageStore {
         position: &StreamedLogPosition,
         limit: u32,
         pinned_sha: Option<&str>,
+        response_envelope_bytes: usize,
         checkpoint: &mut F,
     ) -> Result<StreamedPageBody, Error>
     where
@@ -3088,7 +3170,7 @@ impl GraphPageStore {
         let mut nodes = Vec::new();
         let odb = walk.repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
         let mut object_truncated = false;
-        let mut wire_bytes = RESPONSE_ENVELOPE_BYTES;
+        let mut wire_bytes = response_envelope_bytes;
         let mut resident_bytes = snapshot.repository_id().len();
         for tip in snapshot.tips() {
             resident_bytes += tip.name().len()
@@ -3141,7 +3223,7 @@ impl GraphPageStore {
                 &opening_lanes,
             );
             let rails = streamed_opening_rails(&opening_lanes, &nodes[..end], position.index, end);
-            let mut bytes = RESPONSE_ENVELOPE_BYTES + encoded_size(&rails)?;
+            let mut bytes = response_envelope_bytes + encoded_size(&rails)?;
             let mut fitting = 0;
             for (node, row) in nodes[..end].iter().zip(&candidate) {
                 let next = encoded_size(node)? + encoded_size(row)? + 2;

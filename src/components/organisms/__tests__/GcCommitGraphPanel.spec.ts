@@ -22,7 +22,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { ConsequenceBlocker, OperationConsequence, RebasePlan, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
+  getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
   listWorktrees: vi.fn(), previewDestructiveOperation: vi.fn(), resetBranch: vi.fn(), revertCommit: vi.fn(),
   applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(), executeRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(),
@@ -50,6 +50,9 @@ const branch = makeBranch('main', childCommit.sha)
 
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: {
+    snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null,
+  } }))
   navigation.openPath.mockResolvedValue(undefined)
   navigation.openWorktree.mockResolvedValue(null)
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
@@ -102,6 +105,12 @@ describe('GcCommitGraphPanel', () => {
     wrapper.getComponent({ name: LIST_NAME }).vm.$emit('loadMore')
     await flushPromises()
 
+    const messages = useMessagesStore().items
+    const toasts = useToastStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ severity: 'error', text: 'History page failed', count: 1 })
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]).toMatchObject({ key: messages[0]?.key, kind: 'error', message: 'History page failed', journaled: true })
     const retry = wrapper.get('[data-ui="history-pages.retry"]')
     await retry.trigger('click')
     await flushPromises()

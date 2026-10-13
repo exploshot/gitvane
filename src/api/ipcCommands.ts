@@ -14,7 +14,7 @@ let observer: FailureObserver | null = null
 const SUPERSEDED: Superseded = { status: 'superseded' }
 const JOB_READ_COMMAND_NAMES = [
   'getRepositoryStatus', 'listDiffFiles', 'getDiffFile', 'getDiffContext',
-  'getReviewFileDiff', 'getCommitGraphPage', 'searchHistory',
+  'getReviewFileDiff', 'getCommitGraphPage', 'getCommitGraphRefsPage', 'searchHistory',
   'listSubmodules', 'inspectSubmodule', 'listSubtrees', 'listStashes', 'getHistorySize',
   'listLocalPullRequests', 'getGraphDateMap', 'getGraphDateSelection', 'getGraphHeatRange',
 ] as const

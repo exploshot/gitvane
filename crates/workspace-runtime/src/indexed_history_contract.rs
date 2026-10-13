@@ -212,6 +212,9 @@ impl ReadOperation {
                     && revision.len() <= REVISION_BYTES
                     && !revision.chars().any(char::is_control)
             }
+            Self::GraphRefsPage { request } => {
+                snapshot(&request.snapshot_id) && request.offset <= FILTER_REFS as u32
+            }
             Self::FileBlame { path, revision } => {
                 file_path(path)
                     && revision.as_ref().is_none_or(|value| {
@@ -581,6 +584,36 @@ impl ReadResult {
                         .iter()
                         .enumerate()
                         .all(|(offset, point)| point.position == *start + offset as u64)
+            }
+            (Self::GraphRefsPage(page), ReadOperation::GraphRefsPage { request }) => {
+                let end = request.offset.checked_add(page.refs.len() as u32);
+                page.snapshot_id == request.snapshot_id
+                    && page.total_refs <= FILTER_REFS as u32
+                    && end.is_some_and(|end| {
+                        end <= page.total_refs
+                            && if end == page.total_refs {
+                                page.next_offset.is_none()
+                            } else {
+                                !page.refs.is_empty() && page.next_offset == Some(end)
+                            }
+                    })
+                    && page.refs.iter().all(|reference| {
+                        valid_seed_ref(&reference.full_name)
+                            && (reference.full_name.starts_with(LOCAL_REF_PREFIX)
+                                || reference.full_name.starts_with(REMOTE_REF_PREFIX)
+                                || reference.full_name.starts_with(TAG_REF_PREFIX))
+                            && sha(&reference.target_sha)
+                            && (!reference.is_head
+                                || reference.full_name.starts_with(LOCAL_REF_PREFIX))
+                    })
+                    && page.refs.iter().filter(|reference| reference.is_head).count() <= 1
+                    && page
+                        .refs
+                        .iter()
+                        .map(|reference| &reference.full_name)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == page.refs.len()
             }
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),

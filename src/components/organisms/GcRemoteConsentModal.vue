@@ -106,6 +106,7 @@ async function onApprove(): Promise<void> {
             <template v-if="proxyJump"><dt class="text-tx3">{{ copy.proxyJump }}</dt><dd data-ui="remote-consent.proxy-jump" class="break-all font-mono text-tx">{{ proxyJump }}</dd></template>
           </dl>
         </section>
+        <p v-if="request.runsAsInvokingSshUser" data-ui="remote-consent.runs-as-user" class="text-gc-12 text-tx2">{{ copy.runsAsUser }}</p>
 
         <section v-if="!contained" data-ui="remote-consent.staging" class="flex flex-col gap-gc-4">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.stagingHeading" />
@@ -114,7 +115,6 @@ async function onApprove(): Promise<void> {
             <dt class="text-tx3">{{ copy.executableName }}</dt><dd data-ui="remote-consent.executable-name" class="font-mono text-tx">{{ request.remoteExecutableName }}</dd>
             <dt class="text-tx3">{{ copy.runtimePath }}</dt><dd data-ui="remote-consent.runtime-path" class="font-mono text-tx">{{ request.remoteRuntimePath }}</dd>
           </dl>
-          <p v-if="request.runsAsInvokingSshUser" data-ui="remote-consent.runs-as-user" class="text-gc-12 text-tx2">{{ copy.runsAsUser }}</p>
         </section>
 
         <section data-ui="remote-consent.artifacts" class="flex flex-col gap-gc-8">

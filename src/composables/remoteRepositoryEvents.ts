@@ -29,10 +29,12 @@ function counter(value: unknown): value is string {
   return typeof value === 'string' && DECIMAL.test(value) && BigInt(value) <= MAX_U64
 }
 function catalog(value: unknown): boolean {
-  if (!record(value) || !keys(value, ['schemaVersion', 'sessionId', 'incarnation', 'daemonVersion', 'repositories'])
+  if (!record(value) || !keys(value, ['schemaVersion', 'sessionId', 'incarnation', 'daemonVersion', 'repositories', 'resourceBundleStatus'])
     || value.schemaVersion !== 1 || typeof value.sessionId !== 'string' || !IDENTIFIER.test(value.sessionId)
     || typeof value.incarnation !== 'string' || !IDENTIFIER.test(value.incarnation)
     || typeof value.daemonVersion !== 'string' || !isRemoteProtocolText(value.daemonVersion)
+    || (value.resourceBundleStatus !== 'unknown' && value.resourceBundleStatus !== 'missing'
+      && value.resourceBundleStatus !== 'failedVerification' && value.resourceBundleStatus !== 'available')
     || !Array.isArray(value.repositories) || value.repositories.length !== REMOTE_REPOSITORY_COUNT) return false
   const binding: unknown = value.repositories[0]
   if (!record(binding) || !keys(binding, ['endpoint', 'grantId', 'label', 'repositoryPath'])

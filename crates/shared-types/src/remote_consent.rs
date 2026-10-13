@@ -284,19 +284,14 @@ fn validate_resources(resources: &[RemoteConsentResource]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ResourceBundleStatus {
+    #[default]
     Unknown,
     Missing,
     FailedVerification,
     Available,
-}
-
-impl Default for ResourceBundleStatus {
-    fn default() -> Self {
-        Self::Unknown
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

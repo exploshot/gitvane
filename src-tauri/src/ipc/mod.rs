@@ -11,6 +11,7 @@ use dispatch::{
     GitOperationKind, run_git_operation, run_repository_mutation, run_repository_operation,
     run_repository_read, run_repository_read_in_lane, run_repository_transport,
 };
+use shared_types::remote_consent::ResourceBundleStatus;
 use shared_types::repository_insights::{ActivityQuery, OwnershipGaps, RepositoryActivity};
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
@@ -1127,7 +1128,7 @@ pub async fn provision_remote_worker_resources(
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
-) -> Result<shared_types::remote_consent::ResourceBundleStatus, IpcError> {
+) -> Result<ResourceBundleStatus, IpcError> {
     remote_routing::provision_worker_resources(route(&window, &remote, &windows), &repo_path).await
 }
 

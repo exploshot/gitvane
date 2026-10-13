@@ -148,19 +148,16 @@ fn link(head: &str, base: &str, number: u64, state: ProviderRequestState) -> Pro
     ProviderBaseLink { head_branch: head.to_string(), binding: binding(base, number, state) }
 }
 
-fn assert_drifted_stack_is_discovered(repo: &Repository, stacks: &StackRepository, a: Oid) {
+fn assert_drifted_parent_is_not_discovered(stacks: &StackRepository) {
     let validated =
         only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
-    assert_eq!(node_names(&validated), LINEAR_BRANCHES.to_vec());
-    assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).fork_oid, a.to_string());
-    assert_eq!(edge_of(&validated, BRANCH_A, MAIN_BRANCH).fork_oid, main_tip(repo).to_string());
+    assert_eq!(node_names(&validated), vec![BRANCH_B, BRANCH_C]);
+    assert_eq!(validated.stack().nodes.len(), 2);
+    assert_eq!(edge_of(&validated, BRANCH_B, MAIN_BRANCH).parent_branch, MAIN_BRANCH);
+    assert_eq!(edge_of(&validated, BRANCH_C, BRANCH_B).parent_branch, BRANCH_B);
     let outcomes = stacks.reconcile(&validated).unwrap();
-    assert_eq!(outcomes.len(), LINEAR_BRANCHES.len());
-    assert_eq!(
-        outcome(&outcomes, BRANCH_B),
-        StackNodeOutcome::ParentMoved { moved_parents: vec![BRANCH_A.to_string()] }
-    );
-    assert_eq!(outcome(&outcomes, BRANCH_A), StackNodeOutcome::InSync);
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(outcome(&outcomes, BRANCH_B), StackNodeOutcome::InSync);
     assert_eq!(outcome(&outcomes, BRANCH_C), StackNodeOutcome::InSync);
 }
 
@@ -210,6 +207,37 @@ fn merged_stack_child_is_not_inferred_as_parent_or_child() {
         stack.stack().nodes.iter().all(|node| node.branch_name != POLISH)
             && stack.stack().edges.iter().all(|edge| edge.parent_branch != POLISH)
     }));
+}
+
+#[test]
+fn local_discovery_excludes_equal_tips_and_merged_branches_from_a_strict_chain() {
+    const MERGED: &str = "p4/merged";
+    const ALIASES: [&str; 4] = ["p4/1799", "p4/1805", "p4/1807", "p4/1808"];
+    const PARENT: &str = "p4/1806";
+    const PHASE: &str = "phase4";
+    const EXPECTED_BRANCHES: usize = 8;
+    const EXPECTED_NODES: [&str; 2] = [PARENT, PHASE];
+    let fixture = BareRemoteFixture::new("stack-equal-tip-merged");
+    let repo = &fixture.local;
+    let merged_tip = branch_commit(repo, MERGED, &[main_tip(repo)]);
+    branch_commit(repo, MAIN_BRANCH, &[merged_tip]);
+    let shared_tip = commit_on(repo, &[main_tip(repo)], "shared-tip");
+    for alias in ALIASES {
+        set_branch(repo, alias, shared_tip);
+    }
+    set_branch(repo, PHASE, shared_tip);
+    let parent_tip = branch_commit(repo, PARENT, &[shared_tip]);
+    let phase_tip = branch_commit(repo, PHASE, &[parent_tip]);
+    assert_eq!(repo.branches(Some(git2::BranchType::Local)).unwrap().count(), EXPECTED_BRANCHES);
+
+    let discovery = open(&fixture).discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
+    let validated = only_stack(discovery);
+    assert_eq!(node_names(&validated), EXPECTED_NODES.to_vec());
+    assert_eq!(validated.stack().nodes.len(), EXPECTED_NODES.len());
+    assert_eq!(validated.stack().edges.len(), EXPECTED_NODES.len());
+    assert_eq!(edge_of(&validated, PARENT, MAIN_BRANCH).fork_oid, main_tip(repo).to_string());
+    assert_eq!(edge_of(&validated, PHASE, PARENT).fork_oid, parent_tip.to_string());
+    assert_eq!(validated.stack().nodes.last().unwrap().tip_oid, phase_tip.to_string());
 }
 
 #[test]
@@ -727,26 +755,26 @@ fn advanced_parent_is_reported_on_its_children() {
 }
 
 #[test]
-fn stack_is_discovered_after_its_parent_advanced() {
+fn advanced_parent_is_excluded_from_new_discovery() {
     let fixture = BareRemoteFixture::new("stack-discover-after-advance");
     let repo = &fixture.local;
     let commits = linear(repo);
     branch_commit(repo, BRANCH_A, &[commits.a]);
     let stacks = open(&fixture);
 
-    assert_drifted_stack_is_discovered(repo, &stacks, commits.a);
+    assert_drifted_parent_is_not_discovered(&stacks);
 }
 
 #[test]
-fn stack_is_discovered_after_its_parent_was_amended() {
+fn amended_parent_is_excluded_from_new_discovery() {
     let fixture = BareRemoteFixture::new("stack-discover-after-amend");
     let repo = &fixture.local;
-    let commits = linear(repo);
+    linear(repo);
     let amended = commit_on(repo, &[main_tip(repo)], AMENDED_LABEL);
     set_branch(repo, BRANCH_A, amended);
     let stacks = open(&fixture);
 
-    assert_drifted_stack_is_discovered(repo, &stacks, commits.a);
+    assert_drifted_parent_is_not_discovered(&stacks);
 }
 
 #[test]

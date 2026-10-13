@@ -119,7 +119,7 @@ contract tests run under `measurement::` in `agents_integration`;
 `session::measured_cycle_uses_public_session_with_fake_services`
 checks the real `MicroVmSession` API with fake backend, records, gateway and transport.
 Run the KVM-free tests with `agents_integration measurement::`. The live
-runner executes the four ignored native session tests in the `agents_integration`
+runner executes the five ignored native session tests in the `agents_integration`
 binary. On x86_64 Linux, the orchestrator exports it with
 `make microvm-measurement-testbin` to `dist/microvm/agents_integration`. On
 Apple Silicon, `make microvm-measurement-macos-testbin` exports

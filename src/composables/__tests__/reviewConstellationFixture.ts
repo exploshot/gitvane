@@ -13,7 +13,6 @@ export function constellationProps(): Required<ReviewConstellationProps> {
     expandedNodeKeysByStackId: new Map(),
     selectedStackId: null,
     loading: false,
-    progress: null,
     analyzing: false,
     error: null,
     recovery: null,

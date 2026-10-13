@@ -237,7 +237,6 @@ defineExpose({
                 :can-recover="canRecover"
                 :loading="analysis.active.loading"
                 :analyzing="analysis.active.analyzing"
-                :progress="analysis.active.progress"
                 :recovering="recovering"
                 :selected-stack-id="selectedStackId"
                 :file-diffs="analysis.active.fileDiffs"

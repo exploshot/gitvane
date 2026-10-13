@@ -1,4 +1,7 @@
-use diesel::connection::SimpleConnection;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use diesel::connection::{InstrumentationEvent, SimpleConnection};
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_types::provider::ProviderKind;
@@ -65,6 +68,11 @@ const RETENTION_DAY_SECONDS: i64 = 86_400;
 const VALID_RETENTION_DAYS: i64 = 90;
 const LARGE_FILE_COUNT: usize = 3_145;
 const LARGE_STACK_COUNT: usize = 300;
+const COMPLETION_SMALL_STACK_COUNT: usize = 64;
+const COMPLETION_LARGE_STACK_COUNT: usize = 521;
+const COMPLETION_SMALL_BATCH_QUERY_COUNT: usize = 8;
+const COMPLETION_LARGE_BATCH_QUERY_COUNT: usize = 66;
+const CHUNK_QUERY_TABLE: &str = "review_analysis_chunk";
 const CACHE_TEST_PAGE_BYTES: usize = MAX_REVIEW_ANALYSIS_CHUNK_BYTES - 1;
 const CACHE_TEST_PAGE_COUNT: i32 = 2;
 const CACHE_LRU_PAGE_COUNT: i32 = 3;
@@ -320,6 +328,72 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
             .expect("out-of-range page lookup succeeds")
             .is_none()
     );
+}
+
+#[test]
+fn completing_64_stacks_reads_eight_chunk_batches() {
+    assert_completion_chunk_batch_queries(
+        COMPLETION_SMALL_STACK_COUNT,
+        COMPLETION_SMALL_BATCH_QUERY_COUNT,
+    );
+}
+
+#[test]
+fn completing_521_stacks_reads_66_chunk_batches() {
+    assert_completion_chunk_batch_queries(
+        COMPLETION_LARGE_STACK_COUNT,
+        COMPLETION_LARGE_BATCH_QUERY_COUNT,
+    );
+}
+
+fn assert_completion_chunk_batch_queries(stack_count: usize, expected_batch_queries: usize) {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let (analysis, inventory) = large_analysis_and_inventory_for(stack_count * 2, stack_count);
+    assert_eq!(analysis.stacks.len(), stack_count);
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("publication baseline");
+    let manifest = begin_review_analysis_publication(
+        &mut connection,
+        &baseline,
+        &analysis,
+        &inventory,
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("begin publication");
+    let pages = analysis
+        .pages(&manifest.generation)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("validated pages");
+    assert_eq!(pages.len(), stack_count);
+    for page in &pages {
+        publish_review_analysis_stack(&mut connection, &scope(), page).expect("stack committed");
+    }
+
+    let chunk_selects = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&chunk_selects);
+    connection.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        if let InstrumentationEvent::StartQuery { query, .. } = event {
+            let sql = query.to_string();
+            if sql.starts_with("SELECT")
+                && sql.contains(CHUNK_QUERY_TABLE)
+                && sql.contains("payload")
+            {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    complete_review_analysis_publication(
+        &mut connection,
+        &scope(),
+        &manifest.generation,
+        &capture("main"),
+        None,
+    )
+    .expect("complete publication");
+    assert_eq!(chunk_selects.load(Ordering::SeqCst), expected_batch_queries);
 }
 
 #[test]

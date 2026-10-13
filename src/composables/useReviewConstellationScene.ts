@@ -7,7 +7,7 @@ import type { ReviewCanvasCard, ReviewCanvasMinimapNode, ReviewCanvasNode, Revie
 import type { useReviewDensity } from '@/composables/useReviewDensity'
 import type { ReviewConstellationProps } from '@/composables/reviewConstellationTypes'
 import { reviewGroupLabels, reviewNodeRect, reviewNodeStyle, reviewOverviewPaths, reviewRelationEdgeStyle, visibleReviewEdges, visibleReviewNodes, visibleReviewRelationEdges } from '@/composables/reviewConstellationGeometry'
-import { REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, REVIEW_CANVAS_FIT_PADDING_PX, REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_WINDOW_THRESHOLD, REVIEW_CANVAS_SIMPLIFY_ZOOM, REVIEW_CANVAS_EDGE_DETAIL_ZOOM, REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX, REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX, REVIEW_CANVAS_TILE_FONT_PX, reviewCanvasCardHeight, reviewCanvasExpandedCardHeight, reviewCanvasFileHeight } from '@/constants/reviewCanvas'
+import { REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, REVIEW_CANVAS_FIT_PADDING_PX, REVIEW_CANVAS_MIN_READABLE_ZOOM, REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_WINDOW_THRESHOLD, REVIEW_CANVAS_SIMPLIFY_ZOOM, REVIEW_CANVAS_EDGE_DETAIL_ZOOM, REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX, REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX, REVIEW_CANVAS_TILE_FONT_PX, reviewCanvasCardHeight, reviewCanvasExpandedCardHeight, reviewCanvasFileHeight } from '@/constants/reviewCanvas'
 import type { ReviewSection, ReviewStack } from '@/types/generated/bindings'
 
 export interface PlacedCard { node: ReviewCanvasNode; card: ReviewCanvasCard }
@@ -58,7 +58,7 @@ const layout = computed(() => {
 const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
 const minimapOpen = ref(false)
 const viewport = useCanvasViewport(() => ({ width: layout.value.width, height: layout.value.height }),
-  () => true, Number.EPSILON, () => ({
+  () => true, REVIEW_CANVAS_MIN_READABLE_ZOOM, () => ({
     left: REVIEW_CANVAS_FIT_PADDING_PX, top: REVIEW_CANVAS_FIT_PADDING_PX,
     right: REVIEW_CANVAS_FIT_PADDING_PX,
     bottom: REVIEW_CANVAS_FIT_PADDING_PX,

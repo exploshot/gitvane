@@ -31,6 +31,7 @@ import {
   REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
+  REVIEW_CANVAS_MIN_READABLE_ZOOM,
   REVIEW_CANVAS_MINIMAP,
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
   REVIEW_CANVAS_WINDOW_THRESHOLD,
@@ -61,6 +62,7 @@ const WHEEL_DELTA_PX = 100
 const DIFF_SCROLL_HEIGHT_PX = 1000
 const DIFF_CLIENT_HEIGHT_PX = 200
 const LARGE_FILE_COUNT = 72
+const FIRST_STACK_CARD_COUNT = 224
 const PERCENT = 100
 const FOCUS_TOLERANCE_PX = 1
 const NARROW_VIEWPORT_MEDIA = '(max-width: 900px)'
@@ -782,10 +784,6 @@ describe('GcReviewConstellation', () => {
   it('keeps loaded cards visible without inline progress while saving stacks', () => {
     const wrapper = mount(GcReviewConstellation, { props: {
       analysis: analysis(), density: '1x', analyzing: true,
-      progress: {
-        phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
-        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
-      },
     } })
     expect(wrapper.find('.review-canvas-stage').exists()).toBe(true)
     expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
@@ -797,24 +795,18 @@ describe('GcReviewConstellation', () => {
   it('omits inline sync precompute progress', () => {
     const wrapper = mount(GcReviewConstellation, { props: {
       analysis: null, density: '1x', analyzing: false,
-      progress: {
-        phase: 'analyzing', stage: 'processingFiles', filesDone: 1200, filesTotal: 3145,
-        stacksDone: 0, stacksTotal: 8, stacksPersisted: 0,
-      },
     } })
     expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
     expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBe('false')
   })
 
-  it('shows an inline phase and progress during analysis without an Analyze action', () => {
-    const progress = { phase: 'analyzing' as const, stage: 'processingFiles' as const, filesDone: 12, filesTotal: 19,
-      stacksDone: 0, stacksTotal: 2, stacksPersisted: 0 }
-    const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true, progress } })
-    const state = wrapper.get('[data-review-analysis-progress]')
-    expect(state.text()).toContain(REVIEW_ANALYSIS_COPY.progressFiles(progress.filesDone, progress.filesTotal))
-    expect(state.find('progress').exists()).toBe(true)
+  it('keeps analysis progress in Background jobs', () => {
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
+    const state = wrapper.get('.review-constellation-empty')
+    expect(state.attributes('aria-hidden')).toBe('true')
+    expect(state.text()).toBe('')
+    expect(state.find('progress').exists()).toBe(false)
     expect(state.findAll('button')).toHaveLength(0)
-    expect(state.text()).not.toContain(REVIEW_ANALYSIS_COPY.noPlanTitle)
   })
 
   it('gives the empty state a primary action that analyzes the pull request', async () => {
@@ -1419,12 +1411,9 @@ describe('constellation QA regressions', () => {
     await focus.trigger('mouseenter')
     const rendered = wrapper.findAll('.review-constellation-relation-edge')
     expect(rendered.length).toBeGreaterThan(0)
-    expect(rendered).toHaveLength(REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES)
     const renderedIds = rendered.map((edge) => edge.attributes('data-review-canvas-relation-edge'))
     expect(new Set(renderedIds).size).toBe(rendered.length)
-    const lexicalTail = [...plan.files.slice(1)].sort((left, right) => left.id.localeCompare(right.id)).at(-1)
-    if (lexicalTail === undefined) throw new Error('Missing relation endpoint')
-    expect(renderedIds).toContain(`relation:file:file-0->file:${lexicalTail.id}:${RELATION_EDGE_TEST_KIND}`)
+    expect(rendered.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES)
   })
 
   it('omits a focused relation when both endpoints are outside the actual viewport', async () => {
@@ -1447,7 +1436,7 @@ describe('constellation QA regressions', () => {
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
   })
 
-  it('bounds mounted compact cards while keeping the last selected step accessible in the fitted overview', async () => {
+  it('bounds mounted compact cards and restores offscreen steps through navigation', async () => {
     const files = Array.from({ length: REVIEW_CANVAS_MAX_RENDERED_NODES + 2 }, (_, index) => largeFile(index))
     const plan = {
       ...largeAnalysis(),
@@ -1462,7 +1451,8 @@ describe('constellation QA regressions', () => {
     api(wrapper).zoomToFit()
     await nextTick()
     expect(wrapper.find(`[data-review-canvas-node="section:file-${files.length - 1}:section-${files.length - 1}"]`).exists()).toBe(true)
-    expect(wrapper.findAll('.review-canvas-tile')).toHaveLength(REVIEW_CANVAS_MAX_RENDERED_NODES)
+    expect(wrapper.findAll('.review-canvas-tile').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('.review-canvas-tile').length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
     const overview = wrapper.findAll('.review-canvas-overview')
     expect(overview.length).toBeGreaterThan(0)
     expect(overview.length).toBeLessThanOrEqual(3)
@@ -1477,7 +1467,7 @@ describe('constellation QA regressions', () => {
       return total + (commands.match(/M /g)?.length ?? 0)
     }, 0)).toBe(population)
     const initiallyMounted = new Set(wrapper.findAll('[data-review-canvas-node]').map((node) => node.attributes('data-review-canvas-node')))
-    expect(initiallyMounted.size).toBe(REVIEW_CANVAS_MAX_RENDERED_NODES)
+    expect(initiallyMounted.size).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
     expect(expected.sections.length).toBeGreaterThan(1)
     for (let step = 1; step < expected.sections.length; step += 1) api(wrapper).nextFile()
     await nextTick()
@@ -1488,15 +1478,9 @@ describe('constellation QA regressions', () => {
     expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(expected.sections.length, expected.sections.length))
     api(wrapper).zoomToFit()
     await nextTick()
-    expect(wrapper.findAll('.review-canvas-tile')).toHaveLength(REVIEW_CANVAS_MAX_RENDERED_NODES)
-    const fittedSelection = wrapper.get('[data-review-canvas-node][aria-selected="true"]')
-    expect(fittedSelection.attributes('data-review-canvas-node')).toBe(selectedId)
-    await fittedSelection.get('.review-canvas-tile').trigger('click')
-    await nextTick()
-    expect(stageZoom(wrapper)).toBe(1)
-    expect(wrapper.get('[data-review-canvas-node][aria-selected="true"]').find('[data-review-canvas-card]').exists()).toBe(true)
-    api(wrapper).zoomToFit()
-    await nextTick()
+    expect(wrapper.findAll('.review-canvas-tile').length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
+    expect(stageZoom(wrapper)).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    expect(wrapper.find(`[data-review-canvas-node="${selectedId}"]`).exists()).toBe(false)
     api(wrapper).previousFile()
     await nextTick()
     await nextTick()
@@ -1565,6 +1549,30 @@ describe('constellation QA regressions', () => {
     const directories = wrapper.findAll('.review-canvas-tile-directory')
     expect(directories.length).toBeGreaterThan(0)
     expect(directories.every(directory => directory.text().startsWith('src/'))).toBe(true)
+  })
+
+  it('keeps a 224-card first stack readable after fit and zoom out', async () => {
+    const files = Array.from({ length: FIRST_STACK_CARD_COUNT }, (_, index) => {
+      const file = largeFile(index)
+      return { ...file, ranking: { ...file.ranking, orderRank: index } }
+    })
+    const plan = {
+      ...largeAnalysis(), files,
+      stacks: [reviewStack({ id: 'all', title: 'All', explanation: 'Overview.', fileIds: files.map(file => file.id) })],
+    }
+    expect(files).toHaveLength(FIRST_STACK_CARD_COUNT)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    api(wrapper).zoomToFit()
+    await nextTick()
+    expect(stageZoom(wrapper)).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    const stage = wrapper.get('.review-canvas-stage').element as HTMLElement
+    expect(parseFloat(stage.style.width) * stageZoom(wrapper)).toBeGreaterThan(VIEWPORT_WIDTH_PX)
+    expect(wrapper.findAll('.review-canvas-tile-name').length).toBeGreaterThan(0)
+    expect(wrapper.get('[data-review-canvas-node="section:file-0:section-0"] .review-canvas-tile-name').text()).toBe('module-0.ts')
+    api(wrapper).zoomOut()
+    await nextTick()
+    expect(stageZoom(wrapper)).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
   })
 
   it('steps across stacks on the all-stack canvas without resetting global position', async () => {

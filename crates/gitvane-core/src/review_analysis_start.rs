@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use providers::contract::{
     dto::FileChangeKind,
@@ -490,6 +491,7 @@ async fn publish(
             let mut comparison = comparison;
             comparison.reconciliation_digest = reconciled.proof.digest;
             let persisted = std::cell::Cell::new(0_u32);
+            let final_stack_persisted_at = std::cell::Cell::new(None);
             let mut report = |files_done: usize,
                               files_total: usize,
                               stacks_done: Option<usize>,
@@ -570,6 +572,9 @@ async fn publish(
                     .checked_sub(pending)
                     .ok_or_else(|| invalid(REVIEW_PENDING_STACK_COUNT_INVALID))?;
                 persisted.set(completed);
+                if completed == stack_count {
+                    final_stack_persisted_at.set(Some(Instant::now()));
+                }
                 publish_sink(ReviewRepositoryProgress {
                     phase: ReviewRepositoryPhase::Analyzing,
                     stage: Some(ReviewAnalysisStage::Saving),
@@ -592,6 +597,12 @@ async fn publish(
                 &mut begin,
                 &mut publish,
             )?;
+            if let Some(started) = final_stack_persisted_at.get() {
+                tracing::info!(
+                    elapsed_ms = %started.elapsed().as_millis(),
+                    "review analysis post-stack assembly"
+                );
+            }
             checkpoint(worker_cancellation.as_ref())?;
             let generation =
                 generation.ok_or_else(|| invalid(REVIEW_PUBLICATION_GENERATION_MISSING))?;
@@ -619,6 +630,7 @@ async fn publish(
     .await
     .map_err(|_| Error::Ipc { detail: REVIEW_ANALYSIS_TASK_ENDED.to_owned() })??;
     checkpoint(cancellation)?;
+    let validation_started_at = Instant::now();
     let current = resolve_target(review, store, provider).await?;
     same_target(target, &current)?;
     if current.pull_request.head_oid != target.pull_request.head_oid
@@ -628,7 +640,12 @@ async fn publish(
     {
         return Err(rejected(ReviewCaptureRejection::HeadMoved));
     }
+    tracing::info!(
+        elapsed_ms = %validation_started_at.elapsed().as_millis(),
+        "review analysis target validation"
+    );
     completed_comparison.reconciliation_digest = reconciliation_digest;
+    let completion_started_at = Instant::now();
     store
         .complete_review_analysis_publication(
             scope.clone(),
@@ -637,6 +654,10 @@ async fn publish(
             expected_link,
         )
         .await?;
+    tracing::info!(
+        elapsed_ms = %completion_started_at.elapsed().as_millis(),
+        "review analysis publication completion"
+    );
     checkpoint(cancellation)?;
     Ok(scope)
 }

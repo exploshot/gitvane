@@ -36,7 +36,7 @@ export const LOCAL_PULL_REQUEST_COPY = {
   noBranches: 'Load at least two local branches before creating a local pull request.',
   sameBranch: 'Choose different base and head branches.',
   operationFailed: 'The local pull request operation failed.',
-  loadFailed: 'Could not load local pull requests. Please try again.',
+  loadFailed: (reason: string) => `Could not load local pull requests: ${reason}`,
   invalidRepository: 'Could not read local pull requests for this repository. Reopen it and try again.',
   refreshFailed: 'Could not refresh this pull request.',
   retryReview: 'Retry review',
@@ -88,7 +88,7 @@ export const LOCAL_PULL_REQUEST_COPY = {
 export function localPullRequestLoadError(error: IpcError): string {
   return error.code === 'validation'
     ? LOCAL_PULL_REQUEST_COPY.invalidRepository
-    : LOCAL_PULL_REQUEST_COPY.loadFailed
+    : LOCAL_PULL_REQUEST_COPY.loadFailed(error.message)
 }
 
 export function localPullRequestReadRefusal(reason: LocalPullRequestReadRefusal): string {

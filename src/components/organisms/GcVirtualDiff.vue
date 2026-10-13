@@ -43,7 +43,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => preparing.va
   subject: () => DIFF_VIEWPORT_COPY.preparing, identityKey: () => props.contextKey })
 const backgroundTasks = useBackgroundTasksStore()
 const gapTasks = new Map<string, BackgroundTaskId>()
-watch(() => props.gaps.map(gap => ({ key: JSON.stringify([props.contextKey, gap.id]), loading: gap.loading, error: gap.error, job: gap.job ?? null })), gaps => {
+watch(() => props.gaps.map(gap => ({ key: JSON.stringify([props.contextKey, gap.id]), loading: gap.loading, error: gap.error, job: gap.job ?? null, submitted: gap.submitted === true })), gaps => {
   const current = new Map(gaps.map(gap => [gap.key, gap]))
   for (const [key, id] of gapTasks) {
     const gap = current.get(key)
@@ -55,9 +55,14 @@ watch(() => props.gaps.map(gap => ({ key: JSON.stringify([props.contextKey, gap.
   }
   for (const gap of gaps) {
     if (gap.loading && !gapTasks.has(gap.key)) {
-      gapTasks.set(gap.key, backgroundTasks.begin({ phase: gap.job === null ? BACKGROUND_TASK_UNSCHEDULED_PHASE : 'queued', job: gap.job ?? undefined,
-        kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading,
-        identityKey: gap.key }))
+      const task = backgroundTasks.begin({ phase: gap.job === null ? BACKGROUND_TASK_UNSCHEDULED_PHASE : 'queued',
+        job: gap.job ?? undefined, kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading, identityKey: gap.key })
+      gapTasks.set(gap.key, task)
+    }
+    const task = gapTasks.get(gap.key)
+    if (gap.loading && gap.job !== null && task !== undefined) {
+      backgroundTasks.setJob(task, gap.job)
+      if (gap.submitted) backgroundTasks.submitted(task, gap.job)
     }
   }
 }, { immediate: true, flush: 'sync' })

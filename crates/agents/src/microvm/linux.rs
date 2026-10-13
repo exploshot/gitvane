@@ -345,16 +345,9 @@ impl LinuxBackend {
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
         };
-        let result = driver.launch(
-            plan,
-            plan.share_file(),
-            snapshot.path(),
-            None,
-            sidecars,
-            host,
-            virtio_profile_required,
-            vm_profile_required,
-        );
+        let environment =
+            LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
+        let result = driver.launch(plan, plan.share_file(), snapshot.path(), None, &environment);
         let kind = match result {
             Ok(()) => snapshot.start_kind(),
             Err(error) => {
@@ -375,16 +368,7 @@ impl LinuxBackend {
                         stopped: None,
                     }),
                 };
-                let cold = driver.launch(
-                    plan,
-                    plan.share_file(),
-                    None,
-                    None,
-                    sidecars,
-                    host,
-                    virtio_profile_required,
-                    vm_profile_required,
-                );
+                let cold = driver.launch(plan, plan.share_file(), None, None, &environment);
                 if let Err(cold_error) = cold {
                     driver.cleanup(Duration::ZERO, false)?;
                     return Err(cold_error);
@@ -463,6 +447,14 @@ impl SnapshotDecision {
             Self::Fallback(reason) => VmStartKind::ColdBootFallback(*reason),
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct LaunchEnvironment<'a> {
+    sidecars: &'a LinuxSidecars,
+    host: &'a dyn LinuxHost,
+    virtio_profile_required: bool,
+    vm_profile_required: bool,
 }
 
 fn prepare_snapshot(
@@ -553,16 +545,9 @@ fn prepare_snapshot(
         state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
     };
     let captured = (|| -> Result<()> {
-        template.launch(
-            plan,
-            &share,
-            None,
-            Some(&pristine_scratch),
-            sidecars,
-            host,
-            virtio_profile_required,
-            vm_profile_required,
-        )?;
+        let environment =
+            LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
+        template.launch(plan, &share, None, Some(&pristine_scratch), &environment)?;
         template.await_guest_ready()?;
         send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id())?;
         let destination = pending.path().join(SNAPSHOT_DATA);
@@ -598,10 +583,7 @@ fn prepare_snapshot(
         }
         Ok(())
     })();
-    let cleaned = template.cleanup(Duration::ZERO, false);
-    if let Err(error) = cleaned {
-        return Err(error);
-    }
+    template.cleanup(Duration::ZERO, false)?;
     if captured.is_err() {
         return Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::CaptureFailed));
     }
@@ -887,11 +869,10 @@ impl LinuxDriver {
         share: &File,
         restore: Option<&Path>,
         scratch_override: Option<&File>,
-        sidecars: &LinuxSidecars,
-        host: &dyn LinuxHost,
-        virtio_profile_required: bool,
-        vm_profile_required: bool,
+        environment: &LaunchEnvironment<'_>,
     ) -> Result<()> {
+        let LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required } =
+            *environment;
         let mut virtio = verified_command(&sidecars.virtiofsd);
         virtio
             .arg("--shared-dir")

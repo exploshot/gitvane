@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewWorkspaceContent from '@/components/organisms/GcReviewWorkspaceContent.vue'
+import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { REVIEW_TAB_KIND } from '@/constants/workspace'
 import { useProvidersStore } from '@/stores/providers'
@@ -31,7 +32,7 @@ const record = {
   linkedMergeBaseOid: null, receipt: null,
 } as ReviewTabState
 const pending = (id: string) => ({ connectionId: id, detail: 'waiting for approval',
-  errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+  errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true })
 
 enableAutoUnmount(afterEach)
 beforeEach(() => { setActivePinia(createPinia()) })
@@ -72,5 +73,66 @@ describe('GcReviewWorkspaceContent', () => {
     })
 
     expect(wrapper.find('[data-ui="review.card"]').exists()).toBe(true)
+  })
+
+  it.each(['locked', 'denied'] as const)('does not show approval waiting for a %s credential', (reason) => {
+    useProvidersStore().unavailable = [{ ...pending(connectionId), detail: `credential store ${reason}`, credentialStoreReason: reason }]
+    useReviewAnalysisStore().transient.errorCode = CREDENTIAL_STORE_UNAVAILABLE_CODE
+    const wrapper = shallowMount(GcReviewWorkspaceContent, {
+      props: {
+        tab, providerTab: tab, localTab: null, localReview: null, record: null, account: null,
+        couplingRepoPath: null, couplingPaths: [], mode: 'files', draftNotice: null,
+        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: true, canRecover: false,
+        recovering: false, priorityByPath: {}, stackScope: null, selectedAnchor: null,
+        selectedStackId: null, expansionKeysByStackId: new Map<string, ReadonlySet<string>>(), detailPaneVisible: false,
+        detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
+        previewOpen: false, previewContext: null, shortcutSheetOpen: false,
+      },
+    })
+
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
+  })
+
+  it('keeps cached PR header and content beside the pending credential status', () => {
+    useProvidersStore().unavailable = [pending(connectionId)]
+    const wrapper = shallowMount(GcReviewWorkspaceContent, {
+      props: {
+        tab, providerTab: tab, localTab: null, localReview: null, record, account: null,
+        couplingRepoPath: null, couplingPaths: [], mode: 'files', draftNotice: null,
+        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: false, canRecover: false,
+        recovering: false, priorityByPath: {}, stackScope: null, selectedAnchor: null,
+        selectedStackId: null, expansionKeysByStackId: new Map<string, ReadonlySet<string>>(), detailPaneVisible: false,
+        detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
+        previewOpen: false, previewContext: null, shortcutSheetOpen: false,
+      },
+      global: { stubs: {
+        GcIsland: { template: '<section><slot /></section>' },
+        GcProviderReview: { template: '<div data-ui="cached-provider-review" />' },
+      } },
+    })
+
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="cached-provider-review"]').exists()).toBe(true)
+    expect(wrapper.getComponent(GcReviewHeader).props('context')).toEqual(tab.review)
+  })
+
+  it('shows the tab identity when credentials are pending before details load', () => {
+    useProvidersStore().unavailable = [pending(connectionId)]
+    const wrapper = shallowMount(GcReviewWorkspaceContent, {
+      props: {
+        tab, providerTab: tab, localTab: null, localReview: null, record: { ...record, detail: null }, account: null,
+        couplingRepoPath: null, couplingPaths: [], mode: 'files', draftNotice: null,
+        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: false, canRecover: false,
+        recovering: false, priorityByPath: {}, stackScope: null, selectedAnchor: null,
+        selectedStackId: null, expansionKeysByStackId: new Map<string, ReadonlySet<string>>(), detailPaneVisible: false,
+        detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
+        previewOpen: false, previewContext: null, shortcutSheetOpen: false,
+      },
+      global: { stubs: { GcIsland: { template: '<section><slot /></section>' } } },
+    })
+
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(true)
+    expect(wrapper.getComponent(GcReviewHeader).props('fallbackTitle')).toBe(tab.label)
+    expect(wrapper.getComponent(GcReviewHeader).props('context')).toEqual(tab.review)
   })
 })

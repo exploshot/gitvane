@@ -27,26 +27,11 @@ const FILE_REPLY: &[u8] = b"mcp-file-received:";
 const FILE_CHUNK_BYTES: usize = 32 * 1024;
 const REPOSITORY_EXECUTABLE_PREFIX: &str = "./";
 const FIXED_GUEST_EXECUTABLE_IDS: &[&str] = &["gitvane-mcp-server"];
-const TOOL_REPOSITORY_STATUS: &str = "repository_status";
-const TOOL_COMMIT_DIFF: &str = "commit_diff";
-const TOOL_REVIEW_SUGGESTION_DRAFT: &str = "review_suggestion_draft";
-const TOOL_COMMIT_PROPOSAL: &str = "commit_proposal";
-const TOOL_CONFLICT_PROPOSAL: &str = "conflict_proposal";
 const FILE_DIGEST_BUFFER_BYTES: usize = 8192;
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
-}
-
-fn tool_name(tool: GitVaneTool) -> &'static str {
-    match tool {
-        GitVaneTool::RepositoryStatus => TOOL_REPOSITORY_STATUS,
-        GitVaneTool::CommitDiff => TOOL_COMMIT_DIFF,
-        GitVaneTool::ReviewSuggestionDraft => TOOL_REVIEW_SUGGESTION_DRAFT,
-        GitVaneTool::CommitProposal => TOOL_COMMIT_PROPOSAL,
-        GitVaneTool::ConflictProposal => TOOL_CONFLICT_PROPOSAL,
-    }
 }
 
 fn repository_executable(definition: &McpServerDefinition) -> bool {
@@ -88,7 +73,7 @@ impl GuestMcpLaunch {
             args: &definition.args,
             env_refs: &definition.env_refs,
             workdir: definition.workdir.as_deref(),
-            approved_tools: self.approved_tools.iter().copied().map(tool_name).collect(),
+            approved_tools: self.approved_tools.iter().map(|tool| tool.wire_name()).collect(),
         };
         let encoded = serde_json::to_vec(&command)
             .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
@@ -364,7 +349,7 @@ pub fn prepare_guest_servers(
             .approved_tools()
             .iter()
             .copied()
-            .filter(|tool| effective.mcp_policy.permits(&definition.id, tool_name(*tool)))
+            .filter(|tool| effective.mcp_policy.permits(&definition.id, tool.wire_name()))
             .collect();
         if approved_tools.is_empty() {
             return Err(rejected(AgentToolingRejection::Denied));

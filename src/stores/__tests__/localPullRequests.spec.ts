@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
@@ -18,6 +19,7 @@ const commands = vi.hoisted(() => ({
   readLocalPullRequestDiff: vi.fn(),
   listLocalReviewThreads: vi.fn(),
   issueJobSequence: vi.fn(),
+  getJobProgress: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async () => {
@@ -62,6 +64,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   jobSequence = 0
   commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
+  commands.getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } }))
   vi.stubGlobal('crypto', { randomUUID: () => '11111111-1111-4111-8111-111111111111' })
 })
 
@@ -85,6 +88,21 @@ describe('local pull requests', () => {
     expect(review.threads[0]?.id).toBe('second')
   })
 
+  it('does not poll a local pull request list before its submission resolves', async () => {
+    const pending = deferred<unknown>()
+    commands.listLocalPullRequests.mockReturnValueOnce(pending.promise)
+    const tasks = useBackgroundTasksStore()
+    const submitted = vi.spyOn(tasks, 'submitted')
+    const loading = useLocalPullRequestsStore().load(REPO_PATH)
+    await vi.waitFor(() => expect(commands.listLocalPullRequests).toHaveBeenCalledOnce())
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
+    expect(submitted).not.toHaveBeenCalled()
+    expect(commands.getJobProgress).not.toHaveBeenCalled()
+    pending.resolve({ status: 'ok', data: { kind: 'Listed', data: { records: [record] } } })
+    await loading
+    expect(submitted).toHaveBeenCalledOnce()
+  })
+
   it('loads the local pull request list without treating a refusal as empty', async () => {
     commands.listLocalPullRequests.mockResolvedValue({
       status: 'ok',
@@ -103,8 +121,35 @@ describe('local pull requests', () => {
     })
     expect(await store.load(REPO_PATH)).toBe(false)
     expect(store.loaded).toBe(false)
-    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed)
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed('Local pull request metadata is corrupt: invalid manifest'))
     expect(useToastStore().items[0]?.details).toContain('invalid manifest')
+    expect(useToastStore().items[0]?.message).toContain('invalid manifest')
+  })
+
+  it('names an IPC failure in the visible local list toast', async () => {
+    const reason = 'Local pull request projection store is unavailable'
+    commands.listLocalPullRequests.mockResolvedValue({ status: 'error', error: { code: 'storage', message: reason } })
+    const store = useLocalPullRequestsStore()
+
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed(reason))
+    expect(useToastStore().items[0]?.message).toContain(reason)
+  })
+
+  it('shows the repository grant failure from the typed local list IPC error', async () => {
+    const reason = 'Repository access is unavailable in this session. Reopen the repository to grant access.'
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'error', error: { code: 'repository_not_in_session', message: reason },
+    })
+    const store = useLocalPullRequestsStore()
+
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed(reason))
+    expect(useToastStore().items).toEqual([expect.objectContaining({
+      key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${REPO_PATH}`,
+      message: LOCAL_PULL_REQUEST_COPY.loadFailed(reason),
+      details: reason,
+    })])
   })
 
   it('maps a validation error to a toast and records a retryable footer failure', async () => {
@@ -301,6 +346,47 @@ describe('local pull requests', () => {
     })
     expect(await secondCreate).toEqual(secondRecord)
     expect(store.creating).toBe(false)
+  })
+
+  it('does not poll a local review before open submission resolves', async () => {
+    const pending = deferred<unknown>()
+    const pendingDiff = deferred<unknown>()
+    commands.openLocalPullRequest.mockReturnValueOnce(pending.promise)
+    commands.readLocalPullRequestDiff.mockReturnValueOnce(pendingDiff.promise)
+    const store = useLocalPullRequestsStore()
+    store.registerReview('pending-open', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const tasks = useBackgroundTasksStore()
+    const submitted = vi.spyOn(tasks, 'submitted')
+    const loading = store.loadReview('pending-open')
+    await vi.waitFor(() => expect(commands.openLocalPullRequest).toHaveBeenCalledOnce())
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
+    expect(submitted).not.toHaveBeenCalled()
+    expect(commands.getJobProgress).not.toHaveBeenCalled()
+    pending.resolve({ status: 'ok', data: { kind: 'Found', data: { record } } })
+    await vi.waitFor(() => expect(commands.readLocalPullRequestDiff).toHaveBeenCalledOnce())
+    expect(submitted).toHaveBeenCalledOnce()
+    pendingDiff.resolve({ status: 'ok', data: { kind: 'Found', data: { diff: { record, files: [file] } } } })
+    await loading
+  })
+
+  it('does not poll review threads before their submission resolves', async () => {
+    const pending = deferred<unknown>()
+    commands.listLocalReviewThreads.mockReturnValueOnce(pending.promise)
+    const store = useLocalPullRequestsStore()
+    store.registerReview('pending-threads', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const review = store.reviews['pending-threads']
+    if (review === undefined) throw new Error('local review state is missing')
+    review.record = record
+    const tasks = useBackgroundTasksStore()
+    const submitted = vi.spyOn(tasks, 'submitted')
+    const loading = store.loadThreads('pending-threads')
+    await vi.waitFor(() => expect(commands.listLocalReviewThreads).toHaveBeenCalledOnce())
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
+    expect(submitted).not.toHaveBeenCalled()
+    expect(commands.getJobProgress).not.toHaveBeenCalled()
+    pending.resolve({ status: 'ok', data: { kind: 'listed', result: { revisionOid: record.revision_oid, threads: [] } } })
+    await loading
+    expect(submitted).toHaveBeenCalledOnce()
   })
 
   it('opens the authoritative record before rendering its revision-bound diff', async () => {

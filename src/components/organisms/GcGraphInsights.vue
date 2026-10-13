@@ -89,6 +89,7 @@ watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => p
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.loading, job })
   try {
     const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job, graphReadOwner)
+    if (!cancelled && generation === insightsGeneration && outcome.status === 'ready') backgroundTasks.submitted(task, job)
     if (cancelled || generation !== insightsGeneration) return
     if (isSuperseded(outcome)) { insightsState.value = 'off'; return }
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
@@ -133,6 +134,8 @@ async function applyDateBrush(): Promise<void> {
   const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.brushing, job })
   try {
     const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job, graphReadOwner)
+    if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot
+      && outcome.status === 'ready') backgroundTasks.submitted(task, job)
     if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== props.snapshot || isSuperseded(outcome)) return
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const selection = outcome.data
@@ -220,6 +223,8 @@ watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValue
     const task = backgroundTasks.begin({ kind: 'component-progress', repoPath: repository, subject: GRAPH_INSIGHTS_COPY.overlay, job })
     try {
       const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job, graphReadOwner)
+      if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot
+        && metric === heatMetric.value && outcome.status === 'ready') backgroundTasks.submitted(task, job)
       if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== props.snapshot
         || metric !== heatMetric.value || insightsState.value !== 'ready' || isSuperseded(outcome)) return
       if (outcome.status === 'unavailable') {

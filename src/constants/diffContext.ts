@@ -11,6 +11,7 @@ export interface DiffContextGap {
   tail: readonly DiffLine[]
   loading: boolean
   job?: JobId | null
+  submitted?: boolean
   error: string | null
   allowUp: boolean
   allowDown: boolean

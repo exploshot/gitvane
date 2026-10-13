@@ -78,9 +78,9 @@ const reviews = useReviewTabsStore()
 const drafts = useReviewDraftsStore()
 const analysis = useReviewAnalysisStore()
 const providerCredentialUnavailable = computed(() => props.providerTab !== null && props.account === null
-  && (analysis.active.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
-    || providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
-      && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)))
+  && providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
+    && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+    && account.credentialStoreReason === 'promptPending'))
 useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value,
 () => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))
@@ -119,12 +119,17 @@ defineExpose({
       v-if="tab"
       class="review-content"
     >
-      <GcIsland v-if="providerCredentialUnavailable" class="flex min-h-0 flex-1 flex-col" data-ui="review.card">
+      <GcReviewHeader v-if="providerCredentialUnavailable && record?.detail == null && providerTab"
+        :context="providerTab.review" :fallback-title="providerTab.label"
+        :busy="record?.busy" @refresh="emit('load')" />
+      <GcIsland v-if="providerCredentialUnavailable" class="flex min-h-0 flex-col"
+        :class="{ 'flex-1': record?.detail == null }" data-ui="review.card">
         <GcCredentialWaitingState data-ui="review.credential-store-unavailable" show-account-settings
+          :compact="record?.detail != null" :retry-disabled="providers.accountsLoading"
           @retry="retryCredentialStore(async () => { await providers.loadAccounts(); emit('loadAnalysis') })"
           @open-settings="shell.openSettings('accounts')" />
       </GcIsland>
-      <template v-else-if="localTab && localReview">
+      <template v-if="localTab && localReview">
         <div v-if="localReview.error && localReview.record === null"><GcButton @click="emit('back')">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton><GcButton :disabled="localReview.loading" @click="emit('load')">{{ REVIEW_TAB_COPY.retry }}</GcButton></div>
         <template v-if="localReview.record">
           <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
@@ -139,7 +144,7 @@ defineExpose({
         </template>
       </template>
       <template v-else-if="record && providerTab">
-      <div v-if="record.detail === null && (!account || record.error)" class="flex flex-col gap-gc-12 p-gc-16">
+      <div v-if="record.detail === null && !providerCredentialUnavailable && (!account || record.error)" class="flex flex-col gap-gc-12 p-gc-16">
         <div v-if="record.unavailable?.kind === 'rateLimited'" role="status" data-ui="review-unavailable-rate-limit">
           <p>{{ REVIEW_TAB_COPY.rateLimited }}</p>
           <p>{{ record.unavailable.retryAt === null ? REVIEW_TAB_COPY.retryTimeUnknown : REVIEW_TAB_COPY.retryAt(record.unavailable.retryAt) }}</p>
@@ -156,6 +161,7 @@ defineExpose({
         <GcCouplingWarnings :repo-path="couplingRepoPath" :paths="couplingPaths" context="review" />
         <GcReviewHeader
           :detail="record.detail"
+          :context="providerTab.review"
           :busy="record.busy"
           :submitting="record.submitting"
           :draft-notice="draftNotice"
@@ -332,7 +338,7 @@ defineExpose({
       </template>
       </template>
     </div>
-    <GcIsland v-else>
+    <GcIsland v-else-if="!providerCredentialUnavailable">
       <GcButton @click="emit('back')">
         {{ PROVIDER_COPY.back }}
       </GcButton>

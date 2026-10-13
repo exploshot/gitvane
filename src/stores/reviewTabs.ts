@@ -243,7 +243,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!this.available(record)) {
         const providers = useProvidersStore()
         const credentialPending = () => providers.unavailable.some(account => account.connectionId === record.context.connectionId
-          && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)
+          && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
+          && account.credentialStoreReason === 'promptPending')
         if (providers.accountsLoading) {
           await new Promise<void>(resolve => {
             const stop = watch(() => providers.accountsLoading, loading => {

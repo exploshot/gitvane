@@ -270,27 +270,6 @@ fn now_ms() -> Result<i64> {
     i64::try_from(elapsed.as_millis()).map_err(|_| rejected(AgentToolingRejection::StaleGrant))
 }
 
-fn tool_name(tool: GitVaneTool) -> &'static str {
-    match tool {
-        GitVaneTool::RepositoryStatus => "repository_status",
-        GitVaneTool::CommitDiff => "commit_diff",
-        GitVaneTool::ReviewSuggestionDraft => "review_suggestion_draft",
-        GitVaneTool::CommitProposal => "commit_proposal",
-        GitVaneTool::ConflictProposal => "conflict_proposal",
-    }
-}
-
-fn named_tool(name: &str) -> Option<GitVaneTool> {
-    match name {
-        "repository_status" => Some(GitVaneTool::RepositoryStatus),
-        "commit_diff" => Some(GitVaneTool::CommitDiff),
-        "review_suggestion_draft" => Some(GitVaneTool::ReviewSuggestionDraft),
-        "commit_proposal" => Some(GitVaneTool::CommitProposal),
-        "conflict_proposal" => Some(GitVaneTool::ConflictProposal),
-        _ => None,
-    }
-}
-
 fn named_bus_tool(name: &str) -> Option<BusMcpTool> {
     BusMcpTool::ALL.into_iter().find(|tool| tool.name() == name)
 }
@@ -752,7 +731,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             Some(name) => name,
             None => UNKNOWN_TOOL,
         };
-        let decision = match named_tool(name) {
+        let decision = match GitVaneTool::from_wire_name(name) {
             Some(tool)
                 if !ambiguous
                     && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
@@ -873,7 +852,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let digest = format!("{:x}", Sha256::digest(&raw));
         let valid_payload = raw.len() <= MAX_TOOL_PAYLOAD_BYTES;
         let audit_name = if valid_tool_name(name) { name } else { UNKNOWN_TOOL };
-        let tool = named_tool(name);
+        let tool = GitVaneTool::from_wire_name(name);
         let bus_tool = named_bus_tool(name);
         let outcome_sequence = self.next_sequence()?;
         let attempt_elapsed_ms = u64::try_from(start.elapsed().as_millis())
@@ -1110,7 +1089,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
                 .await
                 .map_err(mcp_error)?;
             if decision == ToolDecision::Allowed {
-                tools.push(Tool::new(tool_name(tool), "GitVane tool", schema(tool)));
+                tools.push(Tool::new(tool.wire_name(), "GitVane tool", schema(tool)));
             }
         }
         for tool in BusMcpTool::ALL {

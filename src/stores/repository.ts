@@ -963,6 +963,7 @@ export const useRepositoryStore = defineStore('repository', {
           ])
           const received = current()
           if (received === null) { tasks.abandon(task); return false }
+          if (status.status === 'ok' && !isSuperseded(status)) tasks.submitted(task, job)
           if (isSuperseded(status)) { received.state.refreshState = 'idle'; tasks.abandon(task); return false }
           if (branches.status === 'error') { failRepositoryRefresh(received.state, branches.error); return false }
           if (status.status === 'error') { failRepositoryRefresh(received.state, status.error); return false }
@@ -1152,6 +1153,8 @@ export const useRepositoryStore = defineStore('repository', {
       try {
         const result = await fetchRepositoryStatus(repoPath, job, toRaw(this))
         const live = this.resolveTab(scope)
+        if (result.status === 'ok' && live !== null && generation === live.handles.statusGeneration
+          && repositoryGeneration === live.handles.loadGeneration && !isSuperseded(result)) tasks.submitted(task, job)
         if (live === null || generation !== live.handles.statusGeneration
           || repositoryGeneration !== live.handles.loadGeneration || isSuperseded(result)) { tasks.abandon(task); return }
         if (result.status === 'error') {
@@ -1983,6 +1986,7 @@ export const useRepositoryStore = defineStore('repository', {
         const result = await fetchDiffFiles(repoPath, commitDiffTarget(commit), job, toRaw(this))
         const live = current()
         if (live === null) return
+        if (result.status === 'ok' && !isSuperseded(result)) tasks.submitted(task, job)
         if (isSuperseded(result)) { live.state.commitDiffLoadState = 'idle'; return }
         if (result.status === 'error') {
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = result.error; return
@@ -2074,6 +2078,7 @@ export const useRepositoryStore = defineStore('repository', {
           const result = await fetchDiffFiles(repoPath, target, job, toRaw(this))
           const live = current()
           if (live === null) return
+          if (result.status === 'ok' && !isSuperseded(result)) tasks.submitted(task, job)
           if (isSuperseded(result)) { live.state.diffLoadState = 'idle'; return }
           live.state.diffLoadedFor = loadedFor
           if (result.status === 'error') {
@@ -2429,6 +2434,8 @@ export const useRepositoryStore = defineStore('repository', {
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath, job, toRaw(this))).then(result => {
         const live = current()
+        if (result.status === 'ok' && live !== null && startupStatusGeneration === live.handles.statusGeneration
+          && !isSuperseded(result)) statusTasks.submitted(statusTask, job)
         if (live === null || startupStatusGeneration !== live.handles.statusGeneration || isSuperseded(result)) {
           statusTasks.abandon(statusTask)
           return

@@ -54,6 +54,8 @@ mod preview_route;
 mod provider_connectivity;
 #[path = "../provider_contracts.rs"]
 mod provider_contracts;
+#[path = "../provider_cursor_history.rs"]
+mod provider_cursor_history;
 #[path = "../provider_identity_structure.rs"]
 mod provider_identity_structure;
 #[path = "../provider_inbox_contract.rs"]

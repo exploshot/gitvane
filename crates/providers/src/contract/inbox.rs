@@ -5,6 +5,7 @@ use shared_errors::Result;
 use shared_types::PrInboxBucket;
 
 use crate::contract::{
+    cursor_history::advance_cursor_history,
     identity::{AccountScope, RemoteRepositoryId, RepositoryLocator},
     sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestSyncItem},
 };
@@ -109,15 +110,16 @@ impl PullRequestInboxCursor {
             Self::Next(token) => token,
             Self::First { .. } => return Err(invalid(INVALID_INBOX_CURSOR)),
         };
-        if let Self::Next(token) = self {
-            if token.seen_cursors.contains(end_cursor) {
-                return Err(invalid(REPEATED_INBOX_CURSOR));
-            }
-            if token.seen_cursors.len() >= MAX_PR_INBOX_PAGES_PER_BUCKET as usize {
-                return Err(invalid(INBOX_CURSOR_HISTORY_LIMIT));
-            }
-            next_token.seen_cursors.extend(token.seen_cursors.iter().cloned());
-        }
+        next_token.seen_cursors = match self {
+            Self::First { .. } => next_token.seen_cursors.clone(),
+            Self::Next(token) => advance_cursor_history(
+                &token.seen_cursors,
+                end_cursor,
+                MAX_PR_INBOX_PAGES_PER_BUCKET as usize,
+                REPEATED_INBOX_CURSOR,
+                INBOX_CURSOR_HISTORY_LIMIT,
+            )?,
+        };
         Ok(next)
     }
 

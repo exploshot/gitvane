@@ -8,6 +8,7 @@ import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPa
 import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -18,7 +19,7 @@ import { REPOSITORY_COPY } from '@/constants/copy'
 import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { commands as observedCommands } from '@/api/ipcCommands'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn(), issueJobSequence: vi.fn(), cancelJob: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn(), issueJobSequence: vi.fn(), cancelJob: vi.fn(), getJobProgress: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 afterEach(() => clearGraphPins())
@@ -34,6 +35,7 @@ beforeEach(() => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: null })
+  commands.getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } }))
 })
 
 const startupCommands = [
@@ -118,6 +120,30 @@ it.each(['cached', 'loaded'] as const)('publishes one %s unavailable recent repo
   expect(messages.items[0]?.count).toBe(1)
   expect(messages.items[0]?.failure?.code).toBe(REPOSITORY_SESSION_ERROR_CODE)
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
+})
+
+it('waits for startup status submission before starting its poll timer', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const tasks = useBackgroundTasksStore()
+  const submitted = vi.spyOn(tasks, 'submitted')
+  let resolveStatus!: (value: unknown) => void
+  commands.getRepositoryStatus.mockReset()
+  commands.getJobProgress.mockClear()
+  commands.getRepositoryStatus.mockReturnValueOnce(new Promise(resolve => { resolveStatus = resolve }))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  const loading = store.loadRepository('/repo')
+  await vi.waitFor(() => expect(commands.getRepositoryStatus).toHaveBeenCalledOnce())
+  await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
+  expect(submitted).not.toHaveBeenCalled()
+  expect(commands.getJobProgress).not.toHaveBeenCalled()
+  resolveStatus({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  await loading
+  await flushPromises()
+  expect(submitted).toHaveBeenCalledOnce()
 })
 
 it('keeps a loaded repository available when a linked worktree path becomes unavailable', async () => {

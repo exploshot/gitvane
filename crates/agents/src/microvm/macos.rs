@@ -209,9 +209,8 @@ impl VzActor {
         let (staged_artifacts, staged_scratch, mut devices) =
             stage_artifacts_with_scratch(plan, &scratch, &destination)?;
         for device in &mut devices {
-            match device {
-                Device::Share { host_path, .. } => *host_path = share.clone(),
-                _ => {}
+            if let Device::Share { host_path, .. } = device {
+                *host_path = share.clone();
             }
         }
         let (actor, save_supported) =

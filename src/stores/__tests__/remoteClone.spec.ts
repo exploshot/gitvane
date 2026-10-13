@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { REMOTE_CLONE_REFUSAL_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import type { CloneProgressFrame, RemoteCloneFailureCode } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const commands = vi.hoisted(() => ({
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
@@ -65,6 +66,21 @@ describe('useRemoteCloneStore remoteConnectReturnIntent', () => {
 })
 
 describe('useRemoteCloneStore startClone', () => {
+  it('tracks remote clone progress in Background jobs and reports failures', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useRemoteCloneStore()
+    const tasks = useBackgroundTasksStore()
+    await store.startClone(SESSION, INCARNATION, DRAFT)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ kind: 'clone', phase: 'running' })
+    store.applyProgressFrame(frame({ sequence: '1', update: { kind: 'progress', value: { stage: 'receiving', completedUnits: 3, totalUnits: 9 } } }))
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 3, total: 9 })
+    store.applyProgressFrame(frame({ sequence: '2', update: { kind: 'finished', value: { type: 'failed', failure: 'gitFailed', detail: 'worker failed' } } }))
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.outcome).toBe('failed')
+    expect(tasks.failures).toMatchObject([{ kind: 'clone', message: 'The remote git clone process failed.', detail: 'worker failed' }])
+  })
+
   it('starts a job keyed by the returned job id on success', async () => {
     commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     const store = useRemoteCloneStore()

@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
 import { PROVIDER_COPY } from '@/constants/providers'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import {
+  CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
+  CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
+} from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -34,7 +37,7 @@ describe('provider accounts', () => {
     const messages = useMessagesStore()
     const toasts = useToastStore()
     const unavailable = { connectionId: account.connectionId, detail: 'waiting for approval',
-      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
     await store.loadAccounts()
     expect(messages.items.filter(item => item.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)).toHaveLength(1)
@@ -62,7 +65,8 @@ describe('provider accounts', () => {
     const toasts = useToastStore()
     const key = `provider-account:${account.connectionId}`
     const unavailable = (errorCode: string) => ({ connectionId: account.connectionId, detail: errorCode,
-      errorCode, canDisconnect: true })
+      errorCode, credentialStoreReason: errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE ? 'promptPending' : undefined,
+      canDisconnect: true })
     const loadUnavailable = async (errorCode: string) => {
       commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
         accounts: [], unavailable: [unavailable(errorCode)],
@@ -104,7 +108,9 @@ describe('provider accounts', () => {
       const store = useProvidersStore()
       const messages = useMessagesStore()
       const toasts = useToastStore()
-      const unavailable = { connectionId: account.connectionId, detail: 'account unavailable', errorCode, canDisconnect: true }
+      const unavailable = { connectionId: account.connectionId, detail: 'account unavailable', errorCode,
+        credentialStoreReason: errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE ? 'promptPending' : undefined,
+        canDisconnect: true }
       await store.loadAccounts()
       commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
 
@@ -120,6 +126,38 @@ describe('provider accounts', () => {
       expect(toasts.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(1)
     },
   )
+
+  it.each([
+    ['locked', 'credentialLocked', CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_COPY.locked],
+    ['denied', 'credentialDenied', CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_COPY.denied],
+  ] as const)('keeps %s credentials out of the pending state', async (reason, kind, code, copy) => {
+    const store = useProvidersStore()
+    const unavailable = { connectionId: account.connectionId, detail: `credential store unavailable: ${reason}`,
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: reason, canDisconnect: true }
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
+
+    await store.loadAccounts()
+
+    expect(store.accountStates.map(state => state.kind)).toEqual([kind])
+    expect(useMessagesStore().credentialStoreReported).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
+      .toMatchObject([{ failure: { code }, text: copy, detail: unavailable.detail }])
+    expect(useToastStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
+      .toMatchObject([{ message: copy }])
+  })
+
+  it('does not call an untyped credential failure pending', async () => {
+    const store = useProvidersStore()
+    const unavailable = { connectionId: account.connectionId, detail: 'credential store unavailable',
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
+
+    await store.loadAccounts()
+
+    expect(store.accountStates).toMatchObject([{ kind: 'unavailable', code: CREDENTIAL_STORE_UNAVAILABLE_CODE }])
+    expect(useMessagesStore().credentialStoreReported).toBe(false)
+    expect(useMessagesStore().items).toMatchObject([{ failure: { code: CREDENTIAL_STORE_UNKNOWN_CODE } }])
+  })
 
   it.each(['available', 'absent'] as const)('clears an unavailable warning when the account becomes %s', async destination => {
     const store = useProvidersStore()
@@ -147,7 +185,7 @@ describe('provider accounts', () => {
     const messages = useMessagesStore()
     const otherConnectionId = 'github|account-2'
     const pending = (connectionId: string) => ({ connectionId, detail: 'waiting for approval',
-      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true })
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
       accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
     } })
@@ -172,7 +210,7 @@ describe('provider accounts', () => {
     const toasts = useToastStore()
     const otherConnectionId = 'github|account-2'
     const pending = (connectionId: string) => ({ connectionId, detail: 'waiting for approval',
-      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true })
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
       accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
     } })
@@ -289,7 +327,7 @@ describe('provider accounts', () => {
     const messages = useMessagesStore()
     const toasts = useToastStore()
     const unavailable = { connectionId: 'gitlab|https://gitlab.com:443/api/v4|2', detail: 'waiting for approval',
-      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }
     commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [unavailable] } })
     await store.loadAccounts()
     expect(store.accounts).toHaveLength(1)
@@ -326,7 +364,7 @@ describe('provider accounts', () => {
     const toasts = useToastStore()
     const otherConnectionId = 'github|account-2'
     const pending = (connectionId: string) => ({ connectionId, detail: 'waiting for approval',
-      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true })
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true })
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
       accounts: [], unavailable: [pending(account.connectionId), pending(otherConnectionId)],
     } })

@@ -203,6 +203,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       toasts.remove(toastKey)
       try {
         const result = await commandsForOwner(this).listLocalPullRequests({ repository_path: repoPath }, job)
+        if (result.status === 'ok' && generation === this.generation && repoPath === this.repoPath
+          && !isSuperseded(result)) tasks.submitted(taskId, job)
         if (generation !== this.generation || repoPath !== this.repoPath) {
           tasks.abandon(taskId)
           return false
@@ -214,7 +216,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         if (result.data.kind === 'Refused') {
           const details = localPullRequestReadRefusal(result.data.data.reason)
-          fail(LOCAL_PULL_REQUEST_COPY.loadFailed, details)
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed(details), details)
           return false
         }
         this.records = markRaw(result.data.data.records)
@@ -223,7 +225,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return true
       } catch (reason: unknown) {
         if (generation === this.generation && repoPath === this.repoPath) {
-          fail(LOCAL_PULL_REQUEST_COPY.loadFailed, errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed))
+          const details = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed(details), details)
         } else tasks.abandon(taskId)
         return false
       } finally {
@@ -329,6 +332,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         subject: review.identity.localPullRequestId, identityKey })
       try {
         const opened = await commands.openLocalPullRequest(request, job)
+        if (opened.status === 'ok' && this.reviews[tabId] === review && review.generation === generation) tasks.submitted(taskId, job)
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (opened.status === 'error') {
           const message = opened.error.message
@@ -412,6 +416,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           localPullRequestId: review.identity.localPullRequestId,
           expectedRevisionOid: revisionOid,
         }, job)
+        if (result.status === 'ok' && this.reviews[tabId] === review && review.threads === threadsBeforeLoad) tasks.submitted(taskId, job)
         if (this.reviews[tabId] !== review || review.threads !== threadsBeforeLoad) return false
         if (result.status === 'error') {
           const message = result.error.message

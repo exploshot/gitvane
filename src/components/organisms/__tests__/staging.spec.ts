@@ -22,7 +22,7 @@ const { commands } = vi.hoisted(() => ({ commands: {
   unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
   getDiffFileStats: vi.fn(),
 } }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.resetAllMocks()
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile) })

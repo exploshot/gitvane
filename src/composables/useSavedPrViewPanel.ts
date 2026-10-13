@@ -60,9 +60,10 @@ export function useSavedPrViewPanel(providerAccountId: () => string | null): Sav
 
   function onKeydown(event: KeyboardEvent): void {
     const button = event.target instanceof HTMLButtonElement ? event.target : null
+    const isViewButton = button?.hasAttribute(SELECTOR_ATTRIBUTE) ?? false
     const buttonViewId = button?.getAttribute(REORDER_BUTTON_ATTRIBUTE) ?? null
     const arrow = event.key === 'ArrowDown' || event.key === 'ArrowUp'
-    if (button !== null && (buttonViewId === null || !event.altKey || !arrow)) return
+    if (button !== null && !isViewButton && (buttonViewId === null || !event.altKey || !arrow)) return
     const entry = entries.value[activeIndex.value]
     if (arrow) {
       const offset = event.key === 'ArrowDown' ? 1 : -1

@@ -555,11 +555,14 @@ fn review_file_diff_without_a_checkout_reaches_the_shared_review_resolver() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");
     drop(store::open_app_sql_store(&data_dir).unwrap());
+    let missing_account_id = store::RecordId::generate().unwrap().as_str().to_owned();
+    let missing_repository_id = store::RecordId::generate().unwrap().as_str().to_owned();
+    let missing_pull_request_id = store::RecordId::generate().unwrap().as_str().to_owned();
     let scope = serde_json::to_string(&ReviewAnalysisScope {
         provider_kind: ProviderKind::GitHub,
-        provider_account_id: "missing".to_owned(),
-        provider_repository_id: "missing".to_owned(),
-        pull_request_id: "missing".to_owned(),
+        provider_account_id: missing_account_id,
+        provider_repository_id: missing_repository_id,
+        pull_request_id: missing_pull_request_id,
         base_oid: fixture.head.to_string(),
         head_oid: fixture.head.to_string(),
     })
@@ -573,6 +576,7 @@ fn review_file_diff_without_a_checkout_reaches_the_shared_review_resolver() {
     assert!(output.stderr.is_empty());
     assert_eq!(output.status.code(), Some(2));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "validation");
     assert!(reply["message"].as_str().unwrap().contains("Provider account"));
 }
 

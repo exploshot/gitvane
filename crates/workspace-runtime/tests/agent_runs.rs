@@ -1391,7 +1391,7 @@ async fn flow_author_uses_available_os_sandbox_runner() {
     assert!(execution.events.iter().any(|event| event.state == FlowNodeState::Failed));
     let runs = services.list(repository_path, None, PAGE_LIMIT).await.expect("flow agent runs");
     assert_eq!(runs.rows().len(), 1);
-    assert!(runs.rows()[0].task_ref.starts_with("author:"));
+    assert_eq!(runs.rows()[0].kind, RunKind::Author);
     assert_eq!(runs.rows()[0].required_isolation, IsolationClass::OsSandbox);
 }
 

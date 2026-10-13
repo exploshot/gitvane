@@ -972,7 +972,9 @@ async fn long_ref_selection_emits_a_resumable_remote_cursor() {
     assert_eq!(page.nodes.len(), 1);
     assert_eq!(page.nodes[0].sha, second.to_string());
     let cursor = page.next_cursor.unwrap();
-    let captured = git_engine::capture_streamed_log_selection(&fixture.path, &cursor).unwrap();
+    let captured =
+        git_engine::capture_streamed_log_selection(fixture.path.to_str().unwrap(), &cursor)
+            .unwrap();
     assert_eq!(captured.0.unwrap().hidden_refs, hidden_refs);
     assert_eq!(captured.1, positives);
     let next_request = ReadOperation::LogPage {
@@ -1127,7 +1129,7 @@ async fn remote_log_pages_with_reduced_limit_and_rejects_unresumable_minimum_lim
     let (exit, reply) = json_remote_log(
         runtime.path(),
         client_data.path(),
-        ["log", "--graph", "--oneline", "--limit", "1"],
+        ["log", "--graph", "--oneline", "--limit", "1"].to_vec(),
     )
     .await;
     assert_eq!(exit, 0, "{reply}");
@@ -1139,7 +1141,7 @@ async fn remote_log_pages_with_reduced_limit_and_rejects_unresumable_minimum_lim
     let (exit, reply) = json_remote_log(
         runtime.path(),
         client_data.path(),
-        ["log", "--graph", "--oneline", "--limit", "1", "--cursor", &cursor],
+        ["log", "--graph", "--oneline", "--limit", "1", "--cursor", &cursor].to_vec(),
     )
     .await;
     assert_eq!(exit, 0, "{reply}");

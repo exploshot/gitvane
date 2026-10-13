@@ -3,6 +3,7 @@ import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcExplorerOverlayRow from '@/components/molecules/GcExplorerOverlayRow.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import type { ExplorerTreeItemAttrs } from '@/composables/explorerTree'
 import { relativeShort } from '@/composables/useRelativeTime'
@@ -20,13 +21,13 @@ const age = computed(() => props.entry.createdAt === null ? null : relativeShort
 </script>
 
 <template>
-  <div :data-ui="NAMESPACE" class="group relative flex h-full min-w-0 items-center px-gc-4">
-    <div v-if="confirming" :data-ui="`${NAMESPACE}.drop-confirm`" class="flex h-full min-w-0 flex-1 items-center gap-gc-4 px-gc-8 text-gc-11">
-      <span class="min-w-0 flex-1 truncate text-red">{{ STASH_COPY.dropConfirm }}</span>
+  <GcExplorerOverlayRow :data-ui="NAMESPACE" :confirming="confirming">
+    <template #confirm>
+      <span :data-ui="`${NAMESPACE}.drop-confirm`" class="min-w-0 flex-1 truncate text-red">{{ STASH_COPY.dropConfirm }}</span>
       <GcButton size="row" :data-ui="`${NAMESPACE}.drop-confirm-yes`" :disabled="pending" @click="emit('confirmDrop')">{{ STASH_COPY.dropConfirmYes }}</GcButton>
       <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.drop-confirm-cancel`" @click="emit('cancelDrop')">{{ STASH_COPY.dropConfirmCancel }}</GcButton>
-    </div>
-    <template v-else>
+    </template>
+    <template #default>
       <GcListRow
         v-bind="treeItem ?? {}"
         :data-ui="`${NAMESPACE}.select`"
@@ -40,11 +41,11 @@ const age = computed(() => props.entry.createdAt === null ? null : relativeShort
         <template #title><span :data-ui="`${NAMESPACE}.message`" class="block truncate">{{ message }}</span></template>
         <template #meta><span :data-ui="`${NAMESPACE}.detail`">{{ age ?? branch }}</span></template>
       </GcListRow>
-      <div class="pointer-events-none absolute inset-y-0 right-gc-4 flex items-center gap-gc-2 bg-panel pl-gc-4 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
-        <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.apply`" :disabled="pending" @click="emit('apply')">{{ STASH_COPY.apply }}</GcButton>
-        <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.pop`" :disabled="pending" @click="emit('pop')">{{ STASH_COPY.pop }}</GcButton>
-        <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.drop`" :disabled="pending" @click="emit('requestDrop')">{{ STASH_COPY.drop }}</GcButton>
-      </div>
     </template>
-  </div>
+    <template #actions>
+      <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.apply`" :disabled="pending" @click="emit('apply')">{{ STASH_COPY.apply }}</GcButton>
+      <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.pop`" :disabled="pending" @click="emit('pop')">{{ STASH_COPY.pop }}</GcButton>
+      <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.drop`" :disabled="pending" @click="emit('requestDrop')">{{ STASH_COPY.drop }}</GcButton>
+    </template>
+  </GcExplorerOverlayRow>
 </template>

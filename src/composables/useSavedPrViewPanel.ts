@@ -6,6 +6,7 @@ import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 
 const SELECTOR_ATTRIBUTE = 'data-saved-pr-view-id'
+const REORDER_BUTTON_ATTRIBUTE = 'data-saved-pr-view-reorder-id'
 
 export interface SavedPrViewPanel {
   listRef: Ref<HTMLElement | null>
@@ -58,11 +59,16 @@ export function useSavedPrViewPanel(providerAccountId: () => string | null): Sav
   }
 
   function onKeydown(event: KeyboardEvent): void {
+    const button = event.target instanceof HTMLButtonElement ? event.target : null
+    const buttonViewId = button?.getAttribute(REORDER_BUTTON_ATTRIBUTE) ?? null
+    const arrow = event.key === 'ArrowDown' || event.key === 'ArrowUp'
+    if (button !== null && (buttonViewId === null || !event.altKey || !arrow)) return
     const entry = entries.value[activeIndex.value]
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (arrow) {
       const offset = event.key === 'ArrowDown' ? 1 : -1
       event.preventDefault()
       if (!event.altKey) step(offset)
+      else if (buttonViewId !== null) void reorder(buttonViewId, offset)
       else if (entry !== undefined) void reorder(entry.id, offset)
       return
     }

@@ -198,19 +198,19 @@ const {
                 @dragover="overWorktree($event, row.tree.row.worktree.branchName)" @drop="dropWorktree($event, row.tree.row.worktree.branchName)">
                 <GcListRow v-if="row.tree.row.worktree.unavailableReason == null"
                   v-bind="treeItem(row) ?? {}"
-                  :title="visibleRepositoryText(row.tree.row.worktree.path)"
+                  :title="row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
                   :selected="row.tree.row.state?.isCurrent === true"
                   :aria-current="row.tree.row.state?.isCurrent ? 'true' : undefined"
                   density="compact"
-                  class="explorer-worktree-action"
+                  class="explorer-worktree-action w-gc-96 shrink-0"
                   data-ui="explorer-inspect-worktree"
                   data-tree-focus
                   @click="emit('inspectWorktree', row.tree.row.worktree.path)"
-                ><template #leading><GcIcon name="worktree" size="nav" /></template><template #title>{{ row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached }}</template></GcListRow>
+                ><template #leading><GcIcon name="worktree" size="nav" /></template><template #title><span class="block truncate">{{ row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached }}</span></template></GcListRow>
                 <span v-else class="min-w-0 truncate" />
-                <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
+                <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path min-w-0 flex-1 truncate text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
                 <GcExplorerWorktreeControl v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
-                  :unloaded="row.tree.row.state === null && row.tree.row.error === null" @inspect="emit('inspectWorktree', $event)" />
+                  :unloaded="row.tree.row.state === null && row.tree.row.error === null" class="mr-gc-8" @inspect="emit('inspectWorktree', $event)" />
                 <GcButton v-if="agentRunOwners[row.tree.row.worktree.path]" size="row"
                   :data-ui="`explorer-agent-run.${agentRunOwners[row.tree.row.worktree.path]}`"
                   @click.stop="openOwnerRun(row.tree.row.worktree.path, agentRunOwners[row.tree.row.worktree.path])">{{ AGENT_RUN_COPY.openRun }}</GcButton>
@@ -328,7 +328,7 @@ const {
 <style scoped>
 .explorer-overflow-cue { height: var(--gc-size-24); background: linear-gradient(to top, var(--gc-panel), transparent); }
 .explorer-head { background: color-mix(in srgb, var(--gc-teal) 4%, var(--gc-panel)); }
-.explorer-worktree-action { flex: 0 1 auto; width: auto; min-width: 0; max-width: 65%; }
-.explorer-worktree-path { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explorer-worktree-action { flex: 0 0 var(--gc-size-96); width: var(--gc-size-96); min-width: 0; }
+.explorer-worktree-path { flex: 1 1 0; min-width: 0; }
 .explorer-manager { max-height: 50%; }
 </style>

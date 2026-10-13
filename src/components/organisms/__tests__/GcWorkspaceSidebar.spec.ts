@@ -927,7 +927,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(pathText.text()).toBe('/tmp/\\u202Elinked')
     expect(pathText.attributes('title')).toBe('/tmp/\\u202Elinked')
     const action = row.get(ui('explorer-inspect-worktree'))
-    expect(action.attributes('title')).toBe('/tmp/\\u202Elinked')
+    expect(action.attributes('title')).toBe(ROOT_BRANCH)
     const badge = row.get(ui('explorer-worktree-badge'))
     expect(badge.attributes('title')).toBeUndefined()
     expect(row.findAllComponents(GcTooltip).find(tooltip => tooltip.find(ui('explorer-worktree-badge')).exists())?.props('text')).toContain('/tmp/\\u202Elinked')
@@ -935,6 +935,26 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(badge.attributes('data-worktree-path')).toBe(path)
     await action.trigger('click')
     expect(wrapper.emitted('inspectWorktree')).toEqual([[path]])
+  })
+
+  it('reserves the worktree name and status while truncating the path in its own column', async () => {
+    const { wrapper } = mountSidebar(true)
+    await flushPromises()
+
+    const row = wrapper.findAll(ui('explorer-worktree')).find(candidate => candidate.find(`[data-worktree-path="${LINKED_PATH}"]`).exists())
+    expect(row).toBeDefined()
+    const name = row!.get(ui('explorer-inspect-worktree'))
+    const path = row!.get(ui('explorer-worktree-path'))
+    const badge = row!.get(ui('explorer-worktree-badge'))
+    expect(name.classes()).toContain('w-gc-96')
+    expect(name.classes()).toContain('shrink-0')
+    expect(name.attributes('title')).toBe(LINKED_BRANCH)
+    expect(name.text()).toContain(LINKED_BRANCH)
+    expect(path.classes()).toContain('flex-1')
+    expect(path.classes()).toContain('min-w-0')
+    expect(path.classes()).toContain('truncate')
+    expect(path.attributes('title')).toBe(LINKED_PATH)
+    expect(badge.element.closest('.mr-gc-8')).not.toBeNull()
   })
 
   it('offers no inspection or context actions for an unavailable worktree', async () => {

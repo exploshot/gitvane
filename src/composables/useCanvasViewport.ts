@@ -45,7 +45,9 @@ export function calculateCanvasFit(
   return { zoom, offset: {
     x: naturalZoom < minimumZoom ? insets.left - (anchorX ?? left) * zoom
       : insets.left + (width - content.width * zoom) / 2 - left * zoom,
-    y: insets.top + (height - content.height * zoom) / 2 - top * zoom,
+    y: naturalZoom < minimumZoom && content.height * zoom > height
+      ? insets.top - top * zoom
+      : insets.top + (height - content.height * zoom) / 2 - top * zoom,
   } }
 }
 
@@ -247,7 +249,7 @@ export function useCanvasViewport(contentSize: () => CanvasContentSize, canPanSt
       target.width > 0 ? availableWidth / target.width : zoom.value,
       target.height > 0 ? availableHeight / target.height : zoom.value,
     )
-    const nextZoom = Math.min(zoom.value, requiredZoom)
+    const nextZoom = Math.max(minimumFitZoom, Math.min(zoom.value, requiredZoom))
     if (!force && nextZoom === zoom.value && canvasRectContains(visibleRect.value, target, insets, zoom.value)) return
     const centerX = target.left + target.width / 2
     const centerY = target.top + target.height / 2

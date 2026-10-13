@@ -19,7 +19,6 @@ import { reviewConstellationKey } from '@/composables/reviewConstellationContext
 import type { ReviewConstellationProps, ReviewConstellationEvents } from '@/composables/reviewConstellationTypes'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_ICONS, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy } from '@/constants/reviewAnalysis'
 import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
-import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
 
 const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   expandedNodeKeysByStackId: () => new Map(),
@@ -27,7 +26,6 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   densityBusy: false,
   loading: false,
   analyzing: false,
-  progress: null,
   error: null,
   recovery: null,
   repositoryUnavailable: false,
@@ -51,7 +49,7 @@ const state = useReviewConstellationController(props, emit)
 provide(reviewConstellationKey, state)
 const { canvasRef, announcement, steps, stepCounter, stepTotal, foldedCount, currentStepId, stacks,
   positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail, primaryAction, layout,
-  busy, progressDetail, progressPercent,
+  busy,
   minimapVisible, minimapOpen, viewport, selectedFileId, foldedSectionIds,
   chooseDensity, selectFile, chooseStack,
   centerFromMinimap, zoomPercent, zoomOut, zoomIn, toggleMinimap, minimapNodes,
@@ -107,10 +105,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       class="review-canvas"
       :aria-busy="busy"
     >
-      <div v-if="busy && analysis === null" class="review-constellation-empty" role="status" data-review-analysis-progress>
-        <p>{{ progressDetail }}</p>
-        <progress :value="progressPercent" :max="BACKGROUND_TASK_PERCENT" :aria-label="progressDetail" />
-      </div>
+      <div v-if="busy && analysis === null" class="review-constellation-empty" aria-hidden="true" />
       <div v-else-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
         <GcButton variant="primary" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>
@@ -386,7 +381,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   font-size: var(--gc-size-12_5);
   text-align: center;
 }
-.review-constellation-empty progress { width: 100%; accent-color: var(--gc-ac); }
 .review-constellation-steps {
   position: absolute;
   bottom: var(--gc-size-10);

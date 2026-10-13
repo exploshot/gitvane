@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_RATE_LIMIT_MS_PER_SECOND, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
@@ -280,6 +281,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           record.linkedMergeBaseKey = null
         }
         if (record.detail?.request.headOid !== result.data.request.headOid) delete this.jobLogs[id]
+        result.data.files.items = markRaw(result.data.files.items)
         record.detail = result.data
         record.unavailable = null
         publishProviderCheckFailures(id, result.data.checks.items)
@@ -366,7 +368,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
         const page = result.data
         switch (page.kind) {
-          case 'files': detail.files.items.push(...page.page.items); detail.files.nextCursor = page.page.nextCursor; break
+          case 'files': detail.files.items = markRaw([...detail.files.items, ...page.page.items]); detail.files.nextCursor = page.page.nextCursor; break
           case 'comments': detail.comments.items.push(...page.page.items); detail.comments.nextCursor = page.page.nextCursor; break
           case 'checks': detail.checks.items.push(...page.page.items); detail.checks.nextCursor = page.page.nextCursor; publishProviderCheckFailures(id, page.page.items); break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break
@@ -491,7 +493,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const appended = files.filter(file => !providerEntries.has(file.path))
         const combinedCount = detail.files.items.length + appended.length
         if (combinedCount !== detail.request.changedFiles) return false
-        detail.files.items.push(...appended)
+        detail.files.items = markRaw([...detail.files.items, ...appended])
         detail.files.nextCursor = null
         record.linkedRepositoryPath = resolution.data.repoPath
         record.linkedMergeBaseOid = mergeBase.data

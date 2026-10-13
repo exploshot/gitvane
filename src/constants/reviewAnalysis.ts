@@ -70,6 +70,7 @@ export const REVIEW_ANALYSIS_COPY = {
   progressPartition: 'Grouping changed files…',
   progressDetail: 'Building review stacks…',
   progressPublishing: 'Saving review stacks…',
+  progressFinalizing: 'Finalizing review analysis…',
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',
   loadFailed: 'Review plan could not be loaded.',
@@ -388,6 +389,11 @@ export function reviewProgressLabel(
   analyzing: boolean,
 ): string {
   if (phase === null) return analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading
+  if (phase === 'analyzing' && progress?.stage === 'saving'
+    && progress.stacksTotal != null && progress.stacksTotal > 0
+    && progress.stacksPersisted === progress.stacksTotal) {
+    return REVIEW_ANALYSIS_COPY.progressFinalizing
+  }
   if (phase === 'analyzing' && progress?.stage != null) return REVIEW_ANALYSIS_STAGE_COPY[progress.stage]
   return REVIEW_REPOSITORY_PHASE_COPY[phase]
 }

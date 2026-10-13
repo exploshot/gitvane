@@ -5,8 +5,7 @@ import { reviewSelectionFallback } from '@/composables/useReviewConstellationLay
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
-import { REVIEW_ANALYSIS_COPY, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_RECOVERY_COPY, reviewProgressFraction, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
-import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
+import { REVIEW_ANALYSIS_COPY, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_CANVAS_FOCUS_INSETS, REVIEW_CANVAS_ZOOM_STEP } from '@/constants/reviewCanvas'
 import type { ReviewCanvasCard } from '@/composables/useReviewConstellationLayout'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
@@ -48,8 +47,6 @@ const foldedCount = computed(() => Math.max(0, scopeTotal.value - stepTotal.valu
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
-const progressDetail = computed(() => reviewProgressTaskDetail(props.progress?.phase ?? null, props.progress, props.analyzing))
-const progressPercent = computed(() => Math.round(reviewProgressFraction(props.progress, props.progress?.phase ?? null) * BACKGROUND_TASK_PERCENT))
 const stackNumber = computed(() => {
   const selectedStack = currentStepId.value === null ? null : stackForStep(currentStepId.value)
   const index = stacks.value.findIndex((stack) => stack.id === (selectedStack?.id ?? props.selectedStackId))
@@ -469,7 +466,7 @@ onMounted(() => {
   }
 })
 return { ...scene, props, emit, view, canvasRef, layoutMode, setLayoutMode, announcement, steps, stepIndex, stepTotal, foldedCount, stepNumber,
-  stepCounter, busy, progressDetail, progressPercent, stackNumber, positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail,
+  stepCounter, busy, stackNumber, positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail,
   primaryAction, compactTitle, compactSummary, compactDirectory, activateCompactCard, anchorOf, isExpanded, diffFor,
   openFullDiff, pathFor, focusNode, firstStepForStack, goToStep, stackForStep,
   adjacentStackOrdinal, stepFrom, stepDisabled, fileStartIndexes, nextStep, previousStep, nextFile,

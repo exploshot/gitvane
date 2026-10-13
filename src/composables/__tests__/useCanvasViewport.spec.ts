@@ -5,6 +5,7 @@ import {
   REVIEW_CANVAS_CENTER_MOTION_MS,
   REVIEW_CANVAS_FIT_PADDING_PX,
   REVIEW_CANVAS_FOCUS_INSETS,
+  REVIEW_CANVAS_MIN_READABLE_ZOOM,
   REVIEW_CANVAS_ZOOM_MAX,
   REVIEW_CANVAS_ZOOM_MIN,
   REVIEW_CANVAS_ZOOM_STEP,
@@ -66,6 +67,22 @@ describe('canvas fit math', () => {
     const insets = { left: 0, right: 0, top: 0, bottom: 0 }
     expect(calculateCanvasFit({ width: 10000, height: 10000 }, { width: 100, height: 100 }, insets, 0.35).zoom).toBe(0.35)
     expect(calculateCanvasFit({ width: 10, height: 10 }, { width: 1000, height: 1000 }, insets, 0.35, 2).zoom).toBe(2)
+  })
+
+  it('anchors the first row when readable zoom makes the graph taller than the viewport', () => {
+    const graphWidthPx = 28000
+    const graphHeightPx = 2000
+    const viewportWidthPx = 800
+    const viewportHeightPx = 600
+    const content = { width: graphWidthPx, height: graphHeightPx }
+    const host = { width: viewportWidthPx, height: viewportHeightPx }
+    const insets = { left: REVIEW_CANVAS_FIT_PADDING_PX, right: REVIEW_CANVAS_FIT_PADDING_PX,
+      top: REVIEW_CANVAS_FIT_PADDING_PX, bottom: REVIEW_CANVAS_FIT_PADDING_PX }
+    const fit = calculateCanvasFit(content, host, insets, REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    expect(fit.zoom).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    expect(fit.offset.x).toBe(insets.left)
+    expect(fit.offset.y).toBe(insets.top)
+    expect(content.height * fit.zoom).toBeGreaterThan(host.height)
   })
 
   it('centers an off-origin content rectangle', () => {
@@ -422,6 +439,20 @@ describe('useCanvasViewport', () => {
     expect(expanded.top).toBeGreaterThanOrEqual(visible.top + REVIEW_CANVAS_FOCUS_INSETS.top / viewport.zoom.value)
     expect(expanded.left + expanded.width).toBeLessThanOrEqual(visible.left + visible.width - REVIEW_CANVAS_FOCUS_INSETS.right / viewport.zoom.value)
     expect(expanded.top + expanded.height).toBeLessThanOrEqual(visible.top + visible.height - REVIEW_CANVAS_FOCUS_INSETS.bottom / viewport.zoom.value)
+  })
+
+  it('keeps an oversized focused card readable in a narrow viewport', () => {
+    const viewport = useCanvasViewport(() => ({ width: 4000, height: 3000 }),
+      () => true, REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 360, 240)
+    const expanded = { left: 2500, top: 1800, width: 1100, height: 900 }
+    viewport.centerOn(expanded, false, true, REVIEW_CANVAS_FOCUS_INSETS)
+    expect(viewport.zoom.value).toBe(REVIEW_CANVAS_MIN_READABLE_ZOOM)
+    expect(expanded.height * viewport.zoom.value).toBeGreaterThan(240)
+    expect(viewport.offset.value.x + (expanded.left + expanded.width / 2) * viewport.zoom.value)
+      .toBeCloseTo(REVIEW_CANVAS_FOCUS_INSETS.left + (360 - REVIEW_CANVAS_FOCUS_INSETS.left - REVIEW_CANVAS_FOCUS_INSETS.right) / 2)
   })
 
   it('lets a review keyboard handler own ArrowDown without panning the canvas', () => {

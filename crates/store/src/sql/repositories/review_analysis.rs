@@ -66,6 +66,7 @@ const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_INVALID_HEADS_PER_PULL_REQUEST: usize = 3;
 const INVALID_HEAD_OVERFLOW_PROBE_ROWS: i64 = 1;
 const INVALID_HEAD_PRUNE_BATCH_SIZE: i64 = 128;
+const COMPLETION_CHUNK_BATCH_SIZE: i64 = 8;
 const TEAMMATE_LIST_OVERFLOW_PROBE_ROWS: i64 = 1;
 const MAX_CANDIDATE_METADATA_BYTES: usize = 65_536;
 const DECODED_PAGE_MEMORY_MULTIPLIER: usize = 4;
@@ -1439,18 +1440,38 @@ pub(crate) fn complete_review_analysis_publication(
         return Err(invalid("review analysis publication is incomplete"));
     }
     let mut validator = ReviewAnalysisPageValidator::new(&manifest)?;
-    for position in 0..manifest.stack_ids.len() {
-        let ordinal = i32::try_from(position)
-            .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
-        let chunk = review_analysis_chunk::table
+    let chunk_count: i64 = review_analysis_chunk::table
+        .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
+        .count()
+        .get_result(connection)
+        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
+    let expected_chunk_count = i32::try_from(manifest.stack_ids.len())
+        .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+    if chunk_count != i64::from(expected_chunk_count) {
+        return Err(invalid("review analysis stack page is missing"));
+    }
+    let mut next_ordinal = 0;
+    while next_ordinal < expected_chunk_count {
+        let chunks = review_analysis_chunk::table
             .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
-            .filter(review_analysis_chunk::ordinal.eq(ordinal))
+            .filter(review_analysis_chunk::ordinal.ge(next_ordinal))
+            .order(review_analysis_chunk::ordinal.asc())
+            .limit(COMPLETION_CHUNK_BATCH_SIZE)
             .select(DbReviewAnalysisChunk::as_select())
-            .first(connection)
-            .optional()
-            .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?
-            .ok_or_else(|| invalid("review analysis stack page is missing"))?;
-        validator.accept(&decode_page(chunk, &manifest)?)?;
+            .load::<DbReviewAnalysisChunk>(connection)
+            .map_err(|error| {
+                map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
+            })?;
+        if chunks.is_empty() {
+            return Err(invalid("review analysis stack page is missing"));
+        }
+        for chunk in chunks {
+            if chunk.ordinal != next_ordinal {
+                return Err(invalid("review analysis stack page is missing"));
+            }
+            validator.accept(&decode_page(chunk, &manifest)?)?;
+            next_ordinal += 1;
+        }
     }
     validator.finish()?;
     let indexed_files: i64 = review_analysis_file_index::table

@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia, getActivePinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
-import { toRaw } from 'vue'
+import { computed, isReactive, toRaw } from 'vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
@@ -778,6 +778,8 @@ describe('auto-paging the files section', () => {
     const id = open()
     await reviews.load(id)
     expect(reviews.records[id].detail?.files.items).toHaveLength(1)
+    const visiblePaths = computed(() => reviews.records[id].detail?.files.items.map(file => file.path) ?? [])
+    expect(visiblePaths.value).toEqual(['first.ts'])
     commands.loadProviderReviewPage
       .mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('second.ts')], nextCursor: 'files-next-2' } } })
       .mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('third.ts')], nextCursor: 'files-next-3' } } })
@@ -787,6 +789,7 @@ describe('auto-paging the files section', () => {
     const items = reviews.records[id].detail?.files.items ?? []
     expect(items.length).toBeGreaterThanOrEqual(4)
     expect(items.map(item => item.path)).toEqual(['first.ts', 'second.ts', 'third.ts', 'fourth.ts'])
+    expect(visiblePaths.value).toEqual(['first.ts', 'second.ts', 'third.ts', 'fourth.ts'])
     expect(reviews.records[id].detail?.files.nextCursor).toBeNull()
     expect(reviews.records[id].filesAutoPaging).toBe(false)
     expect(reviews.records[id].filesPageError).toBeNull()
@@ -838,6 +841,10 @@ describe('auto-paging the files section', () => {
     detail.files.items = Array.from({ length: 3000 }, (_, index) => ({ ...changedFile(`provider-${index}.ts`), patch: `provider-patch-${index}` }))
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
     await reviews.load(id)
+    expect(reviews.records[id]?.detail?.files.items).toHaveLength(3000)
+    expect(isReactive(reviews.records[id]?.detail?.files.items)).toBe(false)
+    const visibleCount = computed(() => reviews.records[id]?.detail?.files.items.length ?? 0)
+    expect(visibleCount.value).toBe(3000)
     const pending = deferred<unknown>()
     commands.loadProviderReviewPage.mockReturnValueOnce(pending.promise)
     commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: Array.from({ length: 3145 }, (_, index) => ({
@@ -856,6 +863,8 @@ describe('auto-paging the files section', () => {
     }, null)
     expect(commands.resolveMergeBase).toHaveBeenCalledWith('/repo', detail.request.baseOid, detail.request.headOid)
     expect(reviews.records[id]?.detail?.files.items).toHaveLength(3145)
+    expect(visibleCount.value).toBe(3145)
+    expect(isReactive(reviews.records[id]?.detail?.files.items)).toBe(false)
     expect(reviews.records[id]?.detail?.files.items.slice(0, 3000).every(file => file.patch?.startsWith('provider-patch-'))).toBe(true)
     expect(reviews.records[id]?.detail?.files.items.slice(3000).every(file => file.patch === null)).toBe(true)
     expect(reviews.records[id]?.linkedRepositoryPath).toBe('/repo')

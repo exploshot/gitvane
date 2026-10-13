@@ -207,6 +207,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             recent_repository_commands::replace_recent_repositories,
             issue_tracker_commands::list_issue_tracker_connections,
             issue_tracker_commands::connect_issue_tracker,
+            issue_tracker_commands::connect_jira_issue_tracker,
             issue_tracker_commands::disconnect_issue_tracker,
             issue_tracker_commands::get_issue_tracker_bindings,
             issue_tracker_commands::put_issue_tracker_binding,
@@ -216,6 +217,10 @@ pub fn specta_builder() -> StableSpectaBuilder {
             issue_tracker_commands::list_open_issue_tracker_issues,
             issue_tracker_commands::get_issue_tracker_asset,
             issue_tracker_commands::open_issue_tracker_issue,
+            issue_tracker_commands::get_jira_transitions,
+            issue_tracker_commands::transition_jira_issue,
+            issue_tracker_commands::comment_on_jira_issue,
+            issue_tracker_commands::link_jira_pull_request,
             provider_commands::connect_provider,
             provider_commands::list_provider_accounts,
             provider_commands::retry_credential_store,
@@ -551,6 +556,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
         .typ::<shared_types::AgentWorktreeLease>()
         .typ::<shared_types::AnchorResolution>()
         .typ::<shared_types::TrackerConnection>()
+        .typ::<shared_types::TrackerSource>()
+        .typ::<shared_types::JiraTransition>()
         .typ::<shared_types::RepositoryTrackerBinding>()
         .typ::<shared_types::TrackerIssueOutcome>()
         .typ::<shared_types::TrackerIssueListOutcome>()

@@ -306,7 +306,8 @@ pub(crate) fn conditional() {}
                 self.assertIn('egress::production_gateway_public_tls_denial_rebinding_and_redirect', names)
             self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
             self.assertEqual(len(set(names)), len(names))
-            basenames = [name.rsplit('::', 1)[-1] for name in names]
+            added = set(module.ADDED_TEST_NAMES.get(package, ()))
+            basenames = [name.rsplit('::', 1)[-1] for name in names if name not in added]
             self.assertGreater(len(basenames), 0)
             self.assertEqual(
                 hashlib.sha256('\n'.join(sorted(basenames)).encode()).hexdigest(),
@@ -448,7 +449,7 @@ pub(crate) fn conditional() {}
         )
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['gitvane-cli'][1])
         self.assertEqual(
-            repin.digest(names, 'gitvane-cli'),
+            repin.digest(names, 'gitvane-cli', module.ADDED_TEST_NAMES['gitvane-cli']),
             module.EXPECTED_NAME_DIGESTS['gitvane-cli'],
         )
 

@@ -32,6 +32,8 @@ mod issue_tracker;
 mod issue_tracker_https;
 #[path = "../issue_tracker_test_support.rs"]
 mod issue_tracker_test_support;
+#[path = "../jira.rs"]
+mod jira;
 #[path = "../model_lanes.rs"]
 mod model_lanes;
 #[path = "../model_provider_status.rs"]

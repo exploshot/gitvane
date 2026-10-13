@@ -33,6 +33,7 @@ interface IssueIntakeRequestsContext {
   trackerOffsets: Ref<Map<string, number | null>>
   trackerPages: Ref<Map<string, number[]>>
   trackerHosts: Ref<Map<string, string>>
+  trackerSources: Ref<Map<string, typeof ISSUE_SOURCE_IDS.youtrack | typeof ISSUE_SOURCE_IDS.jira>>
   mentioned: Ref<Set<string>>
   mentionsReady: Ref<boolean>
   providerListReady: Ref<boolean>
@@ -68,7 +69,7 @@ interface IssueIntakeRequestsContext {
 export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
   const { props, state, issues, trackerIssues, mentionedProviderIssues, mentionedTrackerIssues,
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
-    trackerHosts, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
+    trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
     issueState, providerLogin, branchLinks, lastSyncedAt, history, cursor,
     nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages,
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
@@ -116,6 +117,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     trackerOffsets.value = new Map()
     trackerPages.value = new Map()
     trackerHosts.value = new Map()
+    trackerSources.value = new Map()
     mentionedProviderIssues.value = new Map()
     mentionedTrackerIssues.value = new Map()
     mentioned.value = new Set()
@@ -146,7 +148,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
       nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + reason.rateLimited.retryAfterSeconds * ISSUE_TIME_UNIT_MS)
     } else nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
     scheduleSync()
-    if (automatic) background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path }, copy.trackerFailed, null)
+    if (automatic) background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues, identityKey: path }, copy.trackerFailed, null)
     if (!automatic) messages.add({ key: trackerIssueToastKey(path, connectionId), severity: 'error', source: copy.title, text: copy.trackerFailed,
       detail: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
   }
@@ -233,7 +235,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
         failures.set(lookup.key, detail)
         if (automatic) {
           trackerError.value = detail
-          background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path }, copy.trackerFailed, null)
+          background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues, identityKey: path }, copy.trackerFailed, null)
         }
         else messages.add({ key: trackerIssueToastKey(path, lookup.connectionId), severity: 'error', source: copy.title, text: copy.trackerFailed, detail })
       }
@@ -256,7 +258,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     const assigned = filter.value === ISSUE_FILTER_IDS.assigned
     trackerLoading.value = true
     trackerError.value = null
-    const taskId = background.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: copy.youtrack, identityKey: path })
+    const taskId = background.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: copy.trackerLoading, identityKey: path })
     let failed = false
     let credentialUnavailable = false
     let unavailable = false
@@ -286,6 +288,8 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
         return
       }
       trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))
+      trackerSources.value = new Map(connections.data.map(connection => [connection.connectionId,
+        connection.source === 'jira' ? ISSUE_SOURCE_IDS.jira : ISSUE_SOURCE_IDS.youtrack]))
       const connected = new Set(connections.data.map(connection => connection.connectionId))
       trackerBindings.value = bindings.data.bindings.filter(binding => connected.has(binding.connectionId))
       const reportedFailures = new Set<string>()

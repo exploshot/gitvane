@@ -11,6 +11,7 @@ import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus';
 import type { AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings';
 import type { NodeCanvasGraph } from '@/types/nodeCanvas';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 
 
@@ -97,6 +98,17 @@ const linkedRunFlow = ref<{ runId: AgentRunId; flowId: string } | null>(null)
 const packageTitle = ref('')
 const runModalOpen = ref(false)
 const packageBrief = ref('')
+const issueFlowDraft = useIssueFlowDraftStore()
+function applyIssueFlowDraft(): void {
+  const repositoryPath = props.repositoryPath
+  if (repositoryPath === null || repositoryPath === undefined || record.value === null) return
+  const prepared = issueFlowDraft.take(repositoryPath)
+  if (prepared === null) return
+  packageTitle.value = prepared.title
+  packageBrief.value = prepared.brief
+  runModalOpen.value = true
+}
+watch(() => issueFlowDraft.draft, applyIssueFlowDraft)
 const packagePlan = ref('')
 const checkpointPending = ref(false)
 let executionPoll: ReturnType<typeof setInterval> | null = null
@@ -261,6 +273,7 @@ async function openFlow(id: string): Promise<void> {
     past.value = []
     future.value = []
     versionYaml.value = {}
+    applyIssueFlowDraft()
   } catch {
     if (generation === selectionGeneration) {
       operationError.value = FLOW_COPY.unavailableDetail

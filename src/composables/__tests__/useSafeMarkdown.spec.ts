@@ -14,6 +14,19 @@ describe('renderSafeMarkdown', () => {
     expect(rendered).not.toContain('<a ')
   })
 
+  it('keeps escaped Jira Markdown syntax literal while rendering ADF marks', () => {
+    const rendered = renderSafeMarkdown('\\*literal\\* \\[link\\]\\(https\\:\\/\\/example\\.com\\) \\`code\\` **bold**')
+    expect(rendered).toContain('&#42;literal&#42;')
+    expect(rendered).toContain('&#91;link&#93;')
+    expect(rendered).toContain('&#96;code&#96;')
+    expect(rendered).toContain('<strong>bold</strong>')
+    expect(rendered).not.toContain('<a ')
+    expect(rendered).not.toContain('<code>')
+    expect(rendered.match(/<strong>/g)).toHaveLength(1)
+    expect(renderSafeMarkdown('`**literal** [link](https://example.com)`'))
+      .toContain('<code>&#42;&#42;literal&#42;&#42; &#91;link&#93;&#40;https://example.com&#41;</code>')
+  })
+
   it('preserves and escapes full prose when UTF-8 bytes exceed the rich markdown bound', () => {
     const oversized = `${'é'.repeat(Math.ceil((SAFE_MARKDOWN_MAX_SOURCE_BYTES + 1) / 2))}\n<script>alert(1)</script> End of body`
     expect(new TextEncoder().encode(oversized).length).toBeGreaterThan(SAFE_MARKDOWN_MAX_SOURCE_BYTES)

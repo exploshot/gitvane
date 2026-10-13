@@ -391,6 +391,7 @@ impl GithubAdapter {
             custom_fields: None,
             linked_issues: Some(linked_issues),
             linked_pull_requests: Some(linked_pull_requests),
+            partial: false,
         });
         Ok(issue)
     }

@@ -1,7 +1,7 @@
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
-use shared_types::TrackerConnection;
+use shared_types::{TrackerConnection, TrackerSource};
 
 use crate::wire::invalid;
 
@@ -10,6 +10,7 @@ const MAX_CONNECTION_ID_BYTES: usize = 64;
 const MAX_LABEL_BYTES: usize = 128;
 pub const MAX_PROJECT_KEY_BYTES: usize = 16;
 const MAX_ISSUE_NUMBER_BYTES: usize = 10;
+const JIRA_CLOUD_HOST_SUFFIX: &str = ".atlassian.net";
 
 #[derive(Clone)]
 pub struct ValidatedTrackerConnection {
@@ -68,6 +69,11 @@ impl ValidatedTrackerConnection {
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
+        if connection.source == TrackerSource::Jira
+            && !base.host_str().is_some_and(|host| host.ends_with(JIRA_CLOUD_HOST_SUFFIX))
+        {
+            return Err(invalid("Jira Cloud requires an Atlassian site"));
+        }
         let mut connection = connection.clone();
         connection.base_url = base.as_str().to_owned();
         Ok(Self { connection, base })
@@ -79,7 +85,11 @@ impl ValidatedTrackerConnection {
 
     pub fn issue_url(&self, issue_id: &str) -> Result<String> {
         validate_issue_id(issue_id)?;
-        Ok(self.endpoint(&format!("issue/{issue_id}"))?.to_string())
+        let path = match self.connection.source {
+            TrackerSource::YouTrack => format!("issue/{issue_id}"),
+            TrackerSource::Jira => format!("browse/{issue_id}"),
+        };
+        Ok(self.endpoint(&path)?.to_string())
     }
 
     pub(crate) fn endpoint(&self, suffix: &str) -> Result<Url> {

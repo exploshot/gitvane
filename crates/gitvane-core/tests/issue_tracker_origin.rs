@@ -9,9 +9,9 @@ use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    PROJECT_LIST_CACHE_CAPACITY, ProjectListCache, TrackerService, branch_issue_short_name,
-    connect_impl, detected_prefixes, get_bindings_impl, limit_verified_bindings, matched_projects,
-    resolve_bindings,
+    JiraIssueAction, PROJECT_LIST_CACHE_CAPACITY, ProjectListCache, TrackerService,
+    branch_issue_short_name, connect_impl, detected_prefixes, get_bindings_impl,
+    jira_action_admitted, limit_verified_bindings, matched_projects, resolve_bindings,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
@@ -19,6 +19,7 @@ use providers::issue_tracker::{TrackerClient, ValidatedTrackerConnection};
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::{
     BranchRef, RefKind, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
+    TrackerSource,
 };
 
 #[path = "gitlab_token_scope_map.rs"]
@@ -31,6 +32,7 @@ const HEALTHY_CONNECTION_ID: &str = "healthy-tracker";
 const HEALTHY_BASE_URL: &str = "https://healthy.example/";
 const HEALTHY_TOKEN: &[u8] = b"healthy-token";
 const INDEPENDENT_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+const UNVERIFIED_PREFIX_MESSAGE: &str = "issue prefix is not configured for this repository";
 
 struct TrackerCredentialFixture;
 
@@ -45,11 +47,13 @@ impl CredentialBuilderApi for TrackerCredentialFixture {
             connection_id: LOCKED_CONNECTION_ID.to_owned(),
             base_url: LOCKED_BASE_URL.to_owned(),
             label: "Locked".to_owned(),
+            source: Default::default(),
         };
         let healthy = TrackerConnection {
             connection_id: HEALTHY_CONNECTION_ID.to_owned(),
             base_url: HEALTHY_BASE_URL.to_owned(),
             label: "Healthy".to_owned(),
+            source: Default::default(),
         };
         let locked_account = ValidatedTrackerConnection::new(&locked).unwrap().credential_account();
         let healthy_account =
@@ -85,6 +89,7 @@ async fn origin_change_rejects_without_verifying_the_new_origin() {
         connection_id: "work".to_string(),
         base_url: "https://tracker.example/".to_string(),
         label: "Work".to_string(),
+        source: Default::default(),
     };
     store::put_tracker_connection(&store, &existing).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -168,6 +173,7 @@ fn detects_project_keys_in_branch_refs_without_tag_refs() {
             connection_id: "work".to_owned(),
             base_url: "https://tracker.example/".to_owned(),
             label: "Work".to_owned(),
+            source: Default::default(),
         },
     )
     .unwrap();
@@ -204,6 +210,7 @@ fn issue_prefix_discovery_stops_at_the_bounded_branch_ref_window() {
             connection_id: "work".to_owned(),
             base_url: "https://tracker.example/".to_owned(),
             label: "Work".to_owned(),
+            source: Default::default(),
         },
     )
     .unwrap();
@@ -219,6 +226,7 @@ fn connected_tracker_resolves_detected_keys_without_persisted_mapping() {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     }];
     let detected = vec!["NGG".to_owned()];
     assert!(!connections.is_empty());
@@ -233,6 +241,7 @@ fn explicit_owner_keeps_its_prefix_and_adds_unclaimed_detection() {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     }];
     let override_binding = RepositoryTrackerBinding {
         repository_path: "/repo".to_owned(),
@@ -257,6 +266,7 @@ fn manual_old_binding_keeps_new_detected_project_on_the_same_connection() {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     }];
     let manual = RepositoryTrackerBinding {
         repository_path: "/repo".to_owned(),
@@ -291,6 +301,7 @@ fn detected_project_is_considered_on_each_connected_tracker() {
         connection_id: id.to_owned(),
         base_url: format!("https://{id}.example/"),
         label: id.to_owned(),
+        source: Default::default(),
     });
     let bindings = resolve_bindings("/repo", Vec::new(), &connections, &["NGG".to_owned()]);
     assert_eq!(connections.len(), 2);
@@ -336,6 +347,7 @@ fn detects_project_only_in_the_four_thousandth_commit() {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     };
     store::put_tracker_connection(&store, &connection).unwrap();
     let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
@@ -710,6 +722,7 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
         connection_id: "lookup-failure-test".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     };
     store::put_tracker_connection(&store, &connection).unwrap();
     let candidate = RepositoryTrackerBinding {
@@ -730,6 +743,53 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
 }
 
 #[tokio::test]
+async fn jira_actions_reject_unverified_detected_prefixes() {
+    install_tracker_credentials();
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let repo_path = root.path().to_str().unwrap().to_owned();
+    let connection = TrackerConnection {
+        connection_id: "unverified-jira-action".to_owned(),
+        base_url: "https://unverified.atlassian.net/".to_owned(),
+        label: "Unverified Jira".to_owned(),
+        source: TrackerSource::Jira,
+    };
+    store::put_tracker_connection(&store, &connection).unwrap();
+    let candidate = RepositoryTrackerBinding {
+        repository_path: repo_path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let actions = [
+        JiraIssueAction::Transitions,
+        JiraIssueAction::Transition("31".to_owned()),
+        JiraIssueAction::Comment("Reviewed".to_owned()),
+        JiraIssueAction::RemotePrLink {
+            url: "https://example.com/pull/1".to_owned(),
+            title: "Review".to_owned(),
+        },
+    ];
+    assert_eq!(actions.len(), 4);
+    let service = TrackerService::new(store);
+    for action in actions {
+        let candidate = candidate.clone();
+        let result: Result<Vec<_>, Error> = jira_action_admitted(
+            &service,
+            repo_path.clone(),
+            connection.connection_id.clone(),
+            "NGG-123".to_owned(),
+            action,
+            move |_, _| async move { Ok(vec![candidate]) },
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::Validation { reason }) if reason == UNVERIFIED_PREFIX_MESSAGE
+        ));
+    }
+}
+
+#[tokio::test]
 async fn locked_tracker_credential_error_is_propagated() {
     install_tracker_credentials();
     let root = tempfile::tempdir().unwrap();
@@ -739,11 +799,13 @@ async fn locked_tracker_credential_error_is_propagated() {
         connection_id: LOCKED_CONNECTION_ID.to_owned(),
         base_url: LOCKED_BASE_URL.to_owned(),
         label: "Locked".to_owned(),
+        source: Default::default(),
     };
     let healthy = TrackerConnection {
         connection_id: HEALTHY_CONNECTION_ID.to_owned(),
         base_url: HEALTHY_BASE_URL.to_owned(),
         label: "Healthy".to_owned(),
+        source: Default::default(),
     };
     assert!(TrackerClient::from_keychain(&healthy).unwrap().is_some());
     store::put_tracker_connection(&store, &locked).unwrap();

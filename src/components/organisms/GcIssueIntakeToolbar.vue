@@ -40,7 +40,7 @@ const stateTabs = ISSUE_STATE_OPTIONS.map(option => ({ id: option.id, label: opt
       <template #center>
       <GcSearchInput :model-value="search" @update:model-value="emit('update:search', $event)" class="issue-search" :label="copy.searchLabel" :placeholder="copy.searchPlaceholder" />
       <GcTabs class="issue-pills" :label="copy.stateFilter" :model-value="issueState"
-        :tabs="stateTabs.map(tab => ({ ...tab, disabled: tab.id === ISSUE_STATE_IDS.closed && (source === ISSUE_SOURCE_IDS.all || source === ISSUE_SOURCE_IDS.youtrack) }))"
+        :tabs="stateTabs.map(tab => ({ ...tab, disabled: tab.id === ISSUE_STATE_IDS.closed && (source === ISSUE_SOURCE_IDS.all || source === ISSUE_SOURCE_IDS.youtrack || source === ISSUE_SOURCE_IDS.jira) }))"
         @update:model-value="emit('update:issueState', $event)" />
       </template>
       <template #end>
@@ -50,6 +50,7 @@ const stateTabs = ISSUE_STATE_OPTIONS.map(option => ({ id: option.id, label: opt
           <option :value="ISSUE_SOURCE_IDS.github">{{ copy.github }}</option>
           <option :value="ISSUE_SOURCE_IDS.gitlab">{{ copy.gitlab }}</option>
           <option :value="ISSUE_SOURCE_IDS.youtrack">{{ copy.youtrack }}</option>
+          <option :value="ISSUE_SOURCE_IDS.jira">{{ copy.jira }}</option>
         </GcSelect>
       </GcFormField>
       <GcFormField visually-hidden class="issue-select" :label="copy.filter">

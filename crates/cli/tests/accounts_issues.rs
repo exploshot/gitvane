@@ -324,6 +324,7 @@ fn partial_tracker_connect_has_nonzero_typed_exit_and_repair_details() {
         connection_id: "tracker".to_owned(),
         base_url: "https://tracker.example".to_owned(),
         label: "Tracker".to_owned(),
+        source: Default::default(),
     };
     let outcome = TrackerPersistence::Partial {
         connection,
@@ -1204,6 +1205,7 @@ fn tracker_connections_and_bindings_use_shared_store_and_repository() {
         connection_id: "tracker".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Team tracker".to_owned(),
+        source: Default::default(),
     };
     store::put_tracker_connection(&sql, &connection).unwrap();
     let binding = RepositoryTrackerBinding {

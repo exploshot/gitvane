@@ -11,11 +11,13 @@ use providers::issue_tracker::{
     TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery,
     ValidatedTrackerConnection,
 };
+use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
 use shared_errors::Error;
 use shared_types::{
-    BranchRef, MAX_REPOSITORY_ISSUE_PREFIXES, RefKind, RepositoryTrackerBinding,
+    BranchRef, JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, RefKind, RepositoryTrackerBinding,
     RepositoryTrackerBindingsOutcome, TrackerConnection, TrackerIssueListFailure,
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
+    TrackerSource,
 };
 use tokio::sync::Mutex;
 
@@ -437,6 +439,9 @@ impl TrackerService {
     }
 
     fn client(&self, connection: &TrackerConnection) -> Result<Option<TrackerClient>, Error> {
+        if connection.source == TrackerSource::Jira {
+            return Ok(None);
+        }
         let validated = ValidatedTrackerConnection::new(connection)?;
         self.credentials
             .load(&validated)?
@@ -494,9 +499,21 @@ impl TrackerService {
                             &pending,
                             refresh_on_miss,
                             || async {
-                                match self.client(&connection)? {
-                                    Some(client) => client.list_project_short_names().await,
-                                    None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
+                                if connection.source == TrackerSource::Jira {
+                                    match JiraClient::from_keychain(&connection)? {
+                                        Some(client) => {
+                                            match client.list_project_short_names().await {
+                                                Ok(names) => Ok(Ok(names)),
+                                                Err(error) => Ok(Err(jira_list_failure(&error)?)),
+                                            }
+                                        }
+                                        None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
+                                    }
+                                } else {
+                                    match self.client(&connection)? {
+                                        Some(client) => client.list_project_short_names().await,
+                                        None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
+                                    }
                                 }
                             },
                         )
@@ -576,6 +593,23 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
+fn jira_list_failure(error: &Error) -> Result<TrackerIssueListFailure, Error> {
+    Ok(match error {
+        Error::Authentication { .. } | Error::MissingCredential { .. } => {
+            TrackerIssueListFailure::SignInRequired
+        }
+        Error::ProviderPermissionDenied { .. } => TrackerIssueListFailure::PermissionDenied,
+        Error::RateLimited { .. } => TrackerIssueListFailure::RateLimited {
+            retry_after_seconds: providers::transport::tracker::rate_limit_seconds(error)?
+                .ok_or_else(|| invalid("Jira rate limit was not classified"))?,
+        },
+        Error::Validation { .. } | Error::ProviderResponseField { .. } => {
+            TrackerIssueListFailure::InvalidResponse
+        }
+        _ => TrackerIssueListFailure::ConnectionUnavailable,
+    })
+}
+
 async fn blocking_store<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, Error> + Send + 'static,
 ) -> Result<T, Error> {
@@ -592,7 +626,10 @@ async fn previous_connection_at_origin(
     let connection_id = connection.connection_id.clone();
     let previous =
         blocking_store(move || store::get_tracker_connection(&store, &connection_id)).await?;
-    if previous.as_ref().is_some_and(|old| old.base_url != connection.base_url) {
+    if previous
+        .as_ref()
+        .is_some_and(|old| old.base_url != connection.base_url || old.source != connection.source)
+    {
         return Err(invalid(CONNECTION_ORIGIN_CHANGED));
     }
     Ok(previous)
@@ -617,6 +654,9 @@ pub async fn connect_impl(
     connection: TrackerConnection,
     access_token: String,
 ) -> Result<TrackerPersistence, Error> {
+    if connection.source != TrackerSource::YouTrack {
+        return Err(invalid("Jira Cloud requires an account email"));
+    }
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     store::validate_tracker_connection(&canonical)?;
     previous_connection_at_origin(service, &canonical).await?;
@@ -644,6 +684,43 @@ pub async fn connect_impl(
     )
 }
 
+pub async fn connect_jira_impl(
+    service: &TrackerService,
+    connection: TrackerConnection,
+    email: String,
+    access_token: String,
+) -> Result<TrackerPersistence, Error> {
+    if connection.source != TrackerSource::Jira {
+        return Err(invalid("connection is not Jira Cloud"));
+    }
+    let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
+    store::validate_tracker_connection(&canonical)?;
+    previous_connection_at_origin(service, &canonical).await?;
+    let credential = JiraCredential::new(&email, ApiToken::new(&access_token)?)?;
+    let client = JiraClient::new(
+        ValidatedTrackerConnection::new(&canonical)?,
+        JiraCredential::new(&email, ApiToken::from_secret(access_token.into_bytes())?)?,
+    )?;
+    client.verify_account().await?;
+    let _edit = service.edits.lock().await;
+    let lock = service.store.provider_refresh_lock();
+    let connection_id = canonical.connection_id.clone();
+    let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
+    let previous = previous_connection_at_origin(service, &canonical).await?;
+    service.invalidate_connection(&canonical.connection_id).await?;
+    let validated = ValidatedTrackerConnection::new(&canonical)?;
+    OsJiraCredentialStore::save(&validated, &credential)?;
+    let store = Arc::clone(&service.store);
+    let saved = canonical.clone();
+    let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;
+    persist_connected_tracker(
+        canonical,
+        previous.is_some(),
+        || persisted,
+        || OsJiraCredentialStore::disconnect(&validated),
+    )
+}
+
 pub async fn disconnect_impl(
     service: &TrackerService,
     connection: TrackerConnection,
@@ -657,11 +734,18 @@ pub async fn disconnect_impl(
     let connection_id = canonical.connection_id.clone();
     let previous =
         blocking_store(move || store::get_tracker_connection(&store, &connection_id)).await?;
-    if previous.as_ref().is_some_and(|old| old.base_url != canonical.base_url) {
+    if previous
+        .as_ref()
+        .is_some_and(|old| old.base_url != canonical.base_url || old.source != canonical.source)
+    {
         return Err(invalid(CONNECTION_ORIGIN_MISMATCH));
     }
     service.invalidate_connection(&canonical.connection_id).await?;
-    service.credentials.disconnect(&ValidatedTrackerConnection::new(&canonical)?)?;
+    let validated = ValidatedTrackerConnection::new(&canonical)?;
+    match canonical.source {
+        TrackerSource::YouTrack => service.credentials.disconnect(&validated)?,
+        TrackerSource::Jira => OsJiraCredentialStore::disconnect(&validated)?,
+    }
     if previous.is_some() {
         let store = Arc::clone(&service.store);
         let connection_id = canonical.connection_id.clone();
@@ -879,7 +963,7 @@ where
     E: From<Error> + for<'a> From<&'a Error>,
 {
     let prefix = issue_prefix(&issue_id)?;
-    let (client, generation) = {
+    let (connection, generation) = {
         let _edit = service.edits.lock().await;
         let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
         let relevant = candidates
@@ -889,9 +973,15 @@ where
         let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
         let connection =
             service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
-        (service.client(&connection)?, service.cache.snapshot(&connection_id)?)
+        (connection, service.cache.snapshot(&connection_id)?)
     };
-    match client {
+    if connection.source == TrackerSource::Jira {
+        return match JiraClient::from_keychain(&connection)? {
+            Some(client) => client.issue_preview(&issue_id).await.map_err(E::from),
+            None => Ok(TrackerIssueOutcome::SignInRequired { connection_id, issue_id }),
+        };
+    }
+    match service.client(&connection)? {
         Some(client) => service
             .cache
             .lookup(Arc::new(client), &issue_id, generation)
@@ -1058,6 +1148,42 @@ async fn fetch_issue_list(
         scope,
         lookup_failures,
     } = fetch;
+    if connection.source == TrackerSource::Jira {
+        let jira = JiraClient::from_keychain(&connection)?;
+        let fetched = match jira {
+            None => TrackerIssueFetch::Failed(TrackerIssueListFailure::SignInRequired),
+            Some(jira) => {
+                let jql = match scope {
+                    TrackerIssueQuery::Assigned => format!(
+                        "project = {project_key} AND assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+                    ),
+                    TrackerIssueQuery::Open => format!(
+                        "project = {project_key} AND statusCategory != Done ORDER BY updated DESC"
+                    ),
+                };
+                match jira
+                    .search_issues_page(&jql, issue_tracker::ISSUE_PAGE_SIZE as u32, offset)
+                    .await
+                {
+                    Ok((issues, has_more)) => TrackerIssueFetch::Page { issues, has_more },
+                    Err(error) => TrackerIssueFetch::Failed(jira_list_failure(&error)?),
+                }
+            }
+        };
+        return settle_issue_list_fetch(
+            service,
+            key,
+            generation,
+            request_version,
+            connection,
+            project_key,
+            offset,
+            scope,
+            lookup_failures,
+            fetched,
+        )
+        .await;
+    }
     let Some(client) = client else {
         service
             .issue_lists
@@ -1072,11 +1198,38 @@ async fn fetch_issue_list(
         TrackerIssueQuery::Assigned => client.assigned_open_issues(&project_key, offset).await?,
         TrackerIssueQuery::Open => client.open_issues(&project_key, offset).await?,
     };
+    settle_issue_list_fetch(
+        service,
+        key,
+        generation,
+        request_version,
+        connection,
+        project_key,
+        offset,
+        scope,
+        lookup_failures,
+        fetched,
+    )
+    .await
+}
+
+async fn settle_issue_list_fetch(
+    service: &TrackerService,
+    key: IssueListKey,
+    generation: u64,
+    request_version: u64,
+    connection: TrackerConnection,
+    _project_key: String,
+    offset: u32,
+    _scope: TrackerIssueQuery,
+    lookup_failures: Vec<TrackerProjectLookupFailure>,
+    fetched: TrackerIssueFetch,
+) -> Result<TrackerIssueListOutcome, Error> {
     match fetched {
         TrackerIssueFetch::Page { issues, has_more } => {
             let records = issues
                 .iter()
-                .map(|issue| providers::issue_sources::youtrack(&connection, issue))
+                .map(|issue| providers::issue_sources::tracker(&connection, issue))
                 .collect::<Result<Vec<_>, Error>>()?;
             let next_offset = if has_more {
                 offset
@@ -1118,7 +1271,7 @@ async fn fetch_issue_list(
                     let records = entry
                         .issues
                         .iter()
-                        .map(|issue| providers::issue_sources::youtrack(&connection, issue))
+                        .map(|issue| providers::issue_sources::tracker(&connection, issue))
                         .collect::<Result<Vec<_>, Error>>()?;
                     Ok(TrackerIssueListOutcome::Fresh {
                         issues: entry.issues,
@@ -1154,7 +1307,7 @@ async fn fetch_issue_list(
                     let records = entry
                         .issues
                         .iter()
-                        .map(|issue| providers::issue_sources::youtrack(&connection, issue))
+                        .map(|issue| providers::issue_sources::tracker(&connection, issue))
                         .collect::<Result<Vec<_>, Error>>()?;
                     Ok(TrackerIssueListOutcome::Stale {
                         issues: entry.issues.clone(),
@@ -1191,6 +1344,60 @@ where
     let connection = service.connection_for_prefix(&bindings, &connection_id, prefix).await?;
     let url = ValidatedTrackerConnection::new(&connection)?.issue_url(&issue_id)?;
     open(url)
+}
+
+pub enum JiraIssueAction {
+    Transitions,
+    Transition(String),
+    Comment(String),
+    RemotePrLink { url: String, title: String },
+}
+
+pub async fn jira_action_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    action: JiraIssueAction,
+    admitted: F,
+) -> Result<Vec<JiraTransition>, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    let prefix = issue_prefix(&issue_id)?;
+    let _edit = service.edits.lock().await;
+    let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
+    let relevant =
+        candidates.into_iter().filter(|binding| binding.connection_id == connection_id).collect();
+    let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
+    let connection =
+        service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
+    if connection.source != TrackerSource::Jira {
+        return Err(E::from(invalid("connection is not Jira Cloud")));
+    }
+    let client = JiraClient::from_keychain(&connection)?.ok_or_else(|| {
+        Error::MissingCredential { host: connection.base_url.clone(), username: None }
+    })?;
+    match action {
+        JiraIssueAction::Transitions => client.transitions(&issue_id).await.map_err(E::from),
+        JiraIssueAction::Transition(id) => {
+            client.transition(&issue_id, &id).await?;
+            service.invalidate_connection(&connection_id).await?;
+            Ok(Vec::new())
+        }
+        JiraIssueAction::Comment(body) => {
+            client.comment(&issue_id, &body).await?;
+            service.invalidate_connection(&connection_id).await?;
+            Ok(Vec::new())
+        }
+        JiraIssueAction::RemotePrLink { url, title } => {
+            client.remote_pr_link(&issue_id, &url, &title).await?;
+            service.invalidate_connection(&connection_id).await?;
+            Ok(Vec::new())
+        }
+    }
 }
 
 pub async fn asset_admitted<F, Fut, E>(

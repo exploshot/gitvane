@@ -454,6 +454,7 @@ async fn tracker_connect_disconnect_across_store_instances_keeps_credentials_in_
         connection_id: "racing-tracker".to_owned(),
         base_url: fixture.origin.clone(),
         label: "Racing tracker".to_owned(),
+        source: Default::default(),
     };
     let connecting_connection = connection.clone();
     let connecting = tokio::spawn(async move {
@@ -522,6 +523,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
         connection_id: "fixture".to_owned(),
         base_url: fixture.origin.clone(),
         label: "Fixture tracker".to_owned(),
+        source: Default::default(),
     };
     assert!(matches!(
         connect_impl(&service, connection.clone(), TRACKER_TOKEN.to_owned()).await.unwrap(),

@@ -5,7 +5,7 @@ import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSetting
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
-const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn() }))
+const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), connectJiraIssueTracker: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -37,12 +37,32 @@ it('clears a typed token when repository context changes', async () => {
   useIssueTrackerStore().setRepository('/different'); await flushPromises()
   expect((wrapper.get('input[type=password]').element as HTMLInputElement).value).toBe('')
 })
+it('connects Jira Cloud with an account email and clears the token before IPC settles', async () => {
+  let resolve!: (value: unknown) => void
+  ipc.connectJiraIssueTracker.mockImplementation(() => new Promise(done => { resolve = done }))
+  const wrapper = mount(GcIssueTrackerSettings)
+  await wrapper.findAll('form select')[1]!.setValue('jira')
+  const fields = wrapper.findAll('form input')
+  await fields[0]!.setValue('Jira')
+  await fields[1]!.setValue('https://fixture.atlassian.net/')
+  await fields[2]!.setValue('fixture@example.com')
+  await fields[3]!.setValue('fixture-token')
+  await wrapper.get('form').trigger('submit')
+  expect((fields[3]!.element as HTMLInputElement).value).toBe('')
+  expect(ipc.connectJiraIssueTracker).toHaveBeenCalledWith(
+    expect.objectContaining({ source: 'jira', baseUrl: 'https://fixture.atlassian.net/' }),
+    'fixture@example.com', 'fixture-token')
+  const connection = ipc.connectJiraIssueTracker.mock.calls[0]![0]
+  resolve({ status: 'ok', data: { kind: 'connected', connection } })
+  await flushPromises()
+  expect(JSON.stringify(useIssueTrackerStore().$state)).not.toContain('fixture-token')
+})
 it('preserves an unsaved prefix draft when connection data refreshes', async () => {
   const wrapper = mount(GcIssueTrackerSettings)
   const tracker = useIssueTrackerStore()
   tracker.repoPath = '/repo'
   tracker.connections = [
-    { connectionId: 'connection-a', label: 'A', baseUrl: 'https://a.example' },
+    { connectionId: 'connection-a', label: 'A', baseUrl: 'https://a.example', source: 'youTrack' },
   ]
   tracker.bindings = [{ repositoryPath: '/repo', connectionId: 'connection-a', prefixes: ['OLD'] }]
   await flushPromises()
@@ -50,7 +70,7 @@ it('preserves an unsaved prefix draft when connection data refreshes', async () 
   await prefix.setValue('LOCAL')
   tracker.connections = [
     ...tracker.connections,
-    { connectionId: 'connection-b', label: 'B', baseUrl: 'https://b.example' },
+    { connectionId: 'connection-b', label: 'B', baseUrl: 'https://b.example', source: 'youTrack' },
   ]
   await flushPromises()
   expect(prefix.element.value).toBe('LOCAL')
@@ -59,7 +79,7 @@ it('loads repository-specific prefixes after a repository switch', async () => {
   const wrapper = mount(GcIssueTrackerSettings)
   const tracker = useIssueTrackerStore()
   tracker.repoPath = '/first'
-  tracker.connections = [{ connectionId: 'connection-a', label: 'A', baseUrl: 'https://a.example' }]
+  tracker.connections = [{ connectionId: 'connection-a', label: 'A', baseUrl: 'https://a.example', source: 'youTrack' }]
   tracker.bindings = [{ repositoryPath: '/first', connectionId: 'connection-a', prefixes: ['FIRST'] }]
   await flushPromises()
   const prefix = wrapper.get<HTMLInputElement>('article input')

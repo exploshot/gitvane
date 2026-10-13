@@ -31,7 +31,7 @@ function age(value: number): string {
   return relativeLong(Math.floor(value / MILLISECONDS_PER_SECOND), Date.now())
 }
 function sourceName(source: IssueSource): string {
-  return source === ISSUE_RELATION_SOURCE_IDS.github ? REPOSITORY_ISSUES_COPY.github : source === ISSUE_RELATION_SOURCE_IDS.gitlab ? REPOSITORY_ISSUES_COPY.gitlab : REPOSITORY_ISSUES_COPY.youtrack
+  return source === ISSUE_RELATION_SOURCE_IDS.github ? REPOSITORY_ISSUES_COPY.github : source === ISSUE_RELATION_SOURCE_IDS.gitlab ? REPOSITORY_ISSUES_COPY.gitlab : source === ISSUE_RELATION_SOURCE_IDS.jira ? REPOSITORY_ISSUES_COPY.jira : REPOSITORY_ISSUES_COPY.youtrack
 }
 let positioning = 0
 async function position(): Promise<void> {

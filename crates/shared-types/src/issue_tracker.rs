@@ -3,12 +3,29 @@ use specta::Type;
 
 pub const MAX_REPOSITORY_ISSUE_PREFIXES: usize = 16;
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackerSource {
+    #[default]
+    YouTrack,
+    Jira,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JiraTransition {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerConnection {
     pub connection_id: String,
     pub base_url: String,
     pub label: String,
+    #[serde(default)]
+    pub source: TrackerSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -129,6 +146,7 @@ pub enum TrackerStateCategory {
 #[serde(rename_all = "camelCase")]
 pub enum TrackerUnavailableReason {
     ConnectionUnavailable,
+    PermissionDenied,
     Network,
     RateLimited {
         #[serde(rename = "retryAfterSeconds")]

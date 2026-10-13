@@ -16,6 +16,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { JIRA_COPY } from '@/constants/jira'
 import type { TrackerIssuePreview } from '@/types/generated/bindings'
 
 const ipc = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const ipc = vi.hoisted(() => ({
   listOpenIssueTrackerIssues: vi.fn(),
   listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(),
   listBranches: vi.fn(), createBranch: vi.fn(),
+  getJiraTransitions: vi.fn(), transitionJiraIssue: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 enableAutoUnmount(afterEach)
@@ -121,7 +123,7 @@ it('tracks a pending tracker read once while its link lookup completes', async (
 
   const tasks = useBackgroundTasksStore()
   expect(tasks.tasks.filter(task => task.repoPath === path)).toEqual([
-    expect.objectContaining({ kind: 'issues', subject: copy.youtrack }),
+    expect.objectContaining({ kind: 'issues', subject: copy.trackerLoading }),
   ])
   finish({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
   await flushPromises()
@@ -1261,6 +1263,27 @@ it('shows a typed detail failure with Retry and clears stale description and com
   expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
 })
 
+it.each(['error result', 'rejected promise'] as const)('reports a Jira preview %s in the message centre', async outcome => {
+  configureTrackerDetail()
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{
+    connectionId: 'work', baseUrl: 'https://fixture.atlassian.net/', label: 'Jira', source: 'jira',
+  }] })
+  const previewError = { code: 'provider', message: 'private Jira preview error' }
+  if (outcome === 'error result') ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: previewError })
+  else ipc.getIssueTrackerPreview.mockRejectedValueOnce(previewError)
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('[data-issue-key="work:NGG-59"]').attributes('data-source')).toBe('jira')
+  expect(wrapper.get('.issue-detail').find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain(previewError.message)
+  expect(useMessagesStore().items.filter(item => item.failure?.code === previewError.code)).toEqual([
+    expect.objectContaining({ severity: 'error', text: copy.connectionUnavailable }),
+  ])
+})
+
 it.each(['error result', 'rejected promise'] as const)('clears issue actions when tracker detail reports a missing repository through %s', async outcome => {
   configureTrackerDetail()
   const missing = { code: 'repository_not_found', message: 'repository disappeared' }
@@ -1302,6 +1325,44 @@ it('reloads selected tracker detail after a list refresh with no update timestam
   expect(wrapper.get('[data-issue-description]').text()).toContain('New description')
   expect(wrapper.get('[data-issue-description]').text()).not.toContain('Old description')
   expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+})
+
+it('refreshes Jira rows and state filtering after a successful transition', async () => {
+  const path = '/repos/next-git-gui'
+  const progressed = { ...detailFixture, state: { name: 'In Progress', color: null }, stateCategory: 'inProgress' as const }
+  let transitioned = false
+  configureTrackerDetail()
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [
+    { connectionId: 'work', baseUrl: 'https://fixture.atlassian.net/', label: 'Jira', source: 'jira' },
+  ] })
+  ipc.listOpenIssueTrackerIssues.mockImplementation(async () => ({ status: 'ok', data: {
+    kind: 'fresh', issues: [transitioned ? progressed : detailFixture], records: [],
+    lookupFailures: [], nextOffset: null, fetchedAtMillis: Date.now(),
+  } }))
+  ipc.getIssueTrackerPreview.mockImplementation(async () => ({ status: 'ok', data: {
+    kind: 'found', issue: transitioned ? progressed : detailFixture,
+  } }))
+  ipc.getJiraTransitions.mockResolvedValue({ status: 'ok', data: [{ id: '31', name: 'In Progress' }] })
+  ipc.transitionJiraIssue.mockImplementation(async () => {
+    transitioned = true
+    return { status: 'ok', data: null }
+  })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+  await flushPromises()
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+  const actionButton = (label: string) => wrapper.findAll('.jira-actions button').find(button => button.text() === label)
+  await actionButton(JIRA_COPY.loadTransitions)!.trigger('click')
+  await flushPromises()
+  await actionButton(JIRA_COPY.transition)!.trigger('click')
+  await flushPromises()
+
+  expect(ipc.transitionJiraIssue).toHaveBeenCalledWith(path, 'work', 'NGG-59', '31')
+  expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('[data-issue-key="work:NGG-59"]').exists()).toBe(false)
+  await wrapper.findAll('.issue-pills [role="tab"]').find(button => button.text() === 'In progress')!.trigger('click')
+  expect(wrapper.get('[data-issue-key="work:NGG-59"]').text()).toContain('In Progress')
 })
 
 it('keeps pending detail progress in Background jobs and discards a result after repository loss', async () => {
@@ -1513,9 +1574,9 @@ it('records repeated automatic provider failures in Background jobs and the mess
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 
-it('records automatic YouTrack failures in Background jobs and the message centre', async () => {
+it.each(['youTrack', 'jira'])('records automatic %s failures under a tracker subject', async source => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work', source }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [
     { repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] },
   ], lookupFailures: [] } })
@@ -1528,7 +1589,7 @@ it('records automatic YouTrack failures in Background jobs and the message centr
     await flushPromises()
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
     await flushPromises()
-    expect(useBackgroundTasksStore().failures).toEqual([expect.objectContaining({ subject: copy.youtrack })])
+    expect(useBackgroundTasksStore().failures).toEqual([expect.objectContaining({ subject: copy.trackerIssues })])
     expect(wrapper.text()).not.toContain(copy.trackerFailed)
     expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed)).toBe(true)
     expect(useToastStore().items).toEqual([expect.objectContaining({ kind: 'error', message: copy.trackerFailed })])
@@ -1602,12 +1663,12 @@ it('tracks a pending YouTrack load in Background jobs', async () => {
   ipc.listOpenIssueTrackerIssues.mockImplementation(() => new Promise(resolve => { finish = resolve }))
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
-  expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'issues' && task.subject === copy.youtrack)).toBe(true)
+  expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'issues' && task.subject === copy.trackerLoading)).toBe(true)
   expect(wrapper.text()).not.toContain(copy.loading)
   expect(finish).toBeDefined()
   finish!({ status: 'ok', data: { kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: Date.now() } })
   await flushPromises()
-  expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'issues' && task.subject === copy.youtrack)).toBe(false)
+  expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'issues' && task.subject === copy.trackerLoading)).toBe(false)
 })
 
 it('waits for the tracker retry window before automatic focus sync', async () => {

@@ -27,7 +27,8 @@ export const REPOSITORY_ISSUES_COPY = {
   linkLoading: 'Finding issue provider…',
   empty: 'No open issues in this repository.', continue: 'More provider results may contain issues. Continue to the next page.',
   refresh: 'Refresh', next: 'Next', previous: 'Previous',
-  loadMore: 'Load more YouTrack issues',
+  loadMore: 'Load more tracker issues',
+  trackerLoading: 'Loading issue trackers…',
   open: 'Open in provider', openFailed: 'Could not open the issue in your browser.',
   loadFailed: 'Could not load repository issues.',
   noRepository: 'Open a repository to see its issues.',
@@ -38,21 +39,22 @@ export const REPOSITORY_ISSUES_COPY = {
   unrecognizedRemotes: 'No recognized GitHub or GitLab remote was found.',
   unconnectedHost: 'Connect the GitHub or GitLab account for this repository to see its issues.',
   unconnectedAccount: 'Connect the account for this repository to see its issues.',
-  trackerUnconfigured: 'Connect YouTrack or configure a project key for this repository to see its issues.',
+  trackerUnconfigured: 'Connect an issue tracker or configure a project key for this repository to see its issues.',
   unverifiedCandidate: 'The remote repository could not be confirmed. Refresh provider repositories and try again.',
   connect: 'Connect account', ambiguous: 'More than one provider repository matches this checkout.',
-  allSources: 'All sources', github: 'GitHub', gitlab: 'GitLab', youtrack: 'YouTrack',
+  allSources: 'All sources', github: 'GitHub', gitlab: 'GitLab', youtrack: 'YouTrack', jira: 'Jira Cloud', trackerIssues: 'Tracker issues',
   allOpen: 'All assignees', closed: 'Closed', assigned: 'Assigned to me', mentioned: 'Mentioned in branches',
   source: 'Issue source', filter: 'Issue filter', startWork: 'Start work', branchCreated: 'Issue branch created.',
-  branchFailed: 'Could not create the issue branch.', trackerFailed: 'Could not load YouTrack issues.',
+  prepareFlow: 'Prepare agent flow',
+  branchFailed: 'Could not create the issue branch.', trackerFailed: 'Could not load tracker issues.',
   invalidIssueId: 'The issue ID cannot be used in a branch name.',
-  signInRequired: 'Reconnect YouTrack in Settings.', permissionDenied: 'YouTrack denied access to this project.',
-  network: 'YouTrack is unreachable.', rateLimited: 'YouTrack is limiting requests.',
-  invalidResponse: 'YouTrack returned an invalid issue response.',
-  invalidResponseField: (fieldPath: string) => `YouTrack returned an invalid issue response (field ${fieldPath}).`,
+  signInRequired: 'Reconnect the issue tracker in Settings.', permissionDenied: 'The issue tracker denied access to this project.',
+  network: 'The issue tracker is unreachable.', rateLimited: 'The issue tracker is limiting requests.',
+  invalidResponse: 'The issue tracker returned an invalid issue response.',
+  invalidResponseField: (fieldPath: string) => `The issue tracker returned an invalid issue response (field ${fieldPath}).`,
   issueNotFound: 'A referenced issue was not found.',
   mentionLimit: `Only the first ${ISSUE_MENTION_LOOKUP_LIMIT} referenced issues can be loaded at once.`,
-  connectionUnavailable: 'The YouTrack connection is unavailable.',
+  connectionUnavailable: 'The issue tracker connection is unavailable.',
   providerUnavailable: 'The Git provider is unavailable.',
   providerRateLimited: (retryAt: number | null) => retryAt === null
     ? 'The Git provider rate limit was reached. Retry when it resets.'
@@ -67,7 +69,7 @@ export const REPOSITORY_ISSUES_COPY = {
   unsupportedLinkedIssues: 'Linked issues unavailable for this source.',
   unsupportedLinkedPullRequests: 'Linked pull requests unavailable for this source.',
   branches: 'Linked branches', linkedIssues: 'Linked issues', noDescription: 'No description available.',
-  descriptionExcerpt: 'GitVane currently has only a YouTrack description preview.',
+  descriptionExcerpt: 'GitVane currently has only a description preview.',
   detailUnavailable: 'Issue details unavailable', detailLoading: 'Loading issue details…', retryDetail: 'Retry',
   noBranches: 'No linked branches.', noComments: 'No comments.', commentsUnavailable: 'Comments unavailable',
   commentsUnsupported: 'This version of GitVane cannot load issue comments.',
@@ -79,12 +81,12 @@ export const REPOSITORY_ISSUES_COPY = {
   shortcutHint: '↑/↓ select · Enter details · S start work · O open in provider · Esc close',
 } as const
 
-export const ISSUE_SOURCE_IDS = { all: 'all', github: 'github', gitlab: 'gitlab', youtrack: 'youtrack' } as const
-export const ISSUE_RELATION_SOURCE_IDS = { github: 'gitHub', gitlab: 'gitLab', youtrack: 'youTrack' } as const
+export const ISSUE_SOURCE_IDS = { all: 'all', github: 'github', gitlab: 'gitlab', youtrack: 'youtrack', jira: 'jira' } as const
+export const ISSUE_RELATION_SOURCE_IDS = { github: 'gitHub', gitlab: 'gitLab', youtrack: 'youTrack', jira: 'jira' } as const
 export const ISSUE_FILTER_IDS = { open: 'open', assigned: 'assigned', mentioned: 'mentioned' } as const
 export const ISSUE_WORK_BRANCH_PREFIX = 'issue/'
 export const ISSUE_WORK_BRANCH_PATTERN = /^issue\/((?:[A-Z][A-Z0-9_]*-[1-9][0-9]*|[1-9][0-9]*))-[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const ISSUE_WORK_START_POINT = 'HEAD'
 export const ISSUE_WORK_SLUG_MAX_LENGTH = 48
 export const ISSUE_WORK_EMPTY_SLUG = 'work'
-export const trackerIssueToastKey = (path: string, connectionId: string): string => `repository-issues:youtrack:${path}:${connectionId}`
+export const trackerIssueToastKey = (path: string, connectionId: string): string => `repository-issues:tracker:${path}:${connectionId}`

@@ -11,8 +11,11 @@ import { useMessagesStore } from '@/stores/messages'
 import type { TrackerConnection } from '@/types/generated/bindings'
 const tracker = useIssueTrackerStore()
 const messages = useMessagesStore()
-useBackgroundStatusTask({ kind: 'component-progress', active: () => tracker.loading,
+useBackgroundStatusTask({ kind: 'component-progress', active: () => tracker.loading || tracker.pending,
   repoPath: () => tracker.repoPath, subject: () => copy.loading, failure: () => tracker.error })
+watch(() => tracker.error, error => {
+  if (error) messages.add({ key: 'issue-tracker:error', severity: 'error', source: copy.title, text: error })
+})
 watch(() => tracker.recovery, recovery => {
   if (recovery) messages.add({ key: `issue-tracker:partial:${recovery.connection.connectionId}`,
     severity: 'warning', source: copy.title, text: copy.partial,
@@ -21,18 +24,20 @@ watch(() => tracker.recovery, recovery => {
 const selectedId = ref('')
 const label = ref('')
 const baseUrl = ref('')
+const source = ref<'youTrack' | 'jira'>('youTrack')
+const email = ref('')
 const token = ref('')
-const validation = ref<string | null>(null)
 const prefixDrafts = ref<Record<string, string>>({})
 const savedPrefixDrafts = ref<Record<string, string>>({})
 const existing = computed(() => tracker.connections.find(connection => connection.connectionId === selectedId.value))
 function edit(connection: TrackerConnection | undefined): void {
   selectedId.value = connection?.connectionId ?? ''; label.value = connection?.label ?? ''
-  baseUrl.value = connection?.baseUrl ?? ''; token.value = ''; validation.value = null
+  baseUrl.value = connection?.baseUrl ?? ''; source.value = connection?.source ?? 'youTrack'
+  email.value = ''; token.value = ''
 }
 watch(() => tracker.repoPath, () => {
+  email.value = ''
   token.value = ''
-  validation.value = null
   prefixDrafts.value = {}
   savedPrefixDrafts.value = {}
 })
@@ -53,20 +58,25 @@ watch(() => [tracker.bindings, tracker.connections, tracker.loading], () => {
   if (!tracker.loading) synchronizePrefixDrafts()
 }, { immediate: true })
 async function connect(): Promise<void> {
-  validation.value = null
   const secret = token.value
   token.value = ''
-  if (!label.value.trim() || !baseUrl.value.trim() || !secret.trim()) { validation.value = copy.required; return }
-  const connection = { connectionId: selectedId.value || crypto.randomUUID(), label: label.value.trim(), baseUrl: baseUrl.value.trim() }
-  await tracker.connect(connection, secret)
+  if (!label.value.trim() || !baseUrl.value.trim() || !secret.trim()) {
+    messages.add({ key: 'issue-tracker:validation', severity: 'error', source: copy.title, text: copy.required }); return
+  }
+  if (source.value === 'jira' && !email.value.trim()) {
+    messages.add({ key: 'issue-tracker:email', severity: 'error', source: copy.title, text: copy.emailRequired }); return
+  }
+  const connection = { connectionId: selectedId.value || crypto.randomUUID(), label: label.value.trim(), baseUrl: baseUrl.value.trim(), source: source.value }
+  await tracker.connect(connection, secret, email.value.trim())
   if (tracker.recovery?.connection.connectionId === connection.connectionId) edit(tracker.recovery.connection)
 }
 function prefixes(connectionId: string): void {
   const text = prefixDrafts.value[connectionId]
   if (text === undefined) return
   const keys = text.split(',').map(prefix => prefix.trim())
-  if (keys.some(prefix => !prefix) || new Set(keys).size !== keys.length) { validation.value = copy.invalidPrefixes; return }
-  validation.value = null
+  if (keys.some(prefix => !prefix) || new Set(keys).size !== keys.length) {
+    messages.add({ key: 'issue-tracker:prefixes', severity: 'error', source: copy.title, text: copy.invalidPrefixes }); return
+  }
   void tracker.savePrefixes(connectionId, keys)
 }
 </script>
@@ -82,13 +92,17 @@ function prefixes(connectionId: string): void {
         <option value="">{{ copy.add }}</option><option v-for="connection in tracker.connections" :key="connection.connectionId" :value="connection.connectionId">{{ connection.label }}</option>
       </GcSelect>
       <GcFormField required :label="copy.label"><GcTextInput v-model="label" :maxlength="limits.label" :disabled="tracker.pending" autocomplete="off" required /></GcFormField>
+      <GcSelect :value="source" :disabled="tracker.pending || !!existing" :label="copy.source" @update:model-value="source = $event as 'youTrack' | 'jira'">
+        <option value="youTrack">{{ copy.youTrack }}</option><option value="jira">{{ copy.jira }}</option>
+      </GcSelect>
       <GcFormField required :label="copy.url"><GcTextInput v-model="baseUrl" type="url" :maxlength="limits.url" :readonly="!!existing || tracker.recovery?.connection.connectionId === selectedId" :disabled="tracker.pending" autocomplete="off" required /></GcFormField>
+      <GcFormField v-if="source === 'jira'" required :label="copy.email"><GcTextInput v-model="email" type="email" :disabled="tracker.pending" autocomplete="username" required /></GcFormField>
       <GcFormField required :label="copy.token"><GcTextInput v-model="token" type="password" :disabled="tracker.pending" autocomplete="new-password" required /></GcFormField>
       <GcButton type="submit" :disabled="tracker.pending || tracker.loading">{{ existing ? copy.update : copy.save }}</GcButton>
     </form>
     <article v-for="connection in tracker.connections" :key="connection.connectionId">
       <header><strong>{{ connection.label }}</strong><GcButton :disabled="tracker.pending" @click="tracker.disconnect(connection)">{{ copy.disconnect }}</GcButton></header>
-      <p>{{ connection.baseUrl }}</p>
+      <p>{{ connection.source === 'jira' ? copy.jira : copy.youTrack }} · {{ connection.baseUrl }}</p>
       <template v-if="tracker.repoPath">
         <GcFormField :label="copy.prefixes"><GcTextInput v-model="prefixDrafts[connection.connectionId]" :disabled="tracker.pending || tracker.loading" :label="`${connection.label} ${copy.prefixes}`" /></GcFormField>
         <small>{{ copy.prefixHint }}</small>

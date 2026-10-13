@@ -20,6 +20,7 @@ import { useShellStore } from '@/stores/shell';
 import { useProvidersStore } from '@/stores/providers';
 import { useRepositoryStore } from '@/stores/repository';
 import { useMessagesStore } from '@/stores/messages';
+import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { commands } from '@/api/ipcCommands';
 import { ipcErrorCode } from '@/utils/ipcError';
@@ -27,7 +28,7 @@ import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, Track
 
 
 export type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
-  | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack }
+  | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack | typeof ISSUE_SOURCE_IDS.jira }
 export function issueIntakeEntryState(entry: VisibleIssue): typeof ISSUE_STATE_IDS[keyof typeof ISSUE_STATE_IDS] {
   if (entry.kind === 'provider') return entry.issue.state === 'closed' ? ISSUE_STATE_IDS.closed : ISSUE_STATE_IDS.open
   return entry.issue.stateCategory
@@ -50,6 +51,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   const trackerOffsets = ref<Map<string, number | null>>(new Map())
   const trackerPages = ref<Map<string, number[]>>(new Map())
   const trackerHosts = ref<Map<string, string>>(new Map())
+  const trackerSources = ref<Map<string, typeof ISSUE_SOURCE_IDS.youtrack | typeof ISSUE_SOURCE_IDS.jira>>(new Map())
   const mentioned = ref<Set<string>>(new Set())
   const mentionsReady = ref(false)
   const providerListReady = ref(false)
@@ -64,6 +66,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   const detailState = ref<IssueDetailState>({ kind: 'idle' })
   type TrackerDetail = { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; issue: TrackerIssuePreview } | { kind: 'unavailable'; reason: string }
   const trackerDetail = ref<TrackerDetail>({ kind: 'idle' })
+  const trackerDetailFailureCode = ref<string | null>(null)
   const menuKey = ref<string | null>(null)
   const listElement = ref<HTMLElement | null>(null)
   const lastSyncedAt = ref<number | null>(null)
@@ -75,17 +78,19 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     .map(issue => [issue.number, issue] as const)).values()])
   const allTrackerIssues = computed(() => [...new Map([...trackerIssues.value, ...mentionedTrackerIssues.value.values()]
     .map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const)).values()])
-  const visibleProvider = computed(() => source.value !== ISSUE_SOURCE_IDS.youtrack && (source.value === ISSUE_SOURCE_IDS.all || source.value === providerSource.value)
+  const visibleProvider = computed(() => source.value !== ISSUE_SOURCE_IDS.youtrack && source.value !== ISSUE_SOURCE_IDS.jira && (source.value === ISSUE_SOURCE_IDS.all || source.value === providerSource.value)
     ? (filter.value === ISSUE_FILTER_IDS.mentioned || issueState.value === ISSUE_STATE_IDS.closed ? providerIssues.value : issues.value).filter(issue => filter.value === ISSUE_FILTER_IDS.open || filter.value === ISSUE_FILTER_IDS.assigned
       ? filter.value === ISSUE_FILTER_IDS.open || (providerLogin.value !== null && issue.assignees.some(assignee => assignee.toLowerCase() === providerLogin.value?.toLowerCase()))
       : mentioned.value.has(`#${issue.number}`) || (repository !== null && [...mentioned.value].some(reference => reference.endsWith(`#${issue.number}`)
         && referenceMatchesRepository(reference.slice(0, -`#${issue.number}`.length), repository?.fullPath ?? '')))) : [])
-  const visibleTracker = computed(() => source.value === ISSUE_SOURCE_IDS.all || source.value === ISSUE_SOURCE_IDS.youtrack
+  const visibleTracker = computed(() => source.value === ISSUE_SOURCE_IDS.all || source.value === ISSUE_SOURCE_IDS.youtrack || source.value === ISSUE_SOURCE_IDS.jira
     ? (filter.value === ISSUE_FILTER_IDS.mentioned ? allTrackerIssues.value : trackerIssues.value)
-      .filter(issue => filter.value !== ISSUE_FILTER_IDS.mentioned || mentioned.value.has(issue.issueId)) : [])
+      .filter(issue => (source.value === ISSUE_SOURCE_IDS.all || trackerSources.value.get(issue.connectionId) === source.value)
+        && (filter.value !== ISSUE_FILTER_IDS.mentioned || mentioned.value.has(issue.issueId))) : [])
   const visibleIssues = computed<VisibleIssue[]>(() => [
     ...visibleProvider.value.map(issue => ({ kind: 'provider' as const, key: `${providerSource.value}:${issue.number}`, issue, source: providerSource.value })),
-    ...visibleTracker.value.map(issue => ({ kind: 'tracker' as const, key: `${issue.connectionId}:${issue.issueId}`, issue, source: ISSUE_SOURCE_IDS.youtrack })),
+    ...visibleTracker.value.map(issue => ({ kind: 'tracker' as const, key: `${issue.connectionId}:${issue.issueId}`, issue,
+      source: trackerSources.value.get(issue.connectionId) ?? ISSUE_SOURCE_IDS.youtrack })),
   ])
   function entryId(entry: VisibleIssue): string { return entry.kind === 'provider' ? `#${entry.issue.number}` : entry.issue.issueId }
   function entryTitle(entry: VisibleIssue): string { return entry.kind === 'provider' ? entry.issue.title : entry.issue.summary }
@@ -124,12 +129,14 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     const path = props.repoPath
     const request = ++detailRequest.value
     trackerDetail.value = { kind: 'loading' }
+    trackerDetailFailureCode.value = null
     if (path === null) { trackerDetail.value = { kind: 'unavailable', reason: copy.unavailable }; return }
     try {
       const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
       if (request !== detailRequest.value || path !== props.repoPath || selectedRow.value?.key !== entry.key) return
       if (result.status === 'error') {
         if (classifyProviderRepositoryError(result.error) === 'unavailable') { unavailableRepository(result.error); return }
+        trackerDetailFailureCode.value = ipcErrorCode(result.error) ?? null
         trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
         return
       }
@@ -143,6 +150,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     } catch (error) {
       if (request === detailRequest.value && path === props.repoPath && selectedRow.value?.key === entry.key) {
         if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
+        trackerDetailFailureCode.value = ipcErrorCode(error) ?? null
         trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
       }
     }
@@ -183,7 +191,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   useBackgroundStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
     repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
     identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest.value]),
-    failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null })
+    failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null,
+    failureCode: () => trackerDetailFailureCode.value })
 
   function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
   function scheduleSync(): void {
@@ -210,7 +219,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     loadMentionedIssues, loadTrackers, loadMentions, loadPage } = useIssueIntakeRequests({
     props, state, issues, trackerIssues, mentionedProviderIssues, mentionedTrackerIssues,
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
-    trackerHosts, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
+    trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
     issueState, providerLogin, providerSource, branchLinks, lastSyncedAt, history, cursor,
     nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages,
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
@@ -321,8 +330,13 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       void loadMentions(props.repoPath, generation.value, automatic)
       void loadTrackers(props.repoPath, generation.value, false, true, automatic)
     }
-    if (repository === null || source.value === ISSUE_SOURCE_IDS.youtrack) providerListReady.value = true
+    if (repository === null || source.value === ISSUE_SOURCE_IDS.youtrack || source.value === ISSUE_SOURCE_IDS.jira) providerListReady.value = true
     else void loadPage(automatic ? cursor.value : null, generation.value, automatic ? 'sync' : 'refresh', automatic)
+  }
+
+  function refreshTrackerList(): void {
+    if (props.repoPath === null) return
+    void loadTrackers(props.repoPath, generation.value, false, true)
   }
 
   async function startWork(id: string, title: string): Promise<void> {
@@ -349,6 +363,14 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
         messages.add({ key: `issue-branch:${path}`, severity: 'error', source: copy.title, text: copy.branchFailed })
       }
     } finally { starting.value = false }
+  }
+
+  function prepareJiraFlow(issue: TrackerIssuePreview): void {
+    const path = props.repoPath
+    if (path === null) return
+    useIssueFlowDraftStore().prepare({ repositoryPath: path,
+      title: issue.summary, brief: issue.details?.description ?? issue.descriptionExcerpt ?? '' })
+    shell.navigate({ view: 'agents', surface: shell.repositorySurface })
   }
 
   function next(): void {
@@ -412,16 +434,16 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     if (current === ISSUE_STATE_IDS.open || current === ISSUE_STATE_IDS.closed) {
       if (repository !== null) {
         resetProviderPage()
-        if (source.value !== ISSUE_SOURCE_IDS.youtrack) void loadPage(null, generation.value, 'state')
+        if (source.value !== ISSUE_SOURCE_IDS.youtrack && source.value !== ISSUE_SOURCE_IDS.jira) void loadPage(null, generation.value, 'state')
       }
     }
     if (current === ISSUE_STATE_IDS.closed && props.repoPath !== null) void loadMentionedIssues(props.repoPath, generation.value)
   })
   watch(source, (current, previous) => {
-    if (current === ISSUE_SOURCE_IDS.all || current === ISSUE_SOURCE_IDS.youtrack) {
+    if (current === ISSUE_SOURCE_IDS.all || current === ISSUE_SOURCE_IDS.youtrack || current === ISSUE_SOURCE_IDS.jira) {
       if (issueState.value === ISSUE_STATE_IDS.closed) issueState.value = ISSUE_STATE_IDS.open
     }
-    if (previous === ISSUE_SOURCE_IDS.youtrack && current !== ISSUE_SOURCE_IDS.youtrack
+    if ((previous === ISSUE_SOURCE_IDS.youtrack || previous === ISSUE_SOURCE_IDS.jira) && current !== ISSUE_SOURCE_IDS.youtrack && current !== ISSUE_SOURCE_IDS.jira
       && repository !== null && issueState.value !== ISSUE_STATE_IDS.inProgress) {
       resetProviderPage()
       void loadPage(null, generation.value, 'state')
@@ -429,7 +451,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   })
   watch(() => [state.value.kind, source.value, trackerListReady.value, trackerBindings.value.length, trackerLoading.value, trackerError.value] as const,
     ([kind, selectedSource, ready, count, pending, error]) => {
-      if (kind !== 'ready' || selectedSource !== ISSUE_SOURCE_IDS.youtrack || !ready || count > 0 || pending || error !== null) return
+      if (kind !== 'ready' || (selectedSource !== ISSUE_SOURCE_IDS.youtrack && selectedSource !== ISSUE_SOURCE_IDS.jira) || !ready || count > 0 || pending || error !== null) return
       const path = props.repoPath
       if (path === null) return
       messages.add({ key: `repository-issues:tracker:${path}`,
@@ -471,6 +493,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     trackerLoading,
     trackerError,
     trackerHosts,
+    trackerSources,
+    prepareJiraFlow,
     trackerListReady,
     source,
     filter,
@@ -490,6 +514,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     detailLoading,
     detailUnavailable,
     loadTrackerDetail,
+    refreshTrackerList,
     syncTooltip,
     syncIndicator,
     hasTrackerPages,

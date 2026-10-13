@@ -37,6 +37,7 @@ impl Fetcher {
                 connection_id: id.into(),
                 base_url: "https://tracker.example/".into(),
                 label: "Test".into(),
+                source: Default::default(),
             })
             .unwrap(),
             calls: AtomicUsize::new(0),
@@ -298,6 +299,7 @@ async fn cache_keys_include_canonical_origin_and_do_not_cache_not_found() {
             connection_id: "one".into(),
             base_url: "https://other.example/context/".into(),
             label: "Other".into(),
+            source: Default::default(),
         })
         .unwrap();
     let generation = cache.snapshot("one").unwrap();

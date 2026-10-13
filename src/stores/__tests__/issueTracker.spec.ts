@@ -5,7 +5,7 @@ import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), disconnectIssueTracker: vi.fn(), putIssueTrackerBinding: vi.fn(), removeIssueTrackerBinding: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
-const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/' }
+const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/', source: 'youTrack' as const }
 const success = <T>(data: T) => ({ status: 'ok' as const, data })
 const bindingResult = (bindings: unknown[]) => success({ bindings, lookupFailures: [] })
 beforeEach(() => {
@@ -105,7 +105,7 @@ describe('issue tracker configuration', () => {
     const partial = { kind: 'partial', connection, credentials: 'cleanupUncertain', metadataError: { code: 'store', message: 'Disk full' }, cleanupError: { code: 'provider', message: 'Keychain unavailable' } }
     ipc.connectIssueTracker.mockResolvedValue(success(partial))
     const store = useIssueTrackerStore()
-    await store.connect(connection, 'private-test-token')
+    await store.connect(connection, 'private-test-token', '')
     expect(store.recovery).toEqual(partial); expect(store.notice).toBeNull()
     expect(JSON.stringify(store.$state)).not.toContain('private-test-token')
     await store.disconnect(store.recovery!.connection)

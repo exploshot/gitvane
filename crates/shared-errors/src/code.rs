@@ -276,6 +276,7 @@ define_error_codes! {
     Error::ReviewPartiallySubmitted { .. } => "review_partially_submitted", Conflict,
     Error::ReviewDraftCleanupIncomplete { .. } => "review_draft_cleanup_incomplete", Conflict,
     Error::Authentication { .. } => "authentication", Credential,
+    Error::ProviderPermissionDenied { .. } => "provider_permission_denied", Refused,
     Error::Transport { cause: TransportCause::Dns, .. } => "transport_dns", Transport,
     Error::Transport { cause: TransportCause::Unreachable, .. } => "transport_unreachable", Transport,
     Error::Transport { cause: TransportCause::ConnectionRefused, .. } => "transport_connection_refused", Transport,

@@ -94,7 +94,7 @@ export function useIssueIntakeRows(context: IssueIntakeRowsContext) {
       : entry.issue.state
   }
   function sourceLabel(source: IssueSource): string {
-    return source === ISSUE_RELATION_SOURCE_IDS.github ? copy.github : source === ISSUE_RELATION_SOURCE_IDS.gitlab ? copy.gitlab : copy.youtrack
+    return source === ISSUE_RELATION_SOURCE_IDS.github ? copy.github : source === ISSUE_RELATION_SOURCE_IDS.gitlab ? copy.gitlab : source === ISSUE_RELATION_SOURCE_IDS.jira ? copy.jira : copy.youtrack
   }
   function linkedBranches(entry: VisibleIssue): string[] {
     const id = entryId(entry)

@@ -449,7 +449,12 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         ADVISORY_SCHEDULER_ALREADY_MANAGED,
     )?;
     let store_handle = Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
-    app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(&sql_store))));
+    let tracker_service =
+        Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(&sql_store)));
+    app.manage(Arc::new(ngg::issue_tracker_commands::LiveJiraCommandBackend::new(Arc::clone(
+        &tracker_service,
+    ))) as Arc<dyn ngg::issue_tracker_commands::JiraCommandBackend>);
+    app.manage(tracker_service);
     let providers = Arc::new(ngg::provider_commands::ProviderService::new(
         Arc::clone(&sql_store),
         Arc::clone(&sql_store),

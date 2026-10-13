@@ -213,6 +213,7 @@ impl Server {
             connection_id: "test-tracker".into(),
             base_url: format!("https://{host}:{}/youtrack/", self.address.port()),
             label: "Test".into(),
+            source: Default::default(),
         })
         .unwrap();
         let token = ApiToken::new(raw_token).unwrap();
@@ -1210,6 +1211,7 @@ async fn opaque_ids_are_issue_and_connection_scoped_and_registry_is_bounded() {
         connection_id: "another-tracker".into(),
         base_url: format!("https://localhost:{}/youtrack/", server.address.port()),
         label: "Test".into(),
+        source: Default::default(),
     })
     .unwrap();
     let other = TrackerClient::new(other_connection, ApiToken::new(TOKEN).unwrap())

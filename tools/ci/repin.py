@@ -278,8 +278,13 @@ def skip_item(items, index):
     return index
 
 
-def digest(names, package):
-    baseline = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
+def digest(names, package, added=()):
+    added = set(added)
+    baseline = (
+        name for name in names
+        if name not in added
+        and (package != 'git-engine' or not name.startswith('commit_row_actions::'))
+    )
     basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline)
     if not basenames:
         raise ValueError(f'{package}: empty digest population')
@@ -319,14 +324,15 @@ def populate(lane):
         if len(set(names)) != len(names):
             raise ValueError(f'{package}: duplicate test names')
         consolidated[package] = (target, len(names))
-        digests[package] = digest(names, package)
+        digests[package] = digest(names, package, lane.ADDED_TEST_NAMES.get(package, ()))
         all_names[package] = names
         if package in ('ngg', 'workspace-runtime'):
             macos_names = target_tests(source, 'aarch64-apple-darwin', features)
             if not macos_names or len(set(macos_names)) != len(macos_names):
                 raise ValueError(f'{package}/macos: empty or duplicate test names')
             macos_consolidated[package] = len(macos_names)
-            macos_digests[package] = digest(macos_names, package)
+            macos_digests[package] = digest(
+                macos_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
     for package, target, _ in lane.ADDITIONAL_TESTS:
         crate = {'gitvane-daemon': 'daemon'}.get(package, package)
         names = source_tests(ROOT / 'crates' / crate / 'tests' / f'{target}.rs')

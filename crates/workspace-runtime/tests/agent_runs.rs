@@ -3944,6 +3944,26 @@ async fn completed_author_runner_commits_a_changed_tree() {
     assert!(head.tree().expect("author tree").get_name(AUTHOR_CHANGE_FILE).is_some());
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn author_run_starts_from_linked_worktree() {
+    let fixture = microvm_fixture().await;
+    let services = fixture.services.with_runner_for_test(Arc::new(CompletedAuthorRunner));
+    let repository = git2::Repository::open(&fixture.path).expect("main repository");
+    let base = repository.head().expect("HEAD").peel_to_commit().expect("base commit");
+    let linked = fixture._scratch.path().join("linked");
+    repository.worktree("linked", &linked, None).expect("linked worktree");
+    let common = fixture.scope.admit(&fixture.path).expect("main admission").common().to_path_buf();
+    fixture.scope.grant_linked_worktree(&common, &linked).expect("linked grant");
+    let mut author_request = request(&linked);
+    author_request.kind = RunKind::Author;
+    author_request.required_isolation = IsolationClass::MicroVm;
+    author_request.task_ref = format!("{NEW_AUTHOR_PREFIX}{}:{AUTHOR_TITLE}", base.id());
+
+    let artifact = complete_author_run(&services, author_request).await;
+    assert!(matches!(artifact, AuthorArtifact::New { .. }));
+}
+
 #[tokio::test]
 async fn completed_author_leaves_external_refs_unchanged_until_user_publishes() {
     let mut launch = process_config(PROCESS_ARGUMENT);

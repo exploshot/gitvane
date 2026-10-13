@@ -2,14 +2,32 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
+import GcRadio from '@/components/atoms/GcRadio.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
+import GcToggle from '@/components/atoms/GcToggle.vue'
 
 const options = [{ value: 'day', label: 'After 24 hours' }, { value: 'week', label: 'After a week' }] as const
 
 describe('Settings control atoms', () => {
+  it('mounts all optional form-field controls without injection warnings', () => {
+    const warnings: string[] = []
+    const config = { warnHandler: (message: string) => { warnings.push(message) } }
+    const controls = [
+      mount(GcTextInput, { global: { config } }).element,
+      mount(GcSelect, { global: { config } }).element,
+      mount(GcToggle, { props: { id: 'standalone-toggle', checked: false }, global: { config } }).get('input').element,
+      mount(GcCheckbox, { props: { modelValue: false, label: 'Standalone checkbox' }, global: { config } }).element,
+      mount(GcRadio, { props: { value: 'standalone', checked: false }, global: { config } }).element,
+      mount(GcTextarea, { global: { config } }).element,
+    ]
+    expect(controls).toHaveLength(6)
+    for (const control of controls) expect(control.getAttribute('aria-describedby')).toBeNull()
+    expect(warnings).toEqual([])
+  })
+
   it('labels text input, emits edits, and exposes invalid and disabled states', async () => {
     const wrapper = mount(GcTextInput, { props: { modelValue: '', label: 'Search settings', type: 'search', variant: 'settings' } })
     expect(wrapper.attributes('aria-label')).toBe('Search settings')

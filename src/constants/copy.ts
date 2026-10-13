@@ -76,7 +76,6 @@ export const SHELL_COPY = {
   review: 'Pull requests',
   agents: 'Agents',
   search: 'Search repos, branches, PRs…',
-  shortcut: '⌘K',
   settingsUnavailable: 'Settings are not available yet',
   identityUnavailable: 'No user identity connected',
   anonymousInitials: '–',

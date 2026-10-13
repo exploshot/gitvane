@@ -39,6 +39,9 @@ const PREPARE_PLAN = 'Prepare plan'
 const BRANCH_MENU = '.repository-switch-menu'
 const BRANCH_ALERTS = `${BRANCH_MENU} [role="alert"], .repository-switchers [role="alert"]`
 const REPOSITORY_SOURCE_MENU = '[data-ui="menu-button.panel"]'
+const BRANCH_ACTION_MENU = '[data-ui="repo.command.branch-menu"]'
+const NETWORK_ACTION_MENU = '[data-ui="repo.command.overflow"]'
+const HISTORY_SCROLL = '[data-ui="indexed-history-scroll"], [data-ui="history-scroll"]'
 const DROPPED_STEP = 'Removed from resulting history'
 const CONFLICT_PANEL = 'section[aria-label="Resolve conflicts"]'
 const MERGED_TEXT = '[data-merged-editor] [data-merged-text]'
@@ -69,7 +72,20 @@ async function refresh() {
 async function refreshUntilHead(expected) {
   await refresh()
   await browser.$('[data-ui="repo.history"]').click()
+  const history = await browser.$(HISTORY_SCROLL)
+  await history.waitForDisplayed()
+  await browser.execute(element => { element.scrollTop = 0 }, history)
   await browser.$(`[data-commit-row][data-commit-sha="${expected}"]`).waitForExist()
+}
+async function openFixtureRepository() {
+  const open = await browser.$('[data-ui="repo-source.open"]')
+  await open.click()
+  await browser.waitUntil(async () => await open.getAttribute('data-open-result') === 'opened')
+  await browser.$('[data-ui="repo.workspace"]').waitForDisplayed()
+  const graph = await browser.$('[data-repository-surface="graph"]')
+  await graph.waitForDisplayed()
+  if (await graph.getAttribute('aria-selected') !== 'true') await graph.click()
+  await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
 }
 async function scrollToEndAndWheel(selector) {
   const target = await browser.execute((scrollSelector) => {
@@ -169,9 +185,9 @@ async function returnToGraphSurface() {
   if (needsSelection) await browser.$('[data-repository-surface="graph"]').click()
   await browser.$('[data-ui="repo.history"]').waitForDisplayed()
 }
-async function chooseHeaderMenuItem(item) {
-  const inline = await browser.$('[data-ui="repo.command.branch-menu"] button')
-  const menu = await inline.isExisting() ? inline : await browser.$('[data-ui="repo.command.overflow"] button')
+async function chooseHeaderMenuItem(menuSelector, item) {
+  const menu = await browser.$(`${menuSelector} button`)
+  await menu.waitForDisplayed()
   await menu.waitForEnabled()
   await menu.click()
   const entry = await browser.$(`[data-ui="menu-button.panel"] [data-ui="${item}"]`)
@@ -179,7 +195,7 @@ async function chooseHeaderMenuItem(item) {
   await entry.click()
 }
 async function openRebaseMode() {
-  if (!(await browser.$('[data-ui="repo.mode"]').isExisting())) await chooseHeaderMenuItem('repo.branch-menu.rebase')
+  if (!(await browser.$('[data-ui="repo.mode"]').isExisting())) await chooseHeaderMenuItem(BRANCH_ACTION_MENU, 'repo.branch-menu.rebase')
   await browser.$('[data-ui="repo.mode"]').waitForDisplayed()
 }
 async function waitForCommandEnabled(kind) {
@@ -192,7 +208,7 @@ async function waitForCommandEnabled(kind) {
 }
 async function command(kind) {
   const trigger = await browser.$(`[data-ui="repo.command.${kind}"]`)
-  if (!(await trigger.isExisting())) await chooseHeaderMenuItem(`repo.overflow.${kind}`)
+  if (!(await trigger.isExisting())) await chooseHeaderMenuItem(NETWORK_ACTION_MENU, `repo.overflow.${kind}`)
   else if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
   const panel = await browser.$('.command-panel')
   await panel.waitForDisplayed()
@@ -601,8 +617,7 @@ describe('real binary repository workflow', () => {
 
   it('keeps the document fixed after commit list and details reach their ends', async () => {
     const expectedSha = await createShellScrollHistory()
-    await browser.$('[data-ui="repo-source.open"]').click()
-    await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
+    await openFixtureRepository()
     await browser.$('[data-ui="repo.history"]').click()
     const commitRowSelector = `[data-commit-row][data-commit-sha="${expectedSha}"] [data-commit-row-select]`
     await browser.waitUntil(async () => await browser.execute((selector) => {
@@ -634,8 +649,7 @@ describe('real binary repository workflow', () => {
     assert.ok(hunks.length >= MIN_DISTINCT_HUNKS, 'fixture must contain distinct unstaged hunks')
     assert.equal(await git('diff', '--cached', '--', 'story.txt'), '')
 
-    await browser.$('[data-ui="repo-source.open"]').click()
-    await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
+    await openFixtureRepository()
     await browser.$('[data-ui="repo.history"]').click()
     const commitRow = await browser.$('[data-commit-row-select]')
     await commitRow.waitForDisplayed()
@@ -670,6 +684,7 @@ describe('real binary repository workflow', () => {
   it('stages one hunk and commits through real IPC', async () => {
     assert.equal(await git('diff', '--cached', '--', 'story.txt'), '')
     const originalHead = (await git('rev-parse', 'HEAD')).trim()
+    await browser.$('[data-ui="repo.changes"]').click()
     const file = await browser.$(workingTreeRow('unstaged', 'story.txt'))
     await file.waitForDisplayed()
     await file.click()
@@ -1049,9 +1064,9 @@ describe('real binary repository workflow', () => {
     await modal.waitForDisplayed()
     await modal.$('[data-ui="clone-modal.local-url"]').setValue(remote)
     await modal.$('[data-ui="clone-modal.local-destination"]').setValue(destination)
-    await modal.$('[data-ui="clone-modal.local-start"]').click()
+    await browser.$('[data-ui="clone-modal.local-start"]').click()
     await acceptCloneConsent()
-    const open = await modal.$('[data-ui="clone-modal.local-open"]')
+    const open = await browser.$('[data-ui="clone-modal.local-open"]')
     await open.waitForDisplayed()
     assert.equal(await oid(destination), expected)
     assert.equal((await gitAt(destination, 'symbolic-ref', 'HEAD')).trim(), MAIN_REF)
@@ -1068,9 +1083,9 @@ describe('real binary repository workflow', () => {
     await modal.waitForDisplayed()
     await modal.$('[data-ui="clone-modal.local-url"]').setValue(repo)
     await modal.$('[data-ui="clone-modal.local-destination"]').setValue(clone)
-    await modal.$('[data-ui="clone-modal.local-start"]').click()
+    await browser.$('[data-ui="clone-modal.local-start"]').click()
     await acceptCloneConsent()
-    const open = await modal.$('[data-ui="clone-modal.local-open"]')
+    const open = await browser.$('[data-ui="clone-modal.local-open"]')
     await open.waitForDisplayed()
     assert.equal((await gitAt(clone, 'rev-parse', 'HEAD')).trim(), sourceHead)
     assert.equal((await gitAt(clone, 'rev-parse', '--show-toplevel')).trim(), clone)

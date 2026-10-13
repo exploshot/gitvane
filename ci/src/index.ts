@@ -957,7 +957,7 @@ export class Ci {
   }
 
   private async leaseContractsBody(source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'lease_control', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agent-mcp', '--test', 'agent_mcp_integration', '--no-fail-fast'])

@@ -293,7 +293,7 @@ async fn flow_run_status_human_output_names_failed_node_and_reason() {
     let completed_id = shared_types::agent_runtime::AgentRunId::generate()
         .expect("completed execution id")
         .to_hex();
-    let mut completed = sql.get_flow_execution(id).await.expect("failed execution");
+    let mut completed = sql.get_flow_execution(id.clone()).await.expect("failed execution");
     completed.id = completed_id.clone();
     completed.state = FlowExecutionState::Completed;
     completed.current_node_id = "cleanup".to_owned();

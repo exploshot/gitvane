@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import socket
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,56 @@ class AutoScaleIncusTests(unittest.TestCase):
             self.assertIn(f'missing required file: {missing}', output.getvalue())
             runner.assert_not_called()
 
+    def test_combined_runner_accepts_local_incus_socket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('key', 'app', 'live_remote'):
+                path = root / name
+                path.touch(mode=0o700)
+            (root / 'repository').mkdir()
+            (root / 'bundle').mkdir()
+            incus_socket = root / 'incus.socket'
+            args = ['auto_scale.py', '--incus-socket', str(incus_socket),
+                    '--public-key', str(root / 'key'), '--source', '/srv/nixpkgs',
+                    '--fixture-binary', '/srv/e2e_fixtures', '--repository',
+                    str(root / 'repository'), '--app-binary', str(root / 'app'),
+                    '--daemon-bundle', str(root / 'bundle'), '--live-test-binary',
+                    str(root / 'live_remote')]
+            with socket.socket(socket.AF_UNIX) as listener:
+                listener.bind(str(incus_socket))
+                with patch.dict(auto_scale.os.environ, {}, clear=True):
+                    with patch.object(auto_scale, 'require_linux_subreaper_host'):
+                        with patch.object(auto_scale, 'ScaleRunner') as runner:
+                            with patch.object(auto_scale, 'run') as run:
+                                with patch.object(sys, 'argv', args):
+                                    auto_scale.main()
+            selected = runner.call_args.args[0]
+            self.assertIsNone(selected.incus_endpoint)
+            self.assertEqual(selected.incus_socket, incus_socket)
+            run.assert_called_once_with(runner.return_value)
+
+    def test_combined_runner_rejects_missing_local_incus_socket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = root / 'incus.socket'
+            for name in ('key', 'app', 'live_remote'):
+                (root / name).touch(mode=0o700)
+            (root / 'repository').mkdir()
+            (root / 'bundle').mkdir()
+            args = ['auto_scale.py', '--incus-socket', str(missing),
+                    '--public-key', str(root / 'key'), '--source', '/srv/nixpkgs',
+                    '--fixture-binary', '/srv/e2e_fixtures', '--repository',
+                    str(root / 'repository'), '--app-binary', str(root / 'app'),
+                    '--daemon-bundle', str(root / 'bundle'), '--live-test-binary',
+                    str(root / 'live_remote')]
+            with patch.dict(auto_scale.os.environ, {}, clear=True):
+                with patch.object(auto_scale, 'require_linux_subreaper_host'):
+                    with patch.object(sys, 'argv', args), redirect_stderr(io.StringIO()) as output:
+                        with self.assertRaises(SystemExit) as caught:
+                            auto_scale.main()
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn(f'missing local Incus socket: {missing}', output.getvalue())
+
     def test_scale_fixture_uses_read_only_mounts_and_deletes_vm(self):
         client = Mock()
         auto_scale_incus.run(client, 'ssh-ed25519 AAAA fixture',
@@ -175,6 +226,7 @@ class AutoScaleIncusTests(unittest.TestCase):
         runner = object.__new__(auto_scale.ScaleRunner)
         runner.args = Mock(public_key=Mock(), source='/srv/nixpkgs',
                            fixture_binary='/srv/e2e_fixtures', incus_endpoint='https://incus',
+                           incus_socket=Path('/tmp/incus.socket'),
                            incus_ca=Path('/tmp/ca'), incus_cert=Path('/tmp/cert'),
                            incus_key=Path('/tmp/key'))
         runner.args.public_key.read_text.return_value = 'ssh-ed25519 AAAA fixture'
@@ -184,6 +236,23 @@ class AutoScaleIncusTests(unittest.TestCase):
             with patch.object(auto_scale.auto_scale_incus, 'run') as incus_run:
                 runner.fixture()
         self.assertEqual(runner.fixture_identity, identity)
+        client.assert_called_once_with(endpoint='https://incus', ca_file=Path('/tmp/ca'),
+                                       cert_file=Path('/tmp/cert'), key_file=Path('/tmp/key'))
+        incus_run.assert_called_once_with(client.return_value, 'ssh-ed25519 AAAA fixture',
+                                          '/srv/nixpkgs', '/srv/e2e_fixtures', identity)
+
+    def test_combined_runner_uses_local_incus_socket_for_fixture(self):
+        runner = object.__new__(auto_scale.ScaleRunner)
+        runner.args = Mock(public_key=Mock(), source='/srv/nixpkgs',
+                           fixture_binary='/srv/e2e_fixtures', incus_endpoint=None,
+                           incus_socket=Path('/tmp/incus.socket'))
+        runner.args.public_key.read_text.return_value = 'ssh-ed25519 AAAA fixture'
+        identity = {'manifest': {'head': 'a' * 40}, 'refsSha256': 'b' * 64}
+        runner.repository_identity = Mock(return_value=identity)
+        with patch.object(auto_scale, 'IncusClient') as client:
+            with patch.object(auto_scale.auto_scale_incus, 'run') as incus_run:
+                runner.fixture()
+        client.assert_called_once_with(socket_path='/tmp/incus.socket')
         incus_run.assert_called_once_with(client.return_value, 'ssh-ed25519 AAAA fixture',
                                           '/srv/nixpkgs', '/srv/e2e_fixtures', identity)
 

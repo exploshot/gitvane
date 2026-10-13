@@ -93,8 +93,13 @@ provider test and the debug UI scale seek. The provider test confirms a real
 stage path exists before launch and checks its removal after launch. It verifies
 the daemon process exits before guest teardown. The runner then audits guest processes,
 staging directories, and QEMU run state during teardown.
-It retains the QEMU port reservation if cleanup fails. Set the Incus variables
-above, `E2E_SCALE_REPOSITORY` to a local bare repository with a matching
+It retains the QEMU port reservation if cleanup fails. On the Linux Incus host,
+the combined target uses `/var/lib/incus/unix.socket` by default; set
+`INCUS_SOCKET` to another local socket path if needed. Set `INCUS_ENDPOINT`,
+`INCUS_CA`, `INCUS_CERT`, and `INCUS_KEY` only when using a remote HTTPS Incus
+server. Set `E2E_PUBLIC_KEY`, `E2E_INCUS_SOURCE`, and
+`E2E_INCUS_FIXTURE_BINARY` for either connection. Set `E2E_SCALE_REPOSITORY`
+to a local bare repository with a matching
 `gitvane-e2e-fixture.json` manifest and Git references,
 `E2E_APP_BINARY` to a Dagger-built debug QA MCP executable,
 `E2E_DAEMON_BUNDLE` to a release Linux daemon bundle, and

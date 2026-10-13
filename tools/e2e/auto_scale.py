@@ -17,7 +17,7 @@ from pathlib import Path
 
 import auto_scale_incus
 import auto_scale_ui
-from drivers import IncusClient, validate_ssh_key
+from drivers import DEFAULT_INCUS_SOCKET, IncusClient, validate_ssh_key
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -323,8 +323,11 @@ class ScaleRunner:
     def fixture(self):
         self.fixture_identity = self.repository_identity()
         public_key = validate_ssh_key(self.args.public_key.read_text().strip())
-        client = IncusClient(endpoint=self.args.incus_endpoint, ca_file=self.args.incus_ca,
-                             cert_file=self.args.incus_cert, key_file=self.args.incus_key)
+        if self.args.incus_endpoint is None:
+            client = IncusClient(socket_path=str(self.args.incus_socket))
+        else:
+            client = IncusClient(endpoint=self.args.incus_endpoint, ca_file=self.args.incus_ca,
+                                 cert_file=self.args.incus_cert, key_file=self.args.incus_key)
         auto_scale_incus.run(client, public_key, self.args.source, self.args.fixture_binary,
                              self.fixture_identity)
 
@@ -560,6 +563,8 @@ def main():
     require_linux_subreaper_host()
     parser = argparse.ArgumentParser()
     parser.add_argument('--incus-endpoint', default=os.environ.get('INCUS_ENDPOINT'))
+    parser.add_argument('--incus-socket', type=Path,
+                        default=Path(os.environ.get('INCUS_SOCKET', DEFAULT_INCUS_SOCKET)))
     parser.add_argument('--incus-ca', type=Path, default=os.environ.get('INCUS_CA'))
     parser.add_argument('--incus-cert', type=Path, default=os.environ.get('INCUS_CERT'))
     parser.add_argument('--incus-key', type=Path, default=os.environ.get('INCUS_KEY'))
@@ -575,13 +580,21 @@ def main():
     parser.add_argument('--live-test-binary', type=Path,
                         default=os.environ.get('E2E_LIVE_TEST_BINARY', DEFAULT_LIVE_TEST_BINARY))
     args = parser.parse_args()
-    for name in ('incus_endpoint', 'incus_ca', 'incus_cert', 'incus_key',
-                 'public_key', 'source', 'fixture_binary', 'repository',
+    for name in ('public_key', 'source', 'fixture_binary', 'repository',
                  'app_binary', 'daemon_bundle'):
         if getattr(args, name) is None:
             parser.error(f'{name.replace("_", "-")} is required')
-    for path in (args.public_key, args.incus_ca, args.incus_cert, args.incus_key,
-                 args.app_binary, args.live_test_binary):
+    if args.incus_endpoint is None:
+        if not args.incus_socket.is_socket():
+            parser.error(f'missing local Incus socket: {args.incus_socket}')
+    else:
+        for name in ('incus_ca', 'incus_cert', 'incus_key'):
+            if getattr(args, name) is None:
+                parser.error(f'{name.replace("_", "-")} is required')
+    required_files = [args.public_key, args.app_binary, args.live_test_binary]
+    if args.incus_endpoint is not None:
+        required_files.extend((args.incus_ca, args.incus_cert, args.incus_key))
+    for path in required_files:
         if not path.is_file():
             parser.error(f'missing required file: {path}')
     for path in (args.app_binary, args.live_test_binary):

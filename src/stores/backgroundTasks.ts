@@ -105,6 +105,9 @@ function sameSource(left: { kind: BackgroundTaskKind; repoPath: string | null; s
 }
 
 function sameTask(left: BackgroundTask, right: BackgroundTaskStart): boolean {
+  if (left.kind === 'agent-mailbox-refresh' && right.kind === 'agent-mailbox-refresh') {
+    return left.outcome === null && left.identityKey === right.identityKey
+  }
   if (left.job !== null || right.job !== undefined) {
     return left.job !== null && right.job !== undefined
       && left.job.queryKey === right.job.queryKey && left.job.sequence === right.job.sequence
@@ -434,5 +437,19 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, queued, completed, begin, setPhase, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track }
+  async function trackMailboxRefresh(runId: string, revision: number,
+    run: () => Promise<BackgroundTaskOutcome>, isCurrent: () => boolean): Promise<void> {
+    const tracked = track({ kind: 'agent-mailbox-refresh', phase: 'running', subject: String(revision), identityKey: runId },
+      run, { outcome: outcome => isCurrent() ? outcome : TASK_ABANDONED, publishMessage: false })
+    updateMailboxRefreshRevision(runId, revision)
+    await tracked
+  }
+
+  function updateMailboxRefreshRevision(runId: string, revision: number): void {
+    const task = tasks.value.find(candidate => candidate.kind === 'agent-mailbox-refresh'
+      && candidate.identityKey === runId && candidate.outcome === null)
+    if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
+  }
+
+  return { tasks, failures, running, queued, completed, begin, setPhase, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

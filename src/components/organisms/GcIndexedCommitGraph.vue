@@ -53,7 +53,7 @@ const props = defineProps<{
 const insightsEnabled = defineModel<boolean>('enabled', { default: false })
 const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number]; reorder: [drop: HistoryReorderDrop]; insightsStatus: [status: 'off' | 'loading' | 'ready' | 'unavailable' | 'error'] }>()
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha].map(([sha, refs]) => [sha, refs.map(ref => [ref.fullName, ref.targetSha, ref.isHead])]), props.worktrees.map(tree => [tree.path, tree.headOid])]))
-const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'), toRef(props, 'pinnedSha'))
+const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'), toRef(props, 'pinnedSha'), { trackInitialProgress: true })
 const indexedCount = history.indexedCount
 const indexComplete = history.isComplete
 const dateSelection = shallowRef<GraphDateSelection | null>(null)

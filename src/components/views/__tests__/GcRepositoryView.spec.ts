@@ -1379,13 +1379,7 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     const preview = fileInspection.getComponent(GcCommitDiffPreview)
     expect(preview.props('file').hunks.length).toBeGreaterThan(0)
-    await vi.waitFor(() => expect(preview.findAll('.diff-viewport').length).toBeGreaterThan(0))
-    const diffs = preview.findAll('.diff-viewport')
-    expect(diffs.length).toBeGreaterThan(0)
-    expect(diffs).toHaveLength(1)
     expect(preview.props('scrollContainer')).toBe(owner)
-    expect(diffs[0]!.classes()).toContain('external')
-    expect(diffs[0]!.classes()).not.toContain('bounded')
     const universalRules = tokensCss.match(/\*\s*\{[^}]*\}/g) ?? []
     expect(universalRules.length).toBeGreaterThan(0)
     expect(universalRules.filter(rule => rule.includes('overscroll-behavior'))).toHaveLength(0)

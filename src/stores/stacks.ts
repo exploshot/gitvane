@@ -1,4 +1,4 @@
-import { defineStore } from 'pinia'
+import { defineStore, type Pinia } from 'pinia'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
@@ -451,6 +451,7 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 }
 
 const reloadFlights = new WeakMap<object, Map<string, Promise<void>>>()
+const importMessageStores = new WeakMap<object, ReturnType<typeof useMessagesStore>>()
 const overlapListeners = new WeakMap<object, { active: boolean; unlisten?: UnlistenFn }>()
 const overlapDisposeWrapped = new WeakSet<object>()
 const OVERLAP_GENERATION_CHANGED_EVENT = 'worktree-overlap-generation-changed'
@@ -496,7 +497,7 @@ function isStackBranchSummaryList(value: unknown, stack: Stack): value is StackB
     value.every((row) => stack.edges.some((edge) => edge.primary && edge.childBranch === row.branchName && edge.parentBranch === row.parentBranch))
 }
 
-export const useStacksStore = defineStore('stacks', {
+const createStacksStore = defineStore('stacks', {
   state: (): StackStoreState => ({
     overlapGenerations: {},
     repos: {}, revisions: {}, reloading: {}, generations: {}, reconciliationGenerations: {}, branchSummaryGenerations: {}, previewGenerations: {}, joinGenerations: {},
@@ -1623,6 +1624,8 @@ export const useStacksStore = defineStore('stacks', {
     },
     async detectImportable(repoPath: string, source: StackForeignStackSource = ipcForeignStackSource): Promise<void> {
       const state = this.repoState(repoPath)
+      const messages = importMessageStores.get(this)
+      if (messages === undefined) throw new Error('Stack store has no message owner')
       const generation = (this.importDetectionGenerations[repoPath] ?? 0) + 1
       this.importDetectionGenerations[repoPath] = generation
       state.importDetectionBusy = true
@@ -1633,7 +1636,7 @@ export const useStacksStore = defineStore('stacks', {
         const detectionError = failedDetection?.kind === 'failed' ? failedDetection.error : null
         state.importDetectionError = detectionError
         const successfulDetections = detections.filter((detection): detection is ForeignStackDetection => detection.kind !== 'failed')
-        if (detectionError !== null) useMessagesStore().add({
+        if (detectionError !== null) messages.add({
           key: `stack-import-detection:${repoPath}`,
           identity: { kind: 'stack-import', subject: `${repoPath}:detection` },
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: detectionError.message,
@@ -1642,11 +1645,11 @@ export const useStacksStore = defineStore('stacks', {
         for (const detection of successfulDetections) {
           const key = `stack-import-unsupported:${repoPath}:${detection.tool}`
           if (detection.kind === 'importable' || detection.kind === 'nothingImportable') {
-            useMessagesStore().dismissKey(key)
+            messages.dismissKey(key)
             continue
           }
           if (detection.kind !== 'unsupportedVersion') continue
-          useMessagesStore().add({
+          messages.add({
             key,
             identity: { kind: 'stack-import', subject: `${repoPath}:${detection.tool}:unsupported` },
             severity: 'error', source: STACK_COPY.importPreviewHeading,
@@ -1655,7 +1658,7 @@ export const useStacksStore = defineStore('stacks', {
           })
         }
         for (const detection of successfulDetections) if (detection.kind === 'importable') {
-          for (const item of detection.preview.unimportable) useMessagesStore().add({
+          for (const item of detection.preview.unimportable) messages.add({
             key: `stack-import:${repoPath}:${detection.tool}:${item.branchName}:${item.parentBranch ?? ''}`,
             identity: { kind: 'stack-import', subject: `${repoPath}:${detection.tool}:${item.branchName}:${item.parentBranch ?? ''}` },
             severity: 'warning', source: STACK_COPY.importPreviewHeading,
@@ -1682,7 +1685,7 @@ export const useStacksStore = defineStore('stacks', {
         state.pendingImports = []
         this.advanceImportOffer(repoPath)
         state.importDetectionError = toIpcError(reason, STACK_COPY.ipcFailed)
-        useMessagesStore().add({ key: `stack-import-detection:${repoPath}`,
+        messages.add({ key: `stack-import-detection:${repoPath}`,
           identity: { kind: 'stack-import', subject: `${repoPath}:detection` },
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: state.importDetectionError.message,
           detail: state.importDetectionError.code })
@@ -1751,3 +1754,9 @@ export const useStacksStore = defineStore('stacks', {
     },
   },
 })
+
+export function useStacksStore(pinia?: Pinia) {
+  const store = createStacksStore(pinia)
+  importMessageStores.set(store, useMessagesStore(pinia))
+  return store
+}

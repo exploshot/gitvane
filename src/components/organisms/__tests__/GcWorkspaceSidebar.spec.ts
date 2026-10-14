@@ -215,7 +215,9 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(row.attributes('title')).toBeUndefined()
     row.element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
     await flushPromises()
-    expect(document.getElementById(row.attributes('aria-describedby') ?? '')?.textContent).toContain(branch.fullName)
+    const tooltip = wrapper.get('[role="tooltip"]')
+    expect(row.attributes('aria-describedby')).toBe(tooltip.attributes('id'))
+    expect(tooltip.text()).toContain(branch.fullName)
   })
 
   it('truncates long remote names and exposes the full name in the tooltip', async () => {
@@ -232,7 +234,9 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(row.attributes('title')).toBeUndefined()
     row.element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
     await flushPromises()
-    expect(document.getElementById(row.attributes('aria-describedby') ?? '')?.textContent).toContain(branch.fullName)
+    const tooltip = wrapper.get('[role="tooltip"]')
+    expect(row.attributes('aria-describedby')).toBe(tooltip.attributes('id'))
+    expect(tooltip.text()).toContain(branch.fullName)
   })
 
   it('truncates long folder names and keeps the full path in the title', async () => {

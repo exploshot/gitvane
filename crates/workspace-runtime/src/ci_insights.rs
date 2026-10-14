@@ -22,6 +22,7 @@ const TOO_MANY_ATTEMPTS: &str = "CI insight check history exceeds its bound";
 const SUCCESS: &str = "success";
 const FAILURE: &str = "failure";
 const TIMED_OUT: &str = "timedout";
+const SKIPPED: &str = "skipped";
 
 pub fn observe(
     database: &store::StoreHandle,
@@ -175,10 +176,9 @@ fn validate(attempt: &CiCheckAttempt) -> Result<()> {
         || attempt.name.chars().any(char::is_control)
         || !matches!(oid.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
         || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || attempt
-            .started_at_seconds
-            .zip(attempt.completed_at_seconds)
-            .is_some_and(|(start, end)| end < start)
+        || attempt.started_at_seconds.zip(attempt.completed_at_seconds).is_some_and(
+            |(start, end)| end < start && attempt.conclusion.as_deref() != Some(SKIPPED),
+        )
     {
         return Err(Error::Validation { reason: INVALID_ATTEMPT.to_owned() });
     }
@@ -186,6 +186,9 @@ fn validate(attempt: &CiCheckAttempt) -> Result<()> {
 }
 
 fn duration(attempt: &CiCheckAttempt) -> Option<(i64, u64)> {
+    if attempt.conclusion.as_deref() == Some(SKIPPED) {
+        return None;
+    }
     attempt
         .started_at_seconds
         .zip(attempt.completed_at_seconds)

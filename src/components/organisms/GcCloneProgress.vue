@@ -1,31 +1,18 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { REMOTE_CLONE_COPY as copy, REMOTE_CLONE_STAGE_COPY } from '@/constants/remoteClone'
 import type { CloneProgressJob } from '@/stores/remoteClone'
-import type { CloneFailure } from '@/types/generated/bindings'
-import { useMessagesStore } from '@/stores/messages'
 
-const props = defineProps<{ job: CloneProgressJob, failureCopy: Record<CloneFailure, string> }>()
+const props = defineProps<{ job: CloneProgressJob }>()
 const emit = defineEmits<{ cancel: [] }>()
 
 const canShowCancel = computed(() =>
   props.job.status === 'starting' || props.job.status === 'running' || props.job.status === 'cancelling')
 
 const stageLabel = computed(() => (props.job.stage === null ? '' : REMOTE_CLONE_STAGE_COPY[props.job.stage]))
-const messages = useMessagesStore()
-
-watch(() => [props.job.jobId, props.job.status] as const, ([jobId, status]) => {
-  if (status !== 'failed') return
-  const key = `clone:${jobId}`
-  if (messages.items.some(item => item.key === key)) return
-  messages.add({ key, severity: 'error', source: copy.failureSource,
-    text: props.job.failure === null ? copy.startFailed : props.failureCopy[props.job.failure],
-    detail: props.job.failureDetail ?? undefined })
-}, { immediate: true })
-
 const completionMessage = computed(() => {
   if (props.job.status === 'succeeded') return copy.succeeded
   if (props.job.status === 'cancelled') return copy.cancelled

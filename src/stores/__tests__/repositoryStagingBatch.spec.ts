@@ -1,10 +1,13 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { emptyFileStagingBatch } from '@/constants/staging'
+import { emptyFileStagingBatch, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
+import type { IpcError } from '@/types/generated/bindings'
 
 const FIRST_REPO = '/repos/staging-owner'
 const SECOND_REPO = '/repos/staging-other'
@@ -32,6 +35,28 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.restoreAllMocks())
 
 describe('repository staging batches', () => {
+  it('publishes each repository and operation failure while replacing a repeated failure', async () => {
+    const { store, first, second } = tabs()
+    const messages = useMessagesStore()
+    const error = { code: 'git' as const, message: 'Index locked' }
+    const operation = JSON.stringify(['stage', PATHS[0]])
+    const otherOperation = JSON.stringify(['unstage', PATHS[0]])
+    const failed = async () => ({ status: 'error' as const, error })
+    const key = stagingKey('file', PATHS[0])
+
+    expect(await store.mutateStaging(key, failed, first, true, true, operation)).toBe(false)
+    expect(await store.mutateStaging(key, failed, second, true, true, operation)).toBe(false)
+    expect(await store.mutateStaging(key, failed, first, true, true, otherOperation)).toBe(false)
+    expect(messages.items).toHaveLength(3)
+    expect(messages.items.every(item => item.count === 1)).toBe(true)
+
+    expect(await store.mutateStaging(key, failed, first, true, true, operation)).toBe(false)
+    expect(messages.items).toHaveLength(3)
+    expect(messages.items.filter(item => item.failure?.repository === FIRST_REPO)
+      .map(item => item.count).sort()).toEqual([1, 2])
+    expect(messages.items.filter(item => item.failure?.repository === SECOND_REPO)).toHaveLength(1)
+  })
+
   it.each(['stage', 'unstage'] as const)('keeps %s mutations and progress on the originating tab across a switch', async verb => {
     const { store, workspace, first, second } = tabs()
     const pending = deferred()
@@ -48,7 +73,7 @@ describe('repository staging batches', () => {
     pending.complete(true)
     await batch
 
-    expect(mutate.mock.calls).toEqual(PATHS.map(path => [path, verb, first]))
+    expect(mutate.mock.calls).toEqual(PATHS.map(path => [path, verb, first, false]))
     expect(workspace.activeTabId).toBe(second)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
     expect(store.resolveTab(first)?.state.stagingBatch).toEqual(emptyFileStagingBatch())
@@ -67,7 +92,7 @@ describe('repository staging batches', () => {
     await batch
 
     expect(mutate).toHaveBeenCalledTimes(1)
-    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first)
+    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first, false)
     expect(workspace.activeTabId).toBe(second)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
     expect(tasks.tasks).toHaveLength(0)
@@ -84,7 +109,7 @@ describe('repository staging batches', () => {
     await batch
 
     expect(mutate).toHaveBeenCalledTimes(1)
-    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first)
+    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first, false)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
   })
 
@@ -125,5 +150,29 @@ describe('repository staging batches', () => {
     await store.mutateFiles(PATHS, 'unstage')
     expect(mutate).toHaveBeenCalledTimes(1)
     expect(store.stagingBatch).toEqual({ pending: false, progress: null, failures: [{ path: PATHS[0], message: 'Transport unavailable' }] })
+  })
+
+  it('publishes and records one failed batch when its worktree is missing', async () => {
+    const { store, first } = tabs()
+    const error: IpcError = { code: 'repository_not_found', message: 'Worktree is missing' }
+    expect(WORKTREE_MISSING_ERROR_CODES.has(error.code)).toBe(true)
+    const mutate = vi.spyOn(store, 'mutateFile').mockImplementation(async () => {
+      const owner = store.resolveTab(first)
+      if (owner === null) throw new Error('Owner missing')
+      owner.state.stagingError = error
+      return false
+    })
+    const reload = vi.spyOn(store, 'loadWorktrees').mockResolvedValue(undefined)
+
+    await store.mutateFiles(PATHS, 'stage', first)
+
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(reload).toHaveBeenCalledWith(first)
+    expect(store.resolveTab(first)?.state.stagingBatch).toEqual({ pending: false, progress: null,
+      failures: [{ path: PATHS[0], message: error.message }] })
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
   })
 })

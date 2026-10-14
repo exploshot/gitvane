@@ -285,14 +285,14 @@ describe('GcHistoryPurgeWizard', () => {
     const { wrapper, store } = mountWizard()
     expect(wrapper.get('[data-ui="history-purge.rotation"]').classes()).toContain('gc-surface')
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
-    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === HISTORY_PURGE_COPY.rotation)).toHaveLength(1)
     expect(wrapper.find('[data-ui="history-purge.preview"]').exists()).toBe(true)
     await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
     await flushPromises()
     expect(store.step).toBe('preview')
     expect(wrapper.text()).toContain(HISTORY_PURGE_COPY.signatures)
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
-    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === HISTORY_PURGE_COPY.rotation)).toHaveLength(1)
   })
 
   it('requires the typed repository name and a separate finalize confirmation', async () => {
@@ -308,9 +308,12 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
     await flushPromises()
     expect(store.step).toBe('result')
+    for (const text of [HISTORY_PURGE_COPY.backup, HISTORY_PURGE_COPY.forcePushGuidance, HISTORY_PURGE_COPY.finalizeWarning]) {
+      expect(useMessagesStore().items.filter(item => item.text === text)).toHaveLength(1)
+    }
     expect(wrapper.get('[data-ui="history-purge.finalize"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
-    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === HISTORY_PURGE_COPY.rotation)).toHaveLength(1)
     await wrapper.get('[data-ui="history-purge.finalize-confirm"]').setValue(true)
     expect(wrapper.get('[data-ui="history-purge.finalize"]').attributes('disabled')).toBeUndefined()
   })

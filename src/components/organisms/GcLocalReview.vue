@@ -74,12 +74,6 @@ watch(() => [agentReports.value, props.review.record?.revision_oid] as const, ([
 const agentUnavailable = ref<AgentReviewUnavailable | null>(null)
 const agentLoading = ref(false)
 const agentRunning = ref(false)
-watch(() => props.review.advanceError, error => {
-  if (error) messages.add({ key: `local-review:advance:${props.tabId}`, severity: 'error', source: copy.title, text: error })
-})
-watch(() => props.review.mergeError, error => {
-  if (error) messages.add({ key: `local-review:merge:${props.tabId}`, severity: 'error', source: copy.title, text: error })
-})
 useBackgroundStatusTask({ kind: 'component-progress', active: () => agentRunning.value,
   repoPath: () => props.review.identity.repoPath, subject: () => agentCopy.running,
   identityKey: () => props.review.identity.localPullRequestId,
@@ -183,14 +177,10 @@ async function reply(threadId: string): Promise<void> {
   if (body.length === 0) return
   const replied = await localPullRequests.replyThread(props.tabId, threadId, body)
   if (replied && replies[threadId] === submittedBody) replies[threadId] = ''
-  if (props.review.threadsError) messages.add({ key: `local-review:reply:${props.tabId}:${threadId}`,
-    severity: 'error', source: copy.title, text: props.review.threadsError })
 }
 
 async function resolve(threadId: string, resolved: boolean): Promise<void> {
   await localPullRequests.resolveThread(props.tabId, threadId, resolved)
-  if (props.review.threadsError) messages.add({ key: `local-review:resolve:${props.tabId}:${threadId}`,
-    severity: 'error', source: copy.title, text: props.review.threadsError })
 }
 
 async function revise(threadId: string): Promise<void> {

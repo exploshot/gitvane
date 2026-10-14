@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { useMessagesStore } from '@/stores/messages'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), disconnectIssueTracker: vi.fn(), putIssueTrackerBinding: vi.fn(), removeIssueTrackerBinding: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/', source: 'youTrack' as const }
@@ -61,6 +62,32 @@ describe('issue tracker configuration', () => {
     await store.disconnect(connection)
     expect(store.error).toBe('Tracker refused to disconnect')
   })
+  it('publishes every repeated mutation failure to message centre de-duplication', async () => {
+    ipc.disconnectIssueTracker.mockRejectedValue({ code: 'provider', message: 'Tracker refused to disconnect' })
+    const store = useIssueTrackerStore()
+    const messages = useMessagesStore()
+    await store.disconnect(connection)
+    await store.disconnect(connection)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(2)
+  })
+  it('keeps distinct typed failures separate while deduplicating identical attempts', async () => {
+    ipc.disconnectIssueTracker
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Provider refused' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Store refused' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Provider refused' } })
+    const store = useIssueTrackerStore()
+    const messages = useMessagesStore()
+    await store.disconnect(connection)
+    await store.disconnect(connection)
+    await store.disconnect(connection)
+    ipc.connectIssueTracker.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Connect refused' } })
+    await store.connect(connection, 'token', '')
+    expect(messages.items).toHaveLength(3)
+    expect(messages.items.find(item => item.text === 'provider: Provider refused')?.count).toBe(2)
+    expect(messages.items.find(item => item.text === 'store: Store refused')?.count).toBe(1)
+    expect(messages.items.find(item => item.text === 'provider: Connect refused')?.count).toBe(1)
+  })
   it('discards an old repository response instead of activating its prefixes', async () => {
     let finish!: (value: ReturnType<typeof bindingResult>) => void
     ipc.getIssueTrackerBindings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
@@ -111,6 +138,18 @@ describe('issue tracker configuration', () => {
     await store.disconnect(store.recovery!.connection)
     expect(ipc.disconnectIssueTracker).toHaveBeenCalledWith(connection)
     expect(store.recovery).toBeNull()
+  })
+  it('publishes every identical partial connection attempt', async () => {
+    const partial = { kind: 'partial', connection, credentials: 'cleanupUncertain',
+      metadataError: { code: 'store', message: 'Disk full' }, cleanupError: null }
+    ipc.connectIssueTracker.mockResolvedValue(success(partial))
+    const store = useIssueTrackerStore()
+    await store.connect(connection, 'private-test-token', '')
+    await store.connect(connection, 'private-test-token', '')
+    const messages = useMessagesStore()
+    expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(2)
   })
   it('retains recovery identity when cleanup fails and prevents orphaning a second connection', async () => {
     const store = useIssueTrackerStore()

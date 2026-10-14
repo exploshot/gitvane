@@ -36,7 +36,7 @@ import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import { REPOSITORY_HEADER_COMPACT_BELOW_PX } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
-import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -59,16 +59,6 @@ const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadSta
 const {
   integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, rebase, operation, rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected, resolveOperation, continueOperation, abortOperation, selectView,
 } = useRepositoryIntegration()
-watch(() => [repoPath.value, repository.refreshError?.code, repository.refreshError?.message] as const, ([path, code, failure]) => {
-  if (path === null || failure === undefined || code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code)) return
-  messageStore.add({ key: `${path}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure,
-    action: { label: REFRESH_COPY.retry, run: refresh } })
-}, { immediate: true })
-watch(() => branchIntegration.error, failure => {
-  if (failure && (branchIntegration.mergeRequest !== null || branchIntegration.rebaseRequest !== null)) {
-    messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
-  }
-})
 useBackgroundStatusTask({ kind: 'component-progress', active: () => repoPath.value !== null && repository.loadState === 'ready'
   && !repository.remoteEntriesLoaded && repository.remoteEntriesError === null,
   repoPath: () => repoPath.value, subject: () => copy.remoteLoading,

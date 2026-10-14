@@ -43,6 +43,7 @@ import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT, WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_SURFACES, type RepositorySurface } from '@/constants/repositoryView'
@@ -139,6 +140,34 @@ function mountView(attach = false) {
 function viewNotices(toasts: ReturnType<typeof useToastStore>) {
   return toasts.items.filter(toast => toast.key.startsWith('workspace-view:') && toast.key.endsWith(':notice'))
 }
+
+it('publishes a recovered integration worktree open failure once without inline error text', async () => {
+  const request = {
+    sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+    expectedSourceOid: childCommit.sha, expectedTargetOid: rootCommit.sha, operation: 'rebase' as const,
+  }
+  const path = '/recovered-integration'
+  commands.listBranchIntegrationSessions.mockResolvedValueOnce({ status: 'ok', data: [
+    { request, worktreePath: path, sourceWorktreePath: null, pause: null },
+  ] })
+  commands.getWorktreeState.mockResolvedValueOnce({
+    status: 'error', error: { code: 'worktree', message: 'Recovered worktree unavailable' },
+  })
+  const tree = { path, branchName: 'feature', headOid: childCommit.sha,
+    locked: false, lockReason: null, prunable: false }
+  const { store, wrapper, pinia } = mountView()
+  store.$patch({ worktreeRows: [{ worktree: tree, state: null, error: null }] })
+  await flushPromises()
+
+  await wrapper.get('[data-integration-recovered]').trigger('click')
+  await flushPromises()
+
+  const entries = useMessagesStore(pinia).items.filter(item => item.text === 'Recovered worktree unavailable')
+  expect(entries).toHaveLength(1)
+  expect(entries[0]?.count).toBe(1)
+  expect(wrapper.text()).not.toContain('Recovered worktree unavailable')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
 
 it('starts history with a compact search and a resizable persisted-width inspector', () => {
   const { wrapper } = mountView()
@@ -653,12 +682,18 @@ describe('GcRepositoryView', () => {
 
   it('records a refresh failure with Retry in message history', async () => {
     const { store, wrapper, pinia } = mountView()
-    store.$patch({ repoPath: '/repo', refreshState: 'error', refreshError: { code: 'validation', message: REFRESH_COPY.invalid } })
-    await nextTick()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    commands.listBranches.mockResolvedValueOnce({ status: 'error', error: { code: 'validation', message: REFRESH_COPY.invalid } })
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: {} })
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'ok', data: [] })
+    await store.refreshRepository()
+    await flushPromises()
 
-    const message = useMessagesStore(pinia).items.find(item => item.text === REFRESH_COPY.invalid)
+    const published = useMessagesStore(pinia).items.filter(item => item.text === REFRESH_COPY.invalid)
     expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-refresh-state')).toBe('error')
-    expect(message?.action?.label).toBe(REFRESH_COPY.retry)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.action?.label).toBe(BACKGROUND_TASK_COPY.retry)
     expect(wrapper.find('[data-ui="repo.refresh-error"]').exists()).toBe(false)
 
     store.$patch({ refreshState: 'ready', refreshError: null })

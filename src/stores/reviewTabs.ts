@@ -543,6 +543,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (!this.current(id, record, generation)) return
         if (result.status === 'error') { reportCachedOperationFailure(record, result.error.message); return }
         record.receipt = result.data
+        if (result.data.confirmed) useMessagesStore().add({ key: `review-receipt:${id}:${result.data.detail}`,
+          severity: 'info', source: PROVIDER_COPY.title, text: `${PROVIDER_COPY.confirmed} ${result.data.detail}` })
         if (result.data.confirmed && record.drafts[head]?.revision === draft.revision) delete record.drafts[head]
       } catch (error) {
         if (!this.current(id, record, generation)) return

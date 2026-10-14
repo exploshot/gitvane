@@ -20,9 +20,7 @@ import {
 import type { ConflictChoiceKind, ConflictHunkProvenance } from '@/constants/conflict'
 import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
-import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
-import { isSchedulerSaturated } from '@/utils/ipcError'
 import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 
 const props = withDefaults(defineProps<{
@@ -37,25 +35,13 @@ const props = withDefaults(defineProps<{
 }>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, rebaseRequest: null, rebasePause: null, ourLabel: null, theirLabel: null })
 
 const store = useConflictStore()
-const messages = useMessagesStore()
 const {
   conflicts, rows, loadState, error, selectedPath, selectedRow, selectedHunkIndex, choices,
-  mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, submitError, canSubmit,
+  mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, canSubmit,
 } = storeToRefs(store)
-watch(() => submitError.value?.message, failure => {
-  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: CONFLICT_COPY.submitFailed,
-    text: failure, detail: submitError.value?.code })
-}, { immediate: true })
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => loadState.value === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => CONFLICT_COPY.loading,
-  failure: () => isSchedulerSaturated(error.value) ? null : error.value?.message ?? null,
-})
-watch(() => error.value?.message, failure => {
-  if (failure && !messages.items.some(item => item.text === failure)) {
-    messages.add({ key: `${props.repoPath}:conflicts:${failure}`, severity: 'error',
-      source: CONFLICT_COPY.loading, text: failure, detail: error.value?.code })
-  }
 })
 
 const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT

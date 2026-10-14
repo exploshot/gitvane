@@ -17,7 +17,6 @@ import {
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
 import type { PreviewAdapterSnapshot, PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
 const props = withDefaults(defineProps<{
   tabId: string
@@ -46,10 +45,6 @@ const session = computed(() => {
 })
 const repositoryUnavailable = computed(() => state.value?.status.kind === 'unavailable'
   && state.value.status.reason === 'repository')
-watch(repositoryUnavailable, unavailable => {
-  if (unavailable) useMessagesStore().add({ key: `preview:repository:${props.tabId}`,
-    severity: 'error', source: copy.title, text: copy.unavailableReason('repository') })
-})
 const editor = computed({
   get: () => state.value?.draftText ?? '',
   set: (value: string) => { store.editDraft(props.tabId, value) },

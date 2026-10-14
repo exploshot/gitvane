@@ -1,10 +1,12 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, shallowRef } from 'vue'
 
 import { useWorkingFileEditor } from '@/composables/useWorkingFileEditor'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
-import { draftKey, readDraft, resetWorkingFileDrafts } from '@/stores/workingFileDrafts'
+import { discardDraft, draftKey, readDraft, resetWorkingFileDrafts, writeDraft } from '@/stores/workingFileDrafts'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
 const { readWorkingFile } = vi.hoisted(() => ({ readWorkingFile: vi.fn() }))
@@ -33,6 +35,7 @@ function editable(content = ORIGINAL, version = VERSION, path = PATH) {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   resetWorkingFileDrafts()
   readWorkingFile.mockReset()
   readWorkingFile.mockResolvedValue(editable())
@@ -52,6 +55,15 @@ function setup(save = vi.fn<Save>()) {
     },
   }))
   return { repoPath, path, allowed, save, state, wrapper }
+}
+
+function exhaustDraftCapacity(): void {
+  discardDraft(draftKey(REPO, PATH))
+  for (let index = 0; index < SOURCE_EDIT.maximumDrafts; index += 1) {
+    expect(writeDraft(draftKey(REPO, `occupied-${index}.txt`), {
+      content: EDITED, original: ORIGINAL, version: VERSION,
+    })).toBe(true)
+  }
 }
 
 describe('working file editor', () => {
@@ -184,6 +196,54 @@ describe('working file editor', () => {
     await second.state.openEditor()
     expect(second.state.content.value).toBe(EDITED)
     expect(second.state.dirty.value).toBe(true)
+  })
+
+  it('publishes a navigation retention failure once', async () => {
+    const { state, path, wrapper } = setup()
+    await state.openEditor()
+    state.update(EDITED)
+    exhaustDraftCapacity()
+    path.value = 'next.txt'
+    wrapper.unmount()
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.text).toBe(SOURCE_EDIT_COPY.draftLimit)
+    expect(messages.items[0]?.count).toBe(1)
+  })
+
+  it('publishes an edit retention failure once at the edit attempt', async () => {
+    const { state } = setup()
+    await state.openEditor()
+    state.update(EDITED)
+    exhaustDraftCapacity()
+    state.update(NEWER)
+    const messages = useMessagesStore()
+    expect(state.error.value).toBe(SOURCE_EDIT_COPY.draftLimit)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+  })
+
+  it('records a failed save without publishing its retention failure', async () => {
+    const save = vi.fn<Save>().mockResolvedValue(STALE)
+    const { state } = setup(save)
+    await state.openEditor()
+    state.update(EDITED)
+    exhaustDraftCapacity()
+    await state.submit()
+    expect(state.error.value).toBe(SOURCE_EDIT_COPY.stale)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('publishes a disposal retention failure once', async () => {
+    const { state, wrapper } = setup()
+    await state.openEditor()
+    state.update(EDITED)
+    exhaustDraftCapacity()
+    wrapper.unmount()
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.text).toBe(SOURCE_EDIT_COPY.draftLimit)
+    expect(messages.items[0]?.count).toBe(1)
   })
 
   it('retains the draft when the file changed on disk and refuses to adopt the new content', async () => {

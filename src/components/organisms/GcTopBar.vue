@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcSurface from '@/components/atoms/GcSurface.vue'
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
@@ -20,16 +20,13 @@ import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 
-const { openRepository, opening, error, openResult } = useOpenRepository()
+const { openRepository, opening, openResult } = useOpenRepository()
 const messages = useMessagesStore()
 const shell = useShellStore()
 const { canGoBack, canGoForward } = storeToRefs(shell)
 function reportWindowFailure(failure: string): void {
   messages.add({ key: `window:${failure}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
 }
-watch(error, failure => {
-  if (failure) messages.add({ key: `open-repository:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
-})
 const openButton = ref<InstanceType<typeof GcButton> | null>(null)
 const remoteConnectDialog = ref<InstanceType<typeof GcRemoteConnectDialog> | null>(null)
 const cloneModal = ref<InstanceType<typeof GcCloneModal> | null>(null)

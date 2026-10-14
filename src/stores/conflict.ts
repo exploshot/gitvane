@@ -8,6 +8,7 @@ import { CONFLICT_COPY, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_STEP } from '@/const
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
+import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict, RebasePause } from '@/types/generated/bindings'
 
 interface ConflictAdmission {
@@ -15,6 +16,11 @@ interface ConflictAdmission {
   sourceWorktreePath: string | null
   request: BranchIntegrationRequest
   pause: RebasePause | null
+}
+
+function publishConflictFailure(repoPath: string | null, error: IpcError, source: string): void {
+  useMessagesStore().add({ key: `${repoPath}:${source}:${error.code}`, severity: 'error',
+    source, text: error.message, detail: error.code })
 }
 
 interface ConflictTabState {
@@ -287,11 +293,13 @@ export const useConflictStore = defineStore('conflict', {
         if (result.status === 'error') {
           live.state.loadState = 'error'
           live.state.error = result.error
+          publishConflictFailure(repoPath, result.error, CONFLICT_COPY.loading)
           return
         }
         if (!isMergeConflictArray(result.data)) {
           live.state.loadState = 'error'
           live.state.error = { code: 'validation', message: CONFLICT_COPY.invalid }
+          publishConflictFailure(repoPath, live.state.error, CONFLICT_COPY.loading)
           return
         }
         live.state.conflicts = result.data
@@ -302,6 +310,7 @@ export const useConflictStore = defineStore('conflict', {
         if (live === null || generation !== live.handles.generation) return
         live.state.loadState = 'error'
         live.state.error = conflictError(reason)
+        publishConflictFailure(repoPath, live.state.error, CONFLICT_COPY.loading)
       }
     },
     rowFor(path: string, tabId: TabId | null = null): ConflictRow | null {
@@ -400,6 +409,7 @@ export const useConflictStore = defineStore('conflict', {
           code: 'validation',
           message: repoPath === null ? CONFLICT_COPY.noRepository : CONFLICT_COPY.incomplete,
         }
+        publishConflictFailure(repoPath, tab.state.submitError, CONFLICT_COPY.submitFailed)
         return false
       }
       const generation = tab.handles.generation
@@ -413,6 +423,7 @@ export const useConflictStore = defineStore('conflict', {
         if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') {
           live.state.submitError = result.error
+          publishConflictFailure(repoPath, result.error, CONFLICT_COPY.submitFailed)
           return false
         }
         live.state.submitting = false
@@ -422,6 +433,7 @@ export const useConflictStore = defineStore('conflict', {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
         live.state.submitError = conflictError(reason)
+        publishConflictFailure(repoPath, live.state.submitError, CONFLICT_COPY.submitFailed)
         return false
       } finally {
         const live = this.resolveTab(scope)

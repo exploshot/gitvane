@@ -2,8 +2,9 @@ import { defineStore } from 'pinia'
 
 import { applyCloneUpdate, buildCloneRequest, TERMINAL_STATUSES } from '@/stores/cloneShared'
 import { toIpcError } from '@/utils/ipcError'
-import { CLONE_REMOTE_CONNECT_RETURN_INTENT } from '@/constants/clone'
-import { REMOTE_CLONE_COPY } from '@/constants/remoteClone'
+import { CLONE_MODAL_COPY, CLONE_REMOTE_CONNECT_RETURN_INTENT } from '@/constants/clone'
+import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError } from '@/types/generated/bindings'
 
@@ -12,8 +13,7 @@ export const MAX_PENDING_REMOTE_FRAMES_PER_JOB = 16
 export const MAX_PENDING_REMOTE_JOB_IDS = 8
 export const MAX_RETAINED_TERMINAL_REMOTE_JOBS = 32
 
-// see NGG-335: the shape GcCloneProgress.vue renders, shared by the remote
-// (session/incarnation-scoped) and local (single-host) clone job records.
+// see NGG-335
 export interface CloneProgressJob {
   jobId: string
   url: string
@@ -61,6 +61,21 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     },
   },
   actions: {
+    reportStartFailure(error: IpcError): void {
+      this.startError = error
+      useMessagesStore().add({ key: 'clone:remote-start', severity: 'error', source: CLONE_MODAL_COPY.title,
+        text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
+    },
+    reportCancelFailure(jobId: string, error: IpcError): void {
+      this.cancelErrors[jobId] = error
+      useMessagesStore().add({ key: `clone:remote:${jobId}:cancel`, severity: 'error',
+        source: CLONE_MODAL_COPY.title, text: error.message })
+    },
+    reportJobFailure(job: CloneJobRecord): void {
+      useMessagesStore().add({ key: `clone:remote:${job.jobId}`, severity: 'error', source: REMOTE_CLONE_COPY.failureSource,
+        text: job.failure === null ? REMOTE_CLONE_COPY.startFailed : REMOTE_CLONE_FAILURE_COPY[job.failure],
+        detail: job.failureDetail ?? undefined })
+    },
     requestRemoteConnectReturn(): void {
       this.remoteConnectReturnIntent = CLONE_REMOTE_CONNECT_RETURN_INTENT
     },
@@ -78,7 +93,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       try {
         const result = await commands.startRemoteClone(sessionId, incarnation, buildCloneRequest(draft))
         if (result.status === 'error') {
-          this.startError = result.error
+          this.reportStartFailure(result.error)
           return null
         }
         const jobId = result.data.jobId
@@ -99,7 +114,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         }
         return jobId
       } catch (reason: unknown) {
-        this.startError = toIpcError(reason, String(reason))
+        this.reportStartFailure(toIpcError(reason, String(reason)))
         return null
       } finally {
         this.pendingFrames = {}
@@ -115,22 +130,20 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       this.cancelling[jobId] = true
       try {
         const result = await commands.cancelRemoteClone(job.sessionId, job.incarnation, jobId)
+        if (this.jobs[jobId] !== job || TERMINAL_STATUSES.includes(job.status)) return false
         if (result.status === 'error') {
-          if (this.jobs[jobId] === job) this.cancelErrors[jobId] = result.error
+          this.reportCancelFailure(jobId, result.error)
           return false
         }
         if (!result.data.accepted) {
-          if (this.jobs[jobId] === job) {
-            this.cancelErrors[jobId] = { code: 'ipc', message: REMOTE_CLONE_COPY.cancelFailed }
-          }
+          this.reportCancelFailure(jobId, { code: 'ipc', message: REMOTE_CLONE_COPY.cancelFailed })
           return false
         }
         if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
         return true
       } catch (reason: unknown) {
-        if (this.jobs[jobId] === job) {
-          this.cancelErrors[jobId] = toIpcError(reason, REMOTE_CLONE_COPY.cancelFailed)
-        }
+        if (this.jobs[jobId] !== job || TERMINAL_STATUSES.includes(job.status)) return false
+        this.reportCancelFailure(jobId, toIpcError(reason, REMOTE_CLONE_COPY.cancelFailed))
         return false
       } finally {
         delete this.cancelling[jobId]
@@ -155,6 +168,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       job.lastSequence = sequence
       applyCloneUpdate(job, frame.update)
       if (TERMINAL_STATUSES.includes(job.status)) {
+        if (job.status === 'failed') this.reportJobFailure(job)
         delete this.jobs[job.jobId]
         this.jobs[job.jobId] = job
         this.pruneTerminalJobs()

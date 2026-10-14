@@ -39,8 +39,9 @@ async function inspectIntegrationConflicts(path: string, sourceWorktreePath: str
     integrationConflictPath.value = path
     integrationConflictSourcePath.value = sourceWorktreePath
   } else if (path !== parent && repository.worktreeRows.some(row => row.worktree.path === path)) {
-    const failure = await navigation.openWorktree(parent, path)
-    if (failure !== null) { branchIntegration.error = failure.message; return }
+    const failure = await repository.openWorktreeWithNavigation(parent, path,
+      () => navigation.openWorktree(parent, path))
+    if (failure !== null) return
     integrationConflictPath.value = null
     integrationConflictSourcePath.value = null
   } else {

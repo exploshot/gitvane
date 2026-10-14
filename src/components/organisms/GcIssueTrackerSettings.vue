@@ -7,20 +7,10 @@ import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_LIMITS as limits } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
-import { useMessagesStore } from '@/stores/messages'
 import type { TrackerConnection } from '@/types/generated/bindings'
 const tracker = useIssueTrackerStore()
-const messages = useMessagesStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => tracker.loading || tracker.pending,
-  repoPath: () => tracker.repoPath, subject: () => copy.loading, failure: () => tracker.error })
-watch(() => tracker.error, error => {
-  if (error) messages.add({ key: 'issue-tracker:error', severity: 'error', source: copy.title, text: error })
-})
-watch(() => tracker.recovery, recovery => {
-  if (recovery) messages.add({ key: `issue-tracker:partial:${recovery.connection.connectionId}`,
-    severity: 'warning', source: copy.title, text: copy.partial,
-    detail: recovery.metadataError?.message ?? recovery.cleanupError?.message })
-})
+  repoPath: () => tracker.repoPath, subject: () => copy.loading })
 const selectedId = ref('')
 const label = ref('')
 const baseUrl = ref('')
@@ -60,12 +50,6 @@ watch(() => [tracker.bindings, tracker.connections, tracker.loading], () => {
 async function connect(): Promise<void> {
   const secret = token.value
   token.value = ''
-  if (!label.value.trim() || !baseUrl.value.trim() || !secret.trim()) {
-    messages.add({ key: 'issue-tracker:validation', severity: 'error', source: copy.title, text: copy.required }); return
-  }
-  if (source.value === 'jira' && !email.value.trim()) {
-    messages.add({ key: 'issue-tracker:email', severity: 'error', source: copy.title, text: copy.emailRequired }); return
-  }
   const connection = { connectionId: selectedId.value || crypto.randomUUID(), label: label.value.trim(), baseUrl: baseUrl.value.trim(), source: source.value }
   await tracker.connect(connection, secret, email.value.trim())
   if (tracker.recovery?.connection.connectionId === connection.connectionId) edit(tracker.recovery.connection)
@@ -74,9 +58,6 @@ function prefixes(connectionId: string): void {
   const text = prefixDrafts.value[connectionId]
   if (text === undefined) return
   const keys = text.split(',').map(prefix => prefix.trim())
-  if (keys.some(prefix => !prefix) || new Set(keys).size !== keys.length) {
-    messages.add({ key: 'issue-tracker:prefixes', severity: 'error', source: copy.title, text: copy.invalidPrefixes }); return
-  }
   void tracker.savePrefixes(connectionId, keys)
 }
 </script>

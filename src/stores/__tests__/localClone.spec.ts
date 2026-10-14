@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
 
 import type { LocalCloneProgressEvent } from '@/types/generated/bindings'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({
   startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
@@ -14,6 +15,7 @@ vi.mock('@/composables/useRecentRepositories', () => ({ useRecentRepositories: (
 const { MAX_PENDING_EVENTS_PER_JOB, MAX_PENDING_JOB_IDS, MAX_RETAINED_TERMINAL_JOBS, useLocalCloneStore } = await import('@/stores/localClone')
 
 const JOB = 'local-clone-fixture-one'
+const OTHER_JOB = 'local-clone-fixture-two'
 const DRAFT = { url: 'https://example.com/org/repo.git', destination: '/srv/repo' }
 
 function event(overrides: Partial<LocalCloneProgressEvent> = {}): LocalCloneProgressEvent {
@@ -166,6 +168,33 @@ describe('useLocalCloneStore startClone', () => {
 })
 
 describe('useLocalCloneStore cancelClone', () => {
+  it('publishes cancellation and completion failures for both running jobs', async () => {
+    commands.startLocalClone
+      .mockResolvedValueOnce({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+      .mockResolvedValueOnce({ status: 'ok', data: { jobId: OTHER_JOB, destination: DRAFT.destination } })
+    const cancellation = { code: 'git', message: 'Cancellation failed' }
+    commands.cancelLocalClone.mockResolvedValue({ status: 'error', error: cancellation })
+    const store = useLocalCloneStore()
+    expect(await store.startClone(DRAFT)).toBe(JOB)
+    expect(await store.startClone(DRAFT)).toBe(OTHER_JOB)
+    expect(Object.values(store.jobs)).toHaveLength(2)
+
+    expect(await store.cancelClone(JOB)).toBe(false)
+    expect(await store.cancelClone(OTHER_JOB)).toBe(false)
+    for (const jobId of [JOB, OTHER_JOB]) {
+      store.applyProgressEvent(event({ jobId, update: { kind: 'finished', value: {
+        type: 'failed', failure: 'destinationConflict', detail: 'destination exists',
+      } } }))
+    }
+
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(4)
+    for (const jobId of [JOB, OTHER_JOB]) {
+      expect(messages.filter(item => item.key === `clone:local:${jobId}:cancel` && item.count === 1)).toHaveLength(1)
+      expect(messages.filter(item => item.key === `clone:local:${jobId}` && item.count === 1)).toHaveLength(1)
+    }
+  })
+
   it('retains a rejected cancellation message for the modal', async () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     commands.cancelLocalClone.mockRejectedValue({ code: 'git', message: 'Local cancellation timed out' })
@@ -195,8 +224,45 @@ describe('useLocalCloneStore cancelClone', () => {
     const cancelPromise = store.cancelClone(JOB)
     store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } } }))
     resolveCancel({ status: 'ok', data: { jobId: JOB, accepted: true } })
-    expect(await cancelPromise).toBe(true)
+    expect(await cancelPromise).toBe(false)
     expect(store.jobFor(JOB)?.status).toBe('succeeded')
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each(['terminal', 'replaced'] as const)('ignores a late %s cancellation refusal', async state => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    let resolveCancel: (value: { status: 'ok'; data: { jobId: string; accepted: boolean } }) => void = () => {}
+    commands.cancelLocalClone.mockImplementation(() => new Promise(resolve => { resolveCancel = resolve }))
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    const cancelPromise = store.cancelClone(JOB)
+    if (state === 'terminal') {
+      store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'cancelled' } } }))
+    } else {
+      const job = store.jobFor(JOB)
+      if (job === null) throw new Error('Clone job missing')
+      store.jobs[JOB] = { ...job }
+    }
+    resolveCancel({ status: 'ok', data: { jobId: JOB, accepted: false } })
+
+    expect(await cancelPromise).toBe(false)
+    expect(store.cancelErrorFor(JOB)).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('ignores a cancellation rejection after the job finishes', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    let rejectCancel: (reason: unknown) => void = () => {}
+    commands.cancelLocalClone.mockImplementation(() => new Promise((_resolve, reject) => { rejectCancel = reject }))
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    const pending = store.cancelClone(JOB)
+    store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'cancelled' } } }))
+    rejectCancel({ code: 'git', message: 'Late cancellation failure' })
+
+    expect(await pending).toBe(false)
+    expect(store.cancelErrorFor(JOB)).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('leaves the job unchanged when the backend rejects the cancel request', async () => {

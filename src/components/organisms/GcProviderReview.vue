@@ -60,10 +60,6 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => {
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const agentBus = useAgentBusStore()
 const messages = useMessagesStore()
-watch(() => props.receipt, value => {
-  if (value?.confirmed) messages.add({ key: `review-receipt:${props.id}:${value.detail}`, severity: 'info', source: copy.title,
-    text: `${copy.confirmed} ${value.detail}` })
-})
 const shell = useShellStore()
 async function openAgentThread(group: { key: string; comments: readonly ProviderReviewComment[] }): Promise<void> {
   const reviewRef = `${props.detail.request.webUrl}#thread=${group.key}`

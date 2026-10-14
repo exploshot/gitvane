@@ -55,6 +55,12 @@ function publishCheckFailure(review: LocalReviewState, subject: string, message:
     severity: 'error', source: LOCAL_PULL_REQUEST_COPY.checks, text: message, detail })
 }
 
+function publishReviewFailure(tabId: string, action: 'advance' | 'merge' | 'reply' | 'resolve', message: string,
+  threadId: string | null = null): void {
+  useMessagesStore().add({ key: `local-review:${action}:${tabId}${threadId === null ? '' : `:${threadId}`}`,
+    severity: 'error', source: LOCAL_PULL_REQUEST_COPY.title, text: message })
+}
+
 function publishCheckRunFailures(review: LocalReviewState, run: LocalCheckRun): void {
   for (const check of run.checks) {
     if (check.status.kind === 'Passed') continue
@@ -456,17 +462,21 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (result.status === 'error') {
           review.threadsError = result.error.message
+          publishReviewFailure(tabId, 'reply', review.threadsError, threadId)
           return false
         }
         if (result.data.kind === 'refused') {
           review.threadsError = localReviewThreadRefusal(result.data.reason)
+          publishReviewFailure(tabId, 'reply', review.threadsError, threadId)
           return false
         }
         this.applyThreadMutation(review, result.data.result)
         review.threadsError = result.data.result.projectionFailure?.detail ?? null
+        if (review.threadsError !== null) publishReviewFailure(tabId, 'reply', review.threadsError, threadId)
         return true
       } catch (reason: unknown) {
         review.threadsError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        publishReviewFailure(tabId, 'reply', review.threadsError, threadId)
         return false
       }
     },
@@ -484,17 +494,21 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (result.status === 'error') {
           review.threadsError = result.error.message
+          publishReviewFailure(tabId, 'resolve', review.threadsError, threadId)
           return false
         }
         if (result.data.kind === 'refused') {
           review.threadsError = localReviewThreadRefusal(result.data.reason)
+          publishReviewFailure(tabId, 'resolve', review.threadsError, threadId)
           return false
         }
         this.applyThreadMutation(review, result.data.result)
         review.threadsError = result.data.result.projectionFailure?.detail ?? null
+        if (review.threadsError !== null) publishReviewFailure(tabId, 'resolve', review.threadsError, threadId)
         return true
       } catch (reason: unknown) {
         review.threadsError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        publishReviewFailure(tabId, 'resolve', review.threadsError, threadId)
         return false
       }
     },
@@ -592,9 +606,14 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           expected_revision_oid: review.record.revision_oid,
           head: branchSource(headRef.trim()),
         })
-        if (result.status === 'error') { review.advanceError = result.error.message; return false }
+        if (result.status === 'error') {
+          review.advanceError = result.error.message
+          publishReviewFailure(tabId, 'advance', review.advanceError)
+          return false
+        }
         if (result.data.kind === 'Refused') {
           review.advanceError = localPullRequestAdvanceRefusal(result.data.data.reason)
+          publishReviewFailure(tabId, 'advance', review.advanceError)
           return false
         }
         const advanced = result.data.data.record
@@ -607,6 +626,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return true
       } catch (reason: unknown) {
         review.advanceError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.advanceFailed)
+        publishReviewFailure(tabId, 'advance', review.advanceError)
         return false
       } finally {
         review.advancePending = false
@@ -635,11 +655,13 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (result.status === 'error') {
           review.mergeError = result.error.message
+          publishReviewFailure(tabId, 'merge', review.mergeError)
           return false
         }
         if (result.data.kind === 'Refused') {
           review.mergeRefusal = result.data.data.reason
           review.mergeError = localMergeRefusal(result.data.data.reason)
+          publishReviewFailure(tabId, 'merge', review.mergeError)
           return false
         }
         const closed: LocalPullRequestRecord = { ...review.record, state: 'closed' }
@@ -648,6 +670,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return true
       } catch (reason: unknown) {
         review.mergeError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        publishReviewFailure(tabId, 'merge', review.mergeError)
         return false
       } finally {
         review.mergePending = false

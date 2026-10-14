@@ -8,6 +8,7 @@ import {
   canOpenDraft, discardDraft, draftKey, readDraft, releaseDraft, workingFileDraftCount, writeDraft,
 } from '@/stores/workingFileDrafts'
 import { commands } from '@/api/ipcCommands'
+import { useMessagesStore } from '@/stores/messages'
 import type {
   IpcError, WorkingFileRead, WorkingFileSave, WorkingFileVersion,
 } from '@/types/generated/bindings'
@@ -18,7 +19,7 @@ const RETAIN_COPY: Record<string, string> = {
   working_file_stale: SOURCE_EDIT_COPY.stale,
   working_file_published: SOURCE_EDIT_COPY.published,
 }
-
+type RetainOrigin = 'edit' | 'navigation' | 'disposal' | 'save'
 export type SourceEditPhase = 'closed' | 'loading' | 'editing' | 'saving' | 'unavailable'
 
 export type SaveWorkingFile = (
@@ -74,6 +75,7 @@ export function useWorkingFileEditor(
   const version = shallowRef<WorkingFileVersion | null>(null)
   const original = ref('')
   const stale = ref(false)
+  const messages = useMessagesStore()
   let activeKey: string | null = null
   let generation = 0
 
@@ -81,19 +83,33 @@ export function useWorkingFileEditor(
   const dirty = computed(() => version.value !== null && content.value !== original.value)
   const draftCount = computed(() => workingFileDraftCount())
 
-  function retain(): void {
-    if (activeKey === null || version.value === null) return
+  function publishFailure(message: string): void {
+    error.value = message
+    messages.add({
+      key: JSON.stringify([repoPath.value, path.value, 'editor', message]),
+      severity: 'error', source: SOURCE_EDIT_COPY.label, text: message,
+    })
+  }
+
+  function retain(origin: RetainOrigin): string | null {
+    if (activeKey === null || version.value === null) return null
     if (content.value === original.value) {
       discardDraft(activeKey)
-      return
+      return null
     }
+    let failure: string | null = null
     if (byteLength(content.value) > SOURCE_EDIT.maximumBytes) {
       discardDraft(activeKey)
-      error.value = SOURCE_EDIT_COPY.tooLarge
-      return
+      failure = SOURCE_EDIT_COPY.tooLarge
+    } else {
+      const draft = { content: content.value, original: original.value, version: version.value }
+      if (!writeDraft(activeKey, draft)) failure = SOURCE_EDIT_COPY.draftLimit
     }
-    const draft = { content: content.value, original: original.value, version: version.value }
-    if (!writeDraft(activeKey, draft)) error.value = SOURCE_EDIT_COPY.draftLimit
+    if (failure !== null) {
+      error.value = failure
+      if (origin === 'edit') publishFailure(failure)
+    }
+    return failure
   }
 
   function clear(next: SourceEditPhase): void {
@@ -109,7 +125,8 @@ export function useWorkingFileEditor(
 
   function detach(): void {
     if (phase.value === 'closed') return
-    retain()
+    const failure = retain('navigation')
+    if (failure !== null) publishFailure(failure)
     clear('closed')
   }
 
@@ -127,7 +144,7 @@ export function useWorkingFileEditor(
     const key = draftKey(repo, file)
     if (!canOpenDraft(key)) {
       clear('unavailable')
-      error.value = SOURCE_EDIT_COPY.draftLimit
+      publishFailure(SOURCE_EDIT_COPY.draftLimit)
       return
     }
     clear('loading')
@@ -137,19 +154,19 @@ export function useWorkingFileEditor(
       const result = await commands.readWorkingFile(repo, file)
       if (request !== generation) return
       if (result.status === 'error') {
-        error.value = result.error.message
+        publishFailure(result.error.message)
         phase.value = 'unavailable'
         return
       }
       const data: unknown = result.data
       if (!isWorkingFileRead(data, file)) {
-        error.value = SOURCE_EDIT_COPY.invalid
+        publishFailure(SOURCE_EDIT_COPY.invalid)
         phase.value = 'unavailable'
         return
       }
       const draft = readDraft(key)
       if (data.kind === 'unavailable') {
-        error.value = SOURCE_UNAVAILABLE_COPY[data.reason]
+        publishFailure(SOURCE_UNAVAILABLE_COPY[data.reason])
         if (draft === undefined) {
           phase.value = 'unavailable'
         } else {
@@ -164,10 +181,10 @@ export function useWorkingFileEditor(
       }
       adopt(draft.content, draft.original, draft.version)
       stale.value = true
-      error.value = SOURCE_EDIT_COPY.stale
+      publishFailure(SOURCE_EDIT_COPY.stale)
     } catch (reason: unknown) {
       if (request !== generation) return
-      error.value = errorMessage(reason, SOURCE_EDIT_COPY.failed)
+      publishFailure(errorMessage(reason, SOURCE_EDIT_COPY.failed))
       phase.value = 'unavailable'
     }
   }
@@ -181,12 +198,12 @@ export function useWorkingFileEditor(
   function update(next: string): void {
     if (phase.value !== 'editing') return
     if (byteLength(next) > SOURCE_EDIT.maximumBytes) {
-      error.value = SOURCE_EDIT_COPY.tooLarge
+      publishFailure(SOURCE_EDIT_COPY.tooLarge)
       return
     }
     content.value = next
     if (!stale.value) error.value = null
-    retain()
+    retain('edit')
   }
 
   function cancelEditor(): void {
@@ -205,7 +222,7 @@ export function useWorkingFileEditor(
     if (phase.value !== 'editing' || file === null || current === null || key === null) return
     if (!editable.value || !dirty.value) return
     if (byteLength(content.value) > SOURCE_EDIT.maximumBytes) {
-      error.value = SOURCE_EDIT_COPY.tooLarge
+      publishFailure(SOURCE_EDIT_COPY.tooLarge)
       return
     }
     const request = ++generation
@@ -228,13 +245,16 @@ export function useWorkingFileEditor(
     }
     phase.value = 'editing'
     stale.value = failure !== null && Object.hasOwn(RETAIN_COPY, failure.code)
-    retain()
+    retain('save')
     error.value = failureMessage(failure)
   }
 
   const identity = computed(() => JSON.stringify([repoPath.value, path.value, editable.value]))
   watch(identity, () => { detach() }, { flush: 'sync' })
-  onScopeDispose(() => { retain() })
+  onScopeDispose(() => {
+    const failure = retain('disposal')
+    if (failure !== null) publishFailure(failure)
+  })
 
   return {
     phase, content, error, version, dirty, busy, stale, draftCount,

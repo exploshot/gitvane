@@ -1,5 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
+import { PREVIEW_COPY, PREVIEW_PANEL_DEFAULT_WIDTH_PX } from '@/constants/preview'
+import { useMessagesStore } from '@/stores/messages'
 import { PreviewApiError } from '@/api/preview'
 import { transitionPreviewStatus, usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -20,6 +24,7 @@ const api = vi.hoisted(() => ({
   getPreviewSession: vi.fn(),
   startPreview: vi.fn(),
   stopPreview: vi.fn(),
+  nextPreviewWebviewOwner: vi.fn().mockReturnValue(1),
 }))
 vi.mock('@/api/preview', () => api)
 
@@ -124,6 +129,7 @@ function session(generation: number): PreviewSession {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  api.nextPreviewWebviewOwner.mockReturnValue(1)
   api.resolvePreviewIdentity.mockResolvedValue({ kind: 'identity', value: identity })
   api.getPreviewConfiguration.mockResolvedValue({ kind: 'settings', value: settings })
   api.readPreviewConfigurationSource.mockResolvedValue({ kind: 'draft', value: { source: 'detected', context: { branchName: null, worktreeIdentity: null }, layers: [], proposal: settings.proposal } })
@@ -137,6 +143,18 @@ beforeEach(() => {
 })
 
 describe('preview store', () => {
+  it('publishes one repository loss message with the full preview consumer mounted', async () => {
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    const wrapper = mount(GcPreviewPanel, { props: { tabId: TAB, repositoryPath: REPOSITORY,
+      pullRequestId: PULL_REQUEST, revision: REVISION, width: PREVIEW_PANEL_DEFAULT_WIDTH_PX } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.unavailableReason('repository'))).toHaveLength(1)
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'unavailable', value: 'repository' })
+    await usePreviewStore().open(TAB, REPOSITORY, PULL_REQUEST, REVISION, true)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(2)
+    wrapper.unmount()
+  })
   it('stops a known guest after a repository lookup becomes unavailable', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

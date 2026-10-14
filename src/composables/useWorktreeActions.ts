@@ -1,7 +1,6 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
 import { ReportedDestructiveFailure, useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
-import { worktreeError } from '@/composables/useWorktrees'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -69,11 +68,6 @@ export function useWorktreeActions() {
     partialRemoval.value = null
   }
 
-  function reportFailure(error: IpcError, repoPath: string | null, identityKey: string): void {
-    actionError.value = error
-    repository.recordWorktreeActionFailure(error, repoPath, identityKey)
-  }
-
   async function openWorktree(worktreePath: string): Promise<void> {
     const path = repository.repoPath
     if (path === null) return
@@ -87,23 +81,20 @@ export function useWorktreeActions() {
 
   async function setLock(worktreePath: string, locked: boolean): Promise<void> {
     const path = repository.repoPath
-    if (path === null) { reportFailure({ code: 'validation', message: WORKTREE_COPY.noRepository }, null, worktreePath); return }
     if (pending.value) return
     const attempt = ++epoch
     pending.value = true
     dismissOutcome()
-    try {
-      const result = await repository.setWorktreeLock(path, worktreePath, locked)
-      if (attempt !== epoch) return
-      if (result.status === 'error') { actionError.value = result.error; return }
+    const result = await repository.setWorktreeLock(path, worktreePath, locked)
+    if (attempt !== epoch) return
+    if (result.status === 'error') {
+      actionError.value = result.error
+    } else {
       notice.value = locked ? WORKTREE_COPY.lockedNotice(worktreePath) : WORKTREE_COPY.unlockedNotice(worktreePath)
-      repository.publishWorktreeActionNotice(path, notice.value)
+      if (path !== null) repository.publishWorktreeActionNotice(path, notice.value)
       await repository.loadWorktrees()
-    } catch (reason: unknown) {
-      if (attempt === epoch) reportFailure(worktreeError(reason), path, worktreePath)
-    } finally {
-      if (attempt === epoch) pending.value = false
     }
+    if (attempt === epoch) pending.value = false
   }
 
   function requestRemovalWithBranch(worktreePath: string, branchName: string): void {

@@ -16,14 +16,14 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { BranchRef } from '@/types/generated/bindings'
 
-const { listDiffFiles, getDiffFile, listBranchIntegrationSessions } = vi.hoisted(() => ({
-  listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
+const { listDiffFiles, getDiffFile, stageHunk, listBranchIntegrationSessions } = vi.hoisted(() => ({
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageHunk: vi.fn(),
   listBranchIntegrationSessions: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile, listBranchIntegrationSessions } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile, stageHunk, listBranchIntegrationSessions } }))
 enableAutoUnmount(afterEach)
 
-beforeEach(() => { listDiffFiles.mockReset(); getDiffFile.mockReset(); installLazyFileResponses(listDiffFiles, getDiffFile) })
+beforeEach(() => { listDiffFiles.mockReset(); getDiffFile.mockReset(); stageHunk.mockReset(); installLazyFileResponses(listDiffFiles, getDiffFile) })
 
 function mountViewer() {
   const pinia = createPinia()
@@ -41,7 +41,6 @@ describe('GcDiffViewer', () => {
     await nextTick()
     expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Path unavailable')
-    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'scheduler saturated' }))
     expect(store.diffLoadState).toBe('error')
     expect(wrapper.findAll('button').some(button => button.text() === DIFF_COPY.load)).toBe(true)
     listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [diffFile] })
@@ -61,7 +60,6 @@ describe('GcDiffViewer', () => {
       await nextTick()
 
       expect(wrapper.get('[data-repository-unavailable]').text()).toContain('Path unavailable')
-      expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'repository path unavailable' }))
     },
   )
 
@@ -77,7 +75,6 @@ describe('GcDiffViewer', () => {
     expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
     expect(wrapper.find('.diff-viewport').exists()).toBe(false)
-    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'worktree is gone' }))
   })
 
   it('keeps the selected viewport mounted and scrolled throughout a background comparison refresh', async () => {
@@ -188,9 +185,29 @@ describe('GcDiffViewer', () => {
     store.repoPath = '/repo'
     await store.loadDiff()
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(useMessagesStore().items.at(-1)?.text).toContain(error.message)
+    const published = useMessagesStore().items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(wrapper.text()).not.toContain(error.message)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
+  })
+
+  it('publishes one hunk staging failure with the diff consumer mounted', async () => {
+    const error = { code: 'git' as const, message: 'Hunk staging refused' }
+    stageHunk.mockResolvedValueOnce({ status: 'error', error })
+    const { store, wrapper } = mountViewer()
+    store.repoPath = '/repo'
+    store.diffTarget = { kind: 'workdirToIndex' }
+    store.diffFiles = [diffFile]
+    store.diffFileSummaries = summaries([diffFile])
+    store.workingDiffPath = diffFile.newPath
+    store.diffLoadState = 'ready'
+    await nextTick()
+    await wrapper.get('[data-staging-verb="stage"]').trigger('click')
+    await flushPromises()
+    const published = useMessagesStore().items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('renders an empty successful comparison distinctly from an error', async () => {

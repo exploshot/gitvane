@@ -11,14 +11,12 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { WORKER_COPY, WORKER_LIMITS, WORKER_SUCCESS_EXIT_CODE, workerOutcomeLabel } from '@/constants/remoteWorkers'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { buildRemoteDeploymentTarget, remoteContainedTaskAvailability } from '@/constants/remoteDeploymentConsent'
 
 const props = defineProps<{ endpoint: string; worktreePath: string; blocked: boolean }>()
 const workers = useRemoteWorkersStore()
 const backgroundTasks = useBackgroundTasksStore()
-const messages = useMessagesStore()
 const connections = useRemoteConnectionsStore()
 const profileId = ref('')
 const input = ref('')
@@ -55,10 +53,6 @@ watch(() => run.value?.truncated, truncated => {
   if (truncated) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.worktreePath,
     subject: WORKER_COPY.heading, identityKey: props.endpoint }, WORKER_COPY.truncated)
 }, { immediate: true })
-watch(() => run.value?.error, failure => {
-  if (failure) messages.add({ key: `${props.endpoint}:worker:${failure}`,
-    severity: 'error', source: WORKER_COPY.heading, text: failure })
-})
 async function launch(): Promise<void> {
   const endpoint = props.endpoint
   const task = input.value

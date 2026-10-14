@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, ref, useId } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
@@ -11,10 +11,9 @@ import GcCloneProgress from '@/components/organisms/GcCloneProgress.vue'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import { CLONE_MODAL_COPY, CLONE_TAB_LABELS, CLONE_TABS, localCloneDestination, localCloneDirectoryName } from '@/constants/clone'
-import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY } from '@/constants/localClone'
+import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import {
-  isCloneDestinationCandidate, isCloneUrlCandidate, REMOTE_CLONE_COPY as remoteCopy, REMOTE_CLONE_FAILURE_COPY,
-  remoteCloneErrorMessage,
+  isCloneDestinationCandidate, isCloneUrlCandidate, REMOTE_CLONE_COPY as remoteCopy,
 } from '@/constants/remoteClone'
 import { useLocalCloneStore } from '@/stores/localClone'
 import { useMessagesStore } from '@/stores/messages'
@@ -29,9 +28,6 @@ const localClones = useLocalCloneStore()
 const connections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const messages = useMessagesStore()
-watch(() => localClones.listenerError, failure => {
-  if (failure) messages.add({ key: 'clone:local-listener', severity: 'error', source: CLONE_MODAL_COPY.title, text: failure })
-})
 
 const open = ref(false)
 const tab = ref<CloneTab>('local')
@@ -54,22 +50,6 @@ const activeConnection = computed(() => {
 
 const job = computed(() => (jobId.value === null ? null : clones.jobFor(jobId.value)))
 const localJob = computed(() => (localJobId.value === null ? null : localClones.jobFor(localJobId.value)))
-const cancelError = computed(() => (jobId.value === null ? null : clones.cancelErrorFor(jobId.value)))
-const localCancelError = computed(() => (localJobId.value === null ? null : localClones.cancelErrorFor(localJobId.value)))
-watch(() => localClones.startError, error => {
-  if (error !== null) messages.add({ key: 'clone:local-start', severity: 'error', source: CLONE_MODAL_COPY.title,
-    text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
-})
-watch(() => clones.startError, error => {
-  if (error !== null) messages.add({ key: 'clone:remote-start', severity: 'error', source: CLONE_MODAL_COPY.title,
-    text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
-})
-watch(localCancelError, error => {
-  if (error !== null) messages.add({ key: 'clone:local-cancel', severity: 'error', source: CLONE_MODAL_COPY.title, text: error.message })
-})
-watch(cancelError, error => {
-  if (error !== null) messages.add({ key: 'clone:remote-cancel', severity: 'error', source: CLONE_MODAL_COPY.title, text: error.message })
-})
 const urlValid = computed(() => isCloneUrlCandidate(url.value))
 const destinationValid = computed(() => isCloneDestinationCandidate(destination.value))
 const localDirectoryName = computed(() => localCloneDirectoryName(url.value))
@@ -166,9 +146,7 @@ async function openLocal(): Promise<void> {
   try {
     const opened = await navigation.openPath(localJob.value.destination)
     if (requestGeneration !== dialogGeneration) return
-    if (opened.status === 'unavailable') messages.add({ key: 'clone:local-open', severity: 'error',
-      source: CLONE_MODAL_COPY.title, text: opened.error?.message ?? LOCAL_CLONE_COPY.openFailed })
-    else close()
+    if (opened.status !== 'unavailable') close()
   } catch (reason: unknown) {
     if (requestGeneration === dialogGeneration) {
       messages.add({ key: 'clone:local-open', severity: 'error', source: CLONE_MODAL_COPY.title,
@@ -222,7 +200,7 @@ defineExpose({ show, close, reopenOnRemoteTab })
         </template>
 
         <template v-else>
-          <GcCloneProgress :job="localJob" :failure-copy="LOCAL_CLONE_FAILURE_COPY" @cancel="cancelLocal" />
+          <GcCloneProgress :job="localJob" @cancel="cancelLocal" />
         </template>
       </div>
 
@@ -253,7 +231,7 @@ defineExpose({ show, close, reopenOnRemoteTab })
         </template>
 
         <template v-else>
-          <GcCloneProgress :job="job" :failure-copy="REMOTE_CLONE_FAILURE_COPY" @cancel="cancelRemote" />
+          <GcCloneProgress :job="job" @cancel="cancelRemote" />
         </template>
       </div>
     </div>

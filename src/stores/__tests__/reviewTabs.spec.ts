@@ -342,12 +342,21 @@ describe('independent provider review tabs', () => {
   it('retains edited draft on submission completion and never applies closed-tab receipt to reopened tab', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
     const first = open(); await reviews.load(first)
+    const detail = reviews.records[first]?.detail
+    if (detail === null || detail === undefined) throw new Error('Review fixture missing')
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcProviderReview, { global: { plugins: [pinia] }, props: {
+      id: first, detail, draft: 'Submitted', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null,
+    } })
     reviews.setDraft(first, { body: 'Submitted' })
     const pending = deferred<unknown>()
     commands.submitProviderReview.mockReturnValueOnce(pending.promise)
     const submit = reviews.submit(first)
     reviews.setDraft(first, { body: 'Edited while pending' })
     pending.resolve({ status: 'ok', data: { confirmed: true, receiptId: 'r1', detail: 'Posted' } }); await submit
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === `${PROVIDER_COPY.confirmed} Posted`)).toHaveLength(1)
     expect(reviews.draft(first).body).toBe('Edited while pending')
     const late = deferred<unknown>()
     commands.submitProviderReview.mockReturnValueOnce(late.promise)
@@ -357,6 +366,7 @@ describe('independent provider review tabs', () => {
     late.resolve({ status: 'ok', data: { confirmed: true, receiptId: 'r2', detail: 'Posted' } }); await sending
     expect(reviews.records[reopened].receipt).toBeNull()
     expect(reviews.draft(reopened).body).toBe('New tab')
+    wrapper.unmount()
   })
   it('retains missing-account tabs and retries only after account availability without auto-auth', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()

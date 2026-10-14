@@ -11,10 +11,12 @@ import { SHELL_COPY } from '@/constants/copy'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 import { CLASS_SEPARATOR, WORKSPACE_TABS_LAYOUT_CLASSES } from '@/constants/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useMessagesStore } from '@/stores/messages'
 
 const openRepositoryMock = vi.hoisted(() => vi.fn())
+const repositoryOpenError = ref<string | null>(null)
 vi.mock('@/composables/useOpenRepository', () => ({
-  useOpenRepository: () => ({ openRepository: openRepositoryMock, opening: ref(false), error: ref<string | null>(null) }),
+  useOpenRepository: () => ({ openRepository: openRepositoryMock, opening: ref(false), error: repositoryOpenError }),
 }))
 
 const commands = vi.hoisted(() => ({
@@ -96,6 +98,7 @@ type TauriConfig = { app: { windows: WindowConfig[] } }
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   openRepositoryMock.mockReset()
+  repositoryOpenError.value = null
   vi.resetAllMocks()
   navigationMock.openPath.mockResolvedValue(undefined)
   commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
@@ -236,6 +239,20 @@ describe('macOS overlay title bar', () => {
 // see NGG-244: Open/Remote/Clone unified into one split control - a
 // primary Open button plus a dropdown for the alternatives.
 describe('repository source control', () => {
+  it('keeps one publication when the repository opener reports a failure', async () => {
+    openRepositoryMock.mockImplementation(() => {
+      useMessagesStore().add({ key: 'repository-open:picker', severity: 'error',
+        source: SHELL_COPY.repository, text: SHELL_COPY.ipcFailed })
+      repositoryOpenError.value = SHELL_COPY.ipcFailed
+    })
+    const { wrapper } = setup()
+    await wrapper.get(REPO_SOURCE_OPEN_SELECTOR).trigger('click')
+    await nextTick()
+    const published = useMessagesStore().items.filter(item => item.text === SHELL_COPY.ipcFailed)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+  })
+
   it('keeps the default click on the primary button wired to openRepository, without opening the dropdown', async () => {
     const { wrapper } = setup()
     await wrapper.get(REPO_SOURCE_OPEN_SELECTOR).trigger('click')

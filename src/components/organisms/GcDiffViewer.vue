@@ -24,21 +24,13 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 
 defineProps<{ fixedTarget?: boolean }>()
 
 const store = useRepositoryStore()
-const messages = useMessagesStore()
-const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(store)
-watch(() => diffError.value?.message, failure => {
-  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: DIFF_COPY.heading, text: failure })
-})
-watch(() => stagingError.value, failure => {
-  if (failure !== null) messages.add({ key: `${repoPath.value}:staging:${failure.code}`, severity: 'error', source: DIFF_COPY.heading, text: failure.message })
-})
+const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, discardConfirmation } = storeToRefs(store)
 const availableRefs = computed(() => repoPath.value === null ? [] : branches.value)
 const selectedRefs = reactive({ oldSha: '', newSha: '' })
 watch([() => store.activeTabId, repoPath], () => {

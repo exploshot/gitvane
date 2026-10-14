@@ -45,7 +45,6 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       const message = errorMessage(repository.error ?? repository.graphLoadError ?? repository.stagingError,
         DASHBOARD_ATTENTION_COPY.openFailed)
       actionError.value = message
-      messages.add({ key: `${path}:${message}`, severity: 'error', source: WORKSPACE_COPY.attention, text: message })
       return
     }
     const refreshed = await repository.refreshRepository()
@@ -55,7 +54,6 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       const message = errorMessage(repository.refreshError ?? repository.branchLoadError ?? repository.graphLoadError
         ?? repository.stagingError ?? repository.error, DASHBOARD_ATTENTION_COPY.refreshFailed)
       actionError.value = message
-      messages.add({ key: `${path}:${message}`, severity: 'error', source: WORKSPACE_COPY.attention, text: message })
       return
     }
     if (shell.navigationRevision !== navigationRevision) return

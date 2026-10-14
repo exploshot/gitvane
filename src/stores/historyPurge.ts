@@ -5,6 +5,7 @@ import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { isRecord } from '@/composables/validation'
 import { HISTORY_PURGE_COPY, HISTORY_PURGE_JOB_PREFIX, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { IpcError, JobId, JobProgress, PathMatcher, PurgeManifest, PurgeReport, PurgeRequest, RefScope, SecretPattern } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
@@ -74,6 +75,14 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   const validInput = computed(() => (lines(pathsText.value).length > 0 || exactAuditPaths.value.length > 0 || secretLines(secretsText.value).length > 0)
     && (allRefs.value || lines(refsText.value).length > 0))
 
+  function publishResultWarnings(path: string): void {
+    for (const [kind, text] of [['backup', HISTORY_PURGE_COPY.backup], ['force-push', HISTORY_PURGE_COPY.forcePushGuidance],
+      ['finalize', HISTORY_PURGE_COPY.finalizeWarning]] as const) {
+      useMessagesStore().add({ key: `history-purge:${kind}:${path}`,
+        identity: { kind: 'history-purge', subject: `${path}:${kind}` },
+        severity: 'warning', source: HISTORY_PURGE_COPY.title, text })
+    }
+  }
   watch([pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore], () => {
     if (step.value === 'result') return
     previewReport.value = null
@@ -89,6 +98,9 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     session += 1
     sessionId.value = session
     repoPath.value = path
+    useMessagesStore().add({ key: `history-purge:rotation:${path}`, severity: 'warning',
+      identity: { kind: 'history-purge', subject: `${path}:rotation` },
+      source: HISTORY_PURGE_COPY.title, text: HISTORY_PURGE_COPY.rotation })
     busy.value = false
     pathsText.value = initialPaths.join('\n')
     exactAuditPaths.value = []
@@ -127,6 +139,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     report.value = null
     finalizeConfirmed.value = false
     step.value = 'result'
+    if (repoPath.value !== null) publishResultWarnings(repoPath.value)
   }
 
   function request(dryRun: boolean): PurgeRequest {
@@ -237,6 +250,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       error.value = null
       report.value = result.data
       step.value = 'result'
+      publishResultWarnings(path)
       secretsText.value = ''
       if (!await useRepositoryStore().refreshRepository()) error.value = { code: 'validation', message: HISTORY_PURGE_COPY.refreshed }
       return true

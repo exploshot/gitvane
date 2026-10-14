@@ -167,17 +167,6 @@ async function loadSizeAudit(): Promise<void> {
     if (sessionId.value === activeSession && auditScopeVersion === activeScopeVersion) sizeAuditBusy.value = false
   }
 }
-watch([step, report, existing], ([current, outcome, previous]) => {
-  if (current !== 'result' || (outcome === null && previous === null) || repoPath.value === null) return
-  for (const [kind, text] of [['backup', copy.backup], ['force-push', copy.forcePushGuidance], ['finalize', copy.finalizeWarning]] as const) {
-    messages.add({ key: `history-purge:${kind}:${repoPath.value}`,
-      identity: { kind: 'history-purge', subject: `${repoPath.value}:${kind}` }, severity: 'warning', source: copy.title, text })
-  }
-}, { immediate: true })
-watch(repoPath, path => {
-  if (path !== null) messages.add({ key: `history-purge:rotation:${path}`, severity: 'warning',
-    identity: { kind: 'history-purge', subject: `${path}:rotation` }, source: copy.title, text: copy.rotation })
-}, { immediate: true })
 
 function toggleAuditPath(path: string, checked: boolean): void {
   selectedAuditPaths.value = checked

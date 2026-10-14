@@ -268,7 +268,10 @@ pub(crate) fn capture_capped_output(
     Ok(Output { status, stdout, stderr })
 }
 
-fn read_capped_output(mut input: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
+pub(crate) fn read_capped_output(
+    mut input: impl Read,
+    limit: usize,
+) -> io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
     let mut buffer = [0; OUTPUT_READ_BUFFER_BYTES];
     let mut exceeded = false;

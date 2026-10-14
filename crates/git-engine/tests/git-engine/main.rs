@@ -1,3 +1,20 @@
+mod repository {
+    use shared_errors::Error;
+    use std::{path::PathBuf, process::Command};
+
+    pub(crate) fn subprocess_git_directory(
+        repository: &git2::Repository,
+    ) -> Result<PathBuf, Error> {
+        Ok(repository.path().to_path_buf())
+    }
+
+    pub(crate) fn apply_subprocess_repository_selection(_: &mut Command) {}
+
+    pub(crate) fn git_err(operation: &'static str, error: git2::Error) -> Error {
+        Error::Git { operation, detail: error.to_string() }
+    }
+}
+
 #[path = "../admitted_reopen_structure.rs"]
 mod admitted_reopen_structure;
 #[path = "../agent_snapshot.rs"]
@@ -115,6 +132,8 @@ mod first_parent_history;
 #[allow(dead_code)]
 #[path = "../../src/git_directory_case.rs"]
 mod git_directory_case;
+#[path = "../../src/git_environment.rs"]
+mod git_environment;
 #[path = "../git_subprocess_binding.rs"]
 mod git_subprocess_binding;
 #[path = "../gitmodules_safe_write.rs"]
@@ -236,6 +255,8 @@ mod scan_checkpoint;
 mod script_fixture;
 #[path = "../seed_header_snapshot.rs"]
 mod seed_header_snapshot;
+#[path = "../shared_output_reader.rs"]
+mod shared_output_reader;
 #[path = "../signing.rs"]
 mod signing;
 #[path = "../ssh_terminal_handoff.rs"]

@@ -4,7 +4,7 @@ use providers::contract::identity::{
 use providers::issue_sources;
 use providers::provider_issues::{
     complete_comments, github_comment, github_issue, github_reference, github_reference_is_pull,
-    gitlab_comment, gitlab_custom_fields, gitlab_issue, gitlab_relation, issue_browser_url,
+    gitlab_comment, gitlab_issue, gitlab_relation, issue_browser_url,
 };
 use providers::transport::origin::InstanceOrigin;
 use serde_json::json;
@@ -183,19 +183,6 @@ fn issue_detail_comments_and_links_preserve_provider_identity() {
     assert_eq!(relation.relationship, "blocks");
     assert_eq!(relation.id, "https://gitlab.com/acme/repo/-/issues/20");
     assert!(github_reference(&json!({"event":"cross-referenced","source":{"type":"issue","issue":{"number":19,"title":"Bad","html_url":"https://evil.example/19"}}}), &github).is_err());
-}
-
-#[test]
-fn gitlab_issue_custom_fields_keep_supported_values() {
-    let fields = gitlab_custom_fields(
-        &json!({"weight":3,"health_status":"on_track","milestone":{"title":"v2"}}),
-    )
-    .unwrap();
-    assert_eq!(fields.len(), 3);
-    assert_eq!(fields[0].values, ["3"]);
-    assert_eq!(fields[1].values, ["on_track"]);
-    assert_eq!(fields[2].values, ["v2"]);
-    assert!(gitlab_custom_fields(&json!({"weight":{ "unexpected": true }})).is_err());
 }
 
 #[test]

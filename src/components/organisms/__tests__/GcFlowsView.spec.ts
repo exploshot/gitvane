@@ -137,7 +137,7 @@ describe('GcFlowsView', () => {
       priority: null, issueType: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
       descriptionExcerpt: 'Implement Cloud issue support.', reporter: null, createdAtMillis: null, updatedAtMillis: null,
       linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: 0,
-      latestComment: null, details: { description, comments: [], customFields: [], linkedIssues: [], linkedPullRequests: null } }
+      latestComment: null, details: { description, comments: [], linkedIssues: [], linkedPullRequests: null } }
     const path = '/tmp/example'
     trackerIpc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: issue.connectionId,
       baseUrl: 'https://fixture.atlassian.net/', label: 'Jira', source: 'jira' }] })

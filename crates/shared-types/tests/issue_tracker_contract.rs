@@ -76,7 +76,6 @@ fn tracker_issue_details_round_trip_nullable_provider_fields() {
     wire["details"] = json!({
         "description": "Full description\nFourth line",
         "comments": [{"body":"Reply","author":"alice","createdAtMillis":1_800_000_000_000_i64}],
-        "customFields": [{"name":"Team","values":["Platform"]}],
         "linkedIssues": [{"source":"youTrack","id":"PROJECT_KEY-240","title":"Dependency","relationship":"blocks","webUrl":null}],
         "linkedPullRequests": null
     });

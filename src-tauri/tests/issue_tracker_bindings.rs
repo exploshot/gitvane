@@ -21,7 +21,6 @@ fn tracker_contract_exports_typed_outcomes_details_and_nullable_dates() {
         "ProviderIssue",
         "IssueDetails",
         "IssueComment",
-        "IssueCustomField",
         "IssueRelation",
     ] {
         assert_eq!(
@@ -77,6 +76,8 @@ fn tracker_contract_exports_typed_outcomes_details_and_nullable_dates() {
     let detail =
         declarations.iter().find(|line| line.starts_with("export type IssueDetails =")).unwrap();
     assert!(detail.contains("comments: IssueComment[] | null"));
+    assert!(!detail.contains("customFields"));
+    assert!(!bindings.contains("export type IssueCustomField ="));
     assert!(detail.contains("linkedIssues: IssueRelation[] | null"));
     assert!(detail.contains("linkedPullRequests: IssueRelation[] | null"));
 }

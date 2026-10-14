@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::Duration;
 
 use base64::Engine;
@@ -10,10 +10,10 @@ use reqwest::{
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::{
-    IssueComment, IssueCustomField, IssueDetails, IssueRelation, IssueSource, JiraTransition,
-    TrackerAssignee, TrackerConnection, TrackerField, TrackerIssueOutcome, TrackerIssuePreview,
-    TrackerLinkedIssue, TrackerProject, TrackerSource, TrackerStateCategory,
-    TrackerSubtaskProgress, TrackerUnavailableReason,
+    IssueComment, IssueDetails, IssueRelation, IssueSource, JiraTransition, TrackerAssignee,
+    TrackerConnection, TrackerField, TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkedIssue,
+    TrackerProject, TrackerSource, TrackerStateCategory, TrackerSubtaskProgress,
+    TrackerUnavailableReason,
 };
 
 use crate::contract::auth::ApiToken;
@@ -30,8 +30,6 @@ const KEYCHAIN_SERVICE: &str = "com.gitvane.issue-tracker.jira-cloud.v1";
 const EMAIL_SEPARATOR: u8 = b'\n';
 const MAX_EMAIL_BYTES: usize = 254;
 const MAX_RESPONSE_BYTES: usize = 262_144;
-const MAX_FIELD_RESPONSE_BYTES: usize = 1_048_576;
-pub const JIRA_FIELD_DEFINITION_LIMIT: usize = 5_000;
 const MAX_JQL_BYTES: usize = 512;
 const MAX_SEARCH_RESULTS: u32 = 50;
 const PROJECT_PAGE_SIZE: usize = 1_000;
@@ -40,10 +38,8 @@ const COMMENT_PAGE_SIZE: usize = 100;
 const COMMENT_TOTAL_CAP: usize = 500;
 pub const JIRA_PAGE_SIZE: u32 = 20;
 pub const JIRA_FIELD_VALUE_LIMIT: usize = wire::MAX_LIST_ITEMS;
-pub const JIRA_CUSTOM_FIELD_TEXT_LIMIT: usize = wire::MAX_TEXT_BYTES;
 const TIMEOUT_SECONDS: u64 = 15;
 const ISSUE_FIELDS: &str = "summary,description,status,priority,issuetype,assignee,reporter,labels,project,comment,issuelinks,subtasks,created,updated,resolutiondate,duedate";
-const PREVIEW_FIELDS: &str = "*all";
 const SEARCH_ENDPOINT: &str = "rest/api/3/search/jql";
 const JSON_ACCEPT: &str = "application/json";
 const ADF_BULLET_MARKER: &str = "- ";
@@ -55,9 +51,6 @@ const JIRA_OFFSET_DIGITS: usize = 4;
 const JIRA_FRACTION_DIGITS: usize = 3;
 const JIRA_DATE_BYTES: usize = 10;
 pub const JIRA_RELATION_LIMIT: usize = 64;
-const EMPTY_CUSTOM_FIELD: &str = "null";
-const EMPTY_CUSTOM_FIELD_ARRAY: &str = "[]";
-const EMPTY_CUSTOM_FIELD_STRING: &str = "\"\"";
 const EMPTY_ADF_DOCUMENT: &str = "[empty document]";
 #[cfg(feature = "test-support")]
 const TEST_JIRA_ORIGIN: &str = "GITVANE_TEST_JIRA_ORIGIN";
@@ -314,7 +307,7 @@ impl JiraClient {
     pub async fn issue_preview(&self, issue_id: &str) -> Result<TrackerIssueOutcome> {
         validate_issue_id(issue_id)?;
         let connection_id = self.connection.connection().connection_id.clone();
-        let endpoint = format!("rest/api/3/issue/{issue_id}?fields={PREVIEW_FIELDS}");
+        let endpoint = format!("rest/api/3/issue/{issue_id}?fields={ISSUE_FIELDS}");
         let response = match self.request(Method::GET, &endpoint, None).await {
             Ok(response) => response,
             Err(error) => {
@@ -361,7 +354,7 @@ impl JiraClient {
         if let Err(error) = self.complete_comments(issue_id, &mut value).await {
             return preview_error_outcome(&error, connection_id, issue_id);
         }
-        let mut issue = match parse_issue_preview(self.connection.connection(), issue_id, &value) {
+        let issue = match parse_issue_preview(self.connection.connection(), issue_id, &value) {
             Ok(issue) => issue,
             Err(_) => {
                 return Ok(TrackerIssueOutcome::Unavailable {
@@ -371,46 +364,7 @@ impl JiraClient {
                 });
             }
         };
-        if let Some(fields) =
-            issue.details.as_mut().and_then(|details| details.custom_fields.as_mut())
-            && !fields.is_empty()
-        {
-            let (names, truncated) = match self.field_names().await {
-                Ok(names) => names,
-                Err(error) => {
-                    return preview_error_outcome(&error, connection_id, issue_id);
-                }
-            };
-            for field in fields {
-                if let Some(name) = names.get(&field.name) {
-                    field.name = name.clone();
-                }
-            }
-            if truncated && let Some(details) = issue.details.as_mut() {
-                details.partial = true;
-            }
-        }
         Ok(TrackerIssueOutcome::Found { issue: Box::new(issue) })
-    }
-
-    pub async fn field_names(&self) -> Result<(HashMap<String, String>, bool)> {
-        let response = self.request(Method::GET, "rest/api/3/field", None).await?;
-        let value = tracker::read_json(
-            self.require_status(response, StatusCode::OK).await?,
-            MAX_FIELD_RESPONSE_BYTES,
-        )
-        .await?;
-        let rows = value.as_array().ok_or_else(|| wire::rejected("fields"))?;
-        let truncated = rows.len() > JIRA_FIELD_DEFINITION_LIMIT;
-        let mut names = HashMap::new();
-        for row in rows.iter().take(JIRA_FIELD_DEFINITION_LIMIT) {
-            let id = wire::text(row, "id")?;
-            let name = wire::text(row, "name")?;
-            if names.insert(id, name).is_some() {
-                return Err(wire::rejected("fields.id"));
-            }
-        }
-        Ok((names, truncated))
     }
 
     async fn complete_comments(&self, issue_id: &str, issue: &mut Value) -> Result<()> {
@@ -860,23 +814,6 @@ pub fn parse_issue_preview(
         }),
     };
     ValidatedTrackerConnection::new(connection)?;
-    let custom_fields = fields
-        .as_object()
-        .ok_or_else(|| wire::rejected("fields"))?
-        .iter()
-        .filter(|(name, _)| name.starts_with("customfield_"))
-        .map(|(name, value)| {
-            if name.len() > wire::MAX_TEXT_BYTES
-                || !name["customfield_".len()..].bytes().all(|byte| byte.is_ascii_digit())
-                || name.len() == "customfield_".len()
-            {
-                return Err(wire::rejected("customfield.id"));
-            }
-            let (values, truncated) = custom_field_values(value, name)?;
-            partial |= truncated;
-            Ok(IssueCustomField { name: name.clone(), values })
-        })
-        .collect::<Result<Vec<_>>>()?;
     let (linked_issues, links_partial) = jira_linked_issues(fields)?;
     partial |= links_partial;
     let (subtask_progress, subtasks_partial) = jira_subtask_progress(fields)?;
@@ -923,7 +860,6 @@ pub fn parse_issue_preview(
         details: Some(IssueDetails {
             description,
             comments,
-            custom_fields: Some(custom_fields),
             linked_issues: Some(issue_relations),
             linked_pull_requests: None,
             partial,
@@ -961,66 +897,6 @@ fn preview_error_outcome(
         _ => TrackerUnavailableReason::Network,
     };
     Ok(TrackerIssueOutcome::Unavailable { connection_id, issue_id: issue_id.to_owned(), reason })
-}
-
-fn custom_field_values(value: &Value, path: &str) -> Result<(Vec<String>, bool)> {
-    let Value::Array(rows) = value else {
-        let (value, partial) = custom_field_value(value, path)?;
-        return Ok((vec![value], partial));
-    };
-    if rows.is_empty() {
-        return Ok((vec![EMPTY_CUSTOM_FIELD_ARRAY.to_owned()], false));
-    }
-    let mut partial = rows.len() > JIRA_FIELD_VALUE_LIMIT;
-    let mut values = Vec::with_capacity(rows.len().min(JIRA_FIELD_VALUE_LIMIT));
-    for row in rows.iter().take(JIRA_FIELD_VALUE_LIMIT) {
-        let (value, truncated) = custom_field_value(row, path)?;
-        partial |= truncated;
-        values.push(value);
-    }
-    Ok((values, partial))
-}
-
-fn truncate_custom_field_value(value: String) -> (String, bool) {
-    if value.len() <= JIRA_CUSTOM_FIELD_TEXT_LIMIT {
-        return (value, false);
-    }
-    let mut end = JIRA_CUSTOM_FIELD_TEXT_LIMIT;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    (value[..end].to_owned(), true)
-}
-
-fn bounded_custom_field_value(value: &str, path: &str) -> Result<(String, bool)> {
-    if value.chars().any(char::is_control) {
-        return Err(wire::rejected(path));
-    }
-    Ok(truncate_custom_field_value(value.to_owned()))
-}
-
-fn custom_field_value(value: &Value, path: &str) -> Result<(String, bool)> {
-    match value {
-        Value::Null => Ok((EMPTY_CUSTOM_FIELD.to_owned(), false)),
-        Value::String(text) if text.is_empty() => Ok((EMPTY_CUSTOM_FIELD_STRING.to_owned(), false)),
-        Value::String(text) => bounded_custom_field_value(text, path),
-        Value::Number(number) => bounded_custom_field_value(&number.to_string(), path),
-        Value::Bool(boolean) => Ok((boolean.to_string(), false)),
-        Value::Object(object) => {
-            if object.get("type").and_then(Value::as_str) == Some("doc") {
-                return adf_to_markdown(value).map(truncate_custom_field_value);
-            }
-            for key in ["value", "name", "displayName"] {
-                if let Some(value @ (Value::String(_) | Value::Number(_) | Value::Bool(_))) =
-                    object.get(key)
-                {
-                    return custom_field_value(value, path);
-                }
-            }
-            bounded_custom_field_value(&value.to_string(), path)
-        }
-        Value::Array(_) => bounded_custom_field_value(&value.to_string(), path),
-    }
 }
 
 fn jira_due_date(fields: &Value) -> Result<Option<i64>> {

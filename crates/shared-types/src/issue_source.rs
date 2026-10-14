@@ -20,13 +20,6 @@ pub struct IssueComment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct IssueCustomField {
-    pub name: String,
-    pub values: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IssueRelation {
     pub source: IssueSource,
     pub id: String,
@@ -40,7 +33,6 @@ pub struct IssueRelation {
 pub struct IssueDetails {
     pub description: Option<String>,
     pub comments: Option<Vec<IssueComment>>,
-    pub custom_fields: Option<Vec<IssueCustomField>>,
     pub linked_issues: Option<Vec<IssueRelation>>,
     pub linked_pull_requests: Option<Vec<IssueRelation>>,
     #[serde(default, skip_serializing_if = "is_false")]

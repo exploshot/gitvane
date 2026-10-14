@@ -71,14 +71,10 @@ fn hovercard_description_reporter_and_epoch_millis_are_bounded() {
 }
 
 #[test]
-fn issue_details_keep_full_description_comments_custom_fields_and_links() {
+fn issue_details_keep_full_description_comments_and_links() {
     let mut value = issue();
     value["comments"][0]["text"] = json!("First **reply**");
     value["comments"][1]["text"] = json!("Second reply");
-    value["customFields"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"name":"Team","value":{"name":"Platform"}}));
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
     let details = preview.details.unwrap();
     assert_eq!(
@@ -89,9 +85,6 @@ fn issue_details_keep_full_description_comments_custom_fields_and_links() {
     assert_eq!(comments.len(), 2);
     assert_eq!(comments[0].body, "First **reply**");
     assert_eq!(comments[1].author.as_deref(), Some("Bob"));
-    let fields = details.custom_fields.unwrap();
-    assert!(!fields.is_empty());
-    assert!(fields.iter().any(|field| field.name == "Team" && field.values == ["Platform"]));
     let links = details.linked_issues.unwrap();
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].source, shared_types::IssueSource::YouTrack);
@@ -109,7 +102,7 @@ fn incomplete_tracker_comments_are_explicitly_unavailable() {
 }
 
 #[test]
-fn tracker_links_and_custom_fields_survive_absent_description_and_comments() {
+fn tracker_links_survive_absent_description_and_comments() {
     let mut value = issue();
     value.as_object_mut().unwrap().remove("description");
     value.as_object_mut().unwrap().remove("comments");
@@ -119,7 +112,6 @@ fn tracker_links_and_custom_fields_survive_absent_description_and_comments() {
     assert!(details.description.is_none());
     assert!(details.comments.is_none());
     assert_eq!(details.linked_issues.as_ref().unwrap().len(), 1);
-    assert!(details.custom_fields.as_ref().is_some_and(|fields| !fields.is_empty()));
 }
 
 #[test]

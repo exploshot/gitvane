@@ -36,7 +36,7 @@ fn provider_issue_details_round_trip_comments_and_identity() {
         "webUrl":"https://github.com/acme/repo/issues/17","updatedAtMillis":null,
         "description":"Details","commentCount":1,
         "details":{"description":"Details","comments":[{"body":"Comment","author":"bob","createdAtMillis":1791365400000_i64}],
-        "customFields":null,"linkedIssues":[],"linkedPullRequests":[{"source":"gitHub","id":"https://github.com/acme/repo/pull/18","title":"Fix","relationship":"cross-referenced","webUrl":"https://github.com/acme/repo/pull/18"}]}});
+        "linkedIssues":[],"linkedPullRequests":[{"source":"gitHub","id":"https://github.com/acme/repo/pull/18","title":"Fix","relationship":"cross-referenced","webUrl":"https://github.com/acme/repo/pull/18"}]}});
     let issue: ProviderIssue = serde_json::from_value(wire.clone()).unwrap();
     let details = issue.details.as_ref().unwrap();
     assert_eq!(details.comments.as_ref().unwrap().len(), 1);

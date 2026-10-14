@@ -33,7 +33,6 @@
        "body": {"type": "doc", "version": 1, "content": [
          {"type": "paragraph", "content": [{"type": "text", "text": "Reviewed"}]}
        ]}}
-    ]},
-    "customfield_10001": "Review ready"
+    ]}
   }
 }

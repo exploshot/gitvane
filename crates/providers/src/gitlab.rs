@@ -510,7 +510,6 @@ impl GitlabAdapter {
         issue.details = Some(IssueDetails {
             description: issue.description.clone(),
             comments: crate::provider_issues::complete_comments(issue.comment_count, comments),
-            custom_fields: Some(crate::provider_issues::gitlab_custom_fields(&value)?),
             linked_issues: Some(linked_issues),
             linked_pull_requests: Some(linked_pull_requests),
             partial: false,

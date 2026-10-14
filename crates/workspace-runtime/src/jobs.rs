@@ -798,7 +798,7 @@ impl GitScheduler {
         acquire(Arc::clone(slot), &record).await?;
         acquire_admission(&self.inner, &record).await?;
         let context = JobContext { record: Arc::clone(&record) };
-        let _permits = {
+        let permits = {
             let mut state = lock(&record.state)?;
             if let Some(reason) = state.cancellation {
                 return Err(cancelled_error(&state.progress.job, reason));
@@ -821,6 +821,7 @@ impl GitScheduler {
                 Ok(value)
             }),
         };
+        drop(permits);
         finish(&self.inner, &record, &result)?;
         if lock(&record.state)?.detached.contains(&submitted_job) {
             return Err(cancelled_error(&submitted_job, JobCancellationReason::RequestedByUser));
@@ -953,7 +954,6 @@ impl GitScheduler {
         let inner = Arc::clone(&self.inner);
         runtime
             .spawn_blocking(move || {
-                let _permits = permits;
                 {
                     let mut state = lock(&record.state)?;
                     if let Some(reason) = state.cancellation {
@@ -996,6 +996,7 @@ impl GitScheduler {
                     ),
                 };
                 report_slow_job(&record, queued, open, compute, serialize);
+                drop(permits);
                 finish(&inner, &record, &result)?;
                 if lock(&record.state)?.detached.contains(&submitted_job) {
                     return Err(cancelled_error(

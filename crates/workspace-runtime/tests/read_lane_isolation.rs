@@ -683,7 +683,7 @@ async fn refresh_lane_shutdown_cancels_queued_waiters_and_rejects_new_refreshes(
     let mut same_repository = Box::pin(scheduler.run(
         GitOperationKind::Refresh,
         Some(PathBuf::from("a")),
-        Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+        Some(job("shutdown-refresh-a-queued")),
         |_| -> Result<(), Error> { panic!("shutdown same-repository refresh executed") },
     ));
     let mut global_waiter = Box::pin(scheduler.run(

@@ -28,9 +28,24 @@ describe('background tasks store', () => {
     tasks.fail(id, 'Worktree was removed', null, true, 'worktree_not_a_working_tree')
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(1)
-    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'Worktree was removed' }))
+    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({
+      key: JSON.stringify(['component-progress', REPO, null, null]),
+      text: 'Worktree was removed', failure: expect.objectContaining({ code: 'worktree_not_a_working_tree' }),
+    }))
     expect(useToastStore().items).toHaveLength(1)
     expect(useToastStore().items[0]?.message).toBe('Worktree was removed')
+  })
+
+  it('keeps different failure codes from one task source as separate messages', () => {
+    const tasks = useBackgroundTasksStore()
+    const source = { kind: 'component-progress' as const, repoPath: REPO }
+    tasks.recordFailure(source, 'Load failed', null, true, 'git')
+    tasks.recordFailure(source, 'Load failed', null, true, 'ipc')
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(2)
+    expect(messages.map(item => item.failure?.code)).toEqual(['git', 'ipc'])
+    expect(messages[0]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null]))
+    expect(messages[1]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null, 'ipc']))
   })
 
   it('registers a task, reveals it after the reveal delay and settles it', async () => {

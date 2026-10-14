@@ -1695,6 +1695,13 @@ export const useStacksStore = defineStore('stacks', {
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: detectionError.message,
           detail: detectionError.code,
         })
+        for (const detection of successfulDetections) if (detection.kind === 'unsupportedVersion') useMessagesStore().add({
+          key: `stack-import-detection:${repoPath}:${detection.tool}:unsupported`,
+          identity: { kind: 'stack-import', subject: `${repoPath}:${detection.tool}:unsupported` },
+          severity: 'error', source: STACK_COPY.importPreviewHeading,
+          text: STACK_COPY.importUnsupportedVersion(FOREIGN_STACK_TOOL_LABELS[detection.tool]),
+          detail: detection.detail,
+        })
         for (const detection of successfulDetections) if (detection.kind === 'importable') {
           for (const item of detection.preview.unimportable) useMessagesStore().add({
             key: `stack-import:${repoPath}:${detection.tool}:${item.branchName}:${item.parentBranch ?? ''}`,

@@ -14,6 +14,7 @@ import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__te
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
+import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
 import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
@@ -1378,6 +1379,7 @@ describe('GcRepositoryView', () => {
     expect(store.commitDiffFileSummaries.length).toBeGreaterThan(0)
     const owner = wrapper.get<HTMLElement>('.repo-inspector .inspector-content').element
     const fileInspection = wrapper.getComponent(GcFileInspection)
+    expect(fileInspection.props('scrollContainer')).toBe(owner)
     commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{ sha: childCommit.sha,
       parentSha: childCommit.parents[0], path: historyPath, summary: childCommit.summary, timestamp: 0 }] })
     commands.getDiffFile.mockResolvedValue({ status: 'ok', data: historyFile })
@@ -1390,6 +1392,8 @@ describe('GcRepositoryView', () => {
       expect(fileInspection.findAll('.diff-viewport')).toHaveLength(1)
       expect(fileInspection.findAll('[data-diff-hunk]').length).toBeGreaterThan(0)
     })
+    const preview = fileInspection.getComponent(GcCommitDiffPreview)
+    expect(preview.props('scrollContainer')).toBe(owner)
     expect(commands.analyzeDependencies).toHaveBeenCalledWith(
       { repoPath: '/repo', review: null },
       expect.objectContaining({ headRevision: childCommit.sha, baseRevision: childCommit.parents[0] }),

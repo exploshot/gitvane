@@ -250,7 +250,7 @@ describe('GcCloneModal', () => {
       jobId: JOB, update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DESTINATION } },
     })
     await flushPromises()
-    return mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [open.pinia] } })
+    return mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [open.pinia], stubs: { teleport: true } } })
   }
 
   it('opens a cloned repository from Background jobs while the modal returns to its form', async () => {

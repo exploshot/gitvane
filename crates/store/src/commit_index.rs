@@ -38,6 +38,7 @@ const MAX_REPOSITORY_BYTES: usize = 16_384;
 const PIN_KEY_BYTES: usize = 64;
 const PIN_ROW_KEY_BYTES: usize = PIN_KEY_BYTES + 8;
 const PIN_EVICTION_BATCH: usize = 256;
+const COMMIT_INDEX_CLEANUP_BATCH: usize = 256;
 const POSITION_RANGE_END: &str = "\u{10ffff}";
 const POSITION_COVERAGE_SENTINEL: u64 = 1;
 const INDEX_KEY_ACCOUNTING_BYTES: u64 = 40;
@@ -1992,7 +1993,18 @@ fn cleanup_commit_index_key(
                 Ok((row, _)) => !active.contains(&row.value().1),
                 Err(_) => true,
             })
-            .take(256)
+            .take(COMMIT_INDEX_CLEANUP_BATCH)
+            .map(|item| item.map(|(key, _)| key.value().1))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(failure)?;
+        let layout_ordinals = layouts
+            .range((key.as_slice(), 0)..=(key.as_slice(), u64::MAX))
+            .map_err(failure)?
+            .filter(|record| match record {
+                Ok((row, _)) => !active.contains(&row.value().1),
+                Err(_) => true,
+            })
+            .take(COMMIT_INDEX_CLEANUP_BATCH)
             .map(|item| item.map(|(key, _)| key.value().1))
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(failure)?;
@@ -2008,20 +2020,20 @@ fn cleanup_commit_index_key(
             for record in pinned
                 .range((key.as_slice(), empty.as_slice())..(key.as_slice(), lower.as_slice()))
                 .map_err(failure)?
-                .take(256)
+                .take(COMMIT_INDEX_CLEANUP_BATCH)
             {
                 let (row_key, _) = record.map_err(failure)?;
                 pin_keys
                     .push(<[u8; PIN_ROW_KEY_BYTES]>::try_from(row_key.value().1).map_err(failure)?);
             }
-            if pin_keys.len() < 256 {
+            if pin_keys.len() < COMMIT_INDEX_CLEANUP_BATCH {
                 for record in pinned
                     .range(
                         (key.as_slice(), upper.as_slice())
                             ..=(key.as_slice(), max_pin_row.as_slice()),
                     )
                     .map_err(failure)?
-                    .take(256 - pin_keys.len())
+                    .take(COMMIT_INDEX_CLEANUP_BATCH - pin_keys.len())
                 {
                     let (row_key, _) = record.map_err(failure)?;
                     pin_keys.push(
@@ -2035,7 +2047,7 @@ fn cleanup_commit_index_key(
                     (key.as_slice(), empty.as_slice())..=(key.as_slice(), max_pin_row.as_slice()),
                 )
                 .map_err(failure)?
-                .take(256)
+                .take(COMMIT_INDEX_CLEANUP_BATCH)
             {
                 let (row_key, _) = record.map_err(failure)?;
                 pin_keys
@@ -2044,7 +2056,11 @@ fn cleanup_commit_index_key(
         }
         let mut node_keys = Vec::new();
         if snapshot.is_none() {
-            for record in node_records.range((key.as_slice(), "")..).map_err(failure)?.take(256) {
+            for record in node_records
+                .range((key.as_slice(), "")..)
+                .map_err(failure)?
+                .take(COMMIT_INDEX_CLEANUP_BATCH)
+            {
                 let (node_key, _) = record.map_err(failure)?;
                 let (namespace, oid) = node_key.value();
                 if namespace != key.as_slice() {
@@ -2053,7 +2069,10 @@ fn cleanup_commit_index_key(
                 node_keys.push(oid.to_owned());
             }
         }
-        more = ordinals.len() == 256 || pin_keys.len() == 256 || node_keys.len() == 256;
+        more = ordinals.len() == COMMIT_INDEX_CLEANUP_BATCH
+            || layout_ordinals.len() == COMMIT_INDEX_CLEANUP_BATCH
+            || pin_keys.len() == COMMIT_INDEX_CLEANUP_BATCH
+            || node_keys.len() == COMMIT_INDEX_CLEANUP_BATCH;
         let mut positions = write.open_table(POSITIONS).map_err(failure)?;
         let mut removed = 0u64;
         for ordinal in ordinals {
@@ -2062,12 +2081,10 @@ fn cleanup_commit_index_key(
                 .map_err(failure)?
                 .ok_or_else(|| failure("commit cleanup row disappeared"))?;
             removed += old.value().len() as u64;
-            match layouts.remove((key.as_slice(), ordinal)).map_err(failure)? {
-                Some(layout) => removed += layout.value().len() as u64,
-                None if snapshot.is_some() => {
-                    return Err(failure("commit cleanup layout disappeared"));
-                }
-                None => {}
+            if snapshot.is_some()
+                && layouts.get((key.as_slice(), ordinal)).map_err(failure)?.is_none()
+            {
+                return Err(failure("commit cleanup layout disappeared"));
             }
             let oid = row_oid(old.value())?;
             let position =
@@ -2076,6 +2093,13 @@ fn cleanup_commit_index_key(
                 positions.remove((key.as_slice(), oid)).map_err(failure)?;
                 removed += oid.len() as u64 + INDEX_KEY_ACCOUNTING_BYTES;
             }
+        }
+        for ordinal in layout_ordinals {
+            let old = layouts
+                .remove((key.as_slice(), ordinal))
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit cleanup layout disappeared"))?;
+            removed += old.value().len() as u64;
         }
         for oid in node_keys {
             let old = node_records

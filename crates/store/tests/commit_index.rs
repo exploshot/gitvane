@@ -159,6 +159,60 @@ fn missing_indexed_layout_invalidates_and_rebuilds_cache_namespace() {
 }
 
 #[test]
+fn missing_indexed_row_with_layout_invalidates_and_rebuilds_same_snapshot() {
+    use redb::{ReadableTableMetadata, TableDefinition};
+    use sha2::{Digest, Sha256};
+
+    let db = store::open_in_memory().expect("store");
+    let nodes = (1..=3).map(node).collect::<Vec<_>>();
+    begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish");
+    let origin = store::get_commit_index_row_origin(&db, "repo")
+        .expect("row origin")
+        .expect("stored origin");
+    let repository = Sha256::digest(b"repo");
+    let write = db.begin_write().expect("write");
+    {
+        let mut rows = write
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
+            .expect("rows");
+        assert!(rows.len().expect("row population") > 1);
+        assert!(rows.remove((&repository[..], origin)).expect("remove first row").is_some());
+    }
+    write.commit().expect("commit corruption");
+    let read = db.begin_read().expect("read");
+    {
+        let layouts = read
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v2"))
+            .expect("layouts");
+        assert!(layouts.get((&repository[..], origin)).expect("orphan layout").is_some());
+    }
+    drop(read);
+    assert!(
+        !store::commit_index_layout_is_complete(&db, "repo", "snapshot")
+            .expect("detect missing row")
+    );
+    store::invalidate_commit_index(&db, "repo", "snapshot").expect("invalidate cache");
+    assert!(get_commit_index_status(&db, "repo").expect("status").is_none());
+    let read = db.begin_read().expect("read invalidated cache");
+    {
+        let layouts = read
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v2"))
+            .expect("layouts");
+        assert!(layouts.get((&repository[..], origin)).expect("removed orphan layout").is_none());
+    }
+    drop(read);
+    begin_commit_index(&db, "repo", "snapshot").expect("rebuild same snapshot");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("rebuild rows");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish rebuild");
+    assert!(store::commit_index_layout_is_complete(&db, "repo", "snapshot").expect("rebuilt"));
+    let range =
+        get_commit_range(&db, "repo", "snapshot", 0, nodes.len() as u32).expect("rebuilt range");
+    assert_eq!(range.nodes.len(), nodes.len());
+}
+
+#[test]
 fn missing_stale_tail_layout_invalidates_before_cleanup() {
     use redb::{ReadableTableMetadata, TableDefinition};
     use sha2::{Digest, Sha256};
@@ -1431,18 +1485,32 @@ fn sequential_range_refuses_missing_middle_and_tail_rows() {
     let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
     begin_commit_index(&db, "repo", "s").expect("begin");
     append_indexed_commits(&db, "repo", "s", 0, &[node(1), node(2), node(3)]).expect("population");
+    let origin = store::get_commit_index_row_origin(&db, "repo")
+        .expect("row origin")
+        .expect("stored origin");
+    let digest = Sha256::digest(b"repo");
     let write = db.begin_write().expect("write");
     {
-        let digest = Sha256::digest(b"repo");
         let mut rows = write
             .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
             .expect("rows");
-        rows.remove((&digest[..], 1)).expect("remove middle");
+        assert!(rows.len().expect("row population") > 2);
+        assert!(rows.remove((&digest[..], origin + 1)).expect("remove middle").is_some());
     }
     write.commit().expect("corrupt fixture");
     assert!(get_commit_range(&db, "repo", "s", 0, 3).is_err());
     assert!(get_commit_range(&db, "repo", "s", 0, 2).is_err());
     assert_eq!(get_commit_range(&db, "repo", "s", 2, 1).expect("surviving row").nodes.len(), 1);
+    let write = db.begin_write().expect("write tail");
+    {
+        let mut rows = write
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
+            .expect("rows");
+        assert!(rows.len().expect("tail population") > 1);
+        assert!(rows.remove((&digest[..], origin + 2)).expect("remove tail").is_some());
+    }
+    write.commit().expect("corrupt tail fixture");
+    assert!(get_commit_range(&db, "repo", "s", 2, 1).is_err());
     assert!(get_commit_range(&db, "repo", "s", 100, 1).expect("beyond end").nodes.is_empty());
 }
 

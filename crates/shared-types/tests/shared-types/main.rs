@@ -30,6 +30,8 @@ mod diff_layout_settings;
 mod diff_target_wire;
 #[path = "../enum_field_wire.rs"]
 mod enum_field_wire;
+#[path = "../unit/guest_architecture.rs"]
+mod guest_architecture;
 #[path = "../guest_manifest.rs"]
 mod guest_manifest;
 #[path = "../ipc_refusal.rs"]

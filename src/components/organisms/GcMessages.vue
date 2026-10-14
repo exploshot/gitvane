@@ -3,64 +3,23 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { storeToRefs } from 'pinia'
-import { nextTick, onBeforeUnmount, ref, useId } from 'vue'
+import { nextTick, ref, useId } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
-import { trapTab } from '@/composables/useFocusTrap'
-import { CONTEXT_MENU_GEOMETRY } from '@/constants/contextMenu'
+import { useStatusPanelPopover } from '@/composables/useStatusPanelPopover'
 import { MESSAGE_COPY as copy } from '@/constants/messages'
 import { useMessagesStore, type Message } from '@/stores/messages'
 
 const store = useMessagesStore()
 const { items, unread } = storeToRefs(store)
-const open = ref(false)
 const trigger = ref<InstanceType<typeof GcButton> | null>(null)
-const panel = ref<HTMLElement | null>(null)
 const panelId = `gc-messages-${useId()}`
 const headingId = `${panelId}-heading`
-const panelBottom = ref(0)
-const panelLeft = ref(0)
-
-function place(): void {
-  const anchor = trigger.value?.getElement() ?? null
-  const element = panel.value
-  if (anchor === null || element === null) return
-  const rect = anchor.getBoundingClientRect()
-  const margin = CONTEXT_MENU_GEOMETRY.viewportMargin
-  panelBottom.value = Math.max(margin, window.innerHeight - rect.top + CONTEXT_MENU_GEOMETRY.triggerGap)
-  panelLeft.value = Math.max(margin, Math.min(rect.left, window.innerWidth - element.offsetWidth - margin))
-}
-
-function onResize(): void { close() }
-
-function removeListeners(): void {
-  window.removeEventListener('resize', onResize)
-}
-
-function close(restore = false): void {
-  const wasOpen = open.value
-  open.value = false
-  removeListeners()
-  if (restore && wasOpen) void nextTick(() => trigger.value?.focus())
-}
-
-async function show(): Promise<void> {
-  open.value = true
-  store.markRead()
-  window.addEventListener('resize', onResize)
-  await nextTick()
-  if (!open.value) return
-  place()
-  panel.value?.focus()
-}
-
-function toggle(): void { if (open.value) close(true); else void show() }
-
-function onKeydown(event: KeyboardEvent): void {
-  trapTab(panel.value, event)
-}
+const { open, style: panelStyle, close, toggle, onKeydown, panel, setPanel } = useStatusPanelPopover(trigger, {
+  onOpen: () => store.markRead(),
+})
 
 async function clearAll(): Promise<void> {
   store.clear()
@@ -76,7 +35,6 @@ async function copyDetail(item: Message): Promise<void> {
   }
 }
 
-onBeforeUnmount(removeListeners)
 </script>
 
 <template>
@@ -92,16 +50,11 @@ onBeforeUnmount(removeListeners)
       <GcStatusPill v-if="unread.warning > 0" data-ui="messages.badge" tone="warning" :label="String(unread.warning)" aria-hidden="true" />
       <GcStatusPill v-if="unread.info > 0" data-ui="messages.badge" tone="info" :label="String(unread.info)" aria-hidden="true" />
     </GcButton>
-    <GcPopover :open="open" :anchor="trigger?.getElement()" :label="copy.heading" @element="panel = $event" @close="close(true)"
+    <GcPopover :open="open" :anchor="trigger?.getElement()" :label="copy.heading" @element="setPanel" @close="close(true)"
         :id="panelId" :aria-labelledby="headingId"
         data-ui="messages.panel" @keydown="onKeydown"
         class="fixed w-[32rem] overflow-auto p-gc-8 text-gc-12 text-tx focus:outline-none"
-        :style="{
-          bottom: `${panelBottom}px`, left: `${panelLeft}px`,
-          maxWidth: `calc(100vw - ${CONTEXT_MENU_GEOMETRY.viewportMargin * 2}px)`,
-          maxHeight: `calc(100vh - ${CONTEXT_MENU_GEOMETRY.viewportMargin * 2}px)`,
-          zIndex: CONTEXT_MENU_GEOMETRY.layer,
-        }"
+        :style="panelStyle"
       >
         <div class="flex items-center justify-between px-gc-4 pb-gc-6">
           <GcSectionHeader :id="headingId" variant="eyebrow" :title="copy.heading" />

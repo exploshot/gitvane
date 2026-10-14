@@ -18,8 +18,6 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command as Process;
 
-use crate::common;
-
 const VALID_INTENT: &str = r#"{"schemaVersion":1,"host":"fixture.example.test","user":null,"port":22,"repository":{"label":"Fixture","path":"/srv/repo"}}"#;
 const ARTIFACT_DIRECTORY: &str = "/tmp/fixture-artifacts";
 const RESOURCE_DIRECTORY: &str = "/tmp/fixture-resources";

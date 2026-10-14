@@ -40,10 +40,10 @@ fn file_clone_without_controller_streams_progress_and_succeeds() {
     let output = clone(fixture.temp.path(), &fixture.path, &destination, true);
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stdout));
     assert!(output.stderr.is_empty());
-    let replies = replies(&output);
-    assert!(replies.iter().all(|reply| reply["status"] == "success"));
-    assert!(replies.iter().any(|reply| reply["command"] == PROGRESS_COMMAND));
-    let final_reply = replies.last().unwrap();
+    let clone_replies = replies(&output);
+    assert!(clone_replies.iter().all(|reply| reply["status"] == "success"));
+    assert!(clone_replies.iter().any(|reply| reply["command"] == PROGRESS_COMMAND));
+    let final_reply = clone_replies.last().unwrap();
     assert_eq!(final_reply["command"], CLONE_COMMAND);
     assert_eq!(final_reply["result"]["type"], "succeeded");
     assert_eq!(std::fs::read(destination.join(common::TRACKED)).unwrap(), b"one\n");

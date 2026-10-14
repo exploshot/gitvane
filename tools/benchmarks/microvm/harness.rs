@@ -99,7 +99,7 @@ pub enum MeasurementError {
 #[derive(Debug)]
 pub enum FirstOutputFailure {
     Deadline,
-    Stream(Error),
+    Stream(Box<Error>),
 }
 
 impl MeasurementError {
@@ -907,7 +907,7 @@ impl SessionCycle for MicroVmCycle {
                         Ok(Ok(result)) => result,
                         Ok(Err(error)) => {
                             return Err(MeasurementError::FirstOutput {
-                                cause: FirstOutputFailure::Stream(error),
+                                cause: FirstOutputFailure::Stream(Box::new(error)),
                                 console_tail: None,
                             });
                         }

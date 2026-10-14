@@ -1,5 +1,20 @@
-use shared_types::remote_connect::SSH_CONFIG_PORT;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use shared_types::remote_connect::{HOST_BYTES, SSH_CONFIG_PORT, USER_BYTES, ssh_label};
 use tokio::process::Command;
+
+use crate::ssh_capture::{self, CONNECT_TIMEOUT_SECONDS};
+
+const EXECUTABLE_BITS: u32 = 0o111;
+
+pub enum SshInvocationError {
+    InvalidRequest { field: &'static str },
+    HostTrustUnusable { reason: &'static str },
+    Io { operation: &'static str, source: std::io::Error },
+}
 
 pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 21] = [
     "-T",
@@ -24,6 +39,64 @@ pub(crate) const HARDENED_SSH_ARGUMENTS: [&str; 21] = [
     "-o",
     "ForkAfterAuthentication=no",
 ];
+
+pub(crate) fn validate(
+    host: &str,
+    user: Option<&str>,
+    timeout: Duration,
+    timeout_limit: Duration,
+    known_hosts: &Path,
+    ssh_binary: &Path,
+) -> Result<(), SshInvocationError> {
+    validate_identity(host, user)?;
+    validate_security(timeout, timeout_limit, known_hosts, ssh_binary)
+}
+
+pub fn validate_identity(host: &str, user: Option<&str>) -> Result<(), SshInvocationError> {
+    if !ssh_label(host, HOST_BYTES) {
+        return Err(SshInvocationError::InvalidRequest { field: "host" });
+    }
+    if user.is_some_and(|user| !ssh_label(user, USER_BYTES)) {
+        return Err(SshInvocationError::InvalidRequest { field: "user" });
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_security(
+    timeout: Duration,
+    timeout_limit: Duration,
+    known_hosts: &Path,
+    ssh_binary: &Path,
+) -> Result<(), SshInvocationError> {
+    if timeout.is_zero() || timeout > timeout_limit {
+        return Err(SshInvocationError::InvalidRequest { field: "timeout" });
+    }
+    ssh_capture::trusted_anchor(known_hosts)
+        .map_err(|refusal| SshInvocationError::HostTrustUnusable { reason: refusal.reason })?;
+    if !ssh_binary.is_absolute() || !ssh_binary.is_file() {
+        return Err(SshInvocationError::InvalidRequest { field: "ssh_binary" });
+    }
+    let metadata = ssh_binary
+        .metadata()
+        .map_err(|source| SshInvocationError::Io { operation: "inspect_ssh_binary", source })?;
+    if metadata.permissions().mode() & EXECUTABLE_BITS == 0 {
+        return Err(SshInvocationError::InvalidRequest { field: "ssh_binary" });
+    }
+    Ok(())
+}
+
+pub(crate) fn command(ssh_binary: &Path, port: u16, user: Option<&str>, host: &str) -> Command {
+    let mut command = Command::new(ssh_binary);
+    command.args(HARDENED_SSH_ARGUMENTS);
+    command.arg("-o").arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"));
+    add_port(&mut command, port);
+    if let Some(user) = user {
+        command.arg("-l").arg(user);
+    }
+    command.arg("--").arg(host);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    command
+}
 
 pub(crate) fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))

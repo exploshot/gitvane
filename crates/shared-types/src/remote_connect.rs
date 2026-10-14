@@ -718,8 +718,8 @@ impl RemoteDirectoryListing {
 #[serde(rename_all = "camelCase", try_from = "WireDirectoryRequest")]
 pub struct RemoteDirectoryRequest {
     schema_version: u16,
-    host: String,
-    user: Option<String>,
+    pub host: String,
+    pub user: Option<String>,
     port: u16,
     path: String,
 }

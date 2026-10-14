@@ -3,6 +3,7 @@ use crate::agent_author::{
     prepare_author_worktree,
 };
 use crate::agent_bus::BusService;
+use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
@@ -12,10 +13,11 @@ use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentLaunchRequest,
-    AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver, CodexDriver, GuestMcpAdmission,
-    LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage, PublicationPermit, RunnerControlFrame,
-    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
+    ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentEnvironmentCommand,
+    AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver,
+    CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage,
+    PublicationPermit, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
+    RunnerOutputStream,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
@@ -2785,9 +2787,39 @@ impl RunServices {
                     self.store.release_agent_run_pending_output(run_id).await?;
                 }
                 let current = self.store.get_agent_run(run_id).await?;
-                let transition = match &error {
+                let transition = match error.root_cause() {
                     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
                         RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid } => {
+                        RunTransition::Failed(RunFailure::EnvironmentConfigurationInvalid)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationVersion } => {
+                        RunTransition::Failed(RunFailure::EnvironmentConfigurationVersion)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable } => {
+                        RunTransition::Failed(RunFailure::EnvironmentRepositoryUnavailable)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported } => {
+                        RunTransition::Failed(RunFailure::EnvironmentSetupUnsupported)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed } => {
+                        RunTransition::Failed(RunFailure::EnvironmentSetupFailed)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut } => {
+                        RunTransition::Failed(RunFailure::EnvironmentSetupTimedOut)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable } => {
+                        RunTransition::Failed(RunFailure::EnvironmentNetworkUnavailable)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable } => {
+                        RunTransition::Failed(RunFailure::EnvironmentLayerUnavailable)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => {
+                        RunTransition::Failed(RunFailure::EnvironmentRestoreUnavailable)
+                    }
+                    Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => {
+                        RunTransition::Failed(RunFailure::EnvironmentOverlayUnavailable)
                     }
                     Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
                         RunTransition::Failed(RunFailure::WorktreeChanged)
@@ -2943,6 +2975,56 @@ impl RunServices {
         })?;
         let directory = WorktreeDirectoryIdentity::from_open_directory(inspected_directory)
             .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        let worktree_path = identity
+            .canonical_path
+            .to_str()
+            .ok_or_else(|| run_error(AgentRunError::EnvironmentRepositoryUnavailable))?;
+        let head = git_engine::get_repository_status(worktree_path)?.head_sha;
+        let plan = match head.as_deref() {
+            Some(head) => runtime_environment_plan(
+                worktree_path,
+                head,
+                &prepared.run.repository_id,
+                &crate::app_data::app_data_dir()?,
+            )?,
+            None => None,
+        };
+        let environment = plan
+            .map(|plan| -> Result<AgentEnvironmentRun> {
+                let cache = store::AgentEnvironmentCache::open(&crate::app_data::app_data_dir()?)?;
+                let staged_inputs = if plan.config.setup.commands.is_empty() {
+                    None
+                } else {
+                    Some(stage_agent_environment(
+                        worktree_path,
+                        head.as_deref().ok_or_else(|| {
+                            run_error(AgentRunError::EnvironmentRepositoryUnavailable)
+                        })?,
+                        &plan,
+                    )?)
+                };
+                Ok(AgentEnvironmentRun {
+                    snapshot_key: plan.snapshot_key,
+                    setup: plan
+                        .config
+                        .setup
+                        .commands
+                        .into_iter()
+                        .map(|command| AgentEnvironmentCommand {
+                            executable: command.executable,
+                            args: command.args,
+                        })
+                        .collect(),
+                    setup_network: plan.config.setup.network.allow,
+                    agent_network: plan.config.network.agent,
+                    toolchain_layers: plan.config.toolchain_layers,
+                    cli_layers: plan.cli_layers,
+                    prepared_key: plan.prepared_key,
+                    cache: Arc::new(cache),
+                    staged_inputs,
+                })
+            })
+            .transpose()?;
         launch.profile =
             Arc::new(launch.profile.as_ref().clone().with_working_directory(directory.directory()));
         let common_directory = File::from(
@@ -3009,6 +3091,8 @@ impl RunServices {
             launch,
             lane_launch,
             guest_mcp,
+            environment,
+            restored_environment_key: None,
         };
         let (record, handle) = Box::pin(self.lifecycle.start(
             run_id,

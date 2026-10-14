@@ -431,6 +431,50 @@ fn source_unavailable_failure_round_trips_as_typed_state() {
 }
 
 #[test]
+fn environment_setup_failure_round_trips_as_typed_state() {
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::EnvironmentSetupFailed);
+    let encoded = serde_json::to_value(&failed).expect("typed setup failure");
+    assert_eq!(encoded["failure"], json!("environmentSetupFailed"));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded setup failure");
+    assert_eq!(decoded.failure, Some(RunFailure::EnvironmentSetupFailed));
+}
+
+#[test]
+fn environment_overlay_failure_round_trips_as_typed_state() {
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::EnvironmentOverlayUnavailable);
+    let encoded = serde_json::to_value(&failed).expect("typed overlay failure");
+    assert_eq!(encoded["failure"], json!("environmentOverlayUnavailable"));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded overlay failure");
+    assert_eq!(decoded.failure, Some(RunFailure::EnvironmentOverlayUnavailable));
+}
+
+#[test]
+fn environment_setup_unsupported_round_trips_as_typed_state() {
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::EnvironmentSetupUnsupported);
+    let encoded = serde_json::to_value(&failed).expect("typed unsupported setup");
+    assert_eq!(encoded["failure"], json!("environmentSetupUnsupported"));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded setup refusal");
+    assert_eq!(decoded.failure, Some(RunFailure::EnvironmentSetupUnsupported));
+}
+
+#[test]
+fn environment_setup_timeout_round_trips_as_typed_state() {
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::EnvironmentSetupTimedOut);
+    let encoded = serde_json::to_value(&failed).expect("typed setup timeout");
+    assert_eq!(encoded["failure"], json!("environmentSetupTimedOut"));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded setup timeout");
+    assert_eq!(decoded.failure, Some(RunFailure::EnvironmentSetupTimedOut));
+}
+
+#[test]
 fn pool_refusals_match_their_error_codes() {
     let cases = [
         (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),

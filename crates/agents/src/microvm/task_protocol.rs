@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
@@ -18,11 +18,16 @@ use crate::{
 };
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
+const WORKSPACE_TASK: u8 = 0;
+const WORKSPACE_PREVIEW: u8 = 1;
+const WORKSPACE_SETUP: u8 = 2;
+const WORKSPACE_AGENT_OVERLAY: u8 = 3;
 const CLI_REQUEST_MAGIC: &[u8; 4] = b"GVT2";
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
 const UNAVAILABLE: &[u8; 4] = b"UNA1";
+const OVERLAY_FAILED: &[u8; 4] = b"MNT1";
 const CANCELLATION: &[u8; 8] = b"\0\0\0\x04CAN1";
 const HEADER_BYTES: usize = 20;
 const CLI_HEADER_BYTES: usize = HEADER_BYTES + 2;
@@ -133,6 +138,9 @@ impl GuestTaskProtocol {
                 reason: MicroVmRefusal::GuestLayerUnavailable,
             });
         }
+        if reply == OVERLAY_FAILED {
+            return Err(Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable });
+        }
         if reply != ACKNOWLEDGEMENT {
             return Err(invalid(MicroVmStage::Handshake));
         }
@@ -146,6 +154,9 @@ impl GuestTaskProtocol {
                 stage: MicroVmStage::Handshake,
                 reason: MicroVmRefusal::GuestLayerUnavailable,
             });
+        }
+        if reply == OVERLAY_FAILED {
+            return Err(Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable });
         }
         if reply != ACKNOWLEDGEMENT {
             return Err(invalid(MicroVmStage::Handshake));
@@ -279,7 +290,15 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
         input,
         &task.limits(),
         task.max_processes(),
-        task.is_preview(),
+        if task.is_environment_setup() {
+            WORKSPACE_SETUP
+        } else if task.is_preview() {
+            WORKSPACE_PREVIEW
+        } else if task.uses_environment_overlay() {
+            WORKSPACE_AGENT_OVERLAY
+        } else {
+            WORKSPACE_TASK
+        },
         None,
     )
 }
@@ -288,6 +307,7 @@ pub fn encode_cli_request(
     command: &GuestCommandSpec,
     runtime: Duration,
     output_updates: usize,
+    environment_overlay: bool,
 ) -> Result<Vec<u8>> {
     if !matches!(command.program, CLAUDE_PROGRAM | CODEX_PROGRAM)
         || (command.resume_session.is_some()
@@ -317,8 +337,31 @@ pub fn encode_cli_request(
         &command.stdin,
         &limits,
         DEFAULT_PROCESS_CAP,
-        false,
+        if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_TASK },
         Some(command.resume_session.as_ref()),
+    )
+}
+
+pub fn encode_agent_request(
+    profile: &WorkerProcessProfile,
+    input: &[u8],
+    runtime: Duration,
+    output_updates: usize,
+    environment_overlay: bool,
+) -> Result<Vec<u8>> {
+    let limits = WorkerProcessLimits {
+        max_runtime: runtime,
+        termination_grace: DOORBELL_RUNTIME,
+        drain_deadline: DOORBELL_RUNTIME,
+        output_updates,
+    };
+    encode_fields(
+        profile,
+        input,
+        &limits,
+        DEFAULT_PROCESS_CAP,
+        if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_TASK },
+        None,
     )
 }
 
@@ -334,7 +377,7 @@ fn encode_fields(
     input: &[u8],
     limits: &WorkerProcessLimits,
     max_processes: u16,
-    preview: bool,
+    workspace: u8,
     resume: Option<Option<&CliSessionId>>,
 ) -> Result<Vec<u8>> {
     validate_process_cap(max_processes)?;
@@ -375,7 +418,7 @@ fn encode_fields(
             .to_be_bytes(),
     );
     body.extend_from_slice(&max_processes.to_be_bytes());
-    body.push(u8::from(preview));
+    body.push(workspace);
     if let Some(session) = resume {
         let length = session.map_or(0, |value| value.as_str().len());
         body.extend_from_slice(

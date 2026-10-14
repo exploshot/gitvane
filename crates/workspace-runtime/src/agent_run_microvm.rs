@@ -552,10 +552,15 @@ impl MicroVmBundle {
         )?;
         Ok(runner.with_layer_loader(Arc::new(move |name| {
             let root = app_data_dir.clone();
-            let name = name.to_owned();
+            let selector = name.to_owned();
             let scheduler = scheduler.clone();
             let fetcher = Arc::clone(&fetcher);
             Box::pin(async move {
+                let name = if selector.starts_with("sha256:") {
+                    crate::guest_layers::layer_name_for_digest(&root, &selector)?
+                } else {
+                    selector
+                };
                 let job = crate::jobs::named_job_for_scope(&format!("guest-layer-{name}"), &root)?;
                 let fetch_root = root.clone();
                 let fetch_name = name.clone();

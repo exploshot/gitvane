@@ -729,6 +729,35 @@ async fn live_egress_uses_pinned_address_and_tls_authority() {
 }
 
 #[tokio::test]
+async fn wildcard_host_policy_matches_one_leading_label() {
+    const WILDCARD: &str = "*.example.test";
+    const APEX: &str = "example.test";
+    const DEEP: &str = "deep.api.example.test";
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(WILDCARD, vec![EgressMethod::Get]).expect("wildcard host"),
+    ]);
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let allowed = EgressService::new(policy.clone())
+        .execute(session('a'), request(ALLOWED_HOST), &[], &resolver, &transport, &NoCredentials)
+        .await
+        .expect("allowed request");
+    assert_eq!(allowed.decisions.len(), 1);
+    assert_eq!(allowed.decisions[0].decision, EgressDecision::Allowed);
+    for host in [APEX, DEEP] {
+        let denied = EgressService::new(policy.clone())
+            .execute(session('b'), request(host), &[], &resolver, &transport, &NoCredentials)
+            .await
+            .expect("denied request");
+        assert_eq!(denied.decisions.len(), 1);
+        assert_eq!(
+            denied.decisions[0].decision,
+            EgressDecision::Refused(EgressRefusal::HostNotAllowed)
+        );
+    }
+}
+
+#[tokio::test]
 async fn live_egress_denied_host_never_receives_credentials_or_transport() {
     let id = session('a');
     let resolver = FakeResolver::new(&[PUBLIC_V4]);

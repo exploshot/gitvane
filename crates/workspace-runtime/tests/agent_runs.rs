@@ -768,6 +768,47 @@ struct AdmissionProbeRunner {
 
 struct OsSandboxOptInRunner;
 
+struct SetupFailureRunner {
+    reason: AgentRunError,
+    cleanup_fails: bool,
+}
+
+impl AgentRunner for SetupFailureRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, _context: RunContext) -> AgentRunFuture<RunHandle> {
+        let cleanup_fails = self.cleanup_fails;
+        let reason = self.reason.clone();
+        Box::pin(async move {
+            let primary = Error::AgentRun { reason };
+            if cleanup_fails {
+                Err(primary.with_cleanup(Error::AgentRun { reason: AgentRunError::Persistence }))
+            } else {
+                Err(primary)
+            }
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
 impl AgentRunner for OsSandboxOptInRunner {
     fn isolation(&self) -> IsolationClass {
         IsolationClass::OsSandbox
@@ -1312,6 +1353,107 @@ fn microvm_config() -> RunLaunchConfig {
 
 async fn microvm_fixture() -> Fixture {
     fixture_with_launch(microvm_config()).await
+}
+
+#[tokio::test]
+async fn setup_timeout_is_recorded_on_failed_run() {
+    let fixture = microvm_fixture().await;
+    let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentSetupTimedOut,
+        cleanup_fails: false,
+    }));
+    let mut requested = request(&fixture.path);
+    requested.required_isolation = IsolationClass::MicroVm;
+    let run_id = requested.run_id;
+    assert!(matches!(
+        services.submit(requested).await,
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut })
+    ));
+    let failed = services.get(run_id).await.expect("failed run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::EnvironmentSetupTimedOut));
+}
+
+#[tokio::test]
+async fn unsupported_setup_is_recorded_on_failed_run() {
+    let fixture = microvm_fixture().await;
+    let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentSetupUnsupported,
+        cleanup_fails: false,
+    }));
+    let mut requested = request(&fixture.path);
+    requested.required_isolation = IsolationClass::MicroVm;
+    let run_id = requested.run_id;
+    assert!(matches!(
+        services.submit(requested).await,
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported })
+    ));
+    let failed = services.get(run_id).await.expect("failed run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::EnvironmentSetupUnsupported));
+}
+
+#[tokio::test]
+async fn setup_timeout_with_cleanup_failure_is_recorded_on_failed_run() {
+    let fixture = microvm_fixture().await;
+    let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentSetupTimedOut,
+        cleanup_fails: true,
+    }));
+    let mut requested = request(&fixture.path);
+    requested.required_isolation = IsolationClass::MicroVm;
+    let run_id = requested.run_id;
+    let error = services.submit(requested).await.expect_err("setup timeout");
+    assert!(matches!(
+        error.root_cause(),
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut }
+    ));
+    assert!(error.cleanup().is_some());
+    let failed = services.get(run_id).await.expect("failed run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::EnvironmentSetupTimedOut));
+}
+
+#[tokio::test]
+async fn setup_exit_with_cleanup_failure_is_recorded_on_failed_run() {
+    let fixture = microvm_fixture().await;
+    let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentSetupFailed,
+        cleanup_fails: true,
+    }));
+    let mut requested = request(&fixture.path);
+    requested.required_isolation = IsolationClass::MicroVm;
+    let run_id = requested.run_id;
+    let error = services.submit(requested).await.expect_err("setup exit");
+    assert!(matches!(
+        error.root_cause(),
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed }
+    ));
+    assert!(error.cleanup().is_some());
+    let failed = services.get(run_id).await.expect("failed run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::EnvironmentSetupFailed));
+}
+
+#[tokio::test]
+async fn overlay_mount_failure_with_cleanup_failure_is_recorded_on_failed_run() {
+    let fixture = microvm_fixture().await;
+    let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentOverlayUnavailable,
+        cleanup_fails: true,
+    }));
+    let mut requested = request(&fixture.path);
+    requested.required_isolation = IsolationClass::MicroVm;
+    let run_id = requested.run_id;
+    let error = services.submit(requested).await.expect_err("overlay mount");
+    assert!(matches!(
+        error.root_cause(),
+        Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable }
+    ));
+    assert!(error.cleanup().is_some());
+    let failed = services.get(run_id).await.expect("failed run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::EnvironmentOverlayUnavailable));
 }
 
 async fn live_fixture() -> Fixture {

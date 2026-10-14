@@ -607,6 +607,8 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
             },
             lane_launch: None,
             guest_mcp: None,
+            environment: None,
+            restored_environment_key: None,
         };
         assert!(matches!(
             lifecycle.start(run_id(), created.run.revision, &lease, context, NEXT_TIME).await,

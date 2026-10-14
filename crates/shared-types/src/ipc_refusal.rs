@@ -221,6 +221,13 @@ pub enum IpcAgentRunRefusal {
     EnvironmentConfigurationInvalid,
     EnvironmentConfigurationVersion,
     EnvironmentRepositoryUnavailable,
+    EnvironmentSetupUnsupported,
+    EnvironmentSetupFailed,
+    EnvironmentSetupTimedOut,
+    EnvironmentNetworkUnavailable,
+    EnvironmentLayerUnavailable,
+    EnvironmentRestoreUnavailable,
+    EnvironmentOverlayUnavailable,
     InvalidRequest,
     NotFound,
     InvalidTransition,
@@ -256,6 +263,13 @@ impl IpcAgentRunRefusal {
             Self::EnvironmentConfigurationInvalid => "agent_environment_configuration_invalid",
             Self::EnvironmentConfigurationVersion => "agent_environment_configuration_version",
             Self::EnvironmentRepositoryUnavailable => "agent_environment_repository_unavailable",
+            Self::EnvironmentSetupUnsupported => "agent_environment_setup_unsupported",
+            Self::EnvironmentSetupFailed => "agent_environment_setup_failed",
+            Self::EnvironmentSetupTimedOut => "agent_environment_setup_timed_out",
+            Self::EnvironmentNetworkUnavailable => "agent_environment_network_unavailable",
+            Self::EnvironmentLayerUnavailable => "agent_environment_layer_unavailable",
+            Self::EnvironmentRestoreUnavailable => "agent_environment_restore_unavailable",
+            Self::EnvironmentOverlayUnavailable => "agent_environment_overlay_unavailable",
             Self::InvalidRequest => "agent_run_invalid_request",
             Self::NotFound => "agent_run_not_found",
             Self::InvalidTransition => "agent_run_invalid_transition",
@@ -298,6 +312,25 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             }
             shared_errors::AgentRunError::EnvironmentRepositoryUnavailable => {
                 Self::EnvironmentRepositoryUnavailable
+            }
+            shared_errors::AgentRunError::EnvironmentSetupUnsupported => {
+                Self::EnvironmentSetupUnsupported
+            }
+            shared_errors::AgentRunError::EnvironmentSetupFailed => Self::EnvironmentSetupFailed,
+            shared_errors::AgentRunError::EnvironmentSetupTimedOut => {
+                Self::EnvironmentSetupTimedOut
+            }
+            shared_errors::AgentRunError::EnvironmentNetworkUnavailable => {
+                Self::EnvironmentNetworkUnavailable
+            }
+            shared_errors::AgentRunError::EnvironmentLayerUnavailable => {
+                Self::EnvironmentLayerUnavailable
+            }
+            shared_errors::AgentRunError::EnvironmentRestoreUnavailable => {
+                Self::EnvironmentRestoreUnavailable
+            }
+            shared_errors::AgentRunError::EnvironmentOverlayUnavailable => {
+                Self::EnvironmentOverlayUnavailable
             }
             shared_errors::AgentRunError::InvalidRequest => Self::InvalidRequest,
             shared_errors::AgentRunError::NotFound { .. } => Self::NotFound,

@@ -2,7 +2,7 @@ use agents::microvm::session::{
     GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SessionGateway,
 };
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
@@ -25,6 +25,7 @@ const MODEL_URL: &str = "https://api.anthropic.com/v1/messages";
 const TEST_HANDLE: &str = "keychain:egress-test";
 const API_ORIGIN: &str = "https://api.github.com:443";
 const API_REQUEST_URL: &str = "https://api.github.com/repos";
+const UNLISTED_REQUEST_URL: &str = "https://registry.npmjs.org/package";
 const WEB_ORIGIN: &str = "https://github.com:443";
 const PROVIDER_ACCOUNT_ID: &str = "101";
 const PROXY_ORIGIN: &str = "https://proxy.example.test:443";
@@ -97,6 +98,94 @@ fn configured_gateway_loads_profiles_for_each_run_launch() {
     assert!(matches!(
         gateway.issue(&third, &nonce, EGRESS_REVISION, None),
         Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, .. })
+    ));
+}
+
+#[test]
+fn configured_gateway_refuses_agent_hosts_when_network_is_off() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let mut settings = AppSettings::default();
+    settings.sandboxing.network_policy = AgentNetworkPolicy::Off;
+    store::put_app_settings(&store, &settings).expect("network policy");
+    let gateway = ProviderSessionGateway::configured(store);
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
+    assert!(matches!(
+        gateway.switch_policy(&session, &["api.github.com".to_owned()], true),
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
+    ));
+    gateway.switch_policy(&session, &[], false).expect("deny all policy");
+}
+
+#[test]
+fn gateway_rejects_invalid_phase_hosts_and_unknown_sessions() {
+    let gateway = ProviderSessionGateway::new();
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
+    assert!(matches!(
+        gateway.switch_policy(&session, &["127.0.0.1".to_owned()], true),
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
+    ));
+    assert!(matches!(
+        gateway.switch_policy(
+            &MicroVmSessionId::try_from(SESSION_TWO.to_owned()).expect("unknown session"),
+            &[],
+            true,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
+    ));
+}
+
+#[tokio::test]
+async fn offline_setup_policy_precedes_agent_egress() {
+    let gateway = ProviderSessionGateway::new();
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
+    gateway.switch_policy(&session, &[], false).expect("offline setup policy");
+    let setup = gateway
+        .request(
+            session.clone(),
+            nonce,
+            EGRESS_REVISION,
+            GatewayEgressRequest {
+                capability: capability.clone(),
+                url: API_REQUEST_URL.to_owned(),
+                method: GatewayEgressMethod::Get,
+                account_id: PROVIDER_ACCOUNT_ID.to_owned(),
+                body: Vec::new(),
+                headers: Vec::new(),
+            },
+        )
+        .await
+        .expect("setup decision");
+    assert!(matches!(
+        setup.decisions.as_slice(),
+        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed))
+    ));
+    gateway.switch_policy(&session, &["api.github.com".to_owned()], true).expect("agent policy");
+    let agent = gateway
+        .request(
+            session,
+            nonce,
+            EGRESS_REVISION,
+            GatewayEgressRequest {
+                capability,
+                url: UNLISTED_REQUEST_URL.to_owned(),
+                method: GatewayEgressMethod::Get,
+                account_id: PROVIDER_ACCOUNT_ID.to_owned(),
+                body: Vec::new(),
+                headers: Vec::new(),
+            },
+        )
+        .await
+        .expect("agent decision");
+    assert!(matches!(
+        agent.decisions.as_slice(),
+        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed))
     ));
 }
 

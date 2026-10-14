@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch};
 use shared_types::guest_manifest::{
     GuestLayer, GuestManifest, MAX_GUEST_MANIFEST_BYTES, decode_guest_manifest,
@@ -169,6 +169,31 @@ pub fn current_base_view(
         }) => Ok((None, true)),
         Err(error) => Err(error),
     }
+}
+
+pub fn layer_name_for_digest(data_dir: &Path, digest: &str) -> Result<String> {
+    let architecture = host_architecture()?;
+    let pin = pinned_artifact(architecture, "base")?;
+    layer_name_for_digest_against_pin(data_dir, architecture, &pin, digest)
+}
+
+pub fn layer_name_for_digest_against_pin(
+    data_dir: &Path,
+    architecture: GuestArchitecture,
+    pin: &GuestArtifactPin,
+    digest: &str,
+) -> Result<String> {
+    let unavailable = || Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable };
+    let hash = digest.strip_prefix("sha256:").ok_or_else(unavailable)?;
+    let cache = GuestLayerCache::new(data_dir)?;
+    let (manifest, _) = current_base_view(&cache, architecture, pin)?;
+    let manifest = manifest.ok_or_else(unavailable)?;
+    manifest
+        .layers()
+        .iter()
+        .find(|layer| layer.sha256() == hash)
+        .map(|layer| layer.name().to_owned())
+        .ok_or_else(unavailable)
 }
 
 pub async fn fetch(

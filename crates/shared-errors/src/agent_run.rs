@@ -6,6 +6,20 @@ pub enum AgentRunError {
     EnvironmentConfigurationVersion,
     #[error("agent environment repository is unavailable")]
     EnvironmentRepositoryUnavailable,
+    #[error("agent environment setup command is unsupported in the guest")]
+    EnvironmentSetupUnsupported,
+    #[error("agent environment setup failed")]
+    EnvironmentSetupFailed,
+    #[error("agent environment setup timed out")]
+    EnvironmentSetupTimedOut,
+    #[error("agent environment network policy cannot be enforced")]
+    EnvironmentNetworkUnavailable,
+    #[error("agent environment toolchain layer is unavailable")]
+    EnvironmentLayerUnavailable,
+    #[error("agent environment snapshot restore is unavailable")]
+    EnvironmentRestoreUnavailable,
+    #[error("agent environment overlay mount is unavailable")]
+    EnvironmentOverlayUnavailable,
     #[error("agent run request is invalid")]
     InvalidRequest,
     #[error("agent run {run_id} was not found")]

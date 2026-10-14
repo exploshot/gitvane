@@ -32,6 +32,23 @@ describe('agent run unavailable state', () => {
     expect(agentRunUnavailableReason('sourceUnavailable' as AgentRun['failure']))
       .toBe(AGENT_RUN_COPY.runSourceUnavailable)
   })
+  it.each([
+    ['environmentConfigurationInvalid', AGENT_RUN_COPY.environmentConfigurationInvalid],
+    ['environmentConfigurationVersion', AGENT_RUN_COPY.environmentConfigurationVersion],
+    ['environmentRepositoryUnavailable', AGENT_RUN_COPY.environmentRepositoryUnavailable],
+    ['environmentSetupUnsupported', AGENT_RUN_COPY.environmentSetupUnsupported],
+    ['environmentSetupFailed', AGENT_RUN_COPY.environmentSetupFailed],
+    ['environmentSetupTimedOut', AGENT_RUN_COPY.environmentSetupTimedOut],
+    ['environmentNetworkUnavailable', AGENT_RUN_COPY.environmentNetworkUnavailable],
+    ['environmentLayerUnavailable', AGENT_RUN_COPY.environmentLayerUnavailable],
+    ['environmentRestoreUnavailable', AGENT_RUN_COPY.environmentRestoreUnavailable],
+    ['environmentOverlayUnavailable', AGENT_RUN_COPY.environmentOverlayUnavailable],
+  ])('reports %s through Messages', (failure, message) => {
+    expect(agentRunUnavailableReason(failure as AgentRun['failure'])).toBe(message)
+  })
+  it('reports a generic failure for another nonempty run failure', () => {
+    expect(agentRunUnavailableReason('runnerLost' as AgentRun['failure'])).toBe(AGENT_RUN_COPY.runFailed)
+  })
 })
 
 describe('agent history IPC validation', () => {

@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
@@ -37,79 +38,81 @@ function failureIdentity(input: MessageInput): MessageIdentity {
     input.failure.repository ?? null, text]) }
 }
 
-export const useMessagesStore = defineStore('messages', {
-  state: () => ({ items: [] as Message[], sequence: 0, credentialStoreReported: false, credentialStoreReportedAccounts: [] as string[] }),
-  getters: {
-    unread: state => ({
-      error: state.items.filter(item => !item.read && item.severity === 'error').length,
-      warning: state.items.filter(item => !item.read && item.severity === 'warning').length,
-      info: state.items.filter(item => !item.read && item.severity === 'info').length,
-    }),
-  },
-  actions: {
-    add(input: MessageInput, options: { toast?: boolean } = {}): number {
-      if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
-        if (input.identity?.kind === 'provider-account') {
-          if (this.credentialStoreReportedAccounts.includes(input.identity.subject)) {
-            if (input.action === undefined) return 0
-          } else {
-            this.credentialStoreReportedAccounts.push(input.identity.subject)
-            this.credentialStoreReported = true
-          }
-        } else if (input.identity?.kind !== 'review-analysis') {
-          if (this.credentialStoreReported && input.action === undefined) return 0
-          this.credentialStoreReported = true
+export const useMessagesStore = defineStore('messages', () => {
+  const items = ref<Message[]>([])
+  const sequence = ref(0)
+  const credentialStoreReported = ref(false)
+  const credentialStoreReportedAccounts = ref<string[]>([])
+  const toasts = useToastStore()
+  const unread = computed(() => ({
+    error: items.value.filter(item => !item.read && item.severity === 'error').length,
+    warning: items.value.filter(item => !item.read && item.severity === 'warning').length,
+    info: items.value.filter(item => !item.read && item.severity === 'info').length,
+  }))
+
+  function add(input: MessageInput, options: { toast?: boolean } = {}): number {
+    if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
+      if (input.identity?.kind === 'provider-account') {
+        if (credentialStoreReportedAccounts.value.includes(input.identity.subject)) {
+          if (input.action === undefined) return 0
+        } else {
+          credentialStoreReportedAccounts.value.push(input.identity.subject)
+          credentialStoreReported.value = true
         }
+      } else if (input.identity?.kind !== 'review-analysis') {
+        if (credentialStoreReported.value && input.action === undefined) return 0
+        credentialStoreReported.value = true
       }
-      const timestamp = Date.now()
-      const key = input.key
-      const identity = failureIdentity(input)
-      const previous = this.items.find(item => (item.key === key || (input.identity !== undefined || input.failure !== undefined)
-        && item.identity.kind === identity.kind && item.identity.subject === identity.subject)
-        && (input.identity !== undefined || input.failure !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
-      if (previous !== undefined) {
-        const sameFailureCode = previous.failure?.code === input.failure?.code
-        previous.count += 1
-        previous.timestamp = timestamp
-        previous.read = false
-        previous.text = input.text
-        previous.detail = input.detail
-        previous.failure = input.failure
-        previous.severity = input.severity
-        if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
-        previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
-        previous.identity = identity
-        this.items = [...this.items.filter(item => item.id !== previous.id), previous]
-        if (options.toast !== false) {
-          const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
-            message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: previous.action,
-            journaled: true }
-          const toasts = useToastStore()
-          if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
-          else toasts.show(toast)
-        }
-        return previous.id
+    }
+    const timestamp = Date.now()
+    const key = input.key
+    const identity = failureIdentity(input)
+    const previous = items.value.find(item => (item.key === key || (input.identity !== undefined || input.failure !== undefined)
+      && item.identity.kind === identity.kind && item.identity.subject === identity.subject)
+      && (input.identity !== undefined || input.failure !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
+    if (previous !== undefined) {
+      const sameFailureCode = previous.failure?.code === input.failure?.code
+      previous.count += 1
+      previous.timestamp = timestamp
+      previous.read = false
+      previous.text = input.text
+      previous.detail = input.detail
+      previous.failure = input.failure
+      previous.severity = input.severity
+      if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
+      previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
+      previous.identity = identity
+      items.value = [...items.value.filter(item => item.id !== previous.id), previous]
+      if (options.toast !== false) {
+        const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
+          message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: previous.action,
+          journaled: true }
+        if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
+        else toasts.show(toast)
       }
-      const id = ++this.sequence
-      this.items = [...this.items, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
-      if (options.toast !== false) useToastStore().show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
-        message: input.text, details: input.detail, action: input.action, journaled: true })
-      return id
-    },
-    markRead(): void { for (const item of this.items) item.read = true },
-    dismiss(id: number): void { this.items = this.items.filter(item => item.id !== id) },
-    dismissKey(key: string): void { this.items = this.items.filter(item => item.key !== key) },
-    resetCredentialStoreReportedAccount(connectionId: string): void {
-      this.credentialStoreReportedAccounts = this.credentialStoreReportedAccounts.filter(account => account !== connectionId)
-    },
-    clear(): void { this.items = [] },
-    async act(id: number): Promise<void> {
-      const item = this.items.find(message => message.id === id)
-      if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return
-      item.busy = true
-      try { await item.action.run() }
-      catch { this.add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed }) }
-      finally { item.busy = false }
-    },
-  },
+      return previous.id
+    }
+    const id = ++sequence.value
+    items.value = [...items.value, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
+    if (options.toast !== false) toasts.show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
+      message: input.text, details: input.detail, action: input.action, journaled: true })
+    return id
+  }
+  function markRead(): void { for (const item of items.value) item.read = true }
+  function dismiss(id: number): void { items.value = items.value.filter(item => item.id !== id) }
+  function dismissKey(key: string): void { items.value = items.value.filter(item => item.key !== key) }
+  function resetCredentialStoreReportedAccount(connectionId: string): void {
+    credentialStoreReportedAccounts.value = credentialStoreReportedAccounts.value.filter(account => account !== connectionId)
+  }
+  function clear(): void { items.value = [] }
+  async function act(id: number): Promise<void> {
+    const item = items.value.find(message => message.id === id)
+    if (item === undefined || item.busy || item.action === undefined || item.action.disabled?.()) return
+    item.busy = true
+    try { await item.action.run() }
+    catch { add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed }) }
+    finally { item.busy = false }
+  }
+  return { items, sequence, credentialStoreReported, credentialStoreReportedAccounts, unread,
+    add, markRead, dismiss, dismissKey, resetCredentialStoreReportedAccount, clear, act }
 })

@@ -21,7 +21,7 @@ use shared_types::{
 
 use crate::provider_adapter::Adapter;
 use crate::provider_commands::ProviderFuture;
-use crate::stack_commands::StackJobContext;
+use crate::stack_commands::{StackJobContext, path_to_utf8_owned};
 use crate::stack_convert::{stack_with_import_to_dto, stored_stack_operation_to_dto};
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
 use shared_types::provider::ProviderAccountListing;
@@ -32,7 +32,6 @@ pub const STACK_NOT_FOUND: &str = "stack is not present in the local store";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
 const PREFERRED_REMOTE: &str = "origin";
-const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "stack_submission_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 pub const SUBMISSION_REJECTED: &str = "stack submission stopped on a rejected write";
@@ -83,12 +82,6 @@ pub fn now_unix_ms() -> shared_errors::Result<i64> {
         .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?;
     i64::try_from(elapsed.as_millis())
         .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
-}
-
-fn path_to_string(path: &std::path::Path) -> shared_errors::Result<String> {
-    path.to_str()
-        .map(str::to_string)
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
 }
 
 fn repository_identity(stack: &Stack, identity: &str, command: &str) -> shared_errors::Result<()> {
@@ -345,11 +338,12 @@ pub fn preview_stack_submission_impl(
     canonical: &Path,
     request: StackSubmissionPreviewRequest,
 ) -> shared_errors::Result<StackSubmissionPreview> {
-    let identity = path_to_string(canonical)?;
+    let identity = path_to_utf8_owned(canonical)?;
     let stack = block_on(load_stack(store, &identity, request.stack_id.as_str()))?;
     repository_identity(&stack, &identity, PREVIEW_COMMAND)?;
     let repositories = block_on(bound_repositories(store, provider, &stack))?;
-    let requested_identity = path_to_string(&git_engine::repository_identity(&request.repo_path)?)?;
+    let requested_identity =
+        path_to_utf8_owned(&git_engine::repository_identity(&request.repo_path)?)?;
     repository_identity(&stack, &requested_identity, PREVIEW_COMMAND)?;
     let repo_path = request.repo_path;
     let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
@@ -922,9 +916,9 @@ pub fn confirm_stack_submission_impl(
     job: JobId,
     context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackSubmissionReceipt> {
-    let repo_path = path_to_string(canonical)?;
+    let repo_path = path_to_utf8_owned(canonical)?;
     let repository_credentials = credentials.for_repository(canonical);
-    let identity = path_to_string(&git_engine::repository_identity(&repo_path)?)?;
+    let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
     let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
     repository_identity(&stack, &identity, CONFIRM_COMMAND)?;
     terminalize_orphan(&store, &identity, &stack)?;

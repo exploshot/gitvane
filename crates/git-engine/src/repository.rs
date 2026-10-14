@@ -3,7 +3,7 @@ use crate::validation::canonical_input_path;
 use flate2::{Compression, write::ZlibEncoder};
 #[cfg(not(target_os = "macos"))]
 use git2::RepositoryOpenFlags;
-use git2::{ErrorCode, ObjectType, Oid, Repository, Worktree};
+use git2::{Config, ErrorCode, ObjectType, Oid, Repository, Worktree};
 use shared_errors::Error;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -35,6 +35,7 @@ const INDEX_OPERATION: &str = "open_index";
 const STATUS_CONFIG_OPERATION: &str = "read_status_relative_paths";
 const STATUS_RELATIVE_PATHS: &str = "status.relativePaths";
 const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
+const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 #[derive(Debug, Clone, Copy)]
 enum MetadataCause {
     #[cfg(unix)]
@@ -2298,6 +2299,26 @@ pub(crate) fn subprocess_git_directory(repository: &Repository) -> Result<PathBu
 
 pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Git { operation, detail: err.message().to_string() }
+}
+
+pub(crate) fn core_symlinks_enabled(
+    repository: &Repository,
+    config_operation: &'static str,
+    lookup_operation: &'static str,
+) -> Result<bool, Error> {
+    let config = repository.config().map_err(|error| git_err(config_operation, error))?;
+    core_symlinks_enabled_from_config(&config, lookup_operation)
+}
+
+fn core_symlinks_enabled_from_config(
+    config: &Config,
+    lookup_operation: &'static str,
+) -> Result<bool, Error> {
+    match config.get_bool(CORE_SYMLINKS_KEY) {
+        Ok(enabled) => Ok(enabled),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
+        Err(error) => Err(git_err(lookup_operation, error)),
+    }
 }
 
 fn open_repository_path(path: &Path) -> Result<Repository, Error> {

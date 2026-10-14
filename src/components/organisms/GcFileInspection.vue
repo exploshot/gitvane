@@ -13,7 +13,7 @@ import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 
-const props = defineProps<{ repoPath: string | null; path: string | null; revision: string | null }>()
+const props = defineProps<{ repoPath: string | null; path: string | null; revision: string | null; scrollContainer?: HTMLElement | null }>()
 const emit = defineEmits<{ navigate: [sha: string] }>()
 const mode = ref<'history' | 'blame' | null>(null)
 const history = ref<FileHistoryEntry[]>([])
@@ -137,7 +137,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
       </div>
     </div>
     <GcCommitDiffPreview v-if="diff !== null && diffPath !== null && diffTarget !== null && repoPath !== null && mode === 'history'"
-      :file="diff" :path="diffPath" :repo-path="repoPath" :target="diffTarget" />
+      :file="diff" :path="diffPath" :repo-path="repoPath" :target="diffTarget" :scroll-container="scrollContainer" />
     <div v-if="mode === 'blame' && !busy && failure === null" class="mt-gc-8 overflow-x-auto">
       <GcEmptyState v-if="blame?.lines.length === 0" icon="file" :line="COPY.noLines" />
       <div v-for="line in blame?.lines ?? []" :key="line.number" class="flex gap-gc-8 font-mono text-gc-11_5 whitespace-pre">

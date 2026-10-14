@@ -401,7 +401,6 @@ body {
 
 * {
   box-sizing: border-box;
-  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--gc-scrollbar) transparent;
 }

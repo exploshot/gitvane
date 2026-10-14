@@ -9,7 +9,7 @@ import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import type { DiffFile, DiffTarget } from '@/types/generated/bindings'
 
-const props = defineProps<{ file: DiffFile; path: string; repoPath?: string | null; target?: DiffTarget }>()
+const props = defineProps<{ file: DiffFile; path: string; repoPath?: string | null; target?: DiffTarget; scrollContainer?: HTMLElement | null }>()
 const dependencyContext = computed<DependencyDiffContext>(() => {
   const target = props.target ?? props.file.context?.target
   return {
@@ -58,7 +58,8 @@ const dependencyContext = computed<DependencyDiffContext>(() => {
           :hunks="file.hunks"
           :context-key="path"
           :decorations="decorations"
-          bounded
+          :bounded="scrollContainer == null"
+          :scroll-container="scrollContainer"
           @dependency-interaction="interact"
         />
       </template>
@@ -69,7 +70,8 @@ const dependencyContext = computed<DependencyDiffContext>(() => {
       :file-path="path"
       :hunks="file.hunks"
       :context-key="path"
-      bounded
+      :bounded="scrollContainer == null"
+      :scroll-container="scrollContainer"
     />
   </section>
 </template>

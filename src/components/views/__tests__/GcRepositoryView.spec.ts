@@ -12,6 +12,9 @@ import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__te
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
+import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
+import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
+import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
@@ -40,6 +43,7 @@ import { useStashStore } from '@/stores/stash'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
+import { FILE_INSPECTION_COPY } from '@/constants/fileInspection'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT, WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
@@ -51,6 +55,7 @@ import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
+import tokensCss from '@/styles/tokens.css?raw'
 
 const commands = vi.hoisted(() => ({
   getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
@@ -61,6 +66,7 @@ const commands = vi.hoisted(() => ({
   openRepository: vi.fn(),
   loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
+  getFileHistory: vi.fn(),
   getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
   getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
@@ -855,6 +861,12 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: parentOid, newSha: oid })
     expect(wrapper.getComponent(GcDiffViewer).get('[data-diff-file-select]').text()).toContain('after.ts')
+    const stashViewer = wrapper.getComponent(GcDiffViewer)
+    const stashDiffs = stashViewer.findAllComponents(GcVirtualDiff)
+    expect(stashDiffs.length).toBeGreaterThan(0)
+    expect(stashDiffs).toHaveLength(1)
+    expect(stashDiffs[0]!.props('scrollContainer')).toBe(stashViewer.get('[data-diff-scroll]').element)
+    expect(stashDiffs[0]!.props('bounded')).toBe(false)
     await wrapper.get('[data-stash-preview="untracked"]').trigger('click')
     await flushPromises()
     expect(store.diffTarget).toEqual({ kind: 'emptyTreeToTree', newSha: untrackedParentOid })
@@ -1249,6 +1261,65 @@ describe('GcRepositoryView', () => {
 
     expect(wrapper.findComponent(GcCommitDetailPanel).exists()).toBe(false)
     expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
+  })
+
+  it('has one scroll owner between commit content and the inspector', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha })
+    await nextTick()
+
+    const inspector = wrapper.get('.repo-inspector').element
+    const container = wrapper.get<HTMLElement>('.repo-inspector .inspector-content').element
+    const panel = wrapper.getComponent(GcCommitDetailPanel)
+    const content = panel.get('h2').element
+    const ancestors: Element[] = []
+    for (let current = content.parentElement; current !== null && current !== inspector; current = current.parentElement) {
+      if (current.matches('.inspector-content, .overflow-y-auto')) ancestors.push(current)
+    }
+
+    expect(ancestors.length).toBeGreaterThan(0)
+    expect(ancestors).toEqual([container])
+    expect(panel.props('scrollContainer')).toBe(container)
+
+    store.selectUncommitted()
+    await nextTick()
+    const changeLists = wrapper.findAll('.repo-inspector .changes-files')
+    expect(changeLists.length).toBeGreaterThan(0)
+    for (const list of changeLists) {
+      const scrollOwners: Element[] = []
+      for (let current: Element | null = list.element; current !== null && current !== inspector; current = current.parentElement) {
+        if (current.matches('.changes-files, .inspector-content:not(.changes-content), .overflow-y-auto')) scrollOwners.push(current)
+      }
+      expect(scrollOwners).toEqual([list.element])
+    }
+  })
+
+  it('uses the inspector owner for file history diffs and permits nested wheel chaining', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath,
+      commitDiffFileSummaries: summaries([diffFile]) })
+    await nextTick()
+    expect(store.commitDiffFileSummaries.length).toBeGreaterThan(0)
+    const owner = wrapper.get<HTMLElement>('.repo-inspector .inspector-content').element
+    const fileInspection = wrapper.getComponent(GcFileInspection)
+    expect(fileInspection.props('scrollContainer')).toBe(owner)
+    commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{ sha: childCommit.sha,
+      parentSha: childCommit.parents[0], path: diffFile.newPath, summary: childCommit.summary, timestamp: 0 }] })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+    await fileInspection.get('button').trigger('click')
+    await flushPromises()
+    await fileInspection.get(`[title="${FILE_INSPECTION_COPY.openDiff}"]`).trigger('click')
+    await flushPromises()
+    const preview = wrapper.getComponent(GcCommitDiffPreview)
+    const diffs = preview.findAllComponents(GcVirtualDiff)
+    expect(diffs.length).toBeGreaterThan(0)
+    expect(diffs).toHaveLength(1)
+    expect(diffs[0]!.props('scrollContainer')).toBe(owner)
+    expect(diffs[0]!.props('bounded')).toBe(false)
+    const universalRules = tokensCss.match(/\*\s*\{[^}]*\}/g) ?? []
+    expect(universalRules.length).toBeGreaterThan(0)
+    expect(universalRules.filter(rule => rule.includes('overscroll-behavior'))).toHaveLength(0)
   })
 
   it('gives both time-aware panels the same clock', async () => {

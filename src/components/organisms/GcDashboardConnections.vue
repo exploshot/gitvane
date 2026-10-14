@@ -162,13 +162,13 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
   display: flex; flex: 1; flex-direction: column; min-height: var(--dashboard-pr-fallback-min-height); overflow: hidden;
 }
 .dashboard-pr-toolbar, .dashboard-pr-heading, .dashboard-pr-footer, .dashboard-pr-filter { flex-shrink: 0; }
-.dashboard-pr-notices { flex-shrink: 0; max-height: var(--dashboard-pr-notice-share); overflow: auto; overscroll-behavior: contain; }
+.dashboard-pr-notices { flex-shrink: 0; max-height: var(--dashboard-pr-notice-share); overflow: auto; }
 .dashboard-pr-groups { display: grid; flex: 1; grid-template-rows: repeat(2, minmax(0, 1fr)); min-height: 0; }
 .dashboard-pr-groups-filtered { grid-template-rows: minmax(0, 1fr); }
 .dashboard-pr-group, .dashboard-pr-footer { border-top: var(--gc-size-1) solid var(--gc-bd2); }
 .dashboard-pr-group { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .dashboard-pr-list {
-  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-bottom: var(--gc-size-16);
+  flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding-bottom: var(--gc-size-16);
   background:
     linear-gradient(var(--gc-panel), transparent) center top / 100% var(--gc-size-24) local,
     linear-gradient(transparent, var(--gc-panel)) center bottom / 100% var(--gc-size-24) local,

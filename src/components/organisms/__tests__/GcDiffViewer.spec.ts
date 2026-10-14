@@ -91,19 +91,22 @@ describe('GcDiffViewer', () => {
     store.diffLoadState = 'ready'
     await nextTick()
     const viewport = wrapper.get('.diff-viewport')
-    viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * 100
-    await viewport.trigger('scroll')
+    const owner = wrapper.get<HTMLElement>('[data-diff-scroll]')
+    expect(wrapper.getComponent(GcVirtualDiff).props('scrollContainer')).toBe(owner.element)
+    expect(wrapper.getComponent(GcVirtualDiff).props('bounded')).toBe(false)
+    owner.element.scrollTop = DIFF_VIEWPORT.rowHeight * 100
+    await owner.trigger('scroll')
     let resolve!: (result: unknown) => void
     listDiffFiles.mockReturnValue(new Promise(done => { resolve = done }))
     const refresh = store.loadDiff(true)
     await nextTick()
     expect(wrapper.get('.diff-viewport').element).toBe(viewport.element)
-    expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
+    expect(owner.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
     resolve({ status: 'ok', data: [{ ...file, hunks: [{ ...source, lines: file.hunks[0]!.lines.slice() }] }] })
     await refresh
     await nextTick()
     expect(wrapper.get('.diff-viewport').element).toBe(viewport.element)
-    expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
+    expect(owner.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
   })
 
   it('mounts only the chosen file and retains its selection across diff refreshes', async () => {

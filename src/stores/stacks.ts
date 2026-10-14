@@ -1695,6 +1695,19 @@ export const useStacksStore = defineStore('stacks', {
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: detectionError.message,
           detail: detectionError.code,
         })
+        for (const detection of successfulDetections) {
+          if (detection.kind === 'importable' || detection.kind === 'nothingImportable') {
+            useMessagesStore().dismissKey(`stack-import-unsupported:${repoPath}:${detection.tool}`)
+            continue
+          }
+          if (detection.kind !== 'unsupportedVersion') continue
+          useMessagesStore().add({
+            key: `stack-import-unsupported:${repoPath}:${detection.tool}`,
+            identity: { kind: 'stack-import', subject: `${repoPath}:${detection.tool}:unsupported` },
+            severity: 'warning', source: STACK_COPY.importPreviewHeading,
+            text: detection.detail,
+          }, { toast: false })
+        }
         for (const detection of successfulDetections) if (detection.kind === 'importable') {
           for (const item of detection.preview.unimportable) useMessagesStore().add({
             key: `stack-import:${repoPath}:${detection.tool}:${item.branchName}:${item.parentBranch ?? ''}`,
@@ -1704,7 +1717,7 @@ export const useStacksStore = defineStore('stacks', {
           })
         }
         state.pendingImports = successfulDetections.filter((detection) => {
-          if (detection.kind === 'none') return false
+          if (detection.kind === 'none' || detection.kind === 'unsupportedVersion') return false
           const snapshot = detection.kind === 'importable' ? detection.preview.snapshot
             : detection.kind === 'nothingImportable' ? detection.snapshot : null
           if (snapshot !== null && state.stacks.some((stack) =>

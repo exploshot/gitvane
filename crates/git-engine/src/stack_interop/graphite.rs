@@ -75,7 +75,6 @@ const CONFIG_MISSING_REASON: &str = "Graphite repository config is missing";
 const MALFORMED_CONFIG_REASON: &str = "Graphite repository config is malformed";
 const MALFORMED_CHILDREN_REASON: &str = "Graphite branch children list is malformed";
 const MALFORMED_SUBMITTED_VERSION_REASON: &str = "Graphite last submitted version is malformed";
-const MALFORMED_PULL_REQUEST_INFO_REASON: &str = "Graphite pull request info is malformed";
 const PULL_REQUEST_NUMBER_REASON: &str = "Graphite pull request info records a non-positive number";
 const CHILDREN_MISMATCH_REASON: &str =
     "Graphite branch children disagree with the recorded parent branches";
@@ -141,60 +140,21 @@ struct RefBranchMetadata {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct PullRequestInfoFile {
     #[serde(rename = "prInfos")]
     pr_infos: Vec<PullRequestInfo>,
-    #[serde(rename = "mergeabilityStatuses")]
-    _mergeability_statuses: Option<Vec<Value>>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct PullRequestInfo {
     #[serde(rename = "prNumber")]
     pr_number: u64,
     #[serde(rename = "headRefName")]
     head_ref_name: String,
-    #[serde(rename = "title")]
-    _title: Option<String>,
-    #[serde(rename = "body")]
-    _body: Option<String>,
-    #[serde(rename = "state")]
-    _state: Option<String>,
-    #[serde(rename = "reviewDecision")]
-    _review_decision: Option<String>,
-    #[serde(rename = "isDraft")]
-    _is_draft: Option<bool>,
-    #[serde(rename = "baseRefName")]
-    _base_ref_name: Option<String>,
-    #[serde(rename = "cliTrunk")]
-    _cli_trunk: Option<String>,
-    #[serde(rename = "isBaseRefGraphiteBase")]
-    _is_base_ref_graphite_base: Option<bool>,
-    #[serde(rename = "authorGithubHandle")]
-    _author_github_handle: Option<String>,
-    #[serde(rename = "url")]
-    _url: Option<String>,
-    #[serde(rename = "versions")]
-    _versions: Option<Vec<PullRequestVersion>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PullRequestVersion {
-    #[serde(rename = "baseName")]
-    _base_name: String,
-    #[serde(rename = "baseSha")]
-    _base_sha: String,
-    #[serde(rename = "headSha")]
-    _head_sha: String,
-    #[serde(rename = "createdAt")]
-    _created_at: String,
-    #[serde(rename = "isGraphiteGenerated")]
-    _is_graphite_generated: Option<bool>,
-    #[serde(rename = "authorGithubHandle")]
-    _author_github_handle: Option<String>,
+    #[serde(rename = "dependentPrNumber")]
+    _dependent_pr_number: Option<u64>,
+    #[serde(rename = "mergeCommitSha")]
+    merge_commit_sha: Option<String>,
 }
 
 struct BranchRow {
@@ -553,22 +513,29 @@ fn pull_request_numbers(common_dir: &Path) -> Result<BTreeMap<String, Vec<u64>>,
         return Ok(numbers_by_branch);
     }
     let bytes = read_bounded(&path, FOREIGN_STACK_PULL_REQUEST_INFO_MAX_BYTES)?;
-    let document: Value = serde_json::from_slice(&bytes).map_err(|err| Error::Validation {
-        reason: format!("{MALFORMED_PULL_REQUEST_INFO_REASON}: {err}"),
-    })?;
-    let info: PullRequestInfoFile = serde_json::from_value(document)
-        .map_err(|_| schema_unsupported(TOOL, PULL_REQUEST_INFO_FOUND))?;
+    let mut deserializer = serde_json::Deserializer::from_slice(&bytes);
+    let info: PullRequestInfoFile =
+        serde_path_to_error::deserialize(&mut deserializer).map_err(|err| {
+            schema_unsupported(TOOL, format!("{PULL_REQUEST_INFO_FOUND}.{}", err.path()))
+        })?;
+    deserializer.end().map_err(|_| schema_unsupported(TOOL, PULL_REQUEST_INFO_FOUND))?;
     bounded_row_count(
         info.pr_infos.len(),
         FOREIGN_STACK_MAX_PULL_REQUESTS,
         TOO_MANY_PULL_REQUESTS_REASON,
     )?;
     for pull_request in info.pr_infos {
+        if pull_request.merge_commit_sha.as_ref().is_some_and(|sha| !is_canonical_oid_hex(sha)) {
+            return Err(schema_unsupported(
+                TOOL,
+                format!("{PULL_REQUEST_INFO_FOUND}.prInfos.mergeCommitSha"),
+            ));
+        }
         if pull_request.pr_number == 0 {
             return Err(Error::Validation { reason: PULL_REQUEST_NUMBER_REASON.to_string() });
         }
         let numbers =
-            numbers_by_branch.entry(bounded_text(pull_request.head_ref_name)?).or_default();
+            numbers_by_branch.entry(checked_branch_name(&pull_request.head_ref_name)?).or_default();
         if !numbers.contains(&pull_request.pr_number) {
             numbers.push(pull_request.pr_number);
         }

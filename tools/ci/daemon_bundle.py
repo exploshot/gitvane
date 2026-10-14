@@ -164,8 +164,8 @@ def verify_macho(data):
         raise ValueError('Mach-O must contain one code signature')
 
 
-def read_probe(binary, target, expected_version):
-    identity = json.loads(bounded_process([str(binary), '--probe']))
+def read_probe(output, target, expected_version):
+    identity = json.loads(output)
     keys = {'schemaVersion', 'product', 'binaryVersion', 'protocolVersion', 'os', 'arch'}
     if (not isinstance(identity, dict) or set(identity) != keys
             or type(identity['schemaVersion']) is not int or identity['schemaVersion'] != 1
@@ -178,7 +178,7 @@ def read_probe(binary, target, expected_version):
     return identity
 
 
-def produce(directory, target, expected_version):
+def produce(directory, target, expected_version, probe_output):
     if target not in TARGETS:
         raise ValueError('unsupported daemon target')
     directory = Path(directory)
@@ -194,11 +194,11 @@ def produce(directory, target, expected_version):
     if len(data) != metadata.st_size:
         raise ValueError('daemon binary changed or exceeds size limit')
     verify_elf(data, target)
-    identity = read_probe(binary, target, expected_version)
+    identity = read_probe(probe_output, target, expected_version)
     with binary.open('rb') as stream:
         after_probe = stream.read(MAX_BINARY_BYTES + 1)
     if after_probe != data:
-        raise ValueError('daemon binary changed during probe')
+        raise ValueError('daemon binary changed during validation')
     manifest = {
         'schemaVersion': 1,
         'product': 'gitvane-daemon',
@@ -314,15 +314,19 @@ def main():
         verify_exported_macos(sys.argv[2], expected_version,
                               refresh_signed=sys.argv[1] == '--refresh-signed-macos')
         return
-    if len(sys.argv) not in (5, 6):
-        raise ValueError('usage: daemon_bundle.py <directory> <target> <Cargo.toml> <verifier> [native-probe]')
+    if len(sys.argv) != 6:
+        raise ValueError('usage: daemon_bundle.py <directory> <target> <Cargo.toml> <verifier> <probe-output>')
     directory, target, cargo_manifest, verifier = sys.argv[1:5]
     with open(cargo_manifest, 'rb') as stream:
         expected_version = tomllib.load(stream)['workspace']['package']['version']
-    if target == MACOS_TARGET and len(sys.argv) == 6:
+    if target == MACOS_TARGET:
         produce_macos(directory, expected_version, sys.argv[5])
-    elif target in TARGETS and len(sys.argv) == 5:
-        produce(directory, target, expected_version)
+    elif target in TARGETS:
+        with open(sys.argv[5], 'rb') as stream:
+            probe_output = stream.read(MAX_PROCESS_BYTES + 1)
+        if len(probe_output) > MAX_PROCESS_BYTES:
+            raise ValueError('probe output exceeded limit')
+        produce(directory, target, expected_version, probe_output)
     else:
         raise ValueError('unsupported daemon target or missing native probe')
     bounded_process([verifier, directory, target, expected_version])

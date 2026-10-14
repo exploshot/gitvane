@@ -6,6 +6,7 @@ license.workspace = true
 
 [features]
 test-support = []
+musl-cross = ["dep:openssl"]
 
 [dependencies]
 agents = { workspace = true }
@@ -25,6 +26,7 @@ sha2 = { workspace = true }
 git-engine = { workspace = true }
 gitvane-core = { workspace = true }
 store = { workspace = true }
+openssl = { workspace = true, optional = true, features = ["vendored"] }
 
 [dev-dependencies]
 gitvane-daemon = { path = ".", features = ["test-support"] }

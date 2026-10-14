@@ -33,7 +33,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
             bodies[match.group(1)] = body
         return bodies
 
-    RELEASE_PROFILE_LITERALS = ('--release', 'bench', 'release')
+    RELEASE_PROFILE_LITERALS = ('--release', 'bench', 'release', 'daemon-release')
 
     def release_profile_constants(self, source):
         starts = list(re.finditer(
@@ -150,17 +150,24 @@ class ResourceSizingWiringTests(unittest.TestCase):
 
     def test_daemon_build_functions_run_no_cargo_tests(self):
         source = SOURCE.read_text()
-        build_functions = ['daemonBuild', 'daemonMacosBuild']
-        population = 0
-        for name in build_functions:
-            body = self.method(source, name)
-            population += body.count("'--release'")
+        build_functions = {
+            name: body for name, body in self.func_bodies(source).items()
+            if name in {'daemonBuild', 'daemonMacosBuild'}
+        }
+        self.assertGreater(len(build_functions), 0)
+        self.assertEqual(set(build_functions), {'daemonBuild', 'daemonMacosBuild'})
+        for name, body in build_functions.items():
             self.assertNotIn("'test'", body, name)
-            self.assertNotIn('CARGO_SNAPSHOT, ', body.replace("CARGO_SNAPSHOT, 'build'", ''), name)
             self.assertNotIn('LANE_POPULATION', body, name)
             self.assertNotIn('--tests', body, name)
             self.assertIn('this.probedReleaseCargoJobs(source)', body, name)
-        self.assertGreaterEqual(population, len(build_functions))
+        snapshot_verbs = re.findall(
+            r'\.withExec\(\[\.\.\.CARGO_SNAPSHOT, ([^,]+)', build_functions['daemonBuild'])
+        self.assertGreater(len(snapshot_verbs), 0)
+        self.assertEqual(snapshot_verbs, ["cross ? 'zigbuild' : 'build'"])
+        self.assertIn("'--profile', DAEMON_RELEASE_PROFILE", build_functions['daemonBuild'])
+        self.assertNotIn('CARGO_SNAPSHOT', build_functions['daemonMacosBuild'])
+        self.assertIn("'--release'", build_functions['daemonMacosBuild'])
         self.assertNotIn('daemonBundle', source)
         self.assertNotIn('DAEMON_TEST_PROFILE', source)
         self.assertIn('[profile.test.package."*"]', (ROOT / 'Cargo.toml').read_text())

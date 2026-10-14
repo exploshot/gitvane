@@ -40,6 +40,7 @@ const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
 const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
 const DAEMON_BINARY = 'gitvane-daemon'
+const DAEMON_PROBE_TIMEOUT_SECONDS = '15'
 const MUSL_DAEMON_TEST_DEBUG = '0'
 const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
@@ -81,6 +82,7 @@ const CARGO_FETCH_SESSION = `${process.pid}-${Date.now()}`
 const CARGO_REGISTRY_FETCHES = new Map<string, Promise<void>>()
 const CARGO_NET_OFFLINE = 'CARGO_NET_OFFLINE'
 const CARGO_NET_OFFLINE_VALUE = 'true'
+const CARGO_NET_ONLINE_VALUE = 'false'
 const CARGO_DENY_HOME_PATH = '/opt/cargo-deny'
 const CARGO_DENY_HOME_VOLUME = 'ngg-cargo-deny-home'
 const CARGO_GIT_PATH = '/usr/local/cargo/git'
@@ -162,6 +164,7 @@ const ENGINE_PLATFORM_ARM64 = 'linux/arm64' as Platform
 const ENGINE_PLATFORM_AMD64 = 'linux/amd64' as Platform
 const MUSL_PLATFORMS: Record<string, Platform | undefined> = { [MUSL_TARGET_AARCH64]: ENGINE_PLATFORM_ARM64, [MUSL_TARGET_X86_64]: ENGINE_PLATFORM_AMD64 }
 const MUSL_NATIVE_TARGETS: Record<string, string | undefined> = { [ENGINE_PLATFORM_ARM64]: MUSL_TARGET_AARCH64, [ENGINE_PLATFORM_AMD64]: MUSL_TARGET_X86_64 }
+const MUSL_ZIG_TARGETS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: 'aarch64-linux-musl', [MUSL_TARGET_X86_64]: 'x86_64-linux-musl' }
 const MUSL_TARGET_CFLAGS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: '-mno-outline-atomics' }
 const MUSL_TARGET_UNSUPPORTED = 'musl lanes require aarch64-unknown-linux-musl or x86_64-unknown-linux-musl'
 const TEST_BINARY_ARCHITECTURES = ['x86_64', 'aarch64']
@@ -178,7 +181,13 @@ const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
-const DAEMON_RELEASE_CACHE = 'rust-1.98-release'
+const DAEMON_RELEASE_PROFILE = 'daemon-release'
+const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
+const DAEMON_MUSL_CROSS_FEATURE = 'musl-cross'
+const DAEMON_ZIG_CC = '/opt/zig/zigcc-musl'
+const DAEMON_ZIG_CC_MODE = 0o755
+const DAEMON_CROSS_PACKAGES = ['py3-pip', 'perl']
+const DAEMON_OPENSSL_VENDOR_ENABLED = '0'
 const DAEMON_TEST_CACHE = 'rust-1.98-test'
 const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'
 const CARGO_REAL_ACCEPTANCE_JOBS = '1'
@@ -389,6 +398,29 @@ export class Ci {
     return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
+  private muslCrossContainer(container: Container, target: string): Container {
+    const targetEnvironment = target.replaceAll('-', '_')
+    const zigTarget = MUSL_ZIG_TARGETS[target]
+    if (zigTarget === undefined) throw new Error(MUSL_TARGET_UNSUPPORTED)
+    return this.withMuslCFlags(container, target)
+      .withExec(['apk', 'add', '--no-cache', ...DAEMON_CROSS_PACKAGES])
+      .withExec(['python3', '-m', 'venv', '/opt/zig'])
+      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
+      .withExec(['rustup', 'target', 'add', target])
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_ONLINE_VALUE)
+      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+      .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
+      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+      .withNewFile(DAEMON_ZIG_CC, `#!/bin/sh
+exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
+`, { permissions: DAEMON_ZIG_CC_MODE })
+      .withEnvVariable(`CC_${targetEnvironment}`, DAEMON_ZIG_CC)
+      .withEnvVariable(`AR_${targetEnvironment}`, 'ar')
+      .withEnvVariable(`CARGO_TARGET_${targetEnvironment.toUpperCase()}_LINKER`, DAEMON_ZIG_CC)
+      .withEnvVariable(`CARGO_TARGET_${targetEnvironment.toUpperCase()}_RUSTFLAGS`, '-C target-feature=+crt-static')
+      .withEnvVariable('OPENSSL_NO_VENDOR', DAEMON_OPENSSL_VENDOR_ENABLED)
+  }
+
   @func()
   async daemonBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
     await this.fetchCargoRegistry(source)
@@ -396,18 +428,33 @@ export class Ci {
   }
 
   private async daemonBuildBody(source: Directory, target: string): Promise<Directory> {
-    const release = `/src/target/${target}/release`
-    const builder = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_RELEASE_CACHE}`, await this.probedReleaseCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bins', '--target', target])
+    this.muslPlatform(target)
+    const nativeTarget = await this.nativeMuslTarget()
+    const cross = target !== nativeTarget
+    const release = `/src/target/${target}/${DAEMON_RELEASE_PROFILE}`
+    const cache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`
+    const nativeBuilder = this.muslContainer(source, nativeTarget, cache, await this.probedReleaseCargoJobs(source))
+      .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', 'verify_daemon_bundle'])
+    const builder = (cross ? this.muslCrossContainer(nativeBuilder, target) : nativeBuilder)
+      .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bins', '--target', target, ...(cross ? ['--features', DAEMON_MUSL_CROSS_FEATURE] : [])])
       .withExec(['mkdir', '/bundle'])
-      .withExec(['cp', `${release}/gitvane-daemon`, '/bundle/gitvane-daemon'])
-      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', '/bundle', target, '/src/Cargo.toml', `${release}/verify_daemon_bundle`])
+      .withExec(['cp', `${release}/${DAEMON_BINARY}`, `/bundle/${DAEMON_BINARY}`])
     const runtime = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_RUNTIME_IMAGE)
       .withDirectory('/bundle', builder.directory('/bundle'))
-      .withExec(['timeout', '15', '/bundle/gitvane-daemon', '--probe'])
-    await runtime.sync()
-    return runtime.directory('/bundle')
+      .withExec(['timeout', DAEMON_PROBE_TIMEOUT_SECONDS, `/bundle/${DAEMON_BINARY}`, '--probe'])
+    const probeOutput = await runtime.stdout()
+    const validator = dag.container({ platform: await dag.defaultPlatform() })
+      .from(MUSL_RUNTIME_IMAGE)
+      .withExec(['apk', 'add', '--no-cache', 'python3'])
+      .withDirectory('/bundle', runtime.directory('/bundle'))
+      .withFile('/verify_daemon_bundle', nativeBuilder.file(`/src/target/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`))
+      .withFile('/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
+      .withFile('/Cargo.toml', source.file('Cargo.toml'))
+      .withFile('/probe.json', dag.directory().withNewFile('probe.json', probeOutput).file('probe.json'))
+      .withExec(['python3', '/daemon_bundle.py', '/bundle', target, '/Cargo.toml', '/verify_daemon_bundle', '/probe.json'])
+    await validator.sync()
+    return validator.directory('/bundle')
   }
 
   @func()

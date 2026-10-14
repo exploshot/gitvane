@@ -2195,6 +2195,7 @@ dependencies = [
  "gitvane-core",
  "gitvane-daemon",
  "libc",
+ "openssl",
  "proc-macro2",
  "providers-remote",
  "redb",

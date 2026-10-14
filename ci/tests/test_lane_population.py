@@ -576,14 +576,87 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('let stale_cancel =', source)
         self.assertIn('let cancelled =', source)
 
-    def test_daemon_build_runs_no_cargo_tests_and_packages_the_release_binary(self):
-        body = self.lane('daemonBuild')
+    def test_daemon_build_cross_compiles_validates_natively_and_probes_on_target(self):
+        body = self.lane('daemonBuildBody')
         self.assertNotIn("'test'", body)
         self.assertNotIn('MUSL_GATED_TEST', body)
-        built = body.index("'build', '--locked', '--release', '-p', DAEMON_PACKAGE")
-        copied = body.index("'cp', `${release}/gitvane-daemon`")
+        self.assertIn('const nativeTarget = await this.nativeMuslTarget()', body)
+        self.assertIn('this.muslContainer(source, nativeTarget, cache,', body)
+        self.assertIn("'--bin', 'verify_daemon_bundle'", body)
+        self.assertIn('this.muslCrossContainer(nativeBuilder, target)', body)
+        self.assertIn("cross ? 'zigbuild' : 'build'", body)
+        self.assertIn("'--profile', DAEMON_RELEASE_PROFILE", body)
+        built = body.index("cross ? 'zigbuild' : 'build'")
+        copied = body.index("'cp', `${release}/${DAEMON_BINARY}`")
         self.assertLess(built, copied)
+        runtime = body.split('const runtime =', 1)[1].split('const probeOutput =', 1)[0]
+        validator = body.split('const validator =', 1)[1]
+        checked = body.index("'python3', '/daemon_bundle.py'")
+        probed = body.index("'timeout', DAEMON_PROBE_TIMEOUT_SECONDS, `/bundle/${DAEMON_BINARY}`")
+        self.assertLess(copied, probed)
+        self.assertLess(probed, checked)
+        self.assertIn('dag.container({ platform: await dag.defaultPlatform() })', validator)
+        self.assertIn('.withFile(\'/verify_daemon_bundle\', nativeBuilder.file(', validator)
+        self.assertIn(".withDirectory('/bundle', builder.directory('/bundle'))", runtime)
+        self.assertIn(".withDirectory('/bundle', runtime.directory('/bundle'))", validator)
+        self.assertIn('const probeOutput = await runtime.stdout()', body)
+        self.assertIn(".withFile('/probe.json', dag.directory().withNewFile('probe.json', probeOutput).file('probe.json'))", validator)
+        self.assertIn("'/verify_daemon_bundle', '/probe.json'", validator)
+        self.assertIn("return validator.directory('/bundle')", body)
+        self.assertIn('platform: this.muslPlatform(target)', runtime)
+        self.assertNotIn("'apk', 'add'", runtime)
+        self.assertNotIn("'/daemon_bundle.py'", runtime)
+        self.assertNotIn("'/verify_daemon_bundle'", runtime)
+        self.assertEqual(runtime.count("'--probe'"), 1)
+        self.assertNotIn("'--probe'", validator)
+        cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
+        self.assertIn('this.withMuslCFlags(container, target)', cross)
+        self.assertIn('`CC_${targetEnvironment}`', cross)
+        self.assertIn('`AR_${targetEnvironment}`', cross)
+        platforms = re.search(r'^const MUSL_PLATFORMS: Record<string, Platform \| undefined> = \{(.*?)\}$', self.text, re.MULTILINE)
+        self.assertIsNotNone(platforms)
+        target_names = re.findall(r'\[(MUSL_TARGET_[A-Z0-9_]+)\]:', platforms.group(1))
+        targets = [ts_constant_string(self.text, name) for name in target_names]
+        self.assertGreaterEqual(len(targets), 2)
+        self.assertEqual(len(targets), len(set(targets)))
+        expected_linkers = {
+            'aarch64-unknown-linux-musl': 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER',
+            'x86_64-unknown-linux-musl': 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER',
+        }
+        self.assertEqual(set(targets), set(expected_linkers))
+        self.assertIn("const targetEnvironment = target.replaceAll('-', '_')", cross)
+        linker_bindings = re.findall(r"\.withEnvVariable\(`(CARGO_TARGET)_\$\{targetEnvironment\.toUpperCase\(\)\}(_LINKER)`, ([A-Z_]+)\)", cross)
+        self.assertEqual(len(linker_bindings), 1)
+        prefix, suffix, value = linker_bindings[0]
+        self.assertEqual(value, 'DAEMON_ZIG_CC')
+        linker_bindings = [
+            f'{prefix}_{target.replace("-", "_").upper()}{suffix}'
+            for target in targets
+        ]
+        self.assertEqual(len(linker_bindings), len(targets))
+        self.assertEqual(linker_bindings, [expected_linkers[target] for target in targets])
+        self.assertIn(".withEnvVariable('OPENSSL_NO_VENDOR', DAEMON_OPENSSL_VENDOR_ENABLED)", cross)
         self.assertNotIn('daemonBundle', self.text)
+
+    def test_cross_compiler_wrapper_has_two_executable_lines_for_each_target(self):
+        cross = self.text.split('  private muslCrossContainer(', 1)[1].split('\n  }', 1)[0]
+        mapping = re.search(r'^const MUSL_ZIG_TARGETS:.*? = \{(.*?)\}$', self.text, re.MULTILINE)
+        self.assertIsNotNone(mapping)
+        targets = re.findall(r"\[(MUSL_TARGET_[A-Z0-9_]+)\]: '([^']+)'", mapping.group(1))
+        self.assertGreater(len(targets), 0)
+        wrappers = re.findall(
+            r'\.withNewFile\(DAEMON_ZIG_CC, `([^`]*)`, \{ permissions: DAEMON_ZIG_CC_MODE \}\)', cross)
+        self.assertEqual(len(wrappers), 1)
+        self.assertIn('const DAEMON_ZIG_CC_MODE = 0o755', self.text)
+        for target_name, zig_target in targets:
+            target = ts_constant_string(self.text, target_name)
+            self.assertIn(target, ('aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'))
+            wrapper = wrappers[0].replace('${zigTarget}', zig_target)
+            self.assertEqual(wrapper.splitlines(), [
+                '#!/bin/sh',
+                f'exec cargo-zigbuild zig cc -- -target {zig_target} "$@"',
+            ])
+            self.assertTrue(wrapper.endswith('\n'))
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
         body = self.lane('storeSqlTests')

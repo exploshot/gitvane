@@ -15,6 +15,8 @@ SPEC = importlib.util.spec_from_file_location('daemon_bundle', ROOT / 'tools/ci/
 bundle = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bundle)
 TARGET = 'x86_64-unknown-linux-musl'
+ARM64_TARGET = 'aarch64-unknown-linux-musl'
+ARM64_ELF_MACHINE = 183
 MACOS_TARGET = 'aarch64-apple-darwin'
 VERSION = '0.1.0'
 
@@ -37,6 +39,17 @@ def elf(machine=62, extra_type=None, dynamic_tag=0):
 def identity():
     return dict(schemaVersion=1, product='gitvane-daemon', binaryVersion=VERSION,
                 protocolVersion=1, os='linux', arch='x86_64')
+
+
+def linux_bundle_fixture(temporary):
+    directory = Path(temporary) / 'bundle'
+    directory.mkdir()
+    binary = directory / 'gitvane-daemon'
+    binary.write_bytes(elf(machine=ARM64_ELF_MACHINE))
+    binary.chmod(0o755)
+    cargo = Path(temporary) / 'Cargo.toml'
+    cargo.write_text('[workspace.package]\nversion = "0.1.0"\n')
+    return directory, binary, cargo
 
 
 def macho():
@@ -202,13 +215,43 @@ class DaemonBundle(unittest.TestCase):
     def test_probe_requires_exact_identity(self):
         changes = dict(schemaVersion=True, product='other', binaryVersion='9.9.9',
                        protocolVersion=0, os='macos', arch='aarch64', extra='field')
-        self.assertEqual(len(changes), 7)
+        self.assertGreater(len(identity()), 0)
+        self.assertEqual(set(changes), set(identity()) | {'extra'})
         for key, value in changes.items():
             probe = identity() | {key: value}
-            with self.subTest(key=key), patch.object(bundle, 'bounded_process', return_value=json.dumps(probe).encode()), self.assertRaises(ValueError):
-                bundle.read_probe('/unused', TARGET, VERSION)
-        with patch.object(bundle, 'bounded_process', return_value=json.dumps(identity()).encode()):
-            self.assertEqual(bundle.read_probe('/unused', TARGET, VERSION), identity())
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bundle.read_probe(json.dumps(probe).encode(), TARGET, VERSION)
+        self.assertEqual(bundle.read_probe(json.dumps(identity()).encode(), TARGET, VERSION), identity())
+
+    def test_linux_export_contains_manifest_without_executing_target_binary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, binary, cargo = linux_bundle_fixture(temporary)
+            probe = Path(temporary) / 'probe.json'
+            probe.write_text(json.dumps(identity() | {'arch': 'aarch64'}))
+            arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
+                         '/native/verify_daemon_bundle', str(probe)]
+            with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process', return_value=b'') as run:
+                bundle.main()
+            run.assert_called_once_with(['/native/verify_daemon_bundle', str(directory), ARM64_TARGET, VERSION])
+            manifest = json.loads((directory / 'manifest.json').read_text())
+            self.assertEqual(manifest['target'], ARM64_TARGET)
+            self.assertEqual(manifest['sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())
+            entries = {path.name for path in directory.iterdir()}
+            self.assertGreater(len(entries), 0)
+            self.assertEqual(entries, {'gitvane-daemon', 'manifest.json'})
+
+    def test_linux_probe_output_is_bounded_before_manifest_creation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, _, cargo = linux_bundle_fixture(temporary)
+            probe = Path(temporary) / 'probe.json'
+            probe.write_bytes(b'x' * (bundle.MAX_PROCESS_BYTES + 1))
+            arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
+                         '/native/verify_daemon_bundle', str(probe)]
+            with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process') as run:
+                with self.assertRaisesRegex(ValueError, 'probe output exceeded limit'):
+                    bundle.main()
+            run.assert_not_called()
+            self.assertFalse((directory / 'manifest.json').exists())
 
     def test_manifest_describes_final_copied_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -217,14 +260,14 @@ class DaemonBundle(unittest.TestCase):
             binary.write_bytes(data)
             binary.chmod(0o755)
             with patch.object(bundle, 'read_probe', return_value=identity()):
-                result = bundle.produce(temporary, TARGET, VERSION)
+                result = bundle.produce(temporary, TARGET, VERSION, b'')
             self.assertEqual(result, dict(schemaVersion=1, product='gitvane-daemon',
                 binaryVersion=VERSION, protocolVersion=1, target=TARGET,
                 byteLength=len(data), sha256=hashlib.sha256(data).hexdigest()))
             self.assertEqual(json.loads((Path(temporary) / 'manifest.json').read_text()), result)
             self.assertEqual({path.name for path in Path(temporary).iterdir()}, {'gitvane-daemon', 'manifest.json'})
             with self.assertRaises(ValueError):
-                bundle.produce(temporary, TARGET, VERSION)
+                bundle.produce(temporary, TARGET, VERSION, b'')
 
     def test_rejects_symlink_empty_oversize_and_nonexecutable_files(self):
         for kind in ('symlink', 'empty', 'oversize', 'nonexecutable'):
@@ -239,10 +282,10 @@ class DaemonBundle(unittest.TestCase):
                             stream.truncate(bundle.MAX_BINARY_BYTES + 1)
                     binary.chmod(0o644 if kind == 'nonexecutable' else 0o755)
                 with self.assertRaises(ValueError):
-                    bundle.produce(temporary, TARGET, VERSION)
+                    bundle.produce(temporary, TARGET, VERSION, b'')
                 self.assertFalse((Path(temporary) / 'manifest.json').exists())
 
-    def test_rejects_mutation_during_probe(self):
+    def test_rejects_mutation_during_identity_validation(self):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / 'gitvane-daemon'
             binary.write_bytes(elf())
@@ -251,9 +294,9 @@ class DaemonBundle(unittest.TestCase):
                 binary.write_bytes(b'changed')
                 return identity()
             with patch.object(bundle, 'read_probe', side_effect=mutate), self.assertRaises(ValueError):
-                bundle.produce(temporary, TARGET, VERSION)
+                bundle.produce(temporary, TARGET, VERSION, b'')
 
-    def test_growth_during_probe_uses_a_capped_reread(self):
+    def test_growth_during_identity_validation_uses_a_capped_reread(self):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / 'gitvane-daemon'
             binary.write_bytes(elf())
@@ -278,7 +321,7 @@ class DaemonBundle(unittest.TestCase):
                     stream.truncate(1024 * 1024)
                 return identity()
             with patch.object(bundle, 'MAX_BINARY_BYTES', 256), patch.object(Path, 'open', bounded_open), patch.object(bundle, 'read_probe', side_effect=grow), self.assertRaises(ValueError):
-                bundle.produce(temporary, TARGET, VERSION)
+                bundle.produce(temporary, TARGET, VERSION, b'')
             self.assertEqual(reads, [257, 257])
             self.assertFalse((Path(temporary) / 'manifest.json').exists())
 

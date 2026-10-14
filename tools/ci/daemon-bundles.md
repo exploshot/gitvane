@@ -3,8 +3,10 @@
 Run `make build-daemon DAEMON_TARGET=aarch64-unknown-linux-musl` or
 `make build-daemon DAEMON_TARGET=x86_64-unknown-linux-musl` on a configured Dagger
 engine. The target is required. Builds take the shared gate lock and use separate
-per-target caches, release Cargo jobs sized by memory for fat-LTO links, and native Alpine Rust toolchains; the engine
-must support the selected platform, using emulation when necessary.
+per-host, per-target, per-profile caches. The daemon release profile uses thin LTO.
+The builder runs on the engine's native platform. For a different target it uses
+Zig to cross-compile Rust and C dependencies, including vendored OpenSSL and zlib.
+Only bundle validation and the runtime `--probe` execute on the target platform.
 
 For macOS, run `make build-daemon DAEMON_TARGET=aarch64-apple-darwin` with
 `MACOS_SDK` set to a complete macOS SDK directory, or with `xcrun` available.
@@ -25,7 +27,7 @@ verifier independently checks the manifest and bytes. The same binary must execu
 `--probe` in clean Alpine 3.23 before export. This demonstrates that runtime only;
 it does not promise a minimum kernel or compatibility with every Linux host.
 
-`make build-daemon` builds and packages only; it runs no Cargo tests. `make verify` runs the daemon tests on the engine-native musl target through `muslDaemonTests`, while the gnu-target daemon tests run in the `rust` workspace lane; `daemonLifecycleTests` (`make test-daemon-lifecycle`) is a standalone lane that is not in `VERIFY_LANE_NAMES`. The musl lane (linux/arm64 maps to aarch64-unknown-linux-musl, linux/amd64 to x86_64-unknown-linux-musl; any other engine platform is refused) selects `MUSL_DAEMON_TESTS` (`probe`, `process`, `dependency_boundary`, `prepare_bootstrap`, `owned_process`, `ssh_owned_process`) and fails unless every test that `tools/ci/repin.py` declares for that target ran, including `prepare_bootstrap::supported`. It then runs `daemon_artifact` for `shared-types` and `providers-remote`. All of these run under `--profile release-test` (`Cargo.toml`: inherits `release`, `lto = false`): opt-level 3 keeps the binary size the 128 MiB artifact limit is asserted against an upper bound, not a representative measure, of the shipped fat-LTO daemon, and dropping fat LTO keeps the build memory- and time-bounded; `sizeOptimizedTestJobs` halves the gate's Cargo jobs for the 2 GiB per-job budget. `build-daemon` stays fat-LTO `--release`. The macOS arm64 `supported` tests are only compile-checked by the `macosClippy` lane; no Dagger lane executes them.
+`make build-daemon` builds and packages only; it runs no Cargo tests. `make verify` runs the daemon tests on the engine-native musl target through `muslDaemonTests`, while the gnu-target daemon tests run in the `rust` workspace lane; `daemonLifecycleTests` (`make test-daemon-lifecycle`) is a standalone lane that is not in `VERIFY_LANE_NAMES`. The musl lane (linux/arm64 maps to aarch64-unknown-linux-musl, linux/amd64 to x86_64-unknown-linux-musl; any other engine platform is refused) selects `MUSL_DAEMON_TESTS` (`probe`, `process`, `dependency_boundary`, `prepare_bootstrap`, `owned_process`, `ssh_owned_process`) and fails unless every test that `tools/ci/repin.py` declares for that target ran, including `prepare_bootstrap::supported`. It then runs `daemon_artifact` for `shared-types` and `providers-remote`. These tests use the test profile. The macOS arm64 `supported` tests are only compile-checked by the `macosClippy` lane; no Dagger lane executes them.
 
 `make test-ci` and the full gate include malformed ELF, identity mismatch, mutation,
 file-type, size, output-limit and process-lifecycle fixtures. Actual per-platform

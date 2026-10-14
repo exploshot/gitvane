@@ -6,7 +6,7 @@ use shared_types::PrInboxBucket;
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome},
-    identity::{AccountScope, Deployment, ProviderKind},
+    identity::AccountScope,
     inbox::{
         InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
     },
@@ -14,7 +14,7 @@ use crate::contract::{
 };
 use crate::github::GithubAdapter;
 use crate::github_sync::{parse_item, required, required_nullable};
-use crate::transport::{GitHubGraphQlRequest, GitHubInboxRequest, is_cloud_github_api};
+use crate::transport::{GitHubGraphQlRequest, GitHubInboxRequest};
 use crate::wire;
 
 const PULL_REQUEST_TYPENAME: &str = "PullRequest";
@@ -36,14 +36,8 @@ impl GithubAdapter {
         bucket: PrInboxBucket,
         cursor: PullRequestInboxCursor,
     ) -> Result<CapabilityOutcome<PullRequestInboxPage>> {
-        if self.scope().instance().kind() != ProviderKind::GitHub {
-            return Err(wire::rejected("provider kind"));
-        }
-        if self.scope().instance().deployment() != Deployment::Cloud {
+        if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
-        }
-        if !is_cloud_github_api(self.scope().instance().origin()) {
-            return Err(Error::Validation { reason: UNSUPPORTED_CLOUD_ORIGIN.to_owned() });
         }
         cursor.verify(self.scope(), bucket)?;
         let request = GitHubInboxRequest::new(bucket, cursor.checkpoint())?;

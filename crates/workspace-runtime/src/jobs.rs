@@ -1132,7 +1132,11 @@ impl GitScheduler {
                 state.records.get(id).ok_or_else(|| invalid("job registry is inconsistent"))?;
             Ok::<_, Error>(
                 count
-                    + usize::from(matches!(lock(&record.state)?.progress.phase, JobPhase::Queued)),
+                    + usize::from(
+                        (kind != GitOperationKind::DiffFiles
+                            || record.kind == GitOperationKind::DiffFiles)
+                            && matches!(lock(&record.state)?.progress.phase, JobPhase::Queued),
+                    ),
             )
         })?;
         let queue_limit = if lane == JobLane::Background {
@@ -1148,6 +1152,8 @@ impl GitScheduler {
                     + usize::from(
                         id.query_key == job.query_key
                             && record.repository == repository
+                            && (kind != GitOperationKind::DiffFiles
+                                || record.kind == GitOperationKind::DiffFiles)
                             && matches!(lock(&record.state)?.progress.phase, JobPhase::Queued),
                     ),
             )

@@ -604,7 +604,7 @@ async fn removal_waits_off_runtime_for_a_fetch_and_reports_real_cache_units() {
             &source,
         )
         .expect("install");
-    assert!(cache.installed().expect("initial index").len() >= 1);
+    assert!(!cache.installed().expect("initial index").is_empty());
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let fetcher = PausingFetcher { started: Arc::clone(&started), release: Arc::clone(&release) };

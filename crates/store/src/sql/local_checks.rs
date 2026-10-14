@@ -250,19 +250,20 @@ fn record_local_check_run_inner(
         .set((dsl::finished_at.eq(row.finished_at), dsl::run_json.eq(row.run_json)))
         .execute(connection)
         .map_err(|error| map_backend_error(RECORD_OPERATION, LOCAL_CHECK_RUNS_TABLE, error))?;
-    let retained = dsl::local_check_runs
-        .filter(dsl::repository_identity.eq(repository_identity.as_str()))
-        .filter(dsl::local_pull_request_id.eq(pull_request_id.as_str()))
-        .filter(dsl::head_oid.eq(run.head_oid.as_str()))
-        .order(dsl::started_at.desc())
+    let retained = diesel::alias!(crate::sql::schema::local_check_runs as retained);
+    let retained_ids = retained
+        .filter(retained.field(dsl::repository_identity).eq(repository_identity.as_str()))
+        .filter(retained.field(dsl::local_pull_request_id).eq(pull_request_id.as_str()))
+        .filter(retained.field(dsl::head_oid).eq(run.head_oid.as_str()))
+        .order(retained.field(dsl::started_at).desc())
         .limit(MAX_LOCAL_CHECK_RUNS_PER_HEAD)
-        .select(dsl::started_at);
+        .select(retained.field(dsl::started_at));
     diesel::delete(
         dsl::local_check_runs
             .filter(dsl::repository_identity.eq(repository_identity.as_str()))
             .filter(dsl::local_pull_request_id.eq(pull_request_id.as_str()))
             .filter(dsl::head_oid.eq(run.head_oid.as_str()))
-            .filter(dsl::started_at.ne_all(retained)),
+            .filter(dsl::started_at.ne_all(retained_ids)),
     )
     .execute(connection)
     .map_err(|error| map_backend_error(PRUNE_OPERATION, LOCAL_CHECK_RUNS_TABLE, error))?;

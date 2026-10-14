@@ -551,14 +551,15 @@ pub fn record_flow_simulation(
             .values(NewSimulation { flow_id: id, simulation_json: &json })
             .execute(connection)
             .map_err(sql_err(SIMULATION_OPERATION, SIMULATION_TABLE))?;
-        let retained = flow_simulations::table
-            .filter(flow_simulations::flow_id.eq(id))
-            .order(flow_simulations::id.desc())
+        let retained = diesel::alias!(crate::sql::schema::flow_simulations as retained);
+        let retained_ids = retained
+            .filter(retained.field(flow_simulations::flow_id).eq(id))
+            .order(retained.field(flow_simulations::id).desc())
             .limit(MAX_RECORDED_SIMULATIONS)
-            .select(flow_simulations::id);
+            .select(retained.field(flow_simulations::id));
         diesel::delete(flow_simulations::table)
             .filter(flow_simulations::flow_id.eq(id))
-            .filter(flow_simulations::id.ne_all(retained))
+            .filter(flow_simulations::id.ne_all(retained_ids))
             .execute(connection)
             .map_err(sql_err(SIMULATION_OPERATION, SIMULATION_TABLE))?;
         Ok(simulation.clone())

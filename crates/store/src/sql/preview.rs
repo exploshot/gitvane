@@ -1,5 +1,7 @@
 use diesel::dsl::{case_when, count_star, exists};
+use diesel::expression::IntoSql;
 use diesel::prelude::*;
+use diesel::sql_types::Bool;
 use diesel::upsert::excluded;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
@@ -1406,7 +1408,7 @@ impl SqlStore {
                                 .eq(previous_owner.as_deref())
                                 .or(preview_sessions::owner_process_identity
                                     .is_null()
-                                    .and(previous_owner.is_none())),
+                                    .and(previous_owner.is_none().into_sql::<Bool>())),
                         ),
                 )
                 .set(preview_sessions::owner_process_identity.eq(Some(&next_owner)))
@@ -1423,7 +1425,7 @@ impl SqlStore {
                                 .eq(previous_owner.as_deref())
                                 .or(preview_vm_ownership::owner_process_identity
                                     .is_null()
-                                    .and(previous_owner.is_none())),
+                                    .and(previous_owner.is_none().into_sql::<Bool>())),
                         ),
                 )
                 .set(preview_vm_ownership::owner_process_identity.eq(Some(&next_owner)))

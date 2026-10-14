@@ -371,17 +371,22 @@ fn record_pool_transition(
         ))
         .execute(connection)
         .map_err(|_| persistence())?;
-    let retained = model_pool_capacity_samples::table
-        .order(model_pool_capacity_samples::id.desc())
+    let (retained, expired) = diesel::alias!(
+        crate::sql::schema::model_pool_capacity_samples as retained,
+        crate::sql::schema::model_pool_capacity_samples as expired
+    );
+    let retained_ids = retained
+        .order(retained.field(model_pool_capacity_samples::id).desc())
         .limit(i64::from(context.max_capacity_samples))
-        .select(model_pool_capacity_samples::id);
-    let expired = model_pool_capacity_samples::table
-        .filter(model_pool_capacity_samples::id.ne_all(retained))
-        .order(model_pool_capacity_samples::id.asc())
+        .select(retained.field(model_pool_capacity_samples::id));
+    let expired_ids = expired
+        .filter(expired.field(model_pool_capacity_samples::id).ne_all(retained_ids))
+        .order(expired.field(model_pool_capacity_samples::id).asc())
         .limit(i64::from(AGENT_RETENTION_BATCH_MAX))
-        .select(model_pool_capacity_samples::id);
+        .select(expired.field(model_pool_capacity_samples::id));
     diesel::delete(
-        model_pool_capacity_samples::table.filter(model_pool_capacity_samples::id.eq_any(expired)),
+        model_pool_capacity_samples::table
+            .filter(model_pool_capacity_samples::id.eq_any(expired_ids)),
     )
     .execute(connection)
     .map_err(|_| persistence())?;

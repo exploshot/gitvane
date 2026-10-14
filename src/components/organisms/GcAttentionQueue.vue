@@ -119,7 +119,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
 .attention-group-conflicts { border-left: var(--gc-size-2) solid color-mix(in srgb, var(--gc-red) 55%, transparent); }
 .attention-action { max-width: 40%; transition: background-color var(--attention-motion), color var(--attention-motion); }
 .attention-action:hover, .attention-action:focus-visible { background: var(--gc-elev); color: var(--gc-tx); }
-.attention-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.attention-scroll { min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 @media (prefers-reduced-motion: reduce) {
   .attention-action { transition: none; }
 }

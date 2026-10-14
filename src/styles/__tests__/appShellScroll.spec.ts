@@ -51,9 +51,11 @@ describe('app shell scroll containment', () => {
     expect(required(shell, 'overflow')).toBe('hidden')
   })
 
-  it('contains inner scroll regions and prevents repository columns from scrolling vertically', () => {
+  it('allows inner scroll regions to chain and prevents repository columns from scrolling vertically', () => {
     const tokens = parseCss(readFileSync(resolve(TOKENS_PATH), 'utf8'))
-    expect(required(declarations(tokens, '*'), 'overscroll-behavior')).toBe('contain')
+    const universal = declarations(tokens, '*')
+    expect(universal.size).toBeGreaterThan(0)
+    expect(universal.has('overscroll-behavior')).toBe(false)
 
     const repository = declarations(componentStyles(REPOSITORY_VIEW_PATH), '.repo-columns')
     expect(required(repository, 'overflow-x')).toBe('auto')

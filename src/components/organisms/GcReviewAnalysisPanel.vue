@@ -508,7 +508,6 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
   min-height: 0;
   flex-direction: column;
   overflow-y: auto;
-  overscroll-behavior: contain;
   border: var(--gc-size-1) solid var(--gc-bd);
   border-radius: var(--gc-size-8);
   background: var(--gc-bg);

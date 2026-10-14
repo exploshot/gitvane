@@ -139,7 +139,8 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
 <template>
   <aside
     ref="fileList"
-    class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel"
+    class="flex w-gc-392 shrink-0 flex-col border-l border-bd bg-panel"
+    :class="{ 'overflow-y-auto': props.scrollContainer == null }"
   >
     <div v-if="selectedCommit === undefined">
       <GcEmptyState
@@ -280,6 +281,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           :repo-path="store.repoPath"
           :path="selectedFilePath"
           :target="selectedCommitTarget"
+          :scroll-container="scrollContainer"
         />
         <GcEmptyState
           v-else-if="inlineDiff"
@@ -290,6 +292,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           :repo-path="store.repoPath"
           :path="selectedPath"
           :revision="selectedCommit.sha"
+          :scroll-container="scrollContainer"
           @navigate="emit('navigate', $event)"
         />
       </template>

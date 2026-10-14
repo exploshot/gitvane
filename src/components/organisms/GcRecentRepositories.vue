@@ -199,7 +199,7 @@ defineExpose({ showAllRepositories })
 <style scoped>
 .recent-repositories { display: flex; flex: 1; flex-direction: column; width: 100%; min-width: 0; min-height: 0; max-height: 100%; border-color: var(--gc-bd2); container-type: inline-size; container-name: recent-repositories; --gc-dashboard-row-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) var(--gc-size-260); }
 .recent-repositories > :not(.repository-scroll) { flex-shrink: 0; }
-.repository-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; background: linear-gradient(var(--gc-island-background), var(--gc-island-background)) center top / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-island-background), var(--gc-island-background)) center bottom / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-bd2), transparent) center top / 100% var(--gc-size-12) scroll no-repeat, linear-gradient(transparent, var(--gc-bd2)) center bottom / 100% var(--gc-size-12) scroll no-repeat; }
+.repository-scroll { min-height: 0; overflow: auto; scrollbar-gutter: stable; background: linear-gradient(var(--gc-island-background), var(--gc-island-background)) center top / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-island-background), var(--gc-island-background)) center bottom / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-bd2), transparent) center top / 100% var(--gc-size-12) scroll no-repeat, linear-gradient(transparent, var(--gc-bd2)) center bottom / 100% var(--gc-size-12) scroll no-repeat; }
 .repository-column-labels { display: none; }
 
 @container recent-repositories (min-width: 52rem) {

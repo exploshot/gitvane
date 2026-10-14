@@ -313,7 +313,7 @@ onBeforeUnmount(() => {
 .command-pending::before { content: ''; width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); background: var(--gc-amber); }
 .repository-commands > span { color: var(--gc-tx2); font-size: var(--gc-size-11); }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
-.command-panel { z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; white-space: normal; padding: var(--gc-size-12); }
+.command-panel { z-index: 40; box-sizing: border-box; overflow: auto; white-space: normal; padding: var(--gc-size-12); }
 form { display: flex; flex-direction: column; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 label { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; }
 input, textarea, select { width: 100%; min-width: 0; padding: var(--gc-size-6); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); }

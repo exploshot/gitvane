@@ -8,7 +8,7 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { hunkControlLabel, hunkDiscardText, hunkStageText, stagingKey } from '@/constants/staging'
 import { storeToRefs } from 'pinia'
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
@@ -58,6 +58,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
 const context = useDiffContext(selectedFile, repoPath, {})
 const { gaps, hasExpanded } = context
 const diffContextKey = computed(() => JSON.stringify([repoPath.value, diffTarget.value, selectedPath.value]))
+const diffScrollContainer = ref<HTMLElement | null>(null)
 
 function selectFile(event: Event): void {
   if (!(event.target instanceof HTMLSelectElement)) return
@@ -141,7 +142,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
       </GcToolbar>
       </form>
       <GcDiscardConfirmation v-if="discardConfirmation" :confirmation="discardConfirmation" @cancel="store.cancelDiscard()" @confirm="store.confirmDiscard()" />
-      <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
+      <div ref="diffScrollContainer" data-diff-scroll class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <GcEmptyState v-if="repoPath === null" role="status" data-ui="diff.unavailable" icon="repository" :line="DIFF_COPY.noRepository" />
         <GcEmptyState v-else-if="diffLoadState === 'idle'" icon="fileDiff" :line="DIFF_COPY.idle" />
         <GcRepositoryUnavailableState v-else-if="diffLoadState === 'error' && diffError !== null && isRepositoryPathUnavailableCode(diffError.code)" reason="path" />
@@ -165,10 +166,10 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
             <GcEmptyState v-else-if="selectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcDependencyDiffInsights v-else-if="dependencyContext !== null && repoPath !== null" :context="dependencyContext">
               <template #default="{ decorations, interact }">
-                <GcVirtualDiff :key="selectedPath ?? ''" :file-path="selectedPath ?? ''" :hunks="selectedFile.hunks" :decorations="decorations" :context-key="diffContextKey" :gaps="gaps" bounded @dependency-interaction="interact" @expand-context="context.expand" @less-context="context.showLess" />
+                <GcVirtualDiff :key="selectedPath ?? ''" :file-path="selectedPath ?? ''" :hunks="selectedFile.hunks" :decorations="decorations" :context-key="diffContextKey" :gaps="gaps" :scroll-container="diffScrollContainer" @dependency-interaction="interact" @expand-context="context.expand" @less-context="context.showLess" />
               </template>
             </GcDependencyDiffInsights>
-            <GcVirtualDiff v-else :key="selectedPath ?? ''" :file-path="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" :selectable="isWorkingDiffTarget(diffTarget)" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" bounded @expand-context="context.expand" @less-context="context.showLess">
+            <GcVirtualDiff v-else :key="selectedPath ?? ''" :file-path="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" :scroll-container="diffScrollContainer" :selectable="isWorkingDiffTarget(diffTarget)" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @expand-context="context.expand" @less-context="context.showLess">
                 <template #actions="{ hunk, selection, selectedCount }">
                   <div v-if="selection !== null && isWorkingDiffTarget(diffTarget)" class="flex gap-gc-8 p-gc-6">
                     <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" :aria-label="hunkControlLabel(hunkStageText(diffTarget.kind === 'indexToHead', selectedCount), selectedPath ?? '', hunk)" @click="store.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">

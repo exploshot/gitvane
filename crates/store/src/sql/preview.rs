@@ -1472,7 +1472,7 @@ impl SqlStore {
                             .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
                     )
                     .filter(
-                        prior_total.clone().lt(next_total).or(prior_total
+                        prior_total.lt(next_total).or(prior_total
                             .eq(next_total)
                             .and(preview_sessions::dropped_log_bytes.le(dropped))),
                     ),

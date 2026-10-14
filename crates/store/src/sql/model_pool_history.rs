@@ -31,6 +31,8 @@ const QUOTA_LIMIT_KIND: &str = "quota";
 const UNKNOWN_LIMIT_KIND: &str = "unknown";
 const NEXT_ATTEMPT_INCREMENT: i64 = 1;
 
+type WindowAggregateRow = (String, i64, i64, i64, i64, i64, Option<i64>);
+
 #[derive(Deserialize)]
 struct PoolView {
     accounts: Vec<PoolAccountView>,
@@ -358,34 +360,33 @@ impl SqlStore {
                 account_ids.iter().map(|id| id.as_str().to_owned()).collect();
             let mut windows = HashMap::new();
             for account_chunk in account_keys.chunks(MODEL_POOL_READ_LIMIT as usize) {
-                let window_rows: Vec<(String, i64, i64, i64, i64, i64, Option<i64>)> =
-                    model_pool_bindings::table
-                        .filter(model_pool_bindings::account_id.eq_any(account_chunk))
-                        .filter(model_pool_bindings::taken_at_ms.ge(window_start_ms))
-                        .group_by(model_pool_bindings::account_id)
-                        .select((
-                            model_pool_bindings::account_id,
-                            count_star(),
-                            count(case_when::<_, _, BigInt>(
-                                model_pool_bindings::limit_kind.eq(RATE_LIMIT_KIND),
-                                1_i64,
-                            )),
-                            count(case_when::<_, _, BigInt>(
-                                model_pool_bindings::limit_kind.eq(SPEND_CAP_LIMIT_KIND),
-                                1_i64,
-                            )),
-                            count(case_when::<_, _, BigInt>(
-                                model_pool_bindings::limit_kind.eq(QUOTA_LIMIT_KIND),
-                                1_i64,
-                            )),
-                            count(case_when::<_, _, BigInt>(
-                                model_pool_bindings::limit_kind.eq(UNKNOWN_LIMIT_KIND),
-                                1_i64,
-                            )),
-                            max(model_pool_bindings::reset_at_ms),
-                        ))
-                        .load(connection)
-                        .map_err(|_| unavailable())?;
+                let window_rows: Vec<WindowAggregateRow> = model_pool_bindings::table
+                    .filter(model_pool_bindings::account_id.eq_any(account_chunk))
+                    .filter(model_pool_bindings::taken_at_ms.ge(window_start_ms))
+                    .group_by(model_pool_bindings::account_id)
+                    .select((
+                        model_pool_bindings::account_id,
+                        count_star(),
+                        count(case_when::<_, _, BigInt>(
+                            model_pool_bindings::limit_kind.eq(RATE_LIMIT_KIND),
+                            1_i64,
+                        )),
+                        count(case_when::<_, _, BigInt>(
+                            model_pool_bindings::limit_kind.eq(SPEND_CAP_LIMIT_KIND),
+                            1_i64,
+                        )),
+                        count(case_when::<_, _, BigInt>(
+                            model_pool_bindings::limit_kind.eq(QUOTA_LIMIT_KIND),
+                            1_i64,
+                        )),
+                        count(case_when::<_, _, BigInt>(
+                            model_pool_bindings::limit_kind.eq(UNKNOWN_LIMIT_KIND),
+                            1_i64,
+                        )),
+                        max(model_pool_bindings::reset_at_ms),
+                    ))
+                    .load(connection)
+                    .map_err(|_| unavailable())?;
                 for (id, lease_count, rate, spend_cap, quota, unknown, reset) in window_rows {
                     windows.insert(
                         id,

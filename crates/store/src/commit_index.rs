@@ -1137,6 +1137,7 @@ pub fn rebind_commit_index_snapshot(
             .map_err(failure)?
             .ok_or_else(|| failure("commit index has not begun"))?;
         let mut current: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+        drop(value);
         require_snapshot(&current, previous)?;
         if !current.is_complete {
             return Err(failure("cannot rebind an incomplete commit index"));

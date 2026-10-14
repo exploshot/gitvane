@@ -16,8 +16,6 @@ defineProps<{
   metricThroughput: [string, number][]
   detail: AgentRunDetail | null
   selectedRunId: AgentRunId | null
-  selectedRunUnavailable: boolean
-  historyPhase: string
   completedSteps: number
   artifactBytes: number
   agentCost: (costMicrosUsd: number | null) => string
@@ -228,8 +226,6 @@ defineProps<{
             data-ui="agent-workspace.metrics.inspector"
           >
             <GcSectionHeader variant="panel" as="h4" :title="selectedRunId" class="mb-gc-12" />
-            <div v-if="selectedRunUnavailable || historyPhase === 'unavailable' || historyPhase === 'error'" />
-            <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
           </GcSurface>
         </div>
 </template>

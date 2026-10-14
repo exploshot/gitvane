@@ -348,17 +348,23 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function recordFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string): BackgroundFailureId {
-    if (publishMessage) useMessagesStore().add({ key: JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey, code ?? null]),
-      identity: { kind: start.kind,
-        subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null, code ?? null]) },
-      failure: { kind: start.kind, code, repository: start.repoPath },
-      severity: 'error', source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
-      detail: start.detail ?? undefined,
-      action: retry === null ? undefined : {
-        label: BACKGROUND_TASK_COPY.retry,
-        disabled: () => !retry.available(),
-        run: async () => { retry.run() },
-      } })
+    if (publishMessage) {
+      const messages = useMessagesStore()
+      const sourceKey = JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey])
+      const key = messages.items.some(item => item.key === sourceKey && item.failure?.code !== code)
+        ? JSON.stringify([start.kind, start.repoPath, start.subject, start.identityKey, code ?? null]) : sourceKey
+      messages.add({ key,
+        identity: { kind: start.kind,
+          subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null, code ?? null]) },
+        failure: { kind: start.kind, code, repository: start.repoPath },
+        severity: 'error', source: BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
+        detail: start.detail ?? undefined,
+        action: retry === null ? undefined : {
+          label: BACKGROUND_TASK_COPY.retry,
+          disabled: () => !retry.available(),
+          run: async () => { retry.run() },
+        } })
+    }
     const failure: BackgroundTaskFailure = {
       id: ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
       identityKey: start.identityKey ?? null, detail: start.detail ?? null,

@@ -1,3 +1,6 @@
+#[path = "../src/session_event_sequence.rs"]
+mod session_event_sequence;
+
 use agents::microvm::protocol::{
     FrameLimits, GuestChannel, GuestFrame, HOST_NONCE_BYTES, StdioChannel,
 };
@@ -329,6 +332,25 @@ async fn output_survives_until_taken_and_read() {
 
 #[tokio::test]
 async fn malformed_and_oversized_frames_fail() {
+    let event =
+        |sequence| SessionEvent::Exited { sequence, outcome: GuestExit::Code { code: EXIT_CODE } };
+    assert!(!session_event_sequence::is_valid_next_session_event(
+        None,
+        &event(session_event_sequence::UNASSIGNED_SESSION_EVENT_SEQUENCE)
+    ));
+    assert!(session_event_sequence::is_valid_next_session_event(None, &event(FIRST_SEQUENCE)));
+    assert!(!session_event_sequence::is_valid_next_session_event(
+        Some(FIRST_SEQUENCE),
+        &event(FIRST_SEQUENCE)
+    ));
+    assert!(!session_event_sequence::is_valid_next_session_event(
+        Some(SECOND_SEQUENCE),
+        &event(FIRST_SEQUENCE)
+    ));
+    assert!(session_event_sequence::is_valid_next_session_event(
+        Some(FIRST_SEQUENCE),
+        &event(SECOND_SEQUENCE)
+    ));
     let (handle, sender) = fake_handle(MALFORMED_RUN_BYTE);
     sender
         .send(SessionEvent::Stderr {

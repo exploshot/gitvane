@@ -5,6 +5,7 @@ use crate::process::{
     ProcessExitRecorder, ProcessIdentity, ProcessIdentityRecorder, process_identity_stopped,
     start_owned_process_raw_recorded,
 };
+use crate::session_event_sequence::is_valid_next_session_event;
 use crate::{
     LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
     RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerTiming, WorktreeHandle,
@@ -151,16 +152,7 @@ impl RunnerOutputStream {
 }
 
 fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerOutputFrame> {
-    let sequence = match &event {
-        SessionEvent::Stdout { sequence, .. }
-        | SessionEvent::Stderr { sequence, .. }
-        | SessionEvent::OutputTruncated { sequence, .. }
-        | SessionEvent::OutputFrameLimitExceeded { sequence }
-        | SessionEvent::EgressDenied { sequence, .. }
-        | SessionEvent::EgressAllowed { sequence, .. }
-        | SessionEvent::Exited { sequence, .. } => *sequence,
-    };
-    if sequence <= *last_sequence || sequence == UNASSIGNED_EVENT_SEQUENCE {
+    if !is_valid_next_session_event(Some(*last_sequence), &event) {
         return Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
             reason: MicroVmRefusal::InvalidGuestProtocol,
@@ -172,7 +164,7 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
             reason: MicroVmRefusal::InvalidGuestProtocol,
         });
     }
-    *last_sequence = sequence;
+    *last_sequence = event.sequence();
     Ok(match event {
         SessionEvent::Stdout { bytes, .. } => RunnerOutputFrame::Stdout(bytes),
         SessionEvent::Stderr { bytes, .. } => RunnerOutputFrame::Stderr(bytes),

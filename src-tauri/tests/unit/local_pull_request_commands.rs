@@ -279,7 +279,10 @@ fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
     let git_engine::OpenLocalPullRequestOutcome::Found(authoritative) = authoritative else {
         panic!("authoritative pull request must remain readable")
     };
-    let record = local_pull_request_record(repository_identity(&path).unwrap().1, authoritative);
+    let record = workspace_runtime::local_review_quality::record(
+        repository_identity(&path).unwrap().1,
+        &authoritative,
+    );
     assert!(
         block_on(store.get_local_pull_request_projection(
             record.repository_identity.clone(),
@@ -460,7 +463,7 @@ fn list_does_not_replace_an_advance_published_after_the_git_read() {
     };
     assert_eq!(
         projected.record,
-        local_pull_request_record(record.repository_identity, authoritative)
+        workspace_runtime::local_review_quality::record(record.repository_identity, &authoritative)
     );
     assert_ne!(projected.record.revision_oid, record.revision_oid);
 }

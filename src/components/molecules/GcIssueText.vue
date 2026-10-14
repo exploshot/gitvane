@@ -7,7 +7,6 @@ import { issueReferences } from '@/composables/issueReferences'
 import type { IssueReference } from '@/composables/issueReferences'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
 const props = withDefaults(defineProps<{ text: string; reference?: IssueReference; pillTabindex?: number }>(), { pillTabindex: 0 })
-const emit = defineEmits<{ chipEnter: [] }>()
 const root = ref<HTMLElement | null>(null)
 const hover = inject(ISSUE_HOVER_CONTEXT, null)
 const references = computed(() => hover === null ? [] : props.reference === undefined
@@ -24,7 +23,7 @@ const parts = computed(() => {
   return result
 })
 function enter(reference: IssueReference | undefined, event: Event): void {
-  if (reference && event.currentTarget instanceof HTMLElement) { emit('chipEnter'); hover?.enter(reference, event.currentTarget) }
+  if (reference && event.currentTarget instanceof HTMLElement) hover?.enter(reference, event.currentTarget, event.type === 'mouseenter')
 }
 function keydown(event: KeyboardEvent, reference: IssueReference): void {
   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); enter(reference, event) }

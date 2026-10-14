@@ -49,7 +49,7 @@ describe('GcPopover', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it('closes on an outside pointer press and returns focus to its anchor', async () => {
+  it('closes on an outside pointer press without returning focus to its anchor', async () => {
     const trigger = document.createElement('button')
     document.body.append(trigger)
     const wrapper = mount(GcPopover, { attachTo: document.body,
@@ -59,6 +59,6 @@ describe('GcPopover', () => {
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     await nextTick()
     expect(wrapper.emitted('close')).toHaveLength(1)
-    expect(document.activeElement).toBe(trigger)
+    expect(document.activeElement).not.toBe(trigger)
   })
 })

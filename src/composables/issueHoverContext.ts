@@ -8,7 +8,7 @@ export interface IssueHoverContext {
   provider: Readonly<Ref<IssueProviderContext | null>>
   id: string
   active: (reference: IssueHoverReference) => boolean
-  enter: (reference: IssueHoverReference, anchor: HTMLElement) => void
+  enter: (reference: IssueHoverReference, anchor: HTMLElement, pointer?: boolean) => void
   leave: (event: MouseEvent | FocusEvent) => void
   loadAsset?: (reference: IssueHoverReference, assetId: string) => Promise<IssueTrackerAssetOutcome>
   dismiss: () => void

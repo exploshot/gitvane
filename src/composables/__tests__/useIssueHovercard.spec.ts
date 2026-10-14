@@ -4,9 +4,11 @@ import { mount } from '@vue/test-utils'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
 import { ISSUE_HOVER } from '@/constants/issueHover'
+import { COMMIT_HOVER } from '@/constants/commitHover'
 
 const reference = { connectionId: 'tracker', issueId: 'NGG-21' }
 const missing: TrackerIssueOutcome = { kind: 'notFound', ...reference }
+const cardEnterAfterMs = COMMIT_HOVER.pinAfterMs / 3
 const cleanups: Array<() => void> = []
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); vi.useRealTimers(); document.body.innerHTML = '' })
 function fixture(fetchIssue = vi.fn(async (): Promise<TrackerIssueOutcome> => missing)) {
@@ -46,6 +48,49 @@ it('keeps the combined trigger/card hover region and supports keyboard card focu
   card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   expect(hover.visible.value).toBe(false)
   expect(document.activeElement).toBe(anchor)
+})
+it('does not reopen after an outside dismissal restores no trigger focus', async () => {
+  const { hover, anchor, fetchIssue } = fixture()
+  anchor.addEventListener('focus', () => hover.enter(reference, anchor, false))
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  const card = document.createElement('section')
+  card.tabIndex = -1
+  document.body.append(card)
+  hover.card.value = card
+  card.focus()
+  hover.close(false)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(false)
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+})
+it('shares the three-second pin timer and preserves a pinned issue after leave', async () => {
+  const { hover, anchor } = fixture()
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(true)
+  const card = document.createElement('section')
+  document.body.append(card)
+  hover.card.value = card
+  await vi.advanceTimersByTimeAsync(cardEnterAfterMs)
+  hover.leave(new MouseEvent('mouseleave', { relatedTarget: card }))
+  hover.cardEnter()
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.pinAfterMs - cardEnterAfterMs - 1)
+  expect(hover.pinned.value).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(hover.pinned.value).toBe(true)
+  hover.leave(new MouseEvent('mouseleave'))
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.closeDelayMs)
+  expect(hover.visible.value).toBe(true)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  expect(hover.visible.value).toBe(false)
+})
+it('does not pin an issue opened by keyboard focus', async () => {
+  const { hover, anchor } = fixture()
+  hover.enter(reference, anchor, false)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs + COMMIT_HOVER.pinAfterMs)
+  expect(hover.visible.value).toBe(true)
+  expect(hover.pinned.value).toBe(false)
 })
 it('opens linked issues from inside the card without removing their anchor', async () => {
   const fetchIssue = vi.fn(async (target: { connectionId: string; issueId: string }): Promise<TrackerIssueOutcome> => ({ kind: 'notFound', ...target }))

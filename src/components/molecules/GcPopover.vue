@@ -14,7 +14,7 @@ const props = withDefaults(defineProps<{
   placement?: 'belowEnd' | 'belowStart'
   inline?: boolean
 }>(), { open: true, anchor: null, focusOnOpen: false, restoreFocus: true, inline: false })
-const emit = defineEmits<{ close: []; element: [element: HTMLElement | null] }>()
+const emit = defineEmits<{ close: [restoreFocus: boolean]; element: [element: HTMLElement | null] }>()
 const panel = ref<InstanceType<typeof GcSurface> | null>(null)
 const panelElement = computed(() => panel.value?.getElement() ?? null)
 const headingId = `gc-popover-heading-${useId()}`
@@ -35,14 +35,14 @@ function place(): void {
 }
 
 function dismiss(restore: boolean): void {
-  emit('close')
+  emit('close', restore)
   if (restore && props.restoreFocus) void nextTick(() => {
     if (props.anchor?.isConnected) props.anchor.focus()
   })
 }
 function onPointerDown(event: PointerEvent): void {
   if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return
-  dismiss(!(event.target instanceof Element && event.target.closest('button, a[href], input, select, textarea, [tabindex]')))
+  dismiss(false)
 }
 function onFocusIn(event: FocusEvent): void {
   if (!(event.target instanceof Node) || panelElement.value?.contains(event.target) || props.anchor?.contains(event.target)) return

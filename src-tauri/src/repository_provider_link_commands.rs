@@ -308,35 +308,8 @@ async fn resolve_remote_branch_review_provider_target(
     snapshot: &RemoteBranchReviewSnapshot,
 ) -> Result<Result<RemoteBranchReviewProviderTarget, RemoteBranchReviewUnavailableReason>, IpcError>
 {
-    let remote_identity = match providers::parse_remote_repository_identity(&snapshot.remote_url) {
-        Ok(identity) => identity,
-        Err(_) => return Ok(Err(RemoteBranchReviewUnavailableReason::UnrecognizedSelectedRemote)),
-    };
-    let accounts = provider.registered_inbox_accounts().await.map_err(IpcError::from)?;
-    resolve_remote_branch_review_provider_target_with_accounts(
-        store,
-        provider,
-        snapshot,
-        remote_identity,
-        accounts,
-    )
-    .await
-}
-
-async fn resolve_remote_branch_review_provider_target_with_accounts(
-    store: &store::SqlStore,
-    provider: &ProviderService,
-    snapshot: &RemoteBranchReviewSnapshot,
-    remote_identity: providers::RemoteRepositoryIdentity,
-    accounts: Vec<crate::pull_request_inbox_commands::InboxAccountId>,
-) -> Result<Result<RemoteBranchReviewProviderTarget, RemoteBranchReviewUnavailableReason>, IpcError>
-{
-    gitvane_core::repository_provider_links::resolve_remote_branch_review_provider_target_with_accounts(
-        store,
-        provider,
-        snapshot,
-        remote_identity,
-        accounts,
+    gitvane_core::repository_provider_links::resolve_remote_branch_review_provider_target(
+        store, provider, snapshot,
     )
     .await
     .map_err(IpcError::from)

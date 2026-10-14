@@ -24,6 +24,8 @@ const OLD_USER_LAYER_DIGEST: &str =
     "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const NEW_USER_LAYER_DIGEST: &str =
     "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+const MULTI_SESSION_SEED: u8 = 23;
+const EARLIER_SESSION_MS: i64 = 1;
 const EXPECTED_COLUMNS: usize = 14;
 const MICROVM_MIGRATION_VERSION: &str = "00000000000063";
 const OAUTH_MIGRATION_VERSION: &str = "00000000000064";
@@ -251,6 +253,47 @@ fn run_detail_preserves_the_attached_layer_after_selection_changes() {
         .expect("new detail");
     assert_eq!(old_detail.user_layer, old.user_layer);
     assert_eq!(new_detail.user_layer, new.user_layer);
+}
+
+#[test]
+fn run_detail_uses_latest_session_attachment_for_same_run() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut earlier = record(&mut connection, MULTI_SESSION_SEED);
+    earlier.user_layer = Some(UserLayerAttachment {
+        name: "old-tools".to_owned(),
+        sha256: OLD_USER_LAYER_DIGEST.to_owned(),
+    });
+    MicroVmRepository::record_microvm_preparing(&mut connection, &earlier)
+        .expect("earlier attachment");
+    diesel::update(sql_schema::microvm_sessions::table.find(earlier.session.session_id.as_str()))
+        .set((
+            sql_schema::microvm_sessions::created_at_ms.eq(EARLIER_SESSION_MS),
+            sql_schema::microvm_sessions::updated_at_ms.eq(EARLIER_SESSION_MS),
+        ))
+        .execute(&mut connection)
+        .expect("earlier session timestamp");
+    let mut later = earlier.clone();
+    later.session = SessionDescription::new(
+        earlier.session.run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        GUEST_DIGEST.to_owned(),
+    )
+    .expect("later session description");
+    later.user_layer = Some(UserLayerAttachment {
+        name: "new-tools".to_owned(),
+        sha256: NEW_USER_LAYER_DIGEST.to_owned(),
+    });
+    MicroVmRepository::record_microvm_preparing(&mut connection, &later).expect("later attachment");
+    drop(connection);
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let detail = runtime
+        .block_on(store.get_agent_run_detail(earlier.session.run_id, None, None, DETAIL_LIMIT))
+        .expect("run detail");
+    assert_eq!(detail.user_layer, later.user_layer);
 }
 
 #[test]

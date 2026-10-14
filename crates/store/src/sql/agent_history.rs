@@ -9,7 +9,7 @@ use std::{
 };
 
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, Text};
+use diesel::sql_types::{BigInt, Text};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::agent_history::{
@@ -27,8 +27,8 @@ use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepos
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::pool_history_retention;
 use crate::sql::schema::{
-    agent_artifacts, agent_egress_denial_overflow, agent_egress_denials, agent_runs,
-    bus_principals, microvm_sessions,
+    agent_artifacts, agent_egress_denial_overflow, agent_egress_denials, agent_run_user_layers,
+    agent_runs, bus_principals, microvm_sessions,
 };
 use crate::sql::tables::AGENT_RUN_USER_LAYERS_TABLE;
 use crate::sql::worker::SqlStore;
@@ -54,13 +54,9 @@ const TERMINAL_FAILED: &str = "failed";
 const TERMINAL_CANCELLED: &str = "cancelled";
 const MICROVM_STOPPED: &str = "stopped";
 const MICROVM_FAILED: &str = "failed";
-const RUN_USER_LAYER: &str = "SELECT u.name, u.sha256 FROM microvm_sessions s LEFT JOIN agent_run_user_layers u ON u.session_id = s.session_id WHERE s.run_id = ? ORDER BY s.rowid DESC LIMIT 1";
-
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct RunUserLayerRow {
-    #[diesel(sql_type = Nullable<Text>)]
     name: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     sha256: Option<String>,
 }
 
@@ -441,9 +437,18 @@ impl SqlStore {
                 .first(connection)
                 .optional()
                 .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-            let attached: Option<RunUserLayerRow> = diesel::sql_query(RUN_USER_LAYER)
-                .bind::<Text, _>(run_id.to_hex())
-                .get_result(connection)
+            let attached: Option<RunUserLayerRow> = microvm_sessions::table
+                .left_join(agent_run_user_layers::table)
+                .filter(microvm_sessions::run_id.eq(run_id.to_hex()))
+                .order((
+                    microvm_sessions::created_at_ms.desc(),
+                    microvm_sessions::session_id.desc(),
+                ))
+                .select((
+                    agent_run_user_layers::name.nullable(),
+                    agent_run_user_layers::sha256.nullable(),
+                ))
+                .first(connection)
                 .optional()
                 .map_err(sql_err(HISTORY_OPERATION, AGENT_RUN_USER_LAYERS_TABLE))?;
             let user_layer = match attached {

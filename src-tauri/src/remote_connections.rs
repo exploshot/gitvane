@@ -1681,6 +1681,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "model_provider_login_unavailable" => Ok(IpcErrorCode::ModelProviderLoginUnavailable),
         "model_provider_login_failed" => Ok(IpcErrorCode::ModelProviderLoginFailed),
         "model_provider_login_busy" => Ok(IpcErrorCode::ModelProviderLoginBusy),
+        "provider_job_log_unavailable" => Ok(IpcErrorCode::ProviderJobLogUnavailable),
         "authentication" => Ok(IpcErrorCode::Credential),
         "transport_dns" => Ok(IpcErrorCode::Transport),
         "transport_unreachable" => Ok(IpcErrorCode::Transport),

@@ -313,6 +313,7 @@ define_error_codes! {
     Error::ProviderRefused { .. } => "provider_refused", Refused,
     Error::ProviderVersionBelowMinimum { .. } => "provider_version_below_minimum", Refused,
     Error::ProviderRepositoryIdentityChanged { .. } => "provider_repository_identity_changed", Conflict,
+    Error::ProviderJobLogUnavailable => "provider_job_log_unavailable", Unavailable,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
     Error::ProviderAccountMismatch { .. } => "provider_account_mismatch", Credential,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,

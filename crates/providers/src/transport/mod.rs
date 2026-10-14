@@ -763,7 +763,8 @@ impl ApiClient {
             Some(validator) => validator.request_headers()?,
             None => HeaderMap::new(),
         };
-        let Some(response) = self.probe_response(url, &conditional_headers, sent.is_some()).await?
+        let Some(response) =
+            self.probe_response(&url, &conditional_headers, sent.is_some()).await?
         else {
             return Ok(ConditionalOutcome::Unavailable);
         };
@@ -794,7 +795,7 @@ impl ApiClient {
     ) -> Result<ConditionalOutcome> {
         let url = self.credential.origin().resolve(segments, query)?;
         let key = RequestKey::for_url(&url)?;
-        let Some(response) = self.probe_response(url, &HeaderMap::new(), false).await? else {
+        let Some(response) = self.probe_response(&url, &HeaderMap::new(), false).await? else {
             return Ok(ConditionalOutcome::Unavailable);
         };
         let poll_interval = read_poll_interval(&response.headers)?;
@@ -817,13 +818,12 @@ impl ApiClient {
 
     async fn probe_response(
         &self,
-        url: Url,
+        url: &Url,
         conditional_headers: &HeaderMap,
         validator_sent: bool,
     ) -> Result<Option<HttpResponse>> {
-        let checked_url = url.clone();
         let attempted = self
-            .attempt_classified(Method::GET, Method::GET, url, None, conditional_headers)
+            .attempt_classified(Method::GET, Method::GET, url.clone(), None, conditional_headers)
             .await
             .map_err(|refused| refused.error)?;
         if let Some(fault) = attempted.post_commit_fault {
@@ -848,9 +848,7 @@ impl ApiClient {
             {
                 Ok(None)
             }
-            Some(failure) => {
-                Err(self.failure_error(&checked_url, response.status.as_u16(), failure))
-            }
+            Some(failure) => Err(self.failure_error(url, response.status.as_u16(), failure)),
         }
     }
 

@@ -1950,6 +1950,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("model_provider_login_unavailable", IpcErrorCode::ModelProviderLoginUnavailable),
         ("model_provider_login_failed", IpcErrorCode::ModelProviderLoginFailed),
         ("model_provider_login_busy", IpcErrorCode::ModelProviderLoginBusy),
+        ("provider_job_log_unavailable", IpcErrorCode::ProviderJobLogUnavailable),
         ("scheduler_parallelism_unavailable", IpcErrorCode::Ipc),
         ("signing", IpcErrorCode::Signing),
         ("review_analysis_stale", IpcErrorCode::ReviewAnalysisStale),

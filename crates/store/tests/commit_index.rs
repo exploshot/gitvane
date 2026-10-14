@@ -373,7 +373,7 @@ fn rebasing_daily_largest_reads_only_changed_commits_and_ranked_candidates() {
 fn snapshot_overlay_reuses_immutable_oid_records() {
     let db = store::open_in_memory().expect("store");
     let original = [node(1), node(2), node(3)];
-    assert!(original.len() > 0);
+    assert!(!original.is_empty());
     begin_commit_index(&db, "repo", "before").expect("begin");
     append_indexed_commits(&db, "repo", "before", 0, &original).expect("first index");
     finish_commit_index(&db, "repo", "before").expect("finish");

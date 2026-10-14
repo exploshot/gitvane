@@ -7,6 +7,16 @@ use std::path::{Path, PathBuf};
 const DIRECTORY_IDENTITY_PREFIX: &str = "directory";
 #[cfg(target_os = "macos")]
 const VOLUME_IDENTITY_PREFIX: &str = "volume";
+#[cfg(target_os = "macos")]
+const VOLUME_UUID_BYTES: usize = 16;
+#[cfg(target_os = "macos")]
+const VOLUME_UUID_HEX_DIGITS: usize = VOLUME_UUID_BYTES * 2;
+#[cfg(target_os = "macos")]
+const VOLUME_UUID_RADIX: u32 = 16;
+#[cfg(target_os = "macos")]
+const VOLUME_ATTRIBUTE_LENGTH_BYTES: usize = std::mem::size_of::<u32>();
+#[cfg(target_os = "macos")]
+const VOLUME_ATTRIBUTE_RESPONSE_BYTES: usize = VOLUME_ATTRIBUTE_LENGTH_BYTES + VOLUME_UUID_BYTES;
 const REPOSITORY_IDENTITY_SEPARATOR: char = ':';
 
 #[cfg(not(unix))]
@@ -54,7 +64,10 @@ impl RepositoryIdentity {
     #[cfg(target_os = "macos")]
     fn from_volume(volume: u128, inode: u64) -> Self {
         Self {
-            value: format!("{VOLUME_IDENTITY_PREFIX}:{volume:032x}:{inode}"),
+            value: format!(
+                "{VOLUME_IDENTITY_PREFIX}:{volume:0width$x}:{inode}",
+                width = VOLUME_UUID_HEX_DIGITS
+            ),
             directory: DirectoryIdentity::VolumeInode { volume, inode },
         }
     }
@@ -66,10 +79,10 @@ impl RepositoryIdentity {
             let (volume, inode) = parts
                 .split_once(REPOSITORY_IDENTITY_SEPARATOR)
                 .ok_or(RepositoryIdentityError::MalformedRecorded)?;
-            if volume.len() != 32 {
+            if volume.len() != VOLUME_UUID_HEX_DIGITS {
                 return Err(RepositoryIdentityError::MalformedRecorded);
             }
-            let volume = u128::from_str_radix(volume, 16)
+            let volume = u128::from_str_radix(volume, VOLUME_UUID_RADIX)
                 .map_err(|_| RepositoryIdentityError::MalformedRecorded)?;
             let inode =
                 inode.parse::<u64>().map_err(|_| RepositoryIdentityError::MalformedRecorded)?;
@@ -184,6 +197,17 @@ impl RepositoryIdentity {
     pub fn as_str(&self) -> &str {
         &self.value
     }
+
+    #[cfg(target_os = "macos")]
+    pub fn is_legacy_identity_for(&self, live: &Self) -> bool {
+        matches!(
+            (self.directory, live.directory),
+            (
+                DirectoryIdentity::DeviceInode { inode: recorded, .. },
+                DirectoryIdentity::VolumeInode { inode: current, .. }
+            ) if recorded == current
+        )
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -198,7 +222,7 @@ fn volume_uuid(file: &std::fs::File) -> Result<u128, std::io::Error> {
         fileattr: 0,
         forkattr: 0,
     };
-    let mut buffer = [0_u8; 20];
+    let mut buffer = [0_u8; VOLUME_ATTRIBUTE_RESPONSE_BYTES];
     let result = unsafe {
         libc::fgetattrlist(
             file.as_raw_fd(),
@@ -211,14 +235,16 @@ fn volume_uuid(file: &std::fs::File) -> Result<u128, std::io::Error> {
     if result != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    if u32::from_ne_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]) != buffer.len() as u32 {
+    let mut response_length = [0_u8; VOLUME_ATTRIBUTE_LENGTH_BYTES];
+    response_length.copy_from_slice(&buffer[..VOLUME_ATTRIBUTE_LENGTH_BYTES]);
+    if u32::from_ne_bytes(response_length) != buffer.len() as u32 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "invalid volume UUID response",
         ));
     }
-    let mut uuid = [0_u8; 16];
-    uuid.copy_from_slice(&buffer[4..]);
+    let mut uuid = [0_u8; VOLUME_UUID_BYTES];
+    uuid.copy_from_slice(&buffer[VOLUME_ATTRIBUTE_LENGTH_BYTES..]);
     let volume = u128::from_be_bytes(uuid);
     if volume == 0 {
         return Err(std::io::Error::new(

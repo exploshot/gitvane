@@ -68,5 +68,11 @@ fn volume_identity_is_typed_and_legacy_identity_stays_distinct() {
     let recorded =
         RepositoryIdentity::parse_recorded(&format!("directory:{}:{inode}", u64::MAX)).unwrap();
     assert_ne!(recorded, current);
+    assert!(recorded.is_legacy_identity_for(&current));
+    let other =
+        RepositoryIdentity::parse_recorded(&format!("directory:{}:{}", u64::MAX, inode + 1))
+            .unwrap();
+    assert!(!other.is_legacy_identity_for(&current));
+    assert!(!current.is_legacy_identity_for(&recorded));
     assert_eq!(RepositoryIdentity::parse_recorded(recorded.as_str()).unwrap(), recorded);
 }

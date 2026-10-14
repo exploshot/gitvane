@@ -156,27 +156,6 @@ async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant
     assert_eq!(selected_reply["result"]["repoPath"], path);
     let grant_identity =
         repository_identity_from_directory(&fixture.path).expect("repository identity");
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let legacy =
-            format!("directory:{}:{}", u64::MAX, fixture.path.metadata().expect("metadata").ino());
-        store::record_authorized_repository(&sql, store::DurableGrantee::Gui, &legacy, path)
-            .expect("legacy grant");
-        let refusal =
-            resolve_review_tab_repository(&sql, &identity, CONNECTION_ID, REMOTE_ID, None)
-                .await
-                .expect_err("legacy grant requires explicit regrant");
-        assert_eq!(refusal.class(), ErrorClass::Refused);
-        assert!(refusal.message().contains("gv repo grant regrant"));
-        assert!(Cli::try_parse_from(["gv", "repo", "grant", "regrant", path]).is_ok());
-        let grants = store::load_authorized_repositories(&sql, store::DurableGrantee::Gui)
-            .expect("unchanged grants");
-        assert_eq!(grants.grants.len(), 1);
-        assert_eq!(grants.grants[0].identity, legacy);
-        store::remove_authorized_repository(&sql, store::DurableGrantee::Gui, &legacy)
-            .expect("remove legacy fixture");
-    }
     store::record_authorized_repository(
         &sql,
         store::DurableGrantee::Gui,
@@ -198,6 +177,96 @@ async fn review_tab_bind_and_resolve_admit_selected_repository_without_gui_grant
     assert_eq!(reply["command"], "pr.link.review-tab");
     assert_eq!(reply["result"]["repoPath"], path);
     assert_eq!(reply["result"]["grantRecoveryCount"], 0);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn review_tab_rekeys_matching_legacy_gui_grant_through_store_backed_restore() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = common::repository();
+    fixture.repo.remote("origin", REMOTE_URL).expect("matching remote");
+    let sql = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("app-data")).expect("SQL store"),
+    );
+    cache_provider_repository(&sql).await;
+    let local = gitvane_cli::target::Local::open(
+        fixture.path.clone(),
+        fixture.path.clone(),
+        fixture.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("target local repository");
+    bind_review_tab_repository(&sql, &local, &identity(), CONNECTION_ID, REMOTE_ID, None)
+        .await
+        .expect("target link");
+    let path = fixture.path.to_str().expect("repository path");
+    let inode = fixture.path.metadata().expect("metadata").ino();
+    let legacy = format!("directory:{}:{inode}", u64::MAX);
+    store::record_authorized_repository(&sql, store::DurableGrantee::Gui, &legacy, path)
+        .expect("legacy GUI grant");
+
+    let resolved = resolve_review_tab_repository(&sql, &identity(), CONNECTION_ID, REMOTE_ID, None)
+        .await
+        .expect("legacy grant resolves after rekey");
+    let reply = serde_json::to_value(Reply::from_output(&resolved)).expect("resolution reply");
+    assert_eq!(reply["result"]["repoPath"], path);
+    let live = repository_identity_from_directory(&fixture.path).expect("volume identity");
+    let grants = store::load_authorized_repositories(&sql, store::DurableGrantee::Gui)
+        .expect("rekeyed grants");
+    assert_eq!(grants.grants.len(), 1);
+    assert_eq!(grants.grants[0].identity, live.as_str());
+    assert_eq!(grants.grants[0].canonical_path, path);
+
+    resolve_review_tab_repository(&sql, &identity(), CONNECTION_ID, REMOTE_ID, None)
+        .await
+        .expect("rekeyed grant resolves again");
+    let grants = store::load_authorized_repositories(&sql, store::DurableGrantee::Gui)
+        .expect("stable grants");
+    assert_eq!(grants.grants.len(), 1);
+    assert_eq!(grants.grants[0].identity, live.as_str());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn review_tab_legacy_gui_grant_with_changed_inode_requires_regrant() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = common::repository();
+    fixture.repo.remote("origin", REMOTE_URL).expect("matching remote");
+    let sql = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("app-data")).expect("SQL store"),
+    );
+    cache_provider_repository(&sql).await;
+    let local = gitvane_cli::target::Local::open(
+        fixture.path.clone(),
+        fixture.path.clone(),
+        fixture.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .expect("target local repository");
+    bind_review_tab_repository(&sql, &local, &identity(), CONNECTION_ID, REMOTE_ID, None)
+        .await
+        .expect("target link");
+    let path = fixture.path.to_str().expect("repository path");
+    let inode = fixture.path.metadata().expect("metadata").ino();
+    let legacy = format!("directory:{}:{}", u64::MAX, inode.checked_add(1).expect("next inode"));
+    store::record_authorized_repository(&sql, store::DurableGrantee::Gui, &legacy, path)
+        .expect("stale GUI grant");
+
+    let refusal = resolve_review_tab_repository(&sql, &identity(), CONNECTION_ID, REMOTE_ID, None)
+        .await
+        .expect_err("changed inode requires regrant");
+    assert_eq!(refusal.code(), "repository_identity_changed");
+    assert!(refusal.warning().expect("regrant warning").contains("gv repo grant regrant"));
+    let grants = store::load_authorized_repositories(&sql, store::DurableGrantee::Gui)
+        .expect("unchanged grants");
+    assert_eq!(grants.grants.len(), 1);
+    assert_eq!(grants.grants[0].identity, legacy);
 }
 
 #[tokio::test]

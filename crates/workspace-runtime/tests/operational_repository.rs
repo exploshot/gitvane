@@ -1,7 +1,10 @@
 use workspace_runtime::operational_repository::{
     list_repository_grants, open_repository, record_repository_grant,
+    restore_repository_grant_with_store,
 };
-use workspace_runtime::repository_scope::{RepositoryScope, repository_identity_from_directory};
+use workspace_runtime::repository_scope::{
+    RepositoryScope, RestoredGrant, repository_identity_from_directory,
+};
 
 #[test]
 fn failed_open_does_not_persist_a_grant_for_a_directory_that_later_becomes_a_repository() {
@@ -129,4 +132,72 @@ fn failed_explicit_regrant_keeps_the_old_row_and_removes_the_live_scope_grant() 
             .iter()
             .any(|grant| grant.identity == current.as_str() && grant.canonical_path == "/other")
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn legacy_grant_with_different_inode_requires_explicit_regrant() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let canonical = repository.canonicalize().expect("canonical");
+    let inode = canonical.metadata().expect("metadata").ino();
+    let legacy = format!("directory:{}:{}", u64::MAX, inode + 1);
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Gui,
+        &legacy,
+        canonical.to_str().expect("path"),
+    )
+    .expect("legacy row");
+    let scope = RepositoryScope::default();
+
+    assert_eq!(
+        restore_repository_grant_with_store(&store, &scope, &legacy, &canonical).expect("restore"),
+        RestoredGrant::IdentityMismatch
+    );
+    assert!(scope.granted_repository_identities().expect("scope").is_empty());
+    let grants = store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
+        .expect("rows")
+        .grants;
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].identity, legacy);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn legacy_grant_at_a_noncanonical_path_requires_explicit_regrant() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let canonical = repository.canonicalize().expect("canonical");
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&canonical, &alias).expect("alias");
+    let inode = canonical.metadata().expect("metadata").ino();
+    let legacy = format!("directory:{}:{inode}", u64::MAX);
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Gui,
+        &legacy,
+        alias.to_str().expect("path"),
+    )
+    .expect("legacy row");
+    let scope = RepositoryScope::default();
+
+    assert_eq!(
+        restore_repository_grant_with_store(&store, &scope, &legacy, &alias).expect("restore"),
+        RestoredGrant::IdentityMismatch
+    );
+    assert!(scope.granted_repository_identities().expect("scope").is_empty());
+    let grants = store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
+        .expect("rows")
+        .grants;
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].identity, legacy);
 }

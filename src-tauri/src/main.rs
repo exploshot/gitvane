@@ -228,9 +228,9 @@ mod oauth_deep_link_tests;
 fn seed_scope_and_recover_stacks(sql_store: &Arc<store::SqlStore>) -> shared_errors::Result<()> {
     let seed = ngg::ipc::seed_repository_scope(sql_store.as_ref())?;
     eprintln!(
-        "{REPOSITORY_SCOPE_SEED_PREFIX}: restored={} unavailable={} \
+        "{REPOSITORY_SCOPE_SEED_PREFIX}: restored={} rekeyed={} unavailable={} \
      mismatched={} unreadable={}",
-        seed.restored, seed.unavailable, seed.mismatched, seed.unreadable
+        seed.restored, seed.rekeyed, seed.unavailable, seed.mismatched, seed.unreadable
     );
     let sql_store = Arc::clone(sql_store);
     tauri::async_runtime::spawn(async move {

@@ -210,7 +210,7 @@ async fn a_recorded_linked_worktree_grant_restores_after_scope_restarts() {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn a_linked_worktree_legacy_grant_rekeys_only_after_explicit_open() {
+async fn a_linked_worktree_legacy_grant_rekeys_during_startup() {
     use std::os::unix::fs::MetadataExt;
 
     let root = tempfile::tempdir().unwrap();
@@ -234,26 +234,19 @@ async fn a_linked_worktree_legacy_grant_rekeys_only_after_explicit_open() {
 
     let seeded = seed_repository_scope(&sql_store).unwrap();
 
-    assert_eq!(seeded.restored, 0);
-    assert_eq!(seeded.mismatched, 1);
+    assert_eq!(seeded.restored, 1);
+    assert_eq!(seeded.rekeyed, 1);
+    assert_eq!(seeded.mismatched, 0);
     assert_eq!(seeded.unavailable, 0);
-    let before =
-        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
-    assert_eq!(before.grants.len(), 1);
-    assert_eq!(before.grants[0].identity, recorded);
-    assert!(get_repository_status(text(&canonical)).await.is_err());
-    workspace_runtime::operational_repository::open_repository(
-        &sql_store,
-        ngg::ipc::dispatch::repository_scope(),
-        &canonical,
-    )
-    .unwrap();
     let grants =
         store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
     assert_eq!(grants.grants.len(), 1);
     assert_eq!(grants.grants[0].identity, live.as_str());
     assert_eq!(grants.grants[0].canonical_path, text(&canonical));
     get_repository_status(text(&canonical)).await.unwrap();
+    let seeded_again = seed_repository_scope(&sql_store).unwrap();
+    assert_eq!(seeded_again.restored, 1);
+    assert_eq!(seeded_again.rekeyed, 0);
 }
 
 #[cfg(unix)]

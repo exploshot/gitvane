@@ -575,6 +575,7 @@ impl RepositoryScope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoredGrant {
     Granted,
+    Rekeyed,
     Unavailable(shared_types::RepositoryUnavailableReason),
     IdentityMismatch,
 }

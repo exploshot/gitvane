@@ -69,12 +69,30 @@ pub fn regrant_repository_grant(
     identity: shared_types::RepositoryIdentity,
     canonical: &Path,
 ) -> Result<()> {
+    regrant_repository_grant_with_source(
+        store,
+        scope,
+        recorded_identity,
+        identity,
+        canonical,
+        GrantSource::UserDialog,
+    )
+}
+
+fn regrant_repository_grant_with_source(
+    store: &store::SqlStore,
+    scope: &RepositoryScope,
+    recorded_identity: &str,
+    identity: shared_types::RepositoryIdentity,
+    canonical: &Path,
+    source: GrantSource,
+) -> Result<()> {
     let _guard =
         grant_lock().lock().map_err(|_| Error::Ipc { detail: LOCK_POISONED.to_owned() })?;
     let text =
         canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
     let previous = scope.lookup(&identity)?;
-    scope.grant_repository_identity(identity.clone(), canonical, GrantSource::UserDialog)?;
+    scope.grant_repository_identity(identity.clone(), canonical, source)?;
     let result = scope.admit(canonical).and_then(|admission| {
         scope.validate_repository_admission(&admission)?;
         store::rekey_authorized_repository(
@@ -158,12 +176,45 @@ pub fn record_repository_grant_for_grantee(
     Ok(())
 }
 
-pub fn restore_repository_grant(
+pub fn restore_repository_grant_with_store(
+    store: &store::SqlStore,
     scope: &RepositoryScope,
     recorded_identity: &str,
     canonical: &Path,
 ) -> Result<RestoredGrant> {
-    scope.restore_repository_grant(recorded_identity, canonical)
+    let restored = scope.restore_repository_grant(recorded_identity, canonical)?;
+    #[cfg(target_os = "macos")]
+    if restored == RestoredGrant::IdentityMismatch {
+        let recorded = shared_types::RepositoryIdentity::parse_recorded(recorded_identity)
+            .map_err(|error| Error::Validation { reason: format!("{error:?}") })?;
+        let live = repository_identity_from_directory(canonical)?;
+        let live_canonical = canonical.canonicalize().map_err(|error| Error::Repo {
+            operation: OPEN_OPERATION,
+            path: Some(canonical.to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        if live_canonical == canonical && recorded.is_legacy_identity_for(&live) {
+            return match regrant_repository_grant_with_source(
+                store,
+                scope,
+                recorded_identity,
+                live,
+                canonical,
+                GrantSource::RestoredGrant,
+            ) {
+                Ok(()) => Ok(RestoredGrant::Rekeyed),
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                    Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
+                        canonical,
+                    )))
+                }
+                Err(error) => Err(error),
+            };
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = store;
+    Ok(restored)
 }
 
 pub fn list_repository_grants(

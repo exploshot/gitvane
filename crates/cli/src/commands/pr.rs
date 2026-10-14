@@ -1278,11 +1278,13 @@ async fn resolve_review_tab_repository_scoped(
     } else {
         let grants = store::load_authorized_repositories(sql, store::DurableGrantee::Gui)?;
         for grant in grants.grants {
-            let restored = workspace_runtime::operational_repository::restore_repository_grant(
-                &scope,
-                &grant.identity,
-                Path::new(&grant.canonical_path),
-            )?;
+            let restored =
+                workspace_runtime::operational_repository::restore_repository_grant_with_store(
+                    sql,
+                    &scope,
+                    &grant.identity,
+                    Path::new(&grant.canonical_path),
+                )?;
             if restored == workspace_runtime::repository_scope::RestoredGrant::IdentityMismatch {
                 warnings.push(format!(
                     "repository grant identity changed at {}; run gv repo grant regrant {}",

@@ -382,7 +382,8 @@ describe('repository insights', () => {
   })
 
   it('keeps the previous range visible while a new range waits for activity', async () => {
-    const wrapper = mountInsights()
+    const pinia = createPinia()
+    const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
     await flushPromises()
     await wrapper.get('.insights-presets button:first-child').trigger('click')
     await flushPromises()
@@ -391,10 +392,13 @@ describe('repository insights', () => {
     await wrapper.get('.insights-presets button:nth-child(2)').trigger('click')
     expect(wrapper.find('[data-ui="insights.loading"]').exists()).toBe(false)
     expect(wrapper.get('.insights-stats').text()).toContain('Total commits1')
-    expect(wrapper.get('[role="status"]').text()).toContain('Updating the selected range')
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toMatchObject([{ kind: 'refresh', repoPath: '/repo' }])
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('.insights-presets [aria-selected="true"]')).toHaveLength(1)
     resolveRange({ status: 'ok', data: activity() })
     await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 

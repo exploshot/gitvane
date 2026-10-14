@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
-import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
+import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
-import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { IssueSource } from '@/types/generated/bindings'
 import type { IssueHoverTarget } from '@/composables/useIssueHovercard'
@@ -73,22 +72,20 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
       </header>
       <div v-if="issue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ issue.summary }}</h3>
-        <div v-if="issue.details?.description ?? issue.descriptionExcerpt" class="space-y-gc-4"><p class="text-gc-10 text-tx3">{{ copy.description }}</p><div data-issue-description class="text-gc-11 text-tx2" v-html="renderSafeMarkdown(issue.details?.description ?? issue.descriptionExcerpt ?? '')" /></div>
-        <GcIssueFields :issue="issue" />
-        <div v-if="issue.details?.customFields?.length"><p class="text-gc-10 text-tx3">{{ REPOSITORY_ISSUES_COPY.customFields }}</p><dl><div v-for="field in issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl></div>
-        <div v-if="issue.details?.comments"><p class="text-gc-10 text-tx3">{{ copy.comments }}</p><GcEmptyState v-if="(issue.details?.comments?.length ?? 0) === 0" icon="messageSquare" :line="REPOSITORY_ISSUES_COPY.emptyComments" /><ul v-else><li v-for="(comment, index) in issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? REPOSITORY_ISSUES_COPY.unknownAuthor }}</strong> · {{ age(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul></div>
-        <div v-if="issue.details?.linkedPullRequests?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedPullRequests }}</p><ul><li v-for="link in issue.details?.linkedPullRequests ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
+        <GcIssueDetailSections :issue="issue" variant="compact" :labels="{ ...REPOSITORY_ISSUES_COPY, ...copy }" :age-label="age" :source-label="sourceName">
+          <GcIssueFields :issue="issue" />
+        </GcIssueDetailSections>
         <GcButton size="action" variant="outlineAccent" type="button" data-ui="issue-hover.open" @click="emit('open', issueReference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></GcButton>
       </div>
       <div v-else-if="providerIssue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold">{{ providerIssue.title }}</h3>
         <p>{{ providerIssue.source === ISSUE_RELATION_SOURCE_IDS.github ? REPOSITORY_ISSUES_COPY.github : REPOSITORY_ISSUES_COPY.gitlab }}</p>
         <GcIssueFields :issue="providerIssue" />
-        <div><p class="text-gc-10 text-tx3">{{ copy.description }}</p><div v-if="providerIssue.details?.description ?? providerIssue.description" v-html="renderSafeMarkdown(providerIssue.details?.description ?? providerIssue.description ?? '')" /><GcEmptyState v-else icon="file" :line="REPOSITORY_ISSUES_COPY.noDescription" /></div>
-        <div><p class="text-gc-10 text-tx3">{{ copy.comments }}</p><ul v-if="providerIssue.details?.comments?.length"><li v-for="(comment, index) in providerIssue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? REPOSITORY_ISSUES_COPY.unknownAuthor }}</strong> · {{ age(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul><GcEmptyState v-else-if="providerIssue.details?.comments" icon="messageSquare" :line="REPOSITORY_ISSUES_COPY.emptyComments" /></div>
-        <div v-if="providerIssue.details?.customFields?.length"><p class="text-gc-10 text-tx3">{{ REPOSITORY_ISSUES_COPY.customFields }}</p><dl><div v-for="field in providerIssue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl></div>
-        <div v-if="providerIssue.details?.linkedIssues?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedIssues }}</p><ul><li v-for="link in providerIssue.details?.linkedIssues ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
-        <div v-if="providerIssue.details?.linkedPullRequests?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedPullRequests }}</p><ul><li v-for="link in providerIssue.details?.linkedPullRequests ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
+        <GcIssueDetailSections :issue="providerIssue" variant="compact" :labels="{ ...REPOSITORY_ISSUES_COPY, ...copy }" :age-label="age" :source-label="sourceName">
+          <template #before-linked-pull-requests>
+            <div v-if="providerIssue.details?.linkedIssues?.length"><p class="text-gc-10 text-tx3">{{ copy.linkedIssues }}</p><ul><li v-for="link in providerIssue.details?.linkedIssues ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul></div>
+          </template>
+        </GcIssueDetailSections>
         <GcButton size="content" variant="ghost" type="button" data-ui="issue-hover.open" @click="emit('open', target.reference)">{{ copy.open }}</GcButton>
       </div>
       <div v-else-if="outcome?.kind === 'providerLink' && !loading" class="p-gc-14">

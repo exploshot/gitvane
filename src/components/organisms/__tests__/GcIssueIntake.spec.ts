@@ -1768,6 +1768,20 @@ it('shows provider full description, fields, comment bodies and linked review id
   expect(detail.text()).toContain('Remote fix')
   expect(detail.get('[data-issue-fields]').text()).toContain('4')
   expect(detail.text()).toContain(copy.linkedPullRequests)
+  const sectionLabels = detail.findAll('section').map(section => section.get('h3').text())
+  expect(sectionLabels).toHaveLength(6)
+  expect(sectionLabels).toEqual([
+    copy.description,
+    copy.comments,
+    copy.customFields,
+    copy.branches,
+    copy.linkedPullRequests,
+    copy.linkedIssues,
+  ])
+  expect(detail.find('.issue-detail-sections-full').exists()).toBe(true)
+  const headings = detail.findAll('section h3')
+  expect(headings).toHaveLength(6)
+  for (const heading of headings) expect(heading.classes()).toContain('text-tx3')
   expect(detail.text()).toContain('Fix #973 in PR 18')
   expect(detail.text()).not.toContain('Unrelated #973')
 })

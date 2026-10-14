@@ -24,6 +24,7 @@ import {
   INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS, INSIGHTS_CALENDAR_GAP, INSIGHTS_CALENDAR_LABEL_WIDTH,
 } from '@/constants/repositoryInsights'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { UI_LOCALE } from '@/constants/locale'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { commands } from '@/types/generated/bindings'
@@ -51,6 +52,7 @@ const displayFromDay = ref(fromDay.value)
 const displayThroughDay = ref(throughDay.value)
 const displayGrouping = ref<ActivityGrouping>(grouping.value)
 const refreshing = ref(false)
+const taskFailure = ref<InsightFailure | null>(null)
 const largestExpanded = ref(false)
 const selected = ref<ActivitySelection | null>(null)
 const matching = shallowRef<ActivityCommit[]>([])
@@ -61,7 +63,6 @@ const calendarHost = ref<HTMLElement | null>(null)
 const calendarWidth = useInsightsWidth(calendarHost)
 const punchHost = ref<HTMLElement | null>(null)
 const punchWidth = useInsightsWidth(punchHost)
-const indexComplete = ref(false)
 const snapshot = ref<string | null>(null)
 let generation = 0
 let requestSerial = 0
@@ -70,7 +71,8 @@ let timer: ReturnType<typeof setTimeout> | null = null
 const available = computed(() => activity.value?.state === 'ready' ? activity.value : null)
 const visibleLargest = computed(() => largestExpanded.value ? available.value?.largest ?? []
   : available.value?.largest.slice(0, INSIGHTS_LARGEST_INITIAL_LIMIT) ?? [])
-const calendarCounts = computed(() => new Map(available.value?.calendar.map(day => [day.day, day.commits]) ?? []))
+const counted = computed(() => available.value?.countsComplete ? available.value : null)
+const calendarCounts = computed(() => new Map(counted.value?.calendar.map(day => [day.day, day.commits]) ?? []))
 const calendarStart = computed(() => Math.max(displayFromDay.value, displayThroughDay.value - INSIGHTS_CALENDAR_DAYS + 1))
 const calendarDays = computed(() => Array.from({ length: displayThroughDay.value - calendarStart.value + 1 }, (_, index) => {
   const day = calendarStart.value + index
@@ -78,12 +80,12 @@ const calendarDays = computed(() => Array.from({ length: displayThroughDay.value
 }))
 const calendarPeak = computed(() => Math.max(1, ...calendarDays.value.map(day => day.commits)))
 const hasCalendarActivity = computed(() => calendarDays.value.some(day => day.commits > 0))
-const totals = computed(() => (available.value?.calendar ?? []).reduce((sum, day) => ({
+const totals = computed(() => (counted.value?.calendar ?? []).reduce((sum, day) => ({
   commits: sum.commits + day.commits, additions: sum.additions + day.additions,
   deletions: sum.deletions + day.deletions, activeDays: sum.activeDays + Number(day.commits > 0),
 }), { commits: 0, additions: 0, deletions: 0, activeDays: 0 }))
 const chartRows = computed(() => {
-  const rows = available.value?.volume ?? []
+  const rows = counted.value?.volume ?? []
   if (rows.length === 0) return []
   const byPeriod = new Map(rows.map(row => [periodStart(row.startDay), row]))
   const result: typeof rows = []
@@ -116,10 +118,10 @@ const monthLabels = computed(() => {
   })
   return [...labels.values()]
 })
-const punchPeak = computed(() => Math.max(1, ...(available.value?.punchCard.map(cell => cell.commits) ?? [])))
-const hasPunchActivity = computed(() => available.value?.punchCard.some(cell => cell.commits > 0) ?? false)
+const punchPeak = computed(() => Math.max(1, ...(counted.value?.punchCard.map(cell => cell.commits) ?? [])))
+const hasPunchActivity = computed(() => counted.value?.punchCard.some(cell => cell.commits > 0) ?? false)
 const punchRows = computed(() => INSIGHTS_WEEKDAYS.map((weekday, index) => ({
-  weekday, cells: available.value?.punchCard.slice(index * INSIGHTS_HOURS, (index + 1) * INSIGHTS_HOURS) ?? [],
+  weekday, cells: counted.value?.punchCard.slice(index * INSIGHTS_HOURS, (index + 1) * INSIGHTS_HOURS) ?? [],
 })))
 
 function periodStart(day: number): number {
@@ -171,13 +173,13 @@ function unavailable(reason: 'repository' | 'remoteSession' = 'repository'): voi
   loading.value = false
   refreshing.value = false
   snapshot.value = null
-  indexComplete.value = true
   selected.value = null
   matching.value = []
   hasMore.value = false
 }
 function failed(error: InsightFailure): void {
   clearTimer()
+  taskFailure.value = error
   hasError.value = true
   messages.add({ key: `repository-insights:${props.repoPath ?? 'none'}`, severity: 'error', source: copy.heading,
     text: `${error.code}: ${error.message}` })
@@ -185,7 +187,6 @@ function failed(error: InsightFailure): void {
   loading.value = false
   refreshing.value = false
   snapshot.value = null
-  indexComplete.value = true
   selected.value = null
   matching.value = []
   hasMore.value = false
@@ -195,6 +196,11 @@ function handleError(error: IpcError): void {
   else if (REMOTE_SESSION_ERROR_CODES.has(error.code)) unavailable('remoteSession')
   else failed(error)
 }
+useBackgroundStatusTask({ kind: 'refresh', publishMessage: false, repoPath: () => props.repoPath,
+  active: () => loading.value || refreshing.value
+    || activity.value?.state === 'building' || activity.value?.state === 'ready' && !activity.value.isComplete,
+  failure: () => taskFailure.value?.message ?? null,
+  failureCode: () => taskFailure.value?.code ?? null })
 function clearTimer(): void {
   if (timer !== null) clearTimeout(timer)
   timer = null
@@ -219,6 +225,7 @@ async function load(owner: number, append = false): Promise<void> {
     const result = await commands.getRepositoryActivity(repo, token, request)
     if (!isCurrent()) return
     if (result.status === 'error') { handleError(result.error); return }
+    taskFailure.value = null
     hasError.value = false
     if (result.data.state === 'ready') {
       if (displayFromDay.value !== request.fromDay || displayThroughDay.value !== request.throughDay
@@ -253,37 +260,26 @@ function schedule(owner: number, token: string): void {
 }
 function shouldPoll(): boolean {
   return activity.value?.state !== 'unavailable'
-    && (!indexComplete.value || refreshing.value || activity.value?.state === 'building'
+    && (refreshing.value || activity.value?.state === 'building'
       || activity.value?.state === 'ready' && !activity.value.isComplete)
 }
 async function poll(owner: number, token: string): Promise<void> {
   const repo = props.repoPath
-  const serial = requestSerial
   if (owner !== generation || repo === null || snapshot.value !== token) return
-  try {
-    const result = await commands.getCommitIndexProgress(repo, token)
-    if (owner !== generation || props.repoPath !== repo || snapshot.value !== token || serial !== requestSerial) return
-    if (result.status === 'error') { handleError(result.error); return }
-    if (result.data.snapshot !== token) { failed({ code: 'validation', message: copy.snapshotMismatch }); return }
-    indexComplete.value = result.data.isComplete
-    const activityLoad = load(owner)
-    const loadSerial = requestSerial
-    await activityLoad
-    if (owner === generation && props.repoPath === repo && snapshot.value === token && loadSerial === requestSerial
-      && shouldPoll()) schedule(owner, token)
-  } catch {
-    if (owner === generation && props.repoPath === repo && snapshot.value === token && serial === requestSerial)
-      failed({ code: 'ipc', message: copy.failed })
-  }
+  const activityLoad = load(owner)
+  const loadSerial = requestSerial
+  await activityLoad
+  if (owner === generation && props.repoPath === repo && snapshot.value === token && loadSerial === requestSerial
+    && shouldPoll()) schedule(owner, token)
 }
 async function start(repo: string | null): Promise<void> {
   const owner = ++generation
   clearTimer()
   hasError.value = false
+  taskFailure.value = null
   activity.value = null
   refreshing.value = false
   snapshot.value = null
-  indexComplete.value = false
   selected.value = null
   matching.value = []
   hasMore.value = false
@@ -294,7 +290,6 @@ async function start(repo: string | null): Promise<void> {
     if (owner !== generation) return
     if (result.status === 'error') { handleError(result.error); return }
     snapshot.value = result.data.snapshot
-    indexComplete.value = result.data.isComplete
     const activityLoad = load(owner)
     const loadSerial = requestSerial
     await activityLoad
@@ -354,7 +349,6 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         </template>
       </GcToolbar>
     </header>
-    <p v-if="available !== null && (loading || refreshing || !available.isComplete)" class="insights-refresh-status" role="status">{{ !available.countsComplete ? copy.buildingCounts : !available.linesComplete ? copy.buildingLines : copy.refreshing }}</p>
     <GcEmptyState v-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" icon="warning" layout="stage"
       :line="activity.reason === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable" />
     <div v-else-if="hasError" />
@@ -363,14 +357,14 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
     </div>
     <GcEmptyState v-else-if="available === null" icon="clock" layout="stage" :line="copy.empty" />
     <template v-else>
-      <div class="insights-stats">
+      <div v-if="available.countsComplete" class="insights-stats">
         <div><span>{{ copy.totalCommits }}</span><strong>{{ number.format(totals.commits) }}</strong></div>
-        <div><span>{{ copy.totalAdditions }}</span><strong v-if="available.linesComplete" class="text-green">+{{ number.format(totals.additions) }}</strong><span v-else>{{ copy.buildingLines }}</span></div>
-        <div><span>{{ copy.totalDeletions }}</span><strong v-if="available.linesComplete" class="text-red">−{{ number.format(totals.deletions) }}</strong><span v-else>{{ copy.buildingLines }}</span></div>
+        <div v-if="available.linesComplete"><span>{{ copy.totalAdditions }}</span><strong class="text-green">+{{ number.format(totals.additions) }}</strong></div>
+        <div v-if="available.linesComplete"><span>{{ copy.totalDeletions }}</span><strong class="text-red">−{{ number.format(totals.deletions) }}</strong></div>
         <div><span>{{ copy.activeDays }}</span><strong>{{ number.format(totals.activeDays) }}</strong></div>
       </div>
       <div class="insights-grid">
-        <div class="insights-calendar-row" :class="{ 'insights-calendar-row--compact': compactCalendar }">
+        <div v-if="available.countsComplete" class="insights-calendar-row" :class="{ 'insights-calendar-row--compact': compactCalendar }">
         <GcInsightsChartFrame class="insights-paired-card" :title="copy.calendar" :subtitle="calendarStart > displayFromDay ? copy.calendarWindow : undefined">
           <GcEmptyState v-if="!hasCalendarActivity" icon="clock" :line="copy.noActivity" layout="stage" />
           <div v-else ref="calendarHost" class="insights-calendar-host">
@@ -407,19 +401,17 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
             :title="copy.punchLegend(number.format(Math.round((index + 1) / INSIGHTS_HEAT_CLASSES.length * punchPeak)))" /><span :aria-label="copy.punchLegend(number.format(punchPeak))">{{ number.format(punchPeak) }}</span></template>
         </GcInsightsChartFrame>
         </div>
-        <GcInsightsChartFrame :title="copy.volume" :subtitle="copy.volumeSummary(number.format(totals.commits))">
+        <GcInsightsChartFrame v-if="available.countsComplete" :title="copy.volume" :subtitle="copy.volumeSummary(number.format(totals.commits))">
           <template #controls><GcToolbar :label="copy.volume" density="compact"><template #start><GcTabs v-model="grouping" :label="copy.volume" :tabs="groupingTabs" size="compact" /></template></GcToolbar></template>
           <GcInsightsBarChart :rows="chartRows" mode="volume" :label="copy.volume" @select="chooseVolume" />
         </GcInsightsChartFrame>
-        <GcInsightsChartFrame :title="copy.churn" :subtitle="available.linesComplete ? copy.churnSummary(number.format(totals.additions), number.format(totals.deletions)) : undefined">
-          <p v-if="!available.linesComplete" role="status">{{ copy.buildingLines }}</p>
-          <GcInsightsBarChart v-else :rows="chartRows" mode="churn" :label="copy.churn" @select="chooseVolume" />
+        <GcInsightsChartFrame v-if="available.linesComplete" :title="copy.churn" :subtitle="copy.churnSummary(number.format(totals.additions), number.format(totals.deletions))">
+          <GcInsightsBarChart :rows="chartRows" mode="churn" :label="copy.churn" @select="chooseVolume" />
           <template #controls><span class="insights-churn-legend"><span class="text-green">● {{ copy.additions }}</span><span class="text-red">● {{ copy.deletions }}</span></span></template>
         </GcInsightsChartFrame>
-      <section :aria-label="copy.largest" class="insights-card">
+      <section v-if="available.linesComplete" :aria-label="copy.largest" class="insights-card">
         <GcSectionHeader variant="panel" as="h3" :title="copy.largest" class="mb-gc-10" />
-        <p v-if="!available.linesComplete" role="status">{{ copy.buildingLines }}</p>
-        <GcEmptyState v-else-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
+        <GcEmptyState v-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="insights-largest-list">
           <li v-for="commit in visibleLargest" :key="commit.sha">
             <GcListRow density="compact" @click="emit('openCommit', commit.sha)">
@@ -489,7 +481,6 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-punch th:first-child { width: var(--gc-size-28); }
 .insights-punch td { height: var(--gc-size-28); text-align: center; }
 .insights-punch-cell { display: block; margin: auto; padding: 0; border: 0; border-radius: 50%; background: var(--gc-green); }
-.insights-refresh-status { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .insights-churn-legend { display: flex; gap: var(--gc-size-10); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .insights-largest-list { display: grid; gap: var(--gc-size-2); }
 .insights-commit-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

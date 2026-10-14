@@ -8,6 +8,7 @@ import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 interface StatusTaskDetails {
   kind: BackgroundTaskKind
+  publishMessage?: boolean
   repoPath?: () => string | null
   subject?: () => string | null
   identityKey?: () => string | null

@@ -218,6 +218,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   async function status(owned: number, retryFailed = false): Promise<void> {
     const repo = path.value
     if (repo === null || disposed) return
+    if (progressTask === null && previousCompleteCount === null) {
+      progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: repo })
+      tasks.report(progressTask, indexedCount.value, totalCount.value)
+    }
     try {
       const token = retryFailed ? null : snapshot.value
       const result = token === null

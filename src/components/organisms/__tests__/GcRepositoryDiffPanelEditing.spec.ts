@@ -130,8 +130,8 @@ describe('working file editing in the diff panel', () => {
     expect(tasks.failures.some(failure => failure.message === 'File unavailable')).toBe(true)
     expect(wrapper.find(ERROR).exists()).toBe(false)
     expectEditorMessages(1)
-    expect(useMessagesStore().items[0]?.text).toBe('File unavailable')
-    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items.find(item => item.severity === 'error')?.text).toBe('File unavailable')
+    expect(useMessagesStore().items.find(item => item.severity === 'error')?.count).toBe(1)
   })
 
   it('publishes one message for each repeated editor read failure', async () => {

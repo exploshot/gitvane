@@ -305,7 +305,7 @@ describe('review analysis store', () => {
     expect(keys).toHaveLength(5)
     expect(keys[0]).toBe(keys[2])
     expect(new Set(keys).size).toBe(4)
-    expect(keys.every(key => key.startsWith('review-card-diff:'))).toBe(true)
+    expect(keys.every(key => JSON.parse(key)[0] === 'review-card-diff:')).toBe(true)
   })
 
   it('reports precompute detail and percentage on the existing analysis task', () => {

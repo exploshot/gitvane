@@ -678,8 +678,10 @@ describe('GcStackPanel', () => {
         refusal: { kind: 'stack', reason: 'foreignSchemaUnsupported' } } }
       : ok(null))
     const { wrapper, store, messages, toasts } = panel()
-    await vi.waitFor(() => expect(store.stateFor(repoPath).importDetection.kind).toBe('none'))
+    await vi.waitFor(() => expect(messages.items.filter(item =>
+      item.text === STACK_COPY.importUnsupportedVersion(FOREIGN_STACK_TOOL_LABELS[GRAPHITE_TOOL]))).toHaveLength(1))
     await flushPromises()
+    expect(store.stateFor(repoPath).importDetection.kind).toBe('none')
 
     const failures = messages.items.filter(item => item.text === STACK_COPY.importUnsupportedVersion(FOREIGN_STACK_TOOL_LABELS[GRAPHITE_TOOL]))
     expect(messages.items.length).toBeGreaterThan(0)

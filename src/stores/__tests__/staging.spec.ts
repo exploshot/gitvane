@@ -8,11 +8,11 @@ import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import type { RepositoryStatus } from '@/types/generated/bindings'
+import type { JobId, RepositoryStatus } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   stageFile: vi.fn(), unstageFile: vi.fn(), stageHunk: vi.fn(),
-  unstageHunk: vi.fn(), discardHunk: vi.fn(), ignoreFile: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
+  unstageHunk: vi.fn(), discardHunk: vi.fn(), ignoreFile: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), getJobProgress: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -110,6 +110,9 @@ describe('NGG-80 staging', () => {
   it('completes default staging refresh while the Background diff refresh is pending', async () => {
     let finishDiff!: (value: unknown) => void
     commands.listDiffFiles.mockReturnValue(new Promise(done => { finishDiff = done }))
+    commands.getJobProgress.mockImplementation(async (job: JobId) => ({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null,
+    } }))
     const store = readyStore()
     const staging = store.ignoreFile('after.ts')
     await vi.waitFor(() => expect(commands.listDiffFiles).toHaveBeenCalledOnce())

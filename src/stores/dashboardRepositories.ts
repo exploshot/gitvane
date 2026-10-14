@@ -88,6 +88,11 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (saved?.availability !== undefined && saved.availability !== 'available') {
       return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY[saved.availability])
     }
+    if (activeIssue !== null && state !== null && isDashboardRepositoryStatus(state.status)) {
+      return { phase: 'stale', status: state.status,
+        branches: state.branchLoadError === null && isDashboardBranches(state.branches) ? state.branches : null,
+        checkedAt: null, message: WORKSPACE_COPY.stale, detail: activeIssue.message }
+    }
     const snapshot = snapshots.value[path]
     if (!isRemoteRepository(path) && snapshot !== undefined
       && !(snapshot.status === null && snapshot.message === WORKSPACE_COPY.notChecked

@@ -210,8 +210,9 @@ it('publishes one store failure when removing an unavailable repository cannot p
   expect(commands.replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
   expect(recent.repositories.map(candidate => candidate.path)).toContain('/repo')
   expect(messages.items.length).toBeGreaterThan(0)
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]).toMatchObject({ key: 'recent-repository-persist', text: 'Storage blocked', count: 1 })
+  expect(messages.items.filter(item => item.key === 'recent-repository-persist')).toMatchObject([
+    { key: 'recent-repository-persist', text: 'Storage blocked', count: 1 },
+  ])
 })
 
 it('starts history with a compact search and a resizable persisted-width inspector', () => {
@@ -1215,7 +1216,8 @@ describe('GcRepositoryView', () => {
     await vi.waitFor(() => expect(store.selectedSha).toBeNull())
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo')
     expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'worktree_not_a_working_tree')).toHaveLength(1)
-    expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.message === 'Path vanished')).toHaveLength(1)
+    expect(useBackgroundTasksStore(pinia).failures.filter(failure =>
+      failure.message === 'Path vanished' && failure.subject === '/linked')).toHaveLength(1)
   })
 
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
@@ -1375,7 +1377,7 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     await fileInspection.get(`[title="${FILE_INSPECTION_COPY.openDiff}"]`).trigger('click')
     await flushPromises()
-    const preview = fileInspection.getComponent(GcCommitDiffPreview)
+    const preview = wrapper.getComponent(GcCommitDiffPreview)
     const diffs = preview.findAllComponents(GcVirtualDiff)
     expect(diffs.length).toBeGreaterThan(0)
     expect(diffs).toHaveLength(1)
@@ -2323,7 +2325,9 @@ it('tracks direct diff file reads through supersession, failure and retry succes
   thirdRead.resolve({ status: 'error', error: { code: 'git', message: 'third unavailable' } })
   await Promise.all([secondRequest, thirdRequest])
   await flushPromises()
-  expect(fail).toHaveBeenCalledWith(thirdId, expect.stringContaining('third unavailable'), null, false, undefined)
+  expect(abandon).toHaveBeenCalledWith(thirdId)
+  expect(fail.mock.calls.some(([id]) => id === thirdId)).toBe(false)
+  expect(store.diffError?.message).toContain('third unavailable')
   expect(useMessagesStore(pinia).items.filter(item => item.text.includes('third unavailable'))).toHaveLength(1)
   expect(directTasks()).toHaveLength(0)
   const retryRead = pendingFile()

@@ -93,7 +93,7 @@ describe('GcRepositorySwitchers', () => {
     store.repoPath = path
     await flushPromises()
     expect(wrapper.get('[data-ui="repo.switch"]').text()).toContain(`${escaped}evil`)
-    wrapper.get('[data-ui="repo.switch"]').element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await wrapper.get('[data-ui="repo.switch"]').trigger('focusin')
     await flushPromises()
     const triggerTooltip = wrapper.get('[data-ui="repo.switch"]').attributes('aria-describedby')
     expect(document.getElementById(triggerTooltip ?? '')?.textContent).toContain(`/qa/${escaped}evil`)

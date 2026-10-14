@@ -1,21 +1,20 @@
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentRunError, Error};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::JobPhase;
 use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture};
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use std::future::Future;
-use std::sync::{Arc, Barrier, Mutex, layer_name_for_digest_against_pin, mpsc};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::task::Poll;
 use std::time::Duration;
 use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerStaging, InstalledGuestLayer,
 };
 use workspace_runtime::guest_layers::{
-    current_base_view, fetch, fetch_with_pin_and_probe, host_architecture, pinned_artifact, remove,
-    remove_with_lock_probe, schedule_fetch, schedule_remove, status, status_against_pin,
-    status_with_progress,
+    current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
+    layer_name_for_digest_against_pin, pinned_artifact, remove, remove_with_lock_probe,
+    schedule_fetch, schedule_remove, status, status_against_pin, status_with_progress,
 };
 use workspace_runtime::jobs::{GitScheduler, named_job};
 use workspace_runtime::user_layers;
@@ -136,13 +135,14 @@ fn install_and_activation_bind_each_build_to_its_own_digest() {
     );
     assert_eq!(cache.active_user_layer().expect("active"), Some(before));
     let barrier = Arc::new(Barrier::new(cases.len()));
+    let root_path = root.path();
     let outcomes = std::thread::scope(|scope| {
         let handles = cases
             .iter()
             .map(|(source, bytes)| {
                 let barrier = Arc::clone(&barrier);
                 scope.spawn(move || {
-                    let cache = GuestLayerCache::new(root.path()).expect("thread cache");
+                    let cache = GuestLayerCache::new(root_path).expect("thread cache");
                     let expected = digest(bytes);
                     barrier.wait();
                     let path = cache
@@ -991,7 +991,7 @@ fn fixture_view(
     (cache, pin)
 }
 
-#[tokio::test]
+#[test]
 fn declared_layer_digest_resolves_only_from_verified_base_manifest() {
     let root = tempfile::tempdir().expect("root");
     let architecture = host_architecture().expect("architecture");
@@ -1008,7 +1008,8 @@ fn declared_layer_digest_resolves_only_from_verified_base_manifest() {
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable })
     ));
 }
-#[test]
+
+#[tokio::test]
 async fn status_reports_corrupt_indexed_layer() {
     let root = tempfile::tempdir().expect("temporary directory");
     let cache = GuestLayerCache::new(root.path()).expect("cache");

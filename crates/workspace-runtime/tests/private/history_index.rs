@@ -6,6 +6,34 @@ use std::time::{Duration, Instant};
 
 const UNRELATED_RETIREMENT_WAIT: Duration = Duration::from_millis(100);
 
+#[tokio::test]
+async fn history_retry_job_identity_survives_submission_reordering() {
+    let scope = Path::new("/history/retry");
+    let first = history_job(scope).expect("first history job");
+    let retry = history_job(scope).expect("retry history job");
+    assert!(first.sequence < retry.sequence);
+    assert_ne!(first.query_key, retry.query_key);
+    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
+    let completed = Arc::new(AtomicUsize::new(0));
+    let newer_completed = Arc::clone(&completed);
+    scheduler
+        .run(GitOperationKind::BackgroundRead, Some(scope.to_path_buf()), Some(retry), move |_| {
+            newer_completed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .expect("newer submission");
+    let older_completed = Arc::clone(&completed);
+    scheduler
+        .run(GitOperationKind::BackgroundRead, Some(scope.to_path_buf()), Some(first), move |_| {
+            older_completed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .expect("older submission cannot reject history retry");
+    assert!(completed.load(Ordering::SeqCst) > 0);
+}
+
 #[test]
 fn one_commit_update_computes_churn_for_one_oid() {
     use shared_types::Signature;

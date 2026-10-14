@@ -53,6 +53,111 @@ fn layouts(nodes: &[CommitNode]) -> Vec<shared_types::GraphLayoutRow> {
         .collect()
 }
 
+#[test]
+fn incremental_tip_update_supports_pinned_append_and_range_reads() {
+    let db = store::open_in_memory().expect("store");
+    let original = (1..=3).map(node).collect::<Vec<_>>();
+    assert!(!original.is_empty());
+    begin_commit_index(&db, "repo", "before").expect("begin history");
+    append_indexed_commits(&db, "repo", "before", 0, &original).expect("append history");
+    finish_commit_index(&db, "repo", "before").expect("finish history");
+    let mut updated = std::iter::once(node(4)).chain(original).collect::<Vec<_>>();
+    assert!(updated.len() > 1);
+    let parent_row = updated.len() - 1;
+    let parent_sha = updated[parent_row].sha.clone();
+    updated[0].parents.push(parent_sha.clone());
+    store::replace_commit_index_order(&db, "repo", "before", "after", &updated, &layouts(&updated))
+        .expect("incremental update");
+    assert!(store::commit_index_layout_is_complete(&db, "repo", "after").expect("layout extent"));
+    store::append_pinned_layout(
+        &db,
+        "repo",
+        "after",
+        &updated[0].sha,
+        0,
+        &layouts(&updated),
+        &[(0, shared_types::GraphLayoutEdge { parent_sha, parent_lane: 0, parent_row })],
+    )
+    .expect("pinned append");
+    let range = store::get_commit_range_with_pin(
+        &db,
+        "repo",
+        "after",
+        0,
+        updated.len() as u32,
+        &updated[0].sha,
+    )
+    .expect("pinned range");
+    assert_eq!(range.nodes.len(), updated.len());
+    assert_eq!(range.layout.len(), range.nodes.len());
+    assert!(!range.layout_pending);
+    assert_eq!(range.layout[0].edges.len(), 1);
+    for (ordinal, (node, row)) in range.nodes.iter().zip(&range.layout).enumerate() {
+        assert_eq!(node.sha, updated[ordinal].sha);
+        assert_eq!(row.sha, node.sha);
+        assert_eq!(row.row, ordinal);
+    }
+    store::rebind_commit_index_snapshot(&db, "repo", "after", "rebound").expect("rebind snapshot");
+    store::append_pinned_layout(
+        &db,
+        "repo",
+        "rebound",
+        &updated[0].sha,
+        0,
+        &layouts(&updated),
+        &[],
+    )
+    .expect("rebound pinned append");
+    let rebound = store::get_commit_range_with_pin(
+        &db,
+        "repo",
+        "rebound",
+        0,
+        updated.len() as u32,
+        &updated[0].sha,
+    )
+    .expect("rebound pinned range");
+    assert_eq!(rebound.nodes.len(), updated.len());
+}
+
+#[test]
+fn missing_indexed_layout_invalidates_and_rebuilds_cache_namespace() {
+    use redb::TableDefinition;
+    use sha2::{Digest, Sha256};
+
+    let db = store::open_in_memory().expect("store");
+    let nodes = (1..=3).map(node).collect::<Vec<_>>();
+    assert!(!nodes.is_empty());
+    begin_commit_index(&db, "repo", "before").expect("begin history");
+    append_indexed_commits(&db, "repo", "before", 0, &nodes).expect("append history");
+    finish_commit_index(&db, "repo", "before").expect("finish history");
+    let origin = store::get_commit_index_row_origin(&db, "repo")
+        .expect("row origin")
+        .expect("stored origin");
+    let repository = Sha256::digest(b"repo");
+    let write = db.begin_write().expect("write");
+    {
+        let mut table = write
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v2"))
+            .expect("layouts");
+        assert!(table.remove((&repository[..], origin + 1)).expect("remove").is_some());
+    }
+    write.commit().expect("commit corruption");
+    assert!(
+        !store::commit_index_layout_is_complete(&db, "repo", "before")
+            .expect("detect missing layout")
+    );
+    store::invalidate_commit_index(&db, "repo", "before").expect("invalidate cache");
+    assert!(get_commit_index_status(&db, "repo").expect("status").is_none());
+    begin_commit_index(&db, "repo", "after").expect("begin rebuilt history");
+    append_indexed_commits(&db, "repo", "after", 0, &nodes).expect("append rebuilt history");
+    finish_commit_index(&db, "repo", "after").expect("finish rebuilt history");
+    assert!(store::commit_index_layout_is_complete(&db, "repo", "after").expect("rebuilt layout"));
+    let range =
+        get_commit_range(&db, "repo", "after", 0, nodes.len() as u32).expect("rebuilt range");
+    assert_eq!(range.nodes.len(), nodes.len());
+}
+
 fn seed_complete_history(db: &store::StoreHandle, snapshot: &str, nodes: &[CommitNode]) {
     use shared_types::repository_insights::ActivityCommit;
 

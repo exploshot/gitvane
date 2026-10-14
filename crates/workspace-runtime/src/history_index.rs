@@ -110,7 +110,7 @@ where
         .run(
             kind,
             Some(admission.admission.common().to_path_buf()),
-            Some(crate::jobs::named_job_for_scope("history-index", admission.admission.common())?),
+            Some(history_job(admission.admission.common())?),
             move |context| {
                 context.checkpoint()?;
                 admission.checkpoint()?;
@@ -120,6 +120,10 @@ where
             },
         )
         .await
+}
+
+fn history_job(scope: &std::path::Path) -> Result<shared_types::JobId> {
+    crate::jobs::mutation_submission_job(crate::jobs::named_job_for_scope("history-index", scope)?)
 }
 
 struct Entry {
@@ -684,11 +688,18 @@ fn index_snapshot(
     context.checkpoint()?;
     admission.checkpoint()?;
     ensure_live(&cancel)?;
-    {
+    let previous = {
         let _guard = worker_guard.lock().map_err(|_| invalid("pin eviction lock poisoned"))?;
         ensure_live(&cancel)?;
-    }
-    let previous = store::get_commit_index_status(&db, &worker_key)?;
+        let mut previous = store::get_commit_index_status(&db, &worker_key)?;
+        if let Some(status) = previous.as_ref()
+            && !store::commit_index_layout_is_complete(&db, &worker_key, &status.snapshot)?
+        {
+            store::invalidate_commit_index(&db, &worker_key, &status.snapshot)?;
+            previous = None;
+        }
+        previous
+    };
     let tip_overlay = captured_tip_overlay(&snapshot);
     let mut cached_nodes_for_update = None;
     let reused_overlay = if let Some(previous) = previous.as_ref()

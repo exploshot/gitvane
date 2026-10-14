@@ -4381,15 +4381,16 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     .snapshot_key;
     assert!(cache.setup_recorded(&key).expect("setup key"));
     assert_eq!(cache.last_setup_skipped(&key).expect("setup decision"), Some(false));
-    let policy_log = log.lock().expect("log");
-    assert_eq!(policy_log.iter().filter(|entry| **entry == "setup_policy").count(), 1);
-    assert_eq!(policy_log.iter().filter(|entry| **entry == "agent_policy").count(), 1);
-    let setup_position =
-        policy_log.iter().position(|entry| *entry == "setup_policy").expect("setup policy");
-    let agent_position =
-        policy_log.iter().position(|entry| *entry == "agent_policy").expect("agent policy");
-    assert!(setup_position < agent_position);
-    drop(policy_log);
+    {
+        let policy_log = log.lock().expect("log");
+        assert_eq!(policy_log.iter().filter(|entry| **entry == "setup_policy").count(), 1);
+        assert_eq!(policy_log.iter().filter(|entry| **entry == "agent_policy").count(), 1);
+        let setup_position =
+            policy_log.iter().position(|entry| *entry == "setup_policy").expect("setup policy");
+        let agent_position =
+            policy_log.iter().position(|entry| *entry == "agent_policy").expect("agent policy");
+        assert!(setup_position < agent_position);
+    }
     assert!(!log.lock().expect("log").contains(&"stdin"));
     tokio::time::sleep(QUEUE_FILL_WAIT).await;
     let mut output = handle.take_output().await.expect("output");
@@ -4426,7 +4427,7 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
     let layer = GuestLayerDisk::new(
         "rust-toolchain".to_owned(),
         layer_path,
-        layer_digest.clone().into(),
+        layer_digest.into(),
         LAYER_BYTES.len() as u64,
     );
     let artifacts = fixture.artifacts.clone().with_layers(vec![layer]);
@@ -4505,13 +4506,14 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
     )
     .expect("runner");
     let handle = runner.start(context).await.expect("non-subscription run with layer");
-    let sent = requests.lock().expect("requests");
-    assert_eq!(sent.len(), 2);
-    let path = b"/run/gitvane/layers/rust-toolchain/bin:/bin";
-    assert!(sent[0].windows(path.len()).any(|part| part == path));
-    assert!(sent[1].windows(path.len()).any(|part| part == path));
-    assert_eq!(sent[1][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
-    drop(sent);
+    {
+        let sent = requests.lock().expect("requests");
+        assert_eq!(sent.len(), 2);
+        let path = b"/run/gitvane/layers/rust-toolchain/bin:/bin";
+        assert!(sent[0].windows(path.len()).any(|part| part == path));
+        assert!(sent[1].windows(path.len()).any(|part| part == path));
+        assert_eq!(sent[1][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+    }
     let key = AgentEnvironmentRun {
         snapshot_key,
         setup: Vec::new(),

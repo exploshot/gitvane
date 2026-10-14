@@ -1,8 +1,12 @@
 {
   "version": 1,
   "baselineCommit": "899f29b7692cc32b1f88dea7dcd34c755db400ca",
-  "commandCount": 400,
+  "commandCount": 407,
   "commands": [
+    "get_guest_layer_status",
+    "fetch_guest_layer",
+    "remove_guest_layer",
+    "prune_guest_layers",
     "list_flows",
     "list_flow_executions",
     "get_flow_execution",
@@ -91,6 +95,9 @@
     "put_issue_tracker_binding",
     "remove_issue_tracker_binding",
     "get_issue_tracker_preview",
+    "get_cancellable_issue_tracker_preview",
+    "warm_issue_tracker_previews",
+    "cancel_issue_tracker_preview",
     "list_assigned_issue_tracker_issues",
     "list_open_issue_tracker_issues",
     "get_issue_tracker_asset",

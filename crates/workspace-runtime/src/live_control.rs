@@ -84,6 +84,7 @@ pub enum LiveOperation {
     AcknowledgeWorkerOutput { subscription: u64, delivered: u64 },
     LayerStatus,
     LayerFetch { name: Option<String> },
+    LayerRemove { name: Option<String> },
     LayerPrune,
 }
 
@@ -101,6 +102,7 @@ impl RpcOperation for LiveOperation {
             | Self::LaunchWorker { .. }
             | Self::AcknowledgeWorkerOutput { .. }
             | Self::LayerFetch { .. }
+            | Self::LayerRemove { .. }
             | Self::LayerPrune => true,
         }
     }
@@ -144,6 +146,7 @@ pub enum LiveResult {
     WorkerOutputAcknowledged { subscription: u64, delivered: u64 },
     LayerStatus(Vec<GuestLayerStatus>),
     LayerFetched(Vec<GuestLayerStatus>),
+    LayerRemoved(usize),
     LayerPruned(usize),
 }
 
@@ -164,6 +167,7 @@ impl LiveResult {
                 )
                 | (Self::LayerStatus(_), LiveOperation::LayerStatus)
                 | (Self::LayerFetched(_), LiveOperation::LayerFetch { .. })
+                | (Self::LayerRemoved(_), LiveOperation::LayerRemove { .. })
                 | (Self::LayerPruned(_), LiveOperation::LayerPrune)
         )
     }

@@ -408,6 +408,9 @@ impl MicroVmBundle {
         if !resource_dir.is_absolute() || !app_data_dir.is_absolute() {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
+        let cache = store::guest_layer_cache::GuestLayerCache::new(app_data_dir)?;
+        let mut artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>> =
+            vec![Arc::new(cache.lease_base_view()?)];
         let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
         let (manifest_limit, trusted_manifest_digest, exact_manifest_bytes) =
@@ -463,16 +466,12 @@ impl MicroVmBundle {
         {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
-        let cache = store::guest_layer_cache::GuestLayerCache::new(app_data_dir)?;
-        let base_lease = match cache.verified_layer(
-            "base",
-            manifest.rootfs_sha256(),
-            manifest.rootfs_shipped_bytes(),
-        )? {
-            Some(_) => Some(Arc::new(cache.lease_object(manifest.rootfs_sha256())?)
-                as Arc<dyn std::any::Any + Send + Sync>),
-            None => None,
-        };
+        if cache
+            .verified_layer("base", manifest.rootfs_sha256(), manifest.rootfs_shipped_bytes())?
+            .is_some()
+        {
+            artifact_leases.push(Arc::new(cache.lease_object(manifest.rootfs_sha256())?));
+        }
         let mut layers = Vec::new();
         for name in ["codex", "claude-code", "rust-toolchain"] {
             let layer = manifest
@@ -508,7 +507,7 @@ impl MicroVmBundle {
             runtime_directory,
         )?
         .with_layers(layers)
-        .with_artifact_leases(base_lease.into_iter().collect());
+        .with_artifact_leases(artifact_leases);
         artifacts.verify(architecture, &manifest_digest)?;
         let scratch_directory = scratch_directory(app_data_dir)?;
         let scratch_root = ScratchRoot::new(scratch_directory)?;
@@ -570,7 +569,7 @@ impl MicroVmBundle {
                         Ok(status)
                     })
                     .await?;
-                crate::guest_layers::verified_layer_disk(&root, &name)
+                crate::guest_layers::verified_layer_disk(&root, &name).await
             })
         })))
     }

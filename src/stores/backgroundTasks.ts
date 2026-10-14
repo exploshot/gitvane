@@ -75,6 +75,7 @@ export interface BackgroundTaskTracking<T> {
   outcome?: (value: T) => BackgroundTaskOutcome
   retry?: BackgroundTaskRetry | null
   publishMessage?: boolean
+  pollDuringRun?: boolean
 }
 
 export function retryAlways(run: () => void): BackgroundTaskRetry {
@@ -225,7 +226,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const current = currentPoll(id, sequence)
       if (current === undefined) return
       if (result.status === 'error') {
-        if ((current.kind === 'diff' || current.kind === 'review-file-diff') && result.error.code === 'job_not_found') return
+        if ((current.kind === 'diff' || current.kind === 'review-file-diff' || current.kind === 'guest-layer')
+          && result.error.code === 'job_not_found') return
         failJobPoll(id, sequence, result.error, result.error.code)
         return
       }
@@ -469,12 +471,14 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     dismiss(id)
   }
 
-  async function track<T>(start: BackgroundTaskStart, run: () => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
+  async function track<T>(start: BackgroundTaskStart, run: (submitJob: (job: JobId) => void) => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
     const id = begin(start)
     try {
-      const value = await run()
+      const pending = run(job => submitted(id, job))
+      if (tracking.pollDuringRun && start.job !== undefined) submitted(id, start.job)
+      const value = await pending
       const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
-      if (outcome.kind === 'settled' && start.job !== undefined) useBackgroundTasksStore().submitted(id, start.job)
+      if (outcome.kind === 'settled' && start.job !== undefined && !tracking.pollDuringRun) submitted(id, start.job)
       if (outcome.kind === 'settled') settle(id)
       else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null, tracking.publishMessage !== false, outcome.code)
       else abandon(id)

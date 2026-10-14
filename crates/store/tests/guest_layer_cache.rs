@@ -1,13 +1,345 @@
 use sha2::{Digest, Sha256};
+use shared_errors::{Error, MicroVmRefusal};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
 
 const LAYER_BYTES: &[u8] = b"cached guest layer";
 const STAGED_NAME: &str = "layer.squashfs";
+const CONCURRENT_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
+const MINIMUM_TEST_FUNCTION_POPULATION: usize = 5;
+const MINIMUM_CONCURRENT_TEST_POPULATION: usize = 1;
+const CONCURRENT_REMOVAL_TESTS: [&str; 2] = [
+    "remove_all_waits_for_active_fetch_and_frees_installed_object",
+    "remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object",
+];
+
+fn assert_concurrent_removal_test_population(matching: &[String]) {
+    assert!(matching.len() >= MINIMUM_CONCURRENT_TEST_POPULATION);
+    assert_eq!(matching.len(), CONCURRENT_REMOVAL_TESTS.len());
+}
+
+#[test]
+fn concurrent_removal_test_population_rejects_empty_sets() {
+    assert!(std::panic::catch_unwind(|| assert_concurrent_removal_test_population(&[])).is_err());
+}
+
+#[test]
+fn concurrent_removal_tests_bound_waits_without_scoped_workers() {
+    let source = include_str!("guest_layer_cache.rs");
+    let file = syn::parse_file(source).expect("test source");
+    let function_population =
+        file.items.iter().filter(|item| matches!(item, syn::Item::Fn(_))).count();
+    assert!(function_population >= MINIMUM_TEST_FUNCTION_POPULATION);
+    let matching: Vec<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function)
+                if CONCURRENT_REMOVAL_TESTS.contains(&function.sig.ident.to_string().as_str()) =>
+            {
+                Some(function.sig.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_concurrent_removal_test_population(&matching);
+    for name in matching {
+        let start = source.find(&format!("fn {name}(")).expect("test start");
+        let tail = &source[start..];
+        let end = tail.find("\n#[test]").expect("following test");
+        let body = &tail[..end];
+        assert!(body.contains("std::thread::spawn(move ||"), "{name}");
+        assert!(!body.contains("std::thread::scope"), "{name}");
+        assert!(!body.contains(".recv()"), "{name}");
+        assert!(body.contains("recv_timeout(CONCURRENT_OPERATION_TIMEOUT)"), "{name}");
+        assert!(body.contains("attempted_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT)"), "{name}");
+        assert!(body.contains("removed_rx.try_recv()"), "{name}");
+        assert!(body.contains("with_operation_lock_probe"), "{name}");
+    }
+}
+
+#[test]
+fn remove_updates_the_index_and_prune_frees_only_unreferenced_objects() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    let second_bytes = b"second guest layer";
+    fs::write(&first, LAYER_BYTES).expect("first source");
+    fs::write(&second, second_bytes).expect("second source");
+    let first_digest = format!("{:x}", Sha256::digest(LAYER_BYTES));
+    let second_digest = format!("{:x}", Sha256::digest(second_bytes));
+    for (name, digest, bytes, source) in [
+        ("codex", first_digest.as_str(), LAYER_BYTES.len() as u64, first.as_path()),
+        ("claude-code", second_digest.as_str(), second_bytes.len() as u64, second.as_path()),
+    ] {
+        cache
+            .install(
+                InstalledGuestLayer { name: name.to_owned(), sha256: digest.to_owned(), bytes },
+                source,
+            )
+            .expect("install");
+    }
+    let initial = cache.installed().expect("installed");
+    assert!(initial.len() >= 2);
+    assert_eq!(initial.len(), 2);
+    assert_eq!(cache.remove("codex").expect("remove"), 1);
+    let retained = cache.installed().expect("retained");
+    assert!(!retained.is_empty());
+    assert_eq!(retained.len(), 1);
+    assert_eq!(cache.prune().expect("prune"), 1);
+    assert!(cache.object_exists(&second_digest).expect("second object"));
+    assert_eq!(cache.remove_all().expect("remove all"), 1);
+    assert_eq!(cache.prune().expect("prune all"), 0);
+    assert!(cache.installed().expect("empty").is_empty());
+    assert!(cache.remove("../codex").is_err());
+}
+
+#[test]
+fn busy_object_lease_refuses_without_waiting() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let digest = format!("{:x}", Sha256::digest(LAYER_BYTES));
+    let object = cache
+        .install(
+            InstalledGuestLayer {
+                name: "codex".to_owned(),
+                sha256: digest.clone(),
+                bytes: LAYER_BYTES.len() as u64,
+            },
+            &source,
+        )
+        .expect("install");
+    let locked = fs::OpenOptions::new().read(true).write(true).open(object).expect("object");
+    rustix::fs::flock(&locked, rustix::fs::FlockOperation::LockExclusive).expect("lock");
+    assert!(matches!(
+        cache.lease_object(&digest),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerInUse, .. })
+    ));
+    drop(locked);
+    assert!(cache.lease_object(&digest).is_ok());
+}
+
+#[test]
+fn remove_one_refuses_leased_layer_before_changing_index() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let digest = format!("{:x}", Sha256::digest(LAYER_BYTES));
+    let object = cache
+        .install(
+            InstalledGuestLayer {
+                name: "codex".to_owned(),
+                sha256: digest.clone(),
+                bytes: LAYER_BYTES.len() as u64,
+            },
+            &source,
+        )
+        .expect("install");
+    let indexed = cache.installed().expect("index before removal");
+    assert!(!indexed.is_empty());
+    let lease = cache.lease_object(&digest).expect("lease");
+    let refusal = cache.remove_and_prune("codex").expect_err("leased removal");
+    assert!(matches!(
+        &refusal,
+        Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerInUse, .. }
+    ));
+    assert_eq!(refusal.code(), "microvm_guest_layer_in_use");
+    assert_eq!(cache.installed().expect("index after refusal"), indexed);
+    assert_eq!(fs::read(&object).expect("leased bytes"), LAYER_BYTES);
+    drop(lease);
+    assert_eq!(cache.remove_and_prune("codex").expect("remove after release"), 1);
+    assert!(cache.installed().expect("empty index").is_empty());
+    assert!(!object.exists());
+}
+
+#[test]
+fn remove_all_frees_unleased_layers_and_refuses_leased_layers() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("source");
+    let unleased_bytes = b"unleased guest layer";
+    let leased_digest = format!("{:x}", Sha256::digest(LAYER_BYTES));
+    let unleased_digest = format!("{:x}", Sha256::digest(unleased_bytes));
+    fs::write(&source, LAYER_BYTES).expect("leased source");
+    let leased_object = cache
+        .install(
+            InstalledGuestLayer {
+                name: "codex".to_owned(),
+                sha256: leased_digest.clone(),
+                bytes: LAYER_BYTES.len() as u64,
+            },
+            &source,
+        )
+        .expect("leased install");
+    let indexed_while_leased = cache.installed().expect("leased index");
+    assert!(!indexed_while_leased.is_empty());
+    let lease = cache.lease_object(&leased_digest).expect("lease");
+    let refusal = cache.remove_all().expect_err("leased removal");
+    assert!(matches!(
+        &refusal,
+        Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerInUse, .. }
+    ));
+    assert_eq!(refusal.code(), "microvm_guest_layer_in_use");
+    assert_eq!(cache.installed().expect("index after refusal"), indexed_while_leased);
+    assert_eq!(fs::read(&leased_object).expect("leased bytes"), LAYER_BYTES);
+    fs::write(&source, unleased_bytes).expect("unleased source");
+    let unleased_object = cache
+        .install(
+            InstalledGuestLayer {
+                name: "claude-code".to_owned(),
+                sha256: unleased_digest,
+                bytes: unleased_bytes.len() as u64,
+            },
+            &source,
+        )
+        .expect("unleased install");
+    let installed = cache.installed().expect("index before removal");
+    assert!(!installed.is_empty());
+    assert_eq!(installed.len(), 2);
+    let refusal = cache.remove_all().expect_err("leased removal");
+    assert!(matches!(
+        &refusal,
+        Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerInUse, .. }
+    ));
+    assert_eq!(refusal.code(), "microvm_guest_layer_in_use");
+    let retained = cache.installed().expect("index after refusal");
+    assert!(!retained.is_empty());
+    assert_eq!(retained, vec![installed[0].clone()]);
+    assert_eq!(fs::read(&leased_object).expect("leased bytes"), LAYER_BYTES);
+    assert!(!unleased_object.exists());
+    drop(lease);
+    assert_eq!(cache.remove_all().expect("remove after release"), 1);
+    assert!(cache.installed().expect("empty index").is_empty());
+    assert!(!leased_object.exists());
+}
+
+#[test]
+fn remove_all_clears_interrupted_staging_bytes() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let digest = format!("{:x}", Sha256::digest(LAYER_BYTES));
+    let staging = cache.staging(&digest).expect("staging");
+    let staged = staging.path().to_path_buf();
+    fs::write(staged.join(STAGED_NAME), LAYER_BYTES).expect("staged bytes");
+    drop(staging);
+    assert_eq!(fs::read(staged.join(STAGED_NAME)).expect("staged bytes"), LAYER_BYTES);
+    assert_eq!(cache.remove_all().expect("remove all"), 0);
+    assert!(!staged.exists());
+}
+
+#[test]
+fn remove_all_waits_for_active_fetch_and_frees_installed_object() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let digest = format!("{:x}", Sha256::digest(LAYER_BYTES));
+    let object = cache
+        .install(
+            InstalledGuestLayer {
+                name: "codex".to_owned(),
+                sha256: digest.clone(),
+                bytes: LAYER_BYTES.len() as u64,
+            },
+            &source,
+        )
+        .expect("install");
+    assert!(!cache.installed().expect("initial index").is_empty());
+    let second_bytes = b"second fetched layer";
+    let second_source = root.path().join("second-source");
+    fs::write(&second_source, second_bytes).expect("second source");
+    let (attempted_tx, attempted_rx) = mpsc::channel();
+    let (removed_tx, removed_rx) = mpsc::channel();
+    let worker_cache = GuestLayerCache::with_operation_lock_probe(
+        root.path(),
+        std::sync::Arc::new(move || attempted_tx.send(()).expect("lock attempt")),
+    )
+    .expect("worker cache");
+    let operation = cache.fetch_operation().expect("fetch operation");
+    let _worker = std::thread::spawn(move || {
+        removed_tx.send(worker_cache.remove_all()).expect("removed");
+    });
+    attempted_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT).expect("operation lock attempt");
+    let removed_while_fetching = removed_rx.try_recv();
+    let second_object = cache
+        .install(
+            InstalledGuestLayer {
+                name: "claude-code".to_owned(),
+                sha256: format!("{:x}", Sha256::digest(second_bytes)),
+                bytes: second_bytes.len() as u64,
+            },
+            &second_source,
+        )
+        .expect("concurrent install");
+    let installed_before_removal = cache.installed().expect("before removal").len();
+    drop(operation);
+    assert!(matches!(removed_while_fetching, Err(mpsc::TryRecvError::Empty)));
+    assert!(installed_before_removal >= 2);
+    assert_eq!(
+        removed_rx
+            .recv_timeout(CONCURRENT_OPERATION_TIMEOUT)
+            .expect("removal result")
+            .expect("remove all"),
+        2
+    );
+    assert!(!second_object.exists());
+    let remaining = cache.installed().expect("remaining");
+    assert!(remaining.is_empty());
+    assert!(!object.exists());
+}
+
+#[test]
+fn remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("fetched-source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let (attempted_tx, attempted_rx) = mpsc::channel();
+    let (removed_tx, removed_rx) = mpsc::channel();
+    let worker_cache = GuestLayerCache::with_operation_lock_probe(
+        root.path(),
+        std::sync::Arc::new(move || attempted_tx.send(()).expect("lock attempt")),
+    )
+    .expect("worker cache");
+    let operation = cache.fetch_operation().expect("fetch operation");
+    let _worker = std::thread::spawn(move || {
+        removed_tx.send(worker_cache.remove("codex")).expect("removed");
+    });
+    attempted_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT).expect("operation lock attempt");
+    let removed_while_fetching = removed_rx.try_recv();
+    let object = cache
+        .install(
+            InstalledGuestLayer {
+                name: "codex".to_owned(),
+                sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
+                bytes: LAYER_BYTES.len() as u64,
+            },
+            &source,
+        )
+        .expect("fetch install");
+    drop(operation);
+    assert!(matches!(removed_while_fetching, Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(
+        removed_rx
+            .recv_timeout(CONCURRENT_OPERATION_TIMEOUT)
+            .expect("removal result")
+            .expect("remove"),
+        1
+    );
+    assert_eq!(cache.prune().expect("prune"), 1);
+    assert!(!object.exists());
+    assert!(cache.installed().expect("remaining").is_empty());
+}
 
 #[test]
 fn staged_digest_mismatch_discards_partial() {

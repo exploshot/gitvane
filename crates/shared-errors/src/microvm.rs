@@ -79,6 +79,8 @@ pub enum MicroVmRefusal {
     InvalidSessionId,
     InvalidGuestDigest,
     GuestLayerUnavailable,
+    GuestLayerInUse,
+    GuestBaseViewInUse,
     WrongArchitecture,
     MissingKvm,
     MissingEntitlement,
@@ -149,6 +151,8 @@ impl fmt::Display for MicroVmRefusal {
             Self::InvalidSessionId => formatter.write_str("invalid session ID"),
             Self::InvalidGuestDigest => formatter.write_str("invalid guest digest"),
             Self::GuestLayerUnavailable => formatter.write_str("guest layer unavailable"),
+            Self::GuestLayerInUse => formatter.write_str("guest layer in use"),
+            Self::GuestBaseViewInUse => formatter.write_str("guest base image in use"),
             Self::WrongArchitecture => formatter.write_str("wrong architecture"),
             Self::MissingKvm => formatter.write_str("KVM unavailable"),
             Self::MissingEntitlement => {

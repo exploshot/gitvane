@@ -1,6 +1,7 @@
 import type { IconName } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
 import { PR_AUTO_SYNC_COPY } from '@/constants/pullRequestAutoSync'
+import { UI_LOCALE } from '@/constants/locale'
 
 export type SettingsSectionId =
   | 'general'
@@ -213,6 +214,49 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   insufficientIsolation: 'The host does not meet the microVM isolation requirements.',
   guestLayerUnavailable: 'The packaged guest image is unavailable.',
 }
+
+export const GUEST_LAYER_ROWS = [
+  { name: 'base', label: 'Base image' },
+  { name: 'codex', label: 'Codex' },
+  { name: 'claude-code', label: 'Claude Code' },
+  { name: 'rust-toolchain', label: 'Rust toolchain' },
+] as const
+
+export const GUEST_LAYER_JOB_KEYS = {
+  status: 'guest-layer-status',
+  fetch: 'guest-layer-fetch',
+  remove: 'guest-layer-remove',
+  removeAll: 'guest-layer-remove:all',
+  prune: 'guest-layer-prune',
+} as const
+
+export const GUEST_LAYER_COPY = {
+  group: 'Guest image',
+  refresh: 'Refresh layers',
+  fetch: 'Fetch',
+  update: 'Update',
+  remove: 'Remove',
+  removeAll: 'Remove all',
+  prune: 'Free unused cache',
+  version: 'Version',
+  shipped: 'Shipped size',
+  installedSize: 'Installed size',
+  digest: 'Pinned digest',
+  unknown: 'Unavailable',
+  bytes: (value: number) => `${value.toLocaleString(UI_LOCALE)} B`,
+  state: {
+    absent: 'Absent',
+    fetching: 'Fetching',
+    installed: 'Installed',
+    digestMismatch: 'Digest mismatch',
+    unavailable: 'Unavailable',
+  },
+  loading: 'Reading guest layers',
+  fetchJob: (name: string) => `Fetching ${name}`,
+  removeJob: (name: string) => `Removing ${name}`,
+  removeAllJob: 'Removing all guest layers',
+  pruneJob: 'Freeing unused guest cache',
+} as const
 
 export const THEME_DOCUMENT_ATTRIBUTE = 'gcTheme'
 export const THEME_PREFERENCE_DOCUMENT_ATTRIBUTE = 'gcThemePreference'

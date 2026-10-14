@@ -508,6 +508,7 @@ fn prepare_snapshot(
     }
     let template_dir = tempfile::Builder::new()
         .prefix("template-")
+        .permissions(std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE))
         .tempdir_in(runtime_dir)
         .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
     if [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
@@ -525,6 +526,7 @@ fn prepare_snapshot(
         File::open(&share_path).map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
     let pending = tempfile::Builder::new()
         .prefix("snapshot-")
+        .permissions(std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE))
         .tempdir_in(&root)
         .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
     let pristine_scratch = std::fs::OpenOptions::new()

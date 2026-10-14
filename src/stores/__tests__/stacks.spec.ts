@@ -1491,21 +1491,27 @@ describe('useStacksStore', () => {
 
   it('records unsupported Graphite fields in the message centre without an inline offer', async () => {
     const detail = "Graphite stack metadata version '.graphite_pr_info.prInfos[0].prNumber' is not importable by this version"
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const messages = useMessagesStore(pinia)
     const source: StackForeignStackSource = {
-      detect: vi.fn(async () => [{ kind: 'unsupportedVersion', tool: GRAPHITE_TOOL, detail }]),
+      detect: vi.fn(async () => {
+        setActivePinia(createPinia())
+        return [{ kind: 'unsupportedVersion', tool: GRAPHITE_TOOL, detail }]
+      }),
     }
-    const store = useStacksStore()
+    const store = useStacksStore(pinia)
 
     await store.detectImportable(repoPath, source)
 
     expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'none' })
     expect(store.stateFor(repoPath).pendingImports).toHaveLength(0)
-    expect(useMessagesStore().items.some((item) => item.detail === detail && item.identity.kind === 'stack-import')).toBe(true)
+    expect(messages.items.some((item) => item.detail === detail && item.identity.kind === 'stack-import')).toBe(true)
 
     await store.detectImportable(repoPath, {
       detect: async () => [{ kind: 'importable', tool: GRAPHITE_TOOL, preview: graphiteImportPreviewFixture() }],
     })
-    expect(useMessagesStore().items.some((item) => item.detail === detail)).toBe(false)
+    expect(messages.items.some((item) => item.detail === detail)).toBe(false)
   })
 
   it('surfaces a typed membership refusal for a selection the preview never offered', async () => {

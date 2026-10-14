@@ -3,6 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use syn::visit::Visit;
 
 use gitvane_core::provider_adapter::sync_pull_requests_with_source;
 use gitvane_core::pull_request_sync::{
@@ -55,7 +56,7 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
-const REMOTE_CONNECT_FAILURE_CODE_COUNT: usize = 25;
+const REMOTE_CONNECT_CODE_PREFIX: &str = "remote_connect_";
 const REMOTE_PROTOCOL_FAILURE_CODE_COUNT: usize = 8;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const DYNAMIC_REMOTE_CALL_VARIANT: &str = "RemoteCall";
@@ -182,6 +183,7 @@ fn unclassified_sync_failures_expose_variant_codes_without_details() {
 #[test]
 fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let source = include_str!("../../crates/shared-errors/src/lib.rs");
+    let remote_connect_code_count = remote_connect_code_count();
     let error_variant_count = shared_error_variant_count(source);
     let error_variants = enum_variants(source, "Error");
     assert!(!error_variants.is_empty());
@@ -244,7 +246,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             + agent_bus_reason_count
             + agent_history_reason_count
             + flow_reason_count
-            + REMOTE_CONNECT_FAILURE_CODE_COUNT
+            + remote_connect_code_count
             + REMOTE_PROTOCOL_FAILURE_CODE_COUNT
     );
     assert!(!ERROR_CODES.is_empty());
@@ -260,6 +262,55 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             "{code}"
         );
         assert!(seen.insert(code), "duplicate code: {code}");
+    }
+}
+
+fn remote_connect_code_count() -> usize {
+    let source = include_str!("../../crates/shared-errors/src/remote_connect.rs");
+    let parsed = syn::parse_file(source).expect("valid remote connection error source");
+    let methods: Vec<_> = parsed
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(implementation)
+                if matches!(&*implementation.self_ty, syn::Type::Path(path) if path.path.is_ident("RemoteConnectError")) =>
+            {
+                Some(implementation)
+            }
+            _ => None,
+        })
+        .flat_map(|implementation| implementation.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) if method.sig.ident == "typed_code_class" => Some(method),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(methods.len(), 1);
+    let mut codes = RemoteConnectCodeCollector::default();
+    codes.visit_block(&methods[0].block);
+    assert!(!codes.codes.is_empty());
+    let production_codes: HashSet<_> = codes.codes.iter().map(String::as_str).collect();
+    assert_eq!(production_codes.len(), codes.codes.len());
+    let registered_codes: HashSet<_> = ERROR_CODES
+        .iter()
+        .copied()
+        .filter(|code| code.starts_with(REMOTE_CONNECT_CODE_PREFIX))
+        .collect();
+    assert_eq!(registered_codes, production_codes);
+    production_codes.len()
+}
+
+#[derive(Default)]
+struct RemoteConnectCodeCollector {
+    codes: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for RemoteConnectCodeCollector {
+    fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
+        let value = literal.value();
+        if value.starts_with(REMOTE_CONNECT_CODE_PREFIX) {
+            self.codes.push(value);
+        }
     }
 }
 

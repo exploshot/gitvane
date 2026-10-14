@@ -145,4 +145,16 @@ describe('GcRemoteDeploymentConsentPanel', () => {
     await wrapper.get('[data-ui="remote-consent-grants.confirm.cancel"]').trigger('click')
     expect(revokeRemoteDeploymentConsent).not.toHaveBeenCalled()
   })
+
+  it('routes revoke failures with revoke copy', async () => {
+    listRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, grants: [GRANT_A], unreadableCount: 0 } })
+    revokeRemoteDeploymentConsent.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent-grants.row.revoke"]').trigger('click')
+    await wrapper.get('[data-ui="remote-consent-grants.confirm.confirm"]').trigger('click')
+    await flushPromises()
+    expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
+    expect(useMessagesStore().items.at(-1)?.source).toBe(REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.revoke)
+  })
 })

@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useIssueIntakeRequests } from '@/composables/useIssueIntakeRequests';
 import { useIssueIntakeRows } from '@/composables/useIssueIntakeRows';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -14,7 +15,7 @@ import { issueWorkBranchName, parseIssueReferences, referenceMatchesRepository }
 import { trackerFailureDetail } from '@/composables/issueErrors';
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors';
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink';
-import { ISSUE_FILTER_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
+import { ISSUE_FILTER_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { useShellStore } from '@/stores/shell';
 import { useProvidersStore } from '@/stores/providers';
@@ -158,7 +159,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   watch([selectedKey, () => props.repoPath, () => selectedRow.value?.issue], () => { void loadTrackerDetail() }, { flush: 'sync' })
   const syncTooltip = computed(() => {
     if (lastSyncedAt.value === null || loadError.value !== null || trackerError.value !== null) return copy.refresh
-    const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
+    const age = relativeShort(Math.floor(lastSyncedAt.value / MILLISECONDS_PER_SECOND), now.value)
     return copy.synced(age)
   })
   const syncIndicator = computed(() => loadError.value !== null || trackerError.value !== null ? 'error'
@@ -550,7 +551,6 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     ISSUE_SOURCE_WIDTH_PX,
     ISSUE_SOURCE_IDS,
     ISSUE_STATE_IDS,
-    ISSUE_TIME_UNIT_MS,
     copy,
     useProvidersStore,
   }

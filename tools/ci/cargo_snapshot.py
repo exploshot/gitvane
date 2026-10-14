@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tomllib
@@ -34,6 +35,10 @@ MTIME_LEDGER_VERSION = 1
 SHA256_HEX_LENGTH = hashlib.sha256().digest_size * 2
 LOWER_HEX_DIGITS = frozenset('0123456789abcdef')
 MTIME_FUTURE_TOLERANCE_NS = 5 * 60 * 1_000_000_000
+TEST_BINARY_HEADER = re.compile(r'^\s*Running .+ \((\S+)\)$')
+TEST_RESULT_HEADER = re.compile(r'^test result: ')
+PIPE_READ_BYTES = 4096
+COMPILE_FINISHED_HEADER = re.compile(r'^\s*Finished .+ target\(s\) in ')
 
 
 def atomic_write_json(path, data):
@@ -354,7 +359,7 @@ def clean_selection(arguments):
 
 
 def artifact_command(arguments):
-    if arguments[0] not in ('build', 'test'):
+    if arguments[0] != 'build':
         return None
     command = []
     index = 0
@@ -370,8 +375,6 @@ def artifact_command(arguments):
             continue
         command.append(argument)
         index += 1
-    if arguments[0] == 'test' and '--no-run' not in command:
-        command.append('--no-run')
     command.append('--message-format=json-render-diagnostics')
     return ['cargo', *command]
 
@@ -399,6 +402,37 @@ def report_artifacts(command):
         status = process.wait()
     if status:
         raise subprocess.CalledProcessError(status, command)
+
+
+def run_test_command(arguments, trace, cargo_started):
+    binary = None
+    binary_started = None
+    compile_reported = False
+    with subprocess.Popen(['cargo', *arguments], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as process:
+        pending = b''
+        while chunk := os.read(process.stdout.fileno(), PIPE_READ_BYTES):
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+            *lines, pending = (pending + chunk).split(b'\n')
+            for raw in lines:
+                line = raw.decode(errors='replace')
+                if not compile_reported and COMPILE_FINISHED_HEADER.match(line):
+                    trace('cargo_compile_done', compile_elapsed_s=round(time.monotonic() - cargo_started, 3))
+                    compile_reported = True
+                header = TEST_BINARY_HEADER.match(line)
+                if header:
+                    binary = header.group(1)
+                    binary_started = time.monotonic()
+                elif binary is not None and TEST_RESULT_HEADER.match(line):
+                    trace('test_binary_done', binary=binary,
+                          run_elapsed_s=round(time.monotonic() - binary_started, 3))
+                    binary = None
+                    binary_started = None
+        status = process.wait()
+    if status:
+        raise subprocess.CalledProcessError(status, ['cargo', *arguments])
+
 
 def compile_snapshot(arguments):
     started = time.monotonic()
@@ -574,8 +608,16 @@ def compile_snapshot(arguments):
         artifact_pass = artifact_command(arguments)
         if artifact_pass is not None:
             report_artifacts(artifact_pass)
-        subprocess.run(['cargo', *arguments], check=True)
-        trace('cargo_done', command=arguments[0], build_elapsed_s=round(time.monotonic() - cargo_started, 3))
+            trace('cargo_artifact_done', command=arguments[0],
+                  compile_elapsed_s=round(time.monotonic() - cargo_started, 3))
+        execution_started = time.monotonic()
+        if arguments[0] == 'test' and '--no-run' not in arguments:
+            run_test_command(arguments, trace, cargo_started)
+        else:
+            subprocess.run(['cargo', *arguments], check=True)
+        trace('cargo_done', command=arguments[0],
+              command_elapsed_s=round(time.monotonic() - execution_started, 3),
+              build_elapsed_s=round(time.monotonic() - cargo_started, 3))
 
         dirty_by_scope = {k: v for k, v in dirty_by_scope.items() if not scope_covers(scope, k)}
 

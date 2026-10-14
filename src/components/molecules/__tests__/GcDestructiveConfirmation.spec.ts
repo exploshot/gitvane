@@ -11,7 +11,7 @@ import { ref } from 'vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
 import { DESTRUCTIVE_CONFIRMATION_COPY, LOCAL_DELETE_COPY, MAINLINE_PICKER_MINIMUM } from '@/constants/destructiveConfirmation'
-import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'
+import type { ConfirmationOperation, DestructiveConfirmationFailure, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { DestructiveOperation, IpcError, OperationConsequence, Result } from '@/types/generated/bindings'
 import { childCommit, commitSha, parentSha, rootCommit } from './repositoryFixtures'
 
@@ -75,7 +75,7 @@ interface Overrides {
   consequence?: OperationConsequence | null
   mainlineCandidates?: readonly MainlineCandidate[]
   selectedMainlineIndex?: number | null
-  error?: IpcError | null
+  error?: DestructiveConfirmationFailure | null
   pending?: boolean
 }
 
@@ -210,6 +210,18 @@ describe('GcDestructiveConfirmation', () => {
     expect(complete.find('[role="alert"]').exists()).toBe(false)
   })
 
+  it('does not republish a store-reported removal failure', () => {
+    const error: DestructiveConfirmationFailure = {
+      code: 'worktree', message: 'Branch removal failed', alreadyPublished: true,
+    }
+    const wrapper = mountConfirmation(OPERATIONS.removeWorktreeWithBranch, {
+      consequence: CONSEQUENCES.removeWorktreeWithBranch, error,
+    })
+
+    expect(wrapper.get('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === error.message)).toHaveLength(0)
+  })
+
   it('hides the mainline picker for a single-parent commit', () => {
     const single: readonly MainlineCandidate[] = [{ index: 1, oid: parentSha, summary: rootCommit.summary }]
     expect(single.length).toBeLessThan(MAINLINE_PICKER_MINIMUM)
@@ -312,6 +324,20 @@ describe('useDestructiveConfirmation', () => {
     expect(confirmation.state.value?.error).toEqual({ code: 'history_edit_refused', message: 'the branch moved' })
     expect(confirmation.state.value?.pending).toBe(false)
     expect(confirmation.state.value?.consequence).toEqual(CONSEQUENCES.dropCommit)
+  })
+
+  it('does not trust a published marker on an external refusal', async () => {
+    previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: CONSEQUENCES.removeWorktreeWithBranch })
+    const confirmation = useDestructiveConfirmation(ref(REPO_PATH))
+    confirmation.onConfirmed(() => Promise.reject({
+      code: 'worktree', message: 'Unpublished refusal', alreadyPublished: true,
+    }))
+
+    confirmation.request(OPERATIONS.removeWorktreeWithBranch)
+    await flushPromises()
+    await confirmation.confirm()
+
+    expect(confirmation.state.value?.error).toEqual({ code: 'worktree', message: 'Unpublished refusal' })
   })
 
   it('re-previews a merge revert per mainline and ignores an out-of-order response', async () => {

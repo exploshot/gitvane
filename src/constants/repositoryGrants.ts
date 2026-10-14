@@ -1,10 +1,11 @@
 import { UI_LOCALE } from '@/constants/locale'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { pluralize } from '@/utils/pluralize'
 
 export const GRANT_DATE_FORMAT = { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' } as const
 
 export function formatGrantedAt(unixSeconds: number): string {
-  return new Intl.DateTimeFormat(UI_LOCALE, GRANT_DATE_FORMAT).format(new Date(unixSeconds * 1000))
+  return new Intl.DateTimeFormat(UI_LOCALE, GRANT_DATE_FORMAT).format(new Date(unixSeconds * MILLISECONDS_PER_SECOND))
 }
 
 export const REPOSITORY_GRANTS_COPY = {

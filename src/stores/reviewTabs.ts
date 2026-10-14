@@ -1,8 +1,9 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_RATE_LIMIT_MS_PER_SECOND, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -61,7 +62,7 @@ export interface ReviewTabState {
 function unavailableState(message: string): ReviewTabState['unavailable'] {
   if (!REVIEW_RATE_LIMIT_PATTERN.test(message)) return { kind: 'error' }
   const retry = REVIEW_RATE_LIMIT_RETRY_PATTERN.exec(message)
-  return { kind: 'rateLimited', retryAt: retry === null ? null : Date.now() + Number(retry[1]) * REVIEW_RATE_LIMIT_MS_PER_SECOND }
+  return { kind: 'rateLimited', retryAt: retry === null ? null : Date.now() + Number(retry[1]) * MILLISECONDS_PER_SECOND }
 }
 function retryAvailable(record: ReviewTabState): boolean {
   return record.unavailable?.kind !== 'rateLimited'

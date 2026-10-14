@@ -17,6 +17,7 @@ import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
@@ -108,7 +109,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
 function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
   return {
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
-    freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }, providerAccountId: 'account-1',
+    freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND) }, providerAccountId: 'account-1',
     needsFactRefresh: false, ...overrides,
   }
 }

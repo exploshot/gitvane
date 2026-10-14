@@ -1,4 +1,5 @@
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+
 import type { BranchRef, CommitNode, RefKind, Signature } from '@/types/generated/bindings'
 
 export const FIXTURE_NOW_MS = 1_700_000_000_000

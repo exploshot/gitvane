@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
+import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError } from '@/types/generated/bindings'
 
 const { openWorkdirFile, revealWorkdirFile } = vi.hoisted(() => ({
@@ -54,5 +58,19 @@ describe('useWorkdirFileOpener', () => {
 
     await opener.reveal(REPO_PATH, FILE_PATH)
     expect(opener.error.value).toEqual({ code: 'ipc', message: 'reveal bridge disconnected' })
+  })
+
+  it('publishes one opener failure from the action path', async () => {
+    setActivePinia(createPinia())
+    openWorkdirFile.mockResolvedValue({ status: 'error', error: refusal })
+    const opener = useWorkdirFileOpener(REPOSITORY_STATUS_COPY.heading)
+
+    await opener.open(REPO_PATH, FILE_PATH)
+
+    expect(opener.error.value).toEqual(refusal)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(refusal.code)
   })
 })

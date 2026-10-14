@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
@@ -13,7 +14,7 @@ import { refLabel, refTone } from '@/composables/useRefTone'
 import { COMMIT_HOVER, COMMIT_HOVER_COPY as copy, commitHovercardId } from '@/constants/commitHover'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { UI_LOCALE } from '@/constants/locale'
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
+
 
 const props = defineProps<{ commit: CommitNode; refs: readonly BranchRef[]; now: number; anchor: HTMLElement; issueId: string | null; focusOnOpen: boolean }>()
 const emit = defineEmits<{ dismiss: []; enter: []; leave: [event: MouseEvent | FocusEvent]; openIssue: [] }>()

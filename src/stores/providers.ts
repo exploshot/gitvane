@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
@@ -70,7 +71,7 @@ function pollDelay(status: ProviderSignInStatus): number {
     Math.max(seconds, PROVIDER_SIGN_IN_POLL.minimumSeconds),
     PROVIDER_SIGN_IN_POLL.maximumSeconds,
   )
-  return bounded * 1000
+  return bounded * MILLISECONDS_PER_SECOND
 }
 
 function pause(milliseconds: number): Promise<void> {

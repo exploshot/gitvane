@@ -1,5 +1,4 @@
 import { watch, type WatchSource } from 'vue';
-import { isSchedulerSaturated } from '@/utils/ipcError';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import type { IpcError } from '@/types/generated/bindings';
 
@@ -13,8 +12,7 @@ export interface ComponentFailureTarget {
 }
 
 export function schedulerFailureMessage(error: IpcError | null): string | null {
-  const message = error?.message ?? null
-  return isSchedulerSaturated(error) ? null : message
+  return error?.message ?? null
 }
 
 export function reportComponentFailure(tasks: BackgroundTasks, target: ComponentFailureTarget, message: string): void {

@@ -1,6 +1,5 @@
 import { computed, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
 import { useRepositoryStore } from '@/stores/repository';
 import { validateDiffFiles } from '@/composables/useDiffValidation';
 import { diffFilePath } from '@/composables/useDiffStats';
@@ -18,9 +17,6 @@ export function useSidebarComparison(store: ReturnType<typeof useRepositoryStore
   const comparisonLoading = ref(false)
   const comparisonLoaded = ref(false)
   const comparisonError = ref<string | null>(null)
-  useBackgroundStatusTask({ kind: 'component-progress', active: () => comparisonLoading.value,
-    repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.compareLoading,
-    identityKey: () => comparisonPath.value, failure: () => comparisonError.value })
   let comparisonGeneration = 0
   const comparisonRefs = computed(() => [...localBranches.value, ...store.remoteBranches, ...tags.value])
   const comparisonSelectedFile = computed(() => comparisonFiles.value.find(file => diffFilePath(file) === comparisonSelectedPath.value) ?? null)
@@ -46,11 +42,15 @@ export function useSidebarComparison(store: ReturnType<typeof useRepositoryStore
     comparisonFiles.value = []
     comparisonSelectedPath.value = null
     try {
-      const result = await store.getWorktreeWipDiff(path, target)
+      const result = await store.getWorktreeWipDiff(path, target,
+        () => generation === comparisonGeneration && comparisonPath.value === path)
       if (generation !== comparisonGeneration || comparisonPath.value !== path) return
       if (result.status === 'error') comparisonError.value = result.error.message
       else if (!await validateDiffFiles(result.data, () => generation === comparisonGeneration && comparisonPath.value === path)) {
-        if (generation === comparisonGeneration) comparisonError.value = SHELL_COPY.invalidDto
+        if (generation === comparisonGeneration) {
+          comparisonError.value = SHELL_COPY.invalidDto
+          store.recordWorktreeActionFailure({ code: 'validation', message: SHELL_COPY.invalidDto }, repoPath.value, path)
+        }
       } else if (generation === comparisonGeneration && comparisonPath.value === path) {
         comparisonFiles.value = result.data
         const first = result.data[0]
@@ -58,7 +58,10 @@ export function useSidebarComparison(store: ReturnType<typeof useRepositoryStore
         comparisonLoaded.value = true
       }
     } catch {
-      if (generation === comparisonGeneration) comparisonError.value = WORKTREE_COPY.failed
+      if (generation === comparisonGeneration) {
+        comparisonError.value = WORKTREE_COPY.failed
+        store.recordWorktreeActionFailure({ code: 'validation', message: WORKTREE_COPY.failed }, repoPath.value, path)
+      }
     } finally {
       if (generation === comparisonGeneration) comparisonLoading.value = false
     }

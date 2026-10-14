@@ -33,7 +33,6 @@ export const PR_INBOX_POLL = {
   minimumDelayMs: 0,
   floorMs: PROVIDER_POLL.floorMs,
   backoffMs: PROVIDER_POLL.backoffMs,
-  millisecondsPerSecond: PROVIDER_POLL.millisecondsPerSecond,
 } as const
 
 export const PR_INBOX_BUCKET_COPY: Record<PrInboxBucket, string> = {

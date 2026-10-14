@@ -9,7 +9,7 @@ use crate::sql::limits::{
     STACK_MAX_EDGES, STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES,
     STACK_MAX_STEPS_PER_OPERATION, STACK_PAUSES_MAX_JSON_BYTES, STACK_STEP_ACTION_MAX_JSON_BYTES,
 };
-use crate::sql::records::MAX_TEXT_FIELD_BYTES;
+use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
 use crate::sql::types::{
     CommitOid, RecordId, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
     StoredStackOperationKind, StoredStackOperationStateTag, StoredStackResolutionProvenance,
@@ -18,7 +18,6 @@ use crate::sql::types::{
 
 const EMPTY_FIELD: &str = "field must not be empty";
 const OVERSIZED_FIELD: &str = "field exceeds its stored budget";
-const CONTROL_CHARACTER_FIELD: &str = "field must not contain control characters";
 const TOO_MANY_NODES: &str = "stack node count exceeds limit";
 const TOO_MANY_EDGES: &str = "stack edge count exceeds limit";
 const TOO_MANY_BINDINGS: &str = "stack provider binding count exceeds limit";
@@ -94,12 +93,12 @@ pub struct StackProviderBindingDetails {
 
 impl StackProviderBindingDetails {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.account_id)?;
-        validate_text_field(&self.remote_repository_id)?;
+        validate_text_field(&self.account_id, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.remote_repository_id, MAX_TEXT_FIELD_BYTES)?;
         if let Some(source_repository_id) = &self.source_repository_id {
-            validate_text_field(source_repository_id)?;
+            validate_text_field(source_repository_id, MAX_TEXT_FIELD_BYTES)?;
         }
-        validate_text_field(&self.target_branch)?;
+        validate_text_field(&self.target_branch, MAX_TEXT_FIELD_BYTES)?;
         if self.change_request_number <= 0 {
             return Err(Error::Validation {
                 reason: format!("{NON_POSITIVE_CHANGE_REQUEST}: {}", self.change_request_number),
@@ -142,10 +141,10 @@ pub struct StackImportRecord {
 
 impl StackImportRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.location)?;
-        validate_text_field(&self.detected_format)?;
-        validate_text_field(&self.detected_version)?;
-        validate_text_field(&self.digest)?;
+        validate_text_field(&self.location, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.detected_format, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.detected_version, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.digest, MAX_TEXT_FIELD_BYTES)?;
         validate_non_negative_timestamp(self.imported_at_unix_ms)
     }
 }
@@ -172,21 +171,6 @@ pub struct StackWithImport {
     pub import: Option<StackImportRecord>,
 }
 
-fn validate_text_field(value: &str) -> Result<()> {
-    if value.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
-    }
-    if value.len() > MAX_TEXT_FIELD_BYTES {
-        return Err(Error::Validation {
-            reason: format!("{OVERSIZED_FIELD}: {} exceeds {MAX_TEXT_FIELD_BYTES}", value.len()),
-        });
-    }
-    if value.chars().any(char::is_control) {
-        return Err(Error::Validation { reason: CONTROL_CHARACTER_FIELD.to_string() });
-    }
-    Ok(())
-}
-
 fn validate_non_negative_timestamp(value: i64) -> Result<()> {
     if value < 0 {
         return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {value}") });
@@ -196,14 +180,14 @@ fn validate_non_negative_timestamp(value: i64) -> Result<()> {
 
 impl StackRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.id)?;
-        validate_text_field(&self.repository_identity)?;
-        validate_text_field(&self.trunk_branch)?;
+        validate_text_field(&self.id, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.repository_identity, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.trunk_branch, MAX_TEXT_FIELD_BYTES)?;
         if let Some(display_name) = &self.display_name {
             if display_name.trim().is_empty() {
                 return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
             }
-            validate_text_field(display_name)?;
+            validate_text_field(display_name, MAX_TEXT_FIELD_BYTES)?;
         }
         if self.schema_version <= 0 {
             return Err(Error::Validation {
@@ -226,7 +210,7 @@ impl StackRecord {
         let mut seen_branches = std::collections::HashSet::with_capacity(self.nodes.len());
         let mut binding_count = 0usize;
         for node in &self.nodes {
-            validate_text_field(&node.branch_name)?;
+            validate_text_field(&node.branch_name, MAX_TEXT_FIELD_BYTES)?;
             if !seen_branches.insert(node.branch_name.as_str()) {
                 return Err(Error::Validation {
                     reason: format!("{DUPLICATE_BRANCH}: {}", node.branch_name),
@@ -247,7 +231,7 @@ impl StackRecord {
 
         let mut frozen_branches = std::collections::HashSet::new();
         for branch_name in &self.frozen_branches {
-            validate_text_field(branch_name)?;
+            validate_text_field(branch_name, MAX_TEXT_FIELD_BYTES)?;
             if !seen_branches.contains(branch_name.as_str()) {
                 return Err(Error::Validation {
                     reason: format!("{UNKNOWN_FROZEN_BRANCH}: {branch_name}"),
@@ -263,7 +247,7 @@ impl StackRecord {
         let mut primary_parent_seen = std::collections::HashSet::with_capacity(self.edges.len());
         let mut children_with_edges = std::collections::HashSet::with_capacity(self.edges.len());
         for edge in &self.edges {
-            validate_text_field(&edge.parent_branch)?;
+            validate_text_field(&edge.parent_branch, MAX_TEXT_FIELD_BYTES)?;
             if edge.child_branch == edge.parent_branch {
                 return Err(Error::Validation { reason: SELF_REFERENTIAL_EDGE.to_string() });
             }
@@ -306,8 +290,8 @@ impl StackRecord {
         let mut seen_forks =
             std::collections::HashSet::with_capacity(self.native_chain_overrides.len());
         for override_record in &self.native_chain_overrides {
-            validate_text_field(&override_record.fork_branch)?;
-            validate_text_field(&override_record.native_child_branch)?;
+            validate_text_field(&override_record.fork_branch, MAX_TEXT_FIELD_BYTES)?;
+            validate_text_field(&override_record.native_child_branch, MAX_TEXT_FIELD_BYTES)?;
             if override_record.fork_branch == override_record.native_child_branch {
                 return Err(Error::Validation {
                     reason: SELF_REFERENTIAL_NATIVE_CHAIN_OVERRIDE.to_string(),
@@ -617,11 +601,11 @@ fn validate_merge_base_collapses(collapses: &[StoredStackMergeBaseCollapse]) -> 
     }
     let mut seen = std::collections::HashSet::with_capacity(collapses.len());
     for collapse in collapses {
-        validate_text_field(&collapse.branch_name)?;
-        validate_text_field(&collapse.fork_oid)?;
-        validate_text_field(&collapse.graph_merge_base_oid)?;
+        validate_text_field(&collapse.branch_name, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&collapse.fork_oid, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&collapse.graph_merge_base_oid, MAX_TEXT_FIELD_BYTES)?;
         if let Some(anchor) = &collapse.recovered_anchor_oid {
-            validate_text_field(anchor)?;
+            validate_text_field(anchor, MAX_TEXT_FIELD_BYTES)?;
         }
         if !seen.insert(collapse.branch_name.as_str()) {
             return Err(Error::Validation {
@@ -732,8 +716,8 @@ pub struct StackOperationRecord {
 
 impl StackOperationRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.stack_id)?;
-        validate_text_field(&self.repository_identity)?;
+        validate_text_field(&self.stack_id, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.repository_identity, MAX_TEXT_FIELD_BYTES)?;
         validate_non_negative_timestamp(self.created_at_unix_ms)?;
         validate_non_negative_timestamp(self.updated_at_unix_ms)?;
         self.state.validated()?;
@@ -756,7 +740,7 @@ pub(crate) fn validate_steps_from(
         });
     }
     for (offset, step) in steps.iter().enumerate() {
-        validate_text_field(&step.branch_name)?;
+        validate_text_field(&step.branch_name, MAX_TEXT_FIELD_BYTES)?;
         step.action.validated_for(operation_kind, &step.branch_name)?;
         validate_resolution_detail(step.resolution, step.resolution_detail)?;
         let expected = existing_steps

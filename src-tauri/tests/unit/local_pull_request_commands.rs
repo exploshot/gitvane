@@ -2,7 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use shared_types::{LocalPullRequestDiffRefusal, LocalPullRequestRevisionOid};
+use shared_types::{
+    LocalCommitOid, LocalPullRequestDiffRefusal, LocalPullRequestRevisionOid,
+    LocalPullRequestSource,
+};
 
 const ID: &str = "fixture";
 const TITLE: &str = "Fixture review";

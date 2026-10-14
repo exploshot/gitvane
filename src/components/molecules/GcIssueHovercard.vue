@@ -16,8 +16,8 @@ import { ISSUE_RELATION_SOURCE_IDS, REPOSITORY_ISSUES_COPY } from '@/constants/r
 
 import { useHovercardPlacement } from '@/composables/useHovercardPlacement'
 
-const props = defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: IssueHoverOutcome | null }>()
-const emit = defineEmits<{ open: [reference: { connectionId: string; issueId: string }]; dismiss: []; close: []; enter: []; leave: [event: MouseEvent | FocusEvent]; element: [element: HTMLElement | null] }>()
+const props = withDefaults(defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: IssueHoverOutcome | null; pinned?: boolean }>(), { pinned: false })
+const emit = defineEmits<{ open: [reference: { connectionId: string; issueId: string }]; dismiss: []; close: [restoreFocus?: boolean]; enter: []; leave: [event: MouseEvent | FocusEvent]; element: [element: HTMLElement | null] }>()
 const { panel, left, top, width, maximumHeight, ready, update } = useHovercardPlacement(() => props.target.anchor, () => emit('dismiss'))
 const issue = computed(() => props.outcome?.kind === 'found' ? props.outcome.issue : null)
 const issueReference = computed(() => issue.value === null ? props.target.reference : { connectionId: issue.value.connectionId, issueId: issue.value.issueId })
@@ -36,7 +36,7 @@ onBeforeUnmount(() => { emit('element', null) })
 </script>
 
 <template>
-  <GcPopover :label="copy.label" :aria-label="copy.label" :anchor="target.anchor" @element="panel = $event" @close="emit('close')"
+  <GcPopover :label="copy.label" :aria-label="copy.label" :anchor="target.anchor" @element="panel = $event" @close="emit('close', $event)"
       :id="id" :aria-busy="loading" data-issue-hovercard
       class="text-gc-12 text-tx focus-visible:outline focus-visible:outline-ac"
       :style="{ position: 'fixed', zIndex: ISSUE_HOVER.layer, left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${maximumHeight}px`, overflow: 'auto', overflowWrap: 'anywhere', visibility: ready ? 'visible' : 'hidden' }"
@@ -44,6 +44,7 @@ onBeforeUnmount(() => { emit('element', null) })
       <header class="flex items-center gap-gc-8 border-b border-bd px-gc-14 py-gc-10">
         <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-gc-6 bg-acbg font-semibold text-ac2" aria-hidden="true"><GcIssueTrackerAvatar :reference="issueReference" :asset="issue?.project.icon ?? null" :label="issue?.project.key ?? target.reference.issueId" /></span>
         <div class="min-w-0 flex-1"><strong class="text-ac2">{{ target.reference.issueId }}</strong><p v-if="issue" class="truncate text-gc-11 text-tx3">{{ issue.project.name }}</p></div>
+        <span v-if="pinned" data-hovercard-pin role="img" :aria-label="copy.pinned" class="text-ac2"><GcIcon name="pin" size="utility" /></span>
         <GcButton size="iconSmall" variant="mutedIcon" type="button" :aria-label="copy.close" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></GcButton>
       </header>
       <div v-if="issue && !loading" class="space-y-gc-12 p-gc-14">

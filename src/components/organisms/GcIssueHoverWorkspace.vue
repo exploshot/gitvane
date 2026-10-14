@@ -285,7 +285,7 @@ async function open(reference: IssueHoverReference): Promise<void> {
   <div class="issue-workspace">
     <div class="issue-workspace-content"><slot /></div>
     <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
-      :loading="hover.loading.value" :outcome="hover.outcome.value" @element="hover.card.value = $event"
+      :loading="hover.loading.value" :outcome="hover.outcome.value" :pinned="hover.pinned.value" @element="hover.card.value = $event"
       @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />
   </div>
 </template>

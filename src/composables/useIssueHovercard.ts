@@ -3,6 +3,8 @@ import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
 import type { ProviderIssue, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
 import { ISSUE_HOVER } from '@/constants/issueHover'
+import { COMMIT_HOVER } from '@/constants/commitHover'
+import { useHovercardTiming } from '@/composables/useHovercardTiming'
 
 import { isAnchorAvailable } from '@/composables/anchorVisibility'
 
@@ -20,26 +22,22 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   const visible = ref(false)
   const card = shallowRef<HTMLElement | null>(null)
   let generation = 0
-  let openTimer: ReturnType<typeof setTimeout> | null = null
-  let closeTimer: ReturnType<typeof setTimeout> | null = null
+  const timing = useHovercardTiming(ISSUE_HOVER.delayMs, ISSUE_HOVER.closeDelayMs, COMMIT_HOVER.pinAfterMs, dismiss)
   let observer: MutationObserver | null = null
-  function cancelClose(): void { if (closeTimer !== null) clearTimeout(closeTimer); closeTimer = null }
   function dismiss(): void {
     generation += 1
-    if (openTimer !== null) clearTimeout(openTimer)
-    openTimer = null
-    cancelClose()
+    timing.reset()
     observer?.disconnect(); observer = null
     visible.value = false; loading.value = false; outcome.value = null; target.value = null
     document.removeEventListener('keydown', keydown)
     document.removeEventListener('scroll', scroll, true)
   }
-  function close(): void {
+  function close(restoreFocus = true): void {
     const anchor = target.value?.anchor
     const focused = document.activeElement
     const restore = focused !== null && card.value?.contains(focused)
     dismiss()
-    if (restore && anchor !== undefined && isAnchorAvailable(anchor)) anchor.focus()
+    if (restoreFocus && restore && anchor !== undefined && isAnchorAvailable(anchor)) anchor.focus()
   }
   function keydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') close()
@@ -47,16 +45,15 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   function scroll(event: Event): void {
     if (!(event.target instanceof Node) || !card.value?.contains(event.target)) dismiss()
   }
-  function enter(reference: IssueHoverReference, anchor: HTMLElement): void {
-    cancelClose()
+  function enter(reference: IssueHoverReference, anchor: HTMLElement, pointer = true): void {
+    timing.cancelClose()
     const nested = card.value?.contains(anchor) === true && target.value !== null
     const stableAnchor = nested && target.value !== null ? target.value.anchor : anchor
     if (target.value?.reference.connectionId === reference.connectionId && target.value.reference.issueId === reference.issueId
-      && (target.value.anchor === anchor || nested)) return
+      && (target.value.anchor === anchor || nested)) { if (visible.value && pointer) timing.resumePin(); return }
     if (nested) {
       generation += 1
-      if (openTimer !== null) clearTimeout(openTimer)
-      openTimer = null
+      timing.cancelOpen()
     } else dismiss()
     if (!isAnchorAvailable(stableAnchor)) return
     const request = { reference: { connectionId: reference.connectionId, issueId: reference.issueId,
@@ -75,9 +72,9 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     })
     if (!nested) observer?.observe(document.body, { childList: true, characterData: true, subtree: true,
       attributes: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'inert'] })
-    openTimer = setTimeout(async () => {
-      openTimer = null
+    timing.scheduleOpen(async () => {
       if (!current()) { if (token === generation) dismiss(); return }
+      if (!nested) timing.opened(stableAnchor, pointer)
       visible.value = true; if (!nested) loading.value = true
       try {
         const result = await fetchIssue(request.reference)
@@ -93,15 +90,14 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
           outcome.value = { kind: 'unavailable', ...request.reference, reason: 'network' }
         }
       } finally { if (current()) loading.value = false }
-    }, ISSUE_HOVER.delayMs)
+    })
   }
   function leave(event: MouseEvent | FocusEvent): void {
     const related = event.relatedTarget
     const focused = document.activeElement
     if (event instanceof MouseEvent && focused !== null && (target.value?.anchor.contains(focused) || card.value?.contains(focused))) return
     if (related instanceof Node && (target.value?.anchor.contains(related) || card.value?.contains(related))) return
-    cancelClose()
-    closeTimer = setTimeout(dismiss, ISSUE_HOVER.closeDelayMs)
+    timing.scheduleClose()
   }
   function focusCard(event: KeyboardEvent): void {
     if (event.key === 'ArrowDown' && visible.value && card.value !== null) {
@@ -110,5 +106,5 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   }
   watch(context, dismiss, { flush: 'sync' })
   onScopeDispose(dismiss)
-  return { id, target, outcome, loading, visible, card, enter, leave, cardEnter: cancelClose, dismiss, close, focusCard }
+  return { id, target, outcome, loading, visible, pinned: timing.pinned, card, enter, leave, cardEnter: timing.cancelClose, dismiss, close, focusCard }
 }

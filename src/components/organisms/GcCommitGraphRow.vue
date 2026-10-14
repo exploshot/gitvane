@@ -50,7 +50,7 @@ const props = withDefaults(defineProps<{
 })
 const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
-  commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; commitCardFocus: [anchor: HTMLElement]; issueHover: []
+  commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null, pointer: boolean]; commitCardFocus: [anchor: HTMLElement]
   failure: [message: string, source: string, key: string]
 }>()
 const isCurrent = computed(() => props.current ?? props.selected)
@@ -229,7 +229,7 @@ function onRowClick(event: MouseEvent): void {
 }
 
 function onCommitEnter(event: Event): void {
-  if (event.currentTarget instanceof HTMLElement) emit('commitHover', event.currentTarget)
+  if (event.currentTarget instanceof HTMLElement) emit('commitHover', event.currentTarget, event.type === 'mouseenter')
 }
 function onCommitCardKeydown(event: KeyboardEvent): void {
   const next = triggerRef.value ?? issueText.value?.firstPill()
@@ -359,7 +359,7 @@ function onAct(entry: GraphRefEntry): void {
   else if (entry.action === 'openWorktree') emit('openRefWorktree', request)
 }
 
-watch(menuOpen, open => { if (open) { issueText.value?.dismiss(); emit('commitHover', null) } })
+watch(menuOpen, open => { if (open) { issueText.value?.dismiss(); emit('commitHover', null, false) } })
 watch(identity, () => closeMenu())
 watch(() => props.activeRefSha, sha => { if (sha !== undefined && sha !== props.commit.sha) closeMenu() })
 onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() })
@@ -386,7 +386,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     <span role="gridcell" aria-colindex="2" :aria-colspan="GRAPH_COLUMN_IDS.length - 1" class="row-start-1 col-start-2 -col-end-1 grid h-full min-w-0 items-center" :style="{ gridTemplateColumns: selectionTemplate }">
       <GcButton unstyled v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
         ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="isCurrent ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
-        @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)" @keydown="onCommitCardKeydown"
+        @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null, true)" @blur="emit('commitHover', null, false)" @keydown="onCommitCardKeydown"
         class="row-start-1 col-start-1 -col-end-1 grid h-full w-full items-center text-left focus-visible:outline focus-visible:outline-ac"
         :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
         <span aria-hidden="true" />
@@ -395,7 +395,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         <span data-graph-column="when" :class="widths.when === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx3">{{ when }}</span>
         <span data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5"><GcOidToken :oid="commit.sha" mode="compact" /></span>
       </GcButton>
-      <GcIssueText ref="issueText" :text="commit.summary" :pill-tabindex="-1" :class="selected ? 'font-semibold' : 'font-medium'" @chip-enter="emit('issueHover')" @keydown="onIssueKeydown"
+      <GcIssueText ref="issueText" :text="commit.summary" :pill-tabindex="-1" :class="selected ? 'font-semibold' : 'font-medium'" @keydown="onIssueKeydown"
         class="pointer-events-none relative z-10 col-start-2 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />
     </span>
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"

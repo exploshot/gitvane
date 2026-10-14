@@ -7,8 +7,10 @@ import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcCommitGraphRow from '@/components/organisms/GcCommitGraphRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
+import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import { childCommit, FIXTURE_NOW_MS, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useRepositoryStore } from '@/stores/repository'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { ISSUE_HOVER } from '@/constants/issueHover'
@@ -415,7 +417,7 @@ describe('workspace issue integration', () => {
     expect(cardText).toContain('NGG-1')
     expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
     await wrapper.get('.issue-pill').trigger('mouseenter'); await flushPromises()
-    expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
+    expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
     expect(document.querySelectorAll('[data-issue-hovercard]')).toHaveLength(1)
     expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
@@ -429,6 +431,46 @@ describe('workspace issue integration', () => {
     await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
     expect(document.querySelector('[data-commit-hovercard]')).toBeNull()
     expect(document.querySelectorAll('[data-issue-hovercard]')).toHaveLength(1)
+  })
+  it('replaces a pinned graph card when an issue opens in the commit detail panel', async () => {
+    const commit = { ...childCommit, summary: 'Fix NGG-1' }
+    useRepositoryStore().$patch({ commitGraph: [commit], selectedSha: commit.sha })
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' },
+      global: { stubs: { GcCommitGraphCanvas: true } },
+      slots: { default: () => h('div', [
+        h(GcCommitGraphList, { commits: [commit], layout: [{ sha: commit.sha, row: 0, lane: 0, edges: [] }],
+          refsBySha: new Map(), selectedSha: commit.sha, now: FIXTURE_NOW_MS }),
+        h(GcCommitDetailPanel, { now: FIXTURE_NOW_MS }),
+      ]) } })
+    await flushPromises()
+    const row = wrapper.get('[data-commit-row-select]')
+    const issue = wrapper.getComponent(GcCommitDetailPanel).get('.issue-pill')
+    await row.trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs + COMMIT_HOVER.pinAfterMs)
+    await flushPromises()
+    expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
+    expect(document.querySelector('[data-commit-hovercard] [data-hovercard-pin]')).not.toBeNull()
+    await row.trigger('mouseleave')
+    await issue.trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs - 1)
+    expect(document.querySelectorAll('[data-commit-hovercard]')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+    const cards = document.querySelectorAll('[data-commit-hovercard], [data-issue-hovercard]')
+    expect(cards.length).toBeGreaterThan(0)
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.hasAttribute('data-issue-hovercard')).toBe(true)
+    await vi.advanceTimersByTimeAsync(COMMIT_HOVER.pinAfterMs)
+    await flushPromises()
+    expect(document.querySelector('[data-issue-hovercard] [data-hovercard-pin]')).not.toBeNull()
+    await issue.trigger('mouseleave')
+    await row.trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(COMMIT_HOVER.delayMs)
+    await flushPromises()
+    const replacement = document.querySelectorAll('[data-commit-hovercard], [data-issue-hovercard]')
+    expect(replacement.length).toBeGreaterThan(0)
+    expect(replacement).toHaveLength(1)
+    expect(replacement[0]?.hasAttribute('data-commit-hovercard')).toBe(true)
   })
 })
 

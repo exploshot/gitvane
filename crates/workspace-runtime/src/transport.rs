@@ -1,6 +1,8 @@
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::mutations::MutationAdmission;
-use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use crate::repository_scope::{
+    RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
+};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
@@ -102,15 +104,8 @@ pub async fn execute_guarded_transport(
     request: TransportRequest,
 ) -> Result<TransportResult, Error> {
     let TransportRequest { path, operation, job, environment } = request;
-    let admission = Arc::new(scope.admit(&path)?);
-    let admission_scope = Arc::clone(&scope);
-    let admitted = Arc::clone(&admission);
-    scheduler
-        .run(GitOperationKind::Read, None, None, move |_| {
-            admission_scope.validate_repository_admission(&admitted)?;
-            Ok(())
-        })
-        .await?;
+    let admission =
+        admit_and_validate_scheduled_repository(Arc::clone(&scope), scheduler, &path).await?;
     execute_admitted_guarded_transport(
         TransportAuthority::new(scope, admission, credentials),
         scheduler,

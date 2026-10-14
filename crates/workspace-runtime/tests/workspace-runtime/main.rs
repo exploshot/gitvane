@@ -128,6 +128,8 @@ mod remote_job_control;
 mod remote_transport_contract;
 #[path = "../remote_watch.rs"]
 mod remote_watch;
+#[path = "../repository_admission_schedule.rs"]
+mod repository_admission_schedule;
 #[path = "../repository_admission_worktrees.rs"]
 mod repository_admission_worktrees;
 #[path = "../repository_insights.rs"]

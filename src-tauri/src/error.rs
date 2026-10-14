@@ -290,6 +290,7 @@ macro_rules! define_ipc_error_codes {
         fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
             match err {
                 shared_errors::Error::Dispatch { source, .. } => ipc_error_code(source),
+                shared_errors::Error::PrimaryCleanup { primary, .. } => ipc_error_code(primary),
                 $($pattern => IpcErrorCode::$ipc,)+
             }
         }

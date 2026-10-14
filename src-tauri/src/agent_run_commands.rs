@@ -41,7 +41,7 @@ const CLAUDE_PROGRAM: &str = "claude";
 const PATH_ENVIRONMENT: &str = "PATH";
 const EXECUTABLE_BITS: u32 = 0o111;
 
-#[derive(serde::Serialize, specta::Type)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentEnvironmentStatus {
     configured: bool,

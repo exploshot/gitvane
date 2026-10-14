@@ -71,7 +71,7 @@ pub fn submit_review_output(result: SubmitReviewDraftReceipt) -> Result<Output, 
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LocalReviewRecord {
     id: String,

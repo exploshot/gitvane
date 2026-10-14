@@ -51,6 +51,8 @@ use crate::repository_watch::{
 };
 
 const APPLICATION_NAME: &str = "GitVane";
+const OPEN_WORKDIR_FILE_JOB: &str = "open-workdir-file";
+const REVEAL_WORKDIR_FILE_JOB: &str = "reveal-workdir-file";
 const REPOSITORY_PICKER_TITLE: &str = "Open repository";
 const CLONE_DESTINATION_PICKER_TITLE: &str = "Choose clone parent folder";
 const REPOSITORY_PICKER_CHANNEL_CLOSED: &str = "the directory chooser closed without a result";
@@ -337,6 +339,7 @@ pub async fn get_repository_change_token(
 pub async fn get_worktree_wip_diff(
     repo_path: String,
     target_ref: String,
+    job: JobId,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -346,7 +349,7 @@ pub async fn get_worktree_wip_diff(
         repo_path,
         ReadOperation::WorktreeWipDiff { target_ref },
         ReadServices::default(),
-        None,
+        Some(job),
     )
     .await?
     .into_diff()
@@ -620,22 +623,36 @@ pub async fn ignore_file(
 #[tauri::command]
 #[specta::specta]
 pub async fn open_workdir_file(repo_path: String, path: String) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        workspace_runtime::workdir_files::open_workdir_file(&repo_path, &path, |target| {
-            tauri_plugin_opener::open_path(target, None::<&str>)
-        })
-    })
+    let request_path = path.clone();
+    dispatch::run_repository_request_operation(
+        repo_path.clone(),
+        GitOperationKind::Read,
+        OPEN_WORKDIR_FILE_JOB,
+        &request_path,
+        move || {
+            workspace_runtime::workdir_files::open_workdir_file(&repo_path, &path, |target| {
+                tauri_plugin_opener::open_path(target, None::<&str>)
+            })
+        },
+    )
     .await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn reveal_workdir_file(repo_path: String, path: String) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        workspace_runtime::workdir_files::reveal_workdir_file(&repo_path, &path, |target| {
-            tauri_plugin_opener::reveal_item_in_dir(target)
-        })
-    })
+    let request_path = path.clone();
+    dispatch::run_repository_request_operation(
+        repo_path.clone(),
+        GitOperationKind::Read,
+        REVEAL_WORKDIR_FILE_JOB,
+        &request_path,
+        move || {
+            workspace_runtime::workdir_files::reveal_workdir_file(&repo_path, &path, |target| {
+                tauri_plugin_opener::reveal_item_in_dir(target)
+            })
+        },
+    )
     .await
 }
 
@@ -1588,7 +1605,7 @@ pub async fn delete_remote_branch(
     .map_err(IpcError::from)
 }
 
-#[derive(serde::Serialize, specta::Type)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeViewRead {
     pub state: Option<shared_types::WorktreeViewState>,
@@ -2203,7 +2220,7 @@ pub async fn drop_stash(
     .map_err(IpcError::from)
 }
 
-#[derive(serde::Serialize, specta::Type)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryGrantView {
     pub identity: String,
@@ -2213,7 +2230,7 @@ pub struct RepositoryGrantView {
     pub identity_changed: bool,
 }
 
-#[derive(serde::Serialize, specta::Type)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryGrantList {
     pub grants: Vec<RepositoryGrantView>,

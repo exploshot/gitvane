@@ -64,13 +64,13 @@ const BROWSER_LAUNCHER: &str = "open";
 #[cfg(not(target_os = "macos"))]
 const BROWSER_LAUNCHER: &str = "xdg-open";
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct LinkedAccountMutation {
     #[serde(skip)]
     linked: LinkedAccount,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct ReviewTabLinkMutation {
     #[serde(skip)]
     outcome: store::RepositoryProviderLinkOutcome,

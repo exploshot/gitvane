@@ -2,11 +2,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useStacksStore } from '@/stores/stacks'
 import type { DiffFile, DiffFileSummary, IpcError, Result, Stack, StackProviderProjection } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listDiffFiles: vi.fn(),
+  getJobProgress: vi.fn(),
   getWorktreeWipDiff: vi.fn(),
   getStackProviderProjection: vi.fn(),
 }))
@@ -26,7 +29,27 @@ describe('repository pane read actions', () => {
     const result = await useRepositoryStore().listDiffFiles('/repo', { kind: 'indexToHead' })
 
     expect(result).toBe(response)
-    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'indexToHead' }, null)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'indexToHead' }, expect.objectContaining({ queryKey: expect.any(String) }))
+  })
+
+  it('shows diff summary progress while the Background job is pending', async () => {
+    let complete!: (result: Result<DiffFileSummary[], IpcError>) => void
+    commands.listDiffFiles.mockReturnValue(new Promise<Result<DiffFileSummary[], IpcError>>(resolve => {
+      complete = resolve
+    }))
+    commands.getJobProgress.mockImplementation(async job => ({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+    } }))
+    const request = useRepositoryStore().listDiffFiles('/repo', { kind: 'indexToHead' })
+    await vi.waitFor(() => expect(commands.listDiffFiles).toHaveBeenCalledOnce())
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+    await vi.waitFor(() => expect(tasks.tasks.find(task => task.kind === 'diff')?.progress)
+      .toEqual({ completed: 1, total: 2 }), { interval: BACKGROUND_TASK_JOB_POLL_MS })
+    expect(commands.getJobProgress).toHaveBeenCalled()
+    complete({ status: 'ok', data: [] })
+    await request
+    expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(0)
   })
 
   it('forwards worktree WIP reads through the repository store', async () => {
@@ -36,7 +59,33 @@ describe('repository pane read actions', () => {
     const result = await useRepositoryStore().getWorktreeWipDiff('/repo-linked', 'main')
 
     expect(result).toBe(response)
-    expect(commands.getWorktreeWipDiff).toHaveBeenCalledWith('/repo-linked', 'main')
+    expect(commands.getWorktreeWipDiff).toHaveBeenCalledWith('/repo-linked', 'main',
+      expect.objectContaining({ queryKey: expect.any(String), sequence: expect.any(Number) }))
+  })
+
+  it('keeps the WIP diff job in Background jobs until its IPC result completes', async () => {
+    let complete!: (result: Result<DiffFile[], IpcError>) => void
+    commands.getWorktreeWipDiff.mockReturnValue(new Promise<Result<DiffFile[], IpcError>>(resolve => {
+      complete = resolve
+    }))
+    commands.getJobProgress.mockImplementation(async job => ({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null,
+    } }))
+    const request = useRepositoryStore().getWorktreeWipDiff('/repo-linked', 'main')
+    await vi.waitFor(() => expect(commands.getWorktreeWipDiff).toHaveBeenCalledOnce())
+    const job = commands.getWorktreeWipDiff.mock.calls[0]?.[2]
+    expect(job).toEqual({ queryKey: expect.any(String), sequence: expect.any(Number) })
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.filter(task => task.job?.queryKey === job.queryKey
+      && task.job.sequence === job.sequence)).toHaveLength(1)
+    await vi.waitFor(() => expect(tasks.running.filter(task => task.job?.queryKey === job.queryKey
+      && task.job.sequence === job.sequence)).toHaveLength(1),
+    { interval: BACKGROUND_TASK_JOB_POLL_MS })
+    expect(commands.getJobProgress).toHaveBeenCalledWith(job)
+    complete({ status: 'ok', data: [] })
+    await request
+    expect(tasks.tasks.filter(task => task.job?.queryKey === job.queryKey
+      && task.job.sequence === job.sequence)).toHaveLength(0)
   })
 
   it('forwards stack provider projection reads through the stacks store', async () => {

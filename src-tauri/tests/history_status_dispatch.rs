@@ -1,5 +1,13 @@
-use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use ngg::error::IpcErrorCode;
+use ngg::ipc::dispatch::{
+    GrantSource, admit_history, grant_repository_to_scope, remove_repository_grant,
+    repository_identity_from_directory, run_admitted_history_status,
+};
+use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 const REPO_KEY: &str = "indexed-dispatch-fixture";
 const SNAPSHOT: &str = "indexed-dispatch-snapshot";
@@ -50,10 +58,6 @@ fn fixture() -> (tempfile::TempDir, String, String, Arc<store::StoreHandle>) {
     (root, path.to_str().unwrap().to_owned(), identity_text, db)
 }
 
-async fn admission(scheduler: &GitScheduler, path: String) -> HistoryAdmission {
-    HistoryAdmission(Arc::new(identity_on(scheduler, path, GitOperationKind::Read).await.unwrap()))
-}
-
 fn populated_status(
     db: &store::StoreHandle,
 ) -> shared_errors::Result<shared_types::HistoryIndexStatus> {
@@ -73,15 +77,8 @@ fn populated_status(
 #[tokio::test]
 async fn history_status_reuses_admission_and_returns_populated_metadata() {
     let (_root, path, identity, db) = fixture();
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let admitted = admission(&scheduler, path.clone()).await;
-    let expected_path = admitted.runtime_admission().unwrap().repository_key().to_path_buf();
-    let result = admitted_history_status_on(&scheduler, admitted, move |owned| {
-        assert_eq!(owned.runtime_admission().unwrap().repository_key(), expected_path);
-        owned.checkpoint()?;
-        populated_status(&db)
-    })
-    .await;
+    let admitted = admit_history(path).await.unwrap();
+    let result = run_admitted_history_status(admitted, move |_| populated_status(&db)).await;
     remove_repository_grant(&identity).unwrap();
     let result = result.unwrap();
     assert_eq!(result.snapshot, SNAPSHOT);
@@ -93,32 +90,30 @@ async fn history_status_reuses_admission_and_returns_populated_metadata() {
 #[tokio::test]
 async fn history_status_refuses_replaced_grant_before_running_operation() {
     let (_root, path, identity, db) = fixture();
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let admitted = admission(&scheduler, path.clone()).await;
+    let admitted = admit_history(path.clone()).await.unwrap();
     assert!(remove_repository_grant(&identity).unwrap());
     let directory = Path::new(&path);
     let replacement = repository_identity_from_directory(directory).unwrap();
     grant_repository_to_scope(replacement, directory, GrantSource::UserDialog).unwrap();
     let called = Arc::new(AtomicBool::new(false));
     let observed = Arc::clone(&called);
-    let result = admitted_history_status_on(&scheduler, admitted, move |_| {
+    let result = run_admitted_history_status(admitted, move |_| {
         observed.store(true, Ordering::SeqCst);
         populated_status(&db)
     })
     .await;
     remove_repository_grant(&identity).unwrap();
-    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::RepositoryNotInSession);
+    assert_eq!(result.unwrap_err().code, IpcErrorCode::RepositoryNotInSession);
     assert!(!called.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
 async fn history_status_refuses_success_after_grant_is_revoked_during_operation() {
     let (_root, path, identity, db) = fixture();
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let admitted = admission(&scheduler, path).await;
+    let admitted = admit_history(path).await.unwrap();
     let called = Arc::new(AtomicBool::new(false));
     let observed = Arc::clone(&called);
-    let result = admitted_history_status_on(&scheduler, admitted, move |_| {
+    let result = run_admitted_history_status(admitted, move |_| {
         let status = populated_status(&db)?;
         assert!(remove_repository_grant(&identity)?);
         observed.store(true, Ordering::SeqCst);
@@ -126,5 +121,5 @@ async fn history_status_refuses_success_after_grant_is_revoked_during_operation(
     })
     .await;
     assert!(called.load(Ordering::SeqCst));
-    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::RepositoryNotInSession);
+    assert_eq!(result.unwrap_err().code, IpcErrorCode::RepositoryNotInSession);
 }

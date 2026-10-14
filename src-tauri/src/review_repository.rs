@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::Serialize;
 use shared_errors::{Error, ReviewRepositoryRejection};
-use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
+use shared_types::{JobId, ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
 use tauri::ipc::Channel;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 use workspace_runtime::review_precompute::ReviewPrecomputeCancellation;
@@ -14,10 +15,23 @@ use crate::ipc::dispatch::managed_review::{
     prepare_review_sandbox, run_review_sandbox,
 };
 use crate::ipc::dispatch::{
-    GitOperationKind, JobContext, admitted_worktree_for_common_directory, repository_scope,
-    scheduler,
+    GitOperationKind, JobContext, admitted_worktree_for_common_directory, repository_request_job,
+    repository_scope, scheduler,
 };
 pub(crate) use gitvane_core::review_analysis::managed_review_identity as managed_identity;
+pub const REVIEW_REPOSITORY_JOB_KIND: GitOperationKind = GitOperationKind::BackgroundRead;
+pub const REVIEW_REVALIDATION_JOB_KIND: GitOperationKind = GitOperationKind::Read;
+const REVIEW_ANALYSIS_JOB: &str = "review-analysis";
+const REVIEW_ANALYZED_JOB: &str = "review-analyzed";
+const REVIEW_REVALIDATION_JOB: &str = "review-revalidation";
+
+pub fn review_operation_job<T: Serialize>(
+    name: &str,
+    repository: &Path,
+    request: &T,
+) -> Result<JobId, IpcError> {
+    repository_request_job(name, repository, request)
+}
 
 #[cfg(debug_assertions)]
 pub type PreparationDriver = dyn Fn(
@@ -287,19 +301,53 @@ impl ResolvedReviewRepository {
         }
     }
 
-    pub(crate) async fn run<T: serde::Serialize + Send + 'static>(
+    #[track_caller]
+    pub(crate) async fn run<T: serde::Serialize + Clone + Send + 'static>(
         self: &Arc<Self>,
+        request: &impl Serialize,
         operation: impl FnOnce(&Path) -> shared_errors::Result<T> + Send + 'static,
     ) -> Result<T, IpcError> {
-        self.run_checked(false, move |path, _| operation(path)).await
+        self.run_checked(
+            REVIEW_REPOSITORY_JOB_KIND,
+            REVIEW_ANALYSIS_JOB,
+            request,
+            false,
+            move |path, _| operation(path),
+        )
+        .await
     }
 
-    pub(crate) async fn analyzed(self: &Arc<Self>) -> Result<(), IpcError> {
-        self.run_checked(true, |_, _| Ok(())).await
-    }
-
-    async fn run_checked<T: serde::Serialize + Send + 'static>(
+    #[track_caller]
+    pub(crate) async fn analyzed(
         self: &Arc<Self>,
+        request: &impl Serialize,
+    ) -> Result<(), IpcError> {
+        self.run_checked(REVIEW_REPOSITORY_JOB_KIND, REVIEW_ANALYZED_JOB, request, true, |_, _| {
+            Ok(())
+        })
+        .await
+    }
+
+    pub(crate) async fn validate(
+        self: &Arc<Self>,
+        request: &impl Serialize,
+    ) -> Result<(), IpcError> {
+        self.run_checked(
+            REVIEW_REVALIDATION_JOB_KIND,
+            REVIEW_REVALIDATION_JOB,
+            request,
+            false,
+            |_, _| Ok(()),
+        )
+        .await
+    }
+
+    #[track_caller]
+    async fn run_checked<T: serde::Serialize + Clone + Send + 'static>(
+        self: &Arc<Self>,
+        kind: GitOperationKind,
+        name: &str,
+        request: &impl Serialize,
         successful_analysis: bool,
         operation: impl FnOnce(&Path, &JobContext) -> shared_errors::Result<T> + Send + 'static,
     ) -> Result<T, IpcError> {
@@ -308,8 +356,10 @@ impl ResolvedReviewRepository {
             Self::Linked { admission, .. } => admission.common().to_path_buf(),
             Self::Managed { lease, .. } => lease.path().to_path_buf(),
         };
+        let mut job = review_operation_job(name, &repository_key, request)?;
+        job.query_key = format!("{}:{}", job.query_key, job.sequence);
         scheduler()?
-            .run(GitOperationKind::Read, Some(repository_key), None, move |context| {
+            .run(kind, Some(repository_key.clone()), Some(job), move |context| {
                 context.checkpoint()?;
                 let result = match repository.as_ref() {
                     Self::Linked { admission, .. } => {

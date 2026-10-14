@@ -39,11 +39,25 @@ impl GitScheduler {
 
     pub async fn run_read_async<T, F, Fut>(&self, job: JobId, operation: F) -> Result<T, Error>
     where
-        T: Serialize,
-        F: FnOnce(JobContext) -> Fut,
-        Fut: std::future::Future<Output = Result<T, Error>>,
+        T: Serialize + Clone + Send + 'static,
+        F: FnOnce(JobContext) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
         self.0.run_read_async(job, operation).await
+    }
+
+    pub async fn run_read_async_scoped<T, F, Fut>(
+        &self,
+        job: JobId,
+        repository: PathBuf,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Clone + Send + 'static,
+        F: FnOnce(JobContext) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        self.0.run_read_async_scoped(job, repository, operation).await
     }
 
     pub async fn run_read_in_lane(
@@ -124,7 +138,7 @@ impl GitScheduler {
         operation: F,
     ) -> Result<T, IpcError>
     where
-        T: Serialize + Send + 'static,
+        T: Serialize + Clone + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
         self.0.run(kind, repository, job, operation).await.map_err(IpcError::from)
@@ -138,7 +152,7 @@ impl GitScheduler {
         operation: F,
     ) -> Result<T, IpcError>
     where
-        T: Serialize + Send + 'static,
+        T: Serialize + Clone + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
         self.0.run_mutation(interruption, repository, job, operation).await.map_err(IpcError::from)

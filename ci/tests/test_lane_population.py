@@ -710,6 +710,16 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('test-review-integration: gate-lock-acquire', makefile)
         self.assertIn('review-integration-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
 
+    def test_review_scale_lane_runs_measurement_with_population_guard(self):
+        body = self.lane('reviewScaleTests')
+        self.assertIn('LANE_POPULATION_EXPECTED_TEST_COUNT, REVIEW_SCALE_TEST_COUNT', body)
+        self.assertIn("'--test', 'analysis_scale'", body)
+        self.assertNotIn("'--ignored'", body)
+        self.assertIn('records_authoritative_diff_for_bounded_review_inventory', body)
+        makefile = (ROOT / 'Makefile').read_text()
+        self.assertIn('test-review-scale: gate-lock-acquire', makefile)
+        self.assertIn('review-scale-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
+
     def test_repository_lease_lane_executes_one_populated_feature_harness(self):
         body = self.lane('repositoryLeaseTests')
         self.assertEqual(body.count('.withExec('), 1)

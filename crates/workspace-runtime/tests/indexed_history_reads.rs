@@ -631,9 +631,12 @@ async fn non_head_pin_rows_arrive_during_indexing_and_pin_change_keeps_the_histo
         assert!(first.layout_pending || first.layout.len() == 8);
         let heavy = tokio::time::timeout(
             Duration::from_secs(2),
-            fixture
-                .scheduler
-                .run(GitOperationKind::HeavyRead, Some(common.clone()), None, |_| Ok(1_u32)),
+            fixture.scheduler.run(
+                GitOperationKind::HeavyRead,
+                Some(common.clone()),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                |_| Ok(1_u32),
+            ),
         )
         .await
         .expect("pin worker must leave heavy reads available")

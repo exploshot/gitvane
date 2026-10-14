@@ -1,4 +1,5 @@
-use super::*;
+use ngg::ipc::dispatch::{GrantSource, RepositoryScope, repository_identity_from_directory};
+use std::path::{Path, PathBuf};
 
 const BROKEN_DIRECTORY: &str = "broken";
 const UNMATCHED_COMMON_DIRECTORY: &str = "unmatched/.git";
@@ -51,7 +52,7 @@ fn a_grant_whose_repository_vanished_does_not_hide_the_remaining_worktrees() {
         "the vanished grant must refuse as a stale grant: {refusal:?}"
     );
 
-    let resolved = admitted_worktree_in_scope(&scope, &common);
+    let resolved = scope.admitted_worktree_for_common_directory(&common);
 
     assert_eq!(resolved.unwrap(), surviving);
 }
@@ -80,7 +81,7 @@ fn an_unavailable_repository_surfaces_only_when_no_admitted_worktree_matches() {
     let common = git_engine::repository_identity(surviving.to_str().unwrap()).unwrap();
     let broken_common = scope.granted_common_for_path(&broken).unwrap().unwrap();
 
-    let resolved = admitted_worktree_in_scope(&scope, &common);
+    let resolved = scope.admitted_worktree_for_common_directory(&common);
 
     assert_eq!(
         resolved.unwrap(),
@@ -88,7 +89,7 @@ fn an_unavailable_repository_surfaces_only_when_no_admitted_worktree_matches() {
         "an unreadable grant must not fail the lookup of another admitted repository"
     );
 
-    let unavailable = admitted_worktree_in_scope(&scope, &broken_common);
+    let unavailable = scope.admitted_worktree_for_common_directory(&broken_common);
 
     assert!(
         matches!(&unavailable, Err(error) if shared_errors::is_repository_unavailable_code(error.code())),
@@ -96,7 +97,7 @@ fn an_unavailable_repository_surfaces_only_when_no_admitted_worktree_matches() {
     );
 
     let unmatched = root.path().join(UNMATCHED_COMMON_DIRECTORY);
-    let missing = admitted_worktree_in_scope(&scope, &unmatched);
+    let missing = scope.admitted_worktree_for_common_directory(&unmatched);
 
     assert!(
         matches!(&missing, Err(shared_errors::Error::RepositoryNotInSession { .. })),

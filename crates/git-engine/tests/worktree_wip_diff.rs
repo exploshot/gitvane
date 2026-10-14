@@ -1,5 +1,6 @@
 use crate::common;
 
+use std::cell::RefCell;
 use std::path::Path;
 
 use common::{commit_all, test_signature, write_file};
@@ -12,6 +13,7 @@ const UNCOMMITTED_ONLY: &str = "uncommitted.txt";
 const OVERLAP: &str = "overlap.txt";
 const STAGED_ONLY: &str = "staged.txt";
 const EXPECTED_FILES: usize = 4;
+const EXPECTED_PROGRESS_UNITS: u32 = 8;
 
 fn stage(repository: &Repository, paths: &[&str]) {
     let mut index = repository.index().unwrap();
@@ -54,9 +56,24 @@ fn worktree_wip_diff_unions_commits_staged_unstaged_and_untracked_with_one_final
     assert_eq!(main.merge_base(wip, target).unwrap(), base);
 
     let path = worktree_path.to_str().unwrap();
-    let files = git_engine::get_worktree_wip_diff(path, "refs/heads/target").unwrap();
+    let reported = RefCell::new(Vec::new());
+    let files = git_engine::get_worktree_wip_diff_with_progress(
+        path,
+        "refs/heads/target",
+        &|| Ok(()),
+        &|completed, total| {
+            reported.borrow_mut().push((completed, total));
+            Ok(())
+        },
+    )
+    .unwrap();
     assert!(!files.is_empty());
     assert_eq!(files.len(), EXPECTED_FILES);
+    let reported = reported.into_inner();
+    assert_eq!(reported.len(), EXPECTED_PROGRESS_UNITS as usize + 1);
+    assert_eq!(reported.first(), Some(&(0, EXPECTED_PROGRESS_UNITS)));
+    assert_eq!(reported.last(), Some(&(EXPECTED_PROGRESS_UNITS, EXPECTED_PROGRESS_UNITS)));
+    assert!(reported.windows(2).all(|pair| pair[1].0 == pair[0].0 + 1));
     for expected in [COMMITTED_ONLY, UNCOMMITTED_ONLY, OVERLAP, STAGED_ONLY] {
         assert_eq!(
             files.iter().filter(|file| file.new_path.as_deref() == Some(expected)).count(),

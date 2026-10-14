@@ -45,7 +45,6 @@ use workspace_runtime::review_inventory::{
 };
 use workspace_runtime::review_precompute::{
     ReviewPrecomputeCancellation, ReviewPrecomputeProgressSink, ReviewPrecomputeQueue,
-    ReviewPrecomputeStatus,
 };
 
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
@@ -59,7 +58,7 @@ const DEPENDENCY_REVISION_MISMATCH: &str =
     "Dependency analysis revisions do not match the current review";
 
 fn log_review_analysis_phase_durations(durations: &ReviewAnalysisPhaseDurations) {
-    eprintln!(
+    tracing::info!(
         "{REVIEW_ANALYSIS_PHASE_DURATIONS_PREFIX}: setup_ms={} authoritative_diff_ms={} \
          file_build_ms={} relation_graph_ms={} stack_grouping_ms={} node_ordering_ms={} \
          validation_ms={}",
@@ -296,7 +295,7 @@ async fn revalidate_repository(
             ReviewRepositoryRejection::IdentityMismatch,
         )));
     }
-    access.run(|_| Ok(())).await
+    access.validate(&cached_scope(target)?).await
 }
 
 async fn require_current_connection_ownership(
@@ -482,8 +481,18 @@ async fn publish_captured_review(
         .await?;
     let worker_cancellation = cancellation.cloned();
     let mut completed_comparison = comparison.clone();
+    let analysis_request = (
+        capture.scope.clone(),
+        capture.candidate_base_oid.clone(),
+        table.digest(),
+        capture
+            .files
+            .iter()
+            .map(|file| (file.path.clone(), file.previous_path.clone()))
+            .collect::<Vec<_>>(),
+    );
     let (scope, generation, reconciliation_digest) = access
-        .run(move |_| -> shared_errors::Result<_> {
+        .run(&analysis_request, move |_| -> shared_errors::Result<_> {
             if let Some(cancellation) = &worker_cancellation {
                 cancellation.checkpoint()?;
             }
@@ -804,7 +813,7 @@ async fn require_review_commits_present(
     ];
     let access = repository_access(target)?;
     if matches!(access.as_ref(), ResolvedReviewRepository::Managed { .. }) {
-        return access.run(|_| Ok(())).await;
+        return access.validate(&cached_scope(target)?).await;
     }
     let probe_path = access.path_string().map_err(IpcError::from)?;
     let probe = commit_oids.clone();
@@ -937,7 +946,7 @@ async fn run_review_analysis(
     }
     let selection = if let Some(path) = linked_path {
         let operation_path = path.clone();
-        run_repository_operation(operation_path, GitOperationKind::Read, move || {
+        run_repository_operation(operation_path, GitOperationKind::BackgroundRead, move || {
             select_review_inventory(&selection_fence, Some(&path))
         })
         .await?
@@ -976,7 +985,7 @@ async fn run_review_analysis(
         && published_scope_matches_capture(&scope, &captured).map_err(IpcError::from)?
     {
         revalidate_repository(&review, &target, store, provider).await?;
-        repository_access(&target)?.analyzed().await?;
+        repository_access(&target)?.analyzed(&cached_scope(&target)?).await?;
         if let Some(cancellation) = cancellation {
             cancellation.checkpoint().map_err(IpcError::from)?;
         }
@@ -997,7 +1006,7 @@ async fn run_review_analysis(
         cancellation,
     })
     .await?;
-    repository_access(&target)?.analyzed().await?;
+    repository_access(&target)?.analyzed(&cached_scope(&target)?).await?;
     if let Some(cancellation) = cancellation {
         cancellation.checkpoint().map_err(IpcError::from)?;
     }
@@ -1074,25 +1083,25 @@ pub async fn analyze_pull_request(
     credentials: State<'_, Arc<dyn RepositoryCredentials>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
     queue: State<'_, Arc<ReviewPrecomputeQueue>>,
-) -> Result<ReviewAnalysisManifest, IpcError> {
+) -> Result<Option<ReviewAnalysisManifest>, IpcError> {
     let target = resolve_review_target(&review, &store, &provider).await?;
     let (table, _) = review_order_table_for(&target, &store).await?;
     let head_oid = target.pull_request.head_oid.as_str().to_owned();
-    let queued_review = review.clone();
+    send_review_progress(&progress, ReviewRepositoryPhase::Resolving)?;
     let work_store = Arc::clone(&store);
     let work_provider = Arc::clone(&provider);
     let work_credentials = Arc::clone(&credentials);
     let work_service = Arc::clone(&service);
-    let mut status = queue
-        .enqueue_current_with_subscription(
+    queue
+        .enqueue_current_with_progress(
             &store,
             target.account.id.as_str().to_owned(),
             target.pull_request.id.as_str().to_owned(),
-            head_oid.clone(),
+            head_oid,
             table.digest(),
             move |sink, cancellation| {
                 review_precompute_work(
-                    queued_review,
+                    review,
                     sink,
                     cancellation,
                     work_store,
@@ -1104,39 +1113,7 @@ pub async fn analyze_pull_request(
         )
         .await
         .map_err(IpcError::from)?;
-    loop {
-        let update = status.borrow_and_update().clone();
-        match update {
-            ReviewPrecomputeStatus::Progress(update) => {
-                progress.send(update).map_err(|_| {
-                    IpcError::from(repository_refused(ReviewRepositoryRejection::Interrupted))
-                })?;
-            }
-            ReviewPrecomputeStatus::Finished(result) => {
-                result.map_err(IpcError::from)?;
-                let manifest = get_review_analysis_manifest_with_progress(
-                    review,
-                    store.inner(),
-                    &provider,
-                    &service,
-                    &progress,
-                    false,
-                )
-                .await?;
-                if manifest.scope.head_oid != head_oid {
-                    return Err(IpcError::from(invalid("review head changed during precompute")));
-                }
-                return Ok(manifest);
-            }
-            ReviewPrecomputeStatus::Cancelled => {
-                return Err(IpcError::from(Error::ReviewAnalysisCancelled));
-            }
-        }
-        status
-            .changed()
-            .await
-            .map_err(|_| IpcError::from(invalid("review precompute status closed")))?;
-    }
+    Ok(None)
 }
 
 async fn load_review_analysis_manifest(
@@ -1202,19 +1179,24 @@ pub async fn get_review_analysis_manifest(
         !running,
     )
     .await;
-    if matches!(&result, Err(error) if error.code == IpcErrorCode::NotFound)
-        || matches!(&result, Ok(manifest) if !manifest.complete && !running)
-    {
+    if manifest_poll_needs_precompute(
+        &queue,
+        target.pull_request.id.as_str(),
+        target.pull_request.head_oid.as_str(),
+        &order_rule_digest,
+        running,
+        &result,
+    )? {
         let key = target.pull_request.id.as_str().to_owned();
         let head_oid = target.pull_request.head_oid.as_str().to_owned();
         let account_id = target.account.id.as_str().to_owned();
         let queued = queue
-            .enqueue_current_with_progress(
+            .enqueue_current_if_not_failed_with_progress(
                 &store,
                 account_id,
                 key.clone(),
                 head_oid.clone(),
-                order_rule_digest,
+                order_rule_digest.clone(),
                 |sink, cancellation| {
                     review_precompute_work(
                         review,
@@ -1229,7 +1211,12 @@ pub async fn get_review_analysis_manifest(
             )
             .await;
         if let Err(error) = queued {
-            queue.record_failure(&key, &head_oid, error).map_err(IpcError::from)?;
+            if matches!(&error, Error::ReviewPrecomputeFailed { .. }) {
+                return Err(IpcError::from(error));
+            }
+            queue
+                .record_failure_for_revision(&key, &head_oid, &order_rule_digest, error)
+                .map_err(IpcError::from)?;
             let failure =
                 queue.failure(&key, &head_oid).map_err(IpcError::from)?.ok_or_else(|| {
                     IpcError::from(invalid("review precompute failure was not retained"))
@@ -1238,6 +1225,30 @@ pub async fn get_review_analysis_manifest(
         }
     }
     optional_review_analysis_manifest(result)
+}
+
+fn manifest_poll_needs_precompute(
+    queue: &ReviewPrecomputeQueue,
+    key: &str,
+    head_oid: &str,
+    order_rule_digest: &str,
+    running: bool,
+    result: &Result<ReviewAnalysisManifest, IpcError>,
+) -> Result<bool, IpcError> {
+    let missing = matches!(result, Err(error) if error.code == IpcErrorCode::NotFound);
+    let incomplete = matches!(result, Ok(manifest) if !manifest.complete);
+    if !missing && !incomplete {
+        return Ok(false);
+    }
+    if running {
+        return Ok(false);
+    }
+    if let Some(failure) =
+        queue.failure_for_revision(key, head_oid, order_rule_digest).map_err(IpcError::from)?
+    {
+        return Err(IpcError::from(failure));
+    }
+    Ok(true)
 }
 
 fn optional_review_analysis_manifest(
@@ -1349,12 +1360,16 @@ pub(crate) async fn get_review_file_diff_impl(
     file_id: String,
     job: JobId,
     store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    service: &ReviewRepositoryService,
+    provider: &Arc<ProviderService>,
+    service: &Arc<ReviewRepositoryService>,
 ) -> Result<Option<shared_types::DiffFile>, IpcError> {
+    let repository = std::path::PathBuf::from(&scope.provider_repository_id);
+    let store = Arc::clone(store);
+    let provider = Arc::clone(provider);
+    let service = Arc::clone(service);
     scheduler()?
-        .run_read_async(job, |context| async move {
-            get_review_file_diff_within(scope, file_id, store, provider, service, context).await
+        .run_read_async_scoped(job, repository, move |context| async move {
+            get_review_file_diff_within(scope, file_id, &store, &provider, &service, context).await
         })
         .await
         .map_err(IpcError::from)

@@ -250,7 +250,9 @@ async fn show(
         };
         text.push_str(&patch_text);
         for diff_target in &targets {
-            let result = target.read(ReadOperation::Diff { target: diff_target.clone() }).await?;
+            let result = target
+                .read_diff_with_progress(ReadOperation::Diff { target: diff_target.clone() })
+                .await?;
             let ReadResult::Diff(entries) = result else {
                 return Err(result_mismatch(SHOW_COMMAND));
             };

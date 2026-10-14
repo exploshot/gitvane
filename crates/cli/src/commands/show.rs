@@ -49,7 +49,8 @@ pub async fn run(target: &Target, revision: &str) -> Result<Output, Failure> {
         Some(parent) => DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: sha },
         None => DiffTarget::EmptyTreeToTree { new_sha: sha },
     };
-    let result = target.read(ReadOperation::Diff { target: diff_target }).await?;
+    let result =
+        target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await?;
     let ReadResult::Diff(files) = result else {
         return Err(result_mismatch(COMMAND));
     };

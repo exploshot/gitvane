@@ -21,14 +21,14 @@ const UPDATE_COMPLETE: &str = "Updated submodule";
 const REMOVE_COMPLETE: &str = "Removed submodule";
 const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SubmoduleMutationData {
     path: String,
     outcome: SubmoduleMutationOutcome,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum SubmoduleMutationOutcome {
     Initialized,
@@ -37,7 +37,7 @@ enum SubmoduleMutationOutcome {
     Removed,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum SubmoduleMutationOperation {
     InitSubmodule,
@@ -46,7 +46,7 @@ enum SubmoduleMutationOperation {
     RemoveSubmodule,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct SubmoduleMutationReply {
     operation: SubmoduleMutationOperation,
     data: SubmoduleMutationData,

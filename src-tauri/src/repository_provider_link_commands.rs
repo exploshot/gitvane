@@ -34,7 +34,7 @@ struct ReviewTabAdmission {
     store: Arc<store::SqlStore>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct LinkMutationResult {
     #[serde(skip)]
     outcome: store::RepositoryProviderLinkOutcome,

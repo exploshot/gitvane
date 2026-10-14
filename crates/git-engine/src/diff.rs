@@ -25,6 +25,7 @@ const MAX_TARGET_REF_BYTES: usize = 4096;
 const CONTENT_ATTRIBUTES: [&str; 7] = ["text", "eol", "crlf", "diff", "binary", "filter", "ident"];
 const CONTENT_CONFIG: [&str; 2] = ["core.autocrlf", "core.eol"];
 const RENAME_PARTNER_CANDIDATE_LIMIT: usize = 64;
+const WIP_DIFF_PASSES: u32 = 2;
 
 fn live_rename_candidates(
     repo: &Repository,
@@ -228,17 +229,18 @@ pub(crate) fn detect_tree_renames(diff: &mut Diff<'_>) -> Result<(), Error> {
 }
 
 pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    selectable_diff(repo_path, false, &|| Ok(()))
+    selectable_diff(repo_path, false, &|| Ok(()), &|_, _| Ok(()))
 }
 
 pub fn diff_index_to_head(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    selectable_diff(repo_path, true, &|| Ok(()))
+    selectable_diff(repo_path, true, &|| Ok(()), &|_, _| Ok(()))
 }
 
 fn selectable_diff(
     repo_path: &str,
     staged: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(u32, u32) -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
@@ -258,7 +260,7 @@ fn selectable_diff(
         if selected_path.is_some() && single_modified_path(&diff) != selected_path {
             return Err(crate::staging::selection_error());
         }
-        let mut files = collect_diff_files(&diff, checkpoint)?;
+        let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
@@ -372,7 +374,7 @@ pub fn diff_tree_to_tree(
     old_sha: &str,
     new_sha: &str,
 ) -> Result<Vec<DiffFile>, Error> {
-    tree_diff_files(repo_path, Some(old_sha), new_sha, &|| Ok(()))
+    tree_diff_files(repo_path, Some(old_sha), new_sha, &|| Ok(()), &|_, _| Ok(()))
 }
 
 pub(crate) fn tree_diff<'repo>(
@@ -396,11 +398,12 @@ fn tree_diff_files(
     old_sha: Option<&str>,
     new_sha: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(u32, u32) -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
         let diff = tree_diff(repo, old_sha, new_sha)?;
-        let mut files = collect_diff_files(&diff, checkpoint)?;
+        let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = match old_sha {
             Some(old_sha) => DiffTarget::TreeToTree {
                 old_sha: old_sha.to_string(),
@@ -444,11 +447,12 @@ fn workdir_diff_files(
     repo_path: &str,
     sha: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(u32, u32) -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
         let diff = workdir_diff(repo, sha)?;
-        let mut files = collect_diff_files(&diff, checkpoint)?;
+        let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
@@ -468,6 +472,15 @@ pub fn get_worktree_wip_diff_with_checkpoint(
     worktree_path: &str,
     target_ref: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<DiffFile>, Error> {
+    get_worktree_wip_diff_with_progress(worktree_path, target_ref, checkpoint, &|_, _| Ok(()))
+}
+
+pub fn get_worktree_wip_diff_with_progress(
+    worktree_path: &str,
+    target_ref: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(u32, u32) -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
     checkpoint()?;
     if target_ref.trim().is_empty()
@@ -496,7 +509,12 @@ pub fn get_worktree_wip_diff_with_checkpoint(
     };
     checkpoint()?;
     let diff = workdir_diff_with_untracked(&repo, &base.to_string(), true)?;
-    let mut files = collect_diff_files(&diff, checkpoint)?;
+    let mut files = collect_diff_files_with_progress(&diff, checkpoint, &|completed, total| {
+        let total_units = total.checked_mul(WIP_DIFF_PASSES).ok_or_else(|| Error::Diff {
+            detail: "WIP diff file count exceeds progress range".to_owned(),
+        })?;
+        progress(completed, total_units)
+    })?;
     if files.is_empty() {
         checkpoint()?;
         return Ok(files);
@@ -543,6 +561,12 @@ pub fn get_worktree_wip_diff_with_checkpoint(
         &DiffTarget::TreeToWorkdir { sha: base.to_string() },
     )?;
     let mut retained = Vec::with_capacity(files.len());
+    let first_pass_units = u32::try_from(files.len()).map_err(|_| Error::Diff {
+        detail: "WIP diff file count exceeds progress range".to_owned(),
+    })?;
+    let total_units = first_pass_units.checked_mul(WIP_DIFF_PASSES).ok_or_else(|| Error::Diff {
+        detail: "WIP diff file count exceeds progress range".to_owned(),
+    })?;
     for (position, file) in files.into_iter().enumerate() {
         checkpoint()?;
         let delta = diff.get_delta(position).ok_or_else(|| Error::Diff {
@@ -556,6 +580,10 @@ pub fn get_worktree_wip_diff_with_checkpoint(
         if final_paths.contains(path) {
             retained.push(file);
         }
+        let completed = u32::try_from(position + 1).map_err(|_| Error::Diff {
+            detail: "WIP diff file count exceeds progress range".to_owned(),
+        })?;
+        progress(first_pass_units + completed, total_units)?;
     }
     checkpoint()?;
     Ok(retained)
@@ -570,16 +598,27 @@ pub fn get_diff_with_checkpoint(
     target: &DiffTarget,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
+    get_diff_with_progress(repo_path, target, checkpoint, &|_, _| Ok(()))
+}
+
+pub fn get_diff_with_progress(
+    repo_path: &str,
+    target: &DiffTarget,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(u32, u32) -> Result<(), Error>,
+) -> Result<Vec<DiffFile>, Error> {
     match target {
-        DiffTarget::WorkdirToIndex => selectable_diff(repo_path, false, checkpoint),
-        DiffTarget::IndexToHead => selectable_diff(repo_path, true, checkpoint),
+        DiffTarget::WorkdirToIndex => selectable_diff(repo_path, false, checkpoint, progress),
+        DiffTarget::IndexToHead => selectable_diff(repo_path, true, checkpoint, progress),
         DiffTarget::TreeToTree { old_sha, new_sha } => {
-            tree_diff_files(repo_path, Some(old_sha), new_sha, checkpoint)
+            tree_diff_files(repo_path, Some(old_sha), new_sha, checkpoint, progress)
         }
         DiffTarget::EmptyTreeToTree { new_sha } => {
-            tree_diff_files(repo_path, None, new_sha, checkpoint)
+            tree_diff_files(repo_path, None, new_sha, checkpoint, progress)
         }
-        DiffTarget::TreeToWorkdir { sha } => workdir_diff_files(repo_path, sha, checkpoint),
+        DiffTarget::TreeToWorkdir { sha } => {
+            workdir_diff_files(repo_path, sha, checkpoint, progress)
+        }
     }
 }
 
@@ -604,6 +643,18 @@ pub fn list_diff_files_filtered_with_checkpoint(
     tracked_only: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFileSummary>, Error> {
+    list_diff_files_filtered_with_progress(repo_path, target, tracked_only, checkpoint, &|_, _| {
+        Ok(())
+    })
+}
+
+pub fn list_diff_files_filtered_with_progress(
+    repo_path: &str,
+    target: &DiffTarget,
+    tracked_only: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(u32, u32) -> Result<(), Error>,
+) -> Result<Vec<DiffFileSummary>, Error> {
     with_read_repository(repo_path, |repo| {
         let diff = match target {
             DiffTarget::WorkdirToIndex => {
@@ -615,15 +666,27 @@ pub fn list_diff_files_filtered_with_checkpoint(
             DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha)?,
         };
         checkpoint()?;
+        let total = u32::try_from(diff.deltas().len()).map_err(|_| Error::Diff {
+            detail: "Diff file count exceeds progress range".to_owned(),
+        })?;
+        progress(0, total)?;
         diff.deltas()
-            .map(|delta| {
+            .enumerate()
+            .map(|(index, delta)| {
                 checkpoint()?;
-                Ok(DiffFileSummary {
+                let summary = DiffFileSummary {
                     old_path: delta.old_file().path_bytes().map(crate::path_identity::encode),
                     new_path: delta.new_file().path_bytes().map(crate::path_identity::encode),
                     status: file_status(delta.status()),
                     identity: summary_identity(repo, target, &delta)?,
-                })
+                };
+                progress(
+                    u32::try_from(index + 1).map_err(|_| Error::Diff {
+                        detail: "Diff file count exceeds progress range".to_owned(),
+                    })?,
+                    total,
+                )?;
+                Ok(summary)
             })
             .collect()
     })
@@ -1298,6 +1361,18 @@ fn collect_diff_files(
     diff: &Diff<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
+    collect_diff_files_with_progress(diff, checkpoint, &|_, _| Ok(()))
+}
+
+fn collect_diff_files_with_progress(
+    diff: &Diff<'_>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    progress: &dyn Fn(u32, u32) -> Result<(), Error>,
+) -> Result<Vec<DiffFile>, Error> {
+    let total = u32::try_from(diff.deltas().len())
+        .map_err(|_| Error::Diff { detail: "Diff file count exceeds progress range".to_owned() })?;
+    progress(0, total)?;
+    let mut completed = 0;
     let accumulator = RefCell::new(DiffAccumulator::default());
 
     let check = || {
@@ -1315,7 +1390,14 @@ fn collect_diff_files(
         if !check() {
             return false;
         }
+        if completed > 0 {
+            if let Err(error) = progress(completed, total) {
+                accumulator.borrow_mut().error = Some(error);
+                return false;
+            }
+        }
         accumulator.borrow_mut().push_file(&delta);
+        completed += 1;
         true
     };
     let mut binary_cb = |_delta: DiffDelta<'_>, _binary: DiffBinary<'_>| -> bool {
@@ -1349,6 +1431,9 @@ fn collect_diff_files(
         Some(err) => Err(err),
         None => {
             traversal.map_err(|err| git_err("diff_foreach", err))?;
+            if completed > 0 {
+                progress(completed, total)?;
+            }
             Ok(files)
         }
     }

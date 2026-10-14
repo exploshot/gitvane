@@ -766,11 +766,16 @@ async fn graph_index_progress_reads_gui_host_owned_snapshot_with_bounded_polls()
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let occupied = tokio::spawn(async move {
         scheduler
-            .run(workspace_runtime::jobs::GitOperationKind::IndexedRead, None, None, move |_| {
-                assert!(occupied_tx.send(()).is_ok());
-                release_rx.recv().unwrap();
-                Ok(())
-            })
+            .run(
+                workspace_runtime::jobs::GitOperationKind::IndexedRead,
+                None,
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    assert!(occupied_tx.send(()).is_ok());
+                    release_rx.recv().unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     occupied_rx.await.unwrap();

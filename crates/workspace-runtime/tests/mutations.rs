@@ -23,6 +23,92 @@ const SUBTREE_PREFIX: &str = "vendor/source";
 const SUBTREE_FILE: &str = "source.txt";
 const SUBTREE_AUTHOR: &str = "Runtime Test";
 const SUBTREE_EMAIL: &str = "runtime@example.test";
+const HELD_JOB_COUNT: usize = 1;
+const QUEUED_SUBMISSION_COUNT: usize = 2;
+
+async fn submit_repeated_stage(
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    admission: Arc<workspace_runtime::repository_scope::RepositoryAdmission>,
+    gate: Arc<dyn MutationAdmission>,
+) -> Result<MutationResult, Error> {
+    execute_admitted_guarded_mutation(
+        scope,
+        &scheduler,
+        admission,
+        gate,
+        workspace_runtime::mutations::AdmittedMutationRequest {
+            operation: MutationOperation::StagePathspec {
+                paths: vec!["file.txt".to_owned()],
+                force: false,
+            },
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            submodule_source: None,
+        },
+        || Ok(()),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn separate_default_repository_mutations_both_complete_after_queueing() {
+    use agents::{LeaseService, SystemLeaseClock};
+    use workspace_runtime::lease_gate::LeaseMutationAdmission;
+
+    let (_root, path, scope, scheduler) = fixture();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let common = admission.common().to_path_buf();
+    let leases = Arc::new(
+        LeaseService::new(QUEUED_SUBMISSION_COUNT, Arc::new(SystemLeaseClock::default())).unwrap(),
+    );
+    let gate: Arc<dyn MutationAdmission> =
+        Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("repository-mutation-holder").unwrap()),
+                move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let first = tokio::spawn(submit_repeated_stage(
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&admission),
+        Arc::clone(&gate),
+    ));
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.submitted_job_count() < HELD_JOB_COUNT + 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let second = tokio::spawn(submit_repeated_stage(scope, scheduler.clone(), admission, gate));
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.submitted_job_count() < HELD_JOB_COUNT + QUEUED_SUBMISSION_COUNT {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert!(matches!(first.await.unwrap(), Ok(MutationResult::StagePathspec(_))));
+    assert!(matches!(second.await.unwrap(), Ok(MutationResult::StagePathspec(_))));
+    assert_eq!(scheduler.submitted_job_count(), HELD_JOB_COUNT + QUEUED_SUBMISSION_COUNT);
+}
 
 fn subtree_commit(repo: &git2::Repository, file: &str, body: &str) {
     let workdir = repo.workdir().unwrap();
@@ -1064,11 +1150,16 @@ async fn queued_same_directory_regrant_cannot_authorize_stale_mutation() {
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();

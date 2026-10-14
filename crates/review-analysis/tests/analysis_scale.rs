@@ -28,6 +28,11 @@ const MIN_SCALE_BASE_LINES: usize = 100_000;
 const MIN_DENSE_HUNKS: usize = 800;
 const MIN_PHASE_BUDGET_FILES: usize = 600;
 const MIN_PHASE_BUDGET_CHANGED_LINES: usize = 120_000;
+const MIN_PHASE_COUNT: usize = 2;
+const BOUNDED_DIFF_FILE_COUNT: usize = 128;
+const MIN_BOUNDED_DIFF_FILES: usize = 64;
+const BOUNDED_AUTHORITATIVE_DIFF_CEILING: Duration = Duration::from_millis(1_500);
+const SCALE_AUTHORITATIVE_DIFF_CEILING: Duration = Duration::from_secs(20);
 
 const RELEASE_CEILING_SETUP_MS: u64 = 60;
 const RELEASE_CEILING_AUTHORITATIVE_DIFF_MS: u64 = 250;
@@ -37,6 +42,7 @@ const RELEASE_CEILING_STACK_GROUPING_MS: u64 = 40;
 const RELEASE_CEILING_NODE_ORDERING_MS: u64 = 60;
 const RELEASE_CEILING_VALIDATION_MS: u64 = 100;
 const DEBUG_UNOPTIMIZED_SHARED_RUNNER_CEILING_MULTIPLIER: u64 = 20;
+const AUTHORITATIVE_DIFF_METRIC: &str = "review_authoritative_diff_ms";
 
 const SMALL_DOCS_PATH: &str = "docs/guide.md";
 const SMALL_IMPORTS_PATH: &str = "src/imports.rs";
@@ -217,6 +223,25 @@ fn small_fixture() -> Fixture {
     Fixture { directory, inventory, base_line_count }
 }
 
+fn bounded_diff_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let paths = (0..BOUNDED_DIFF_FILE_COUNT).map(plain_path).collect::<Vec<_>>();
+    let mut base_line_count = 0;
+    for (index, path) in paths.iter().enumerate() {
+        let content = plain_content(index, false);
+        base_line_count += count_lines(&content);
+        write_file(directory.path(), path, &content);
+    }
+    let base_oid = commit(&repository, "base");
+    for (index, path) in paths.iter().enumerate() {
+        write_file(directory.path(), path, &plain_content(index, true));
+    }
+    let head_oid = commit(&repository, "head");
+    let inventory = review_inventory(review_scope(base_oid, head_oid), &paths);
+    Fixture { directory, inventory, base_line_count }
+}
+
 #[test]
 fn analyzes_two_thousand_files_without_rereading_a_revision_per_hunk() {
     let fixture = scale_fixture();
@@ -309,6 +334,8 @@ fn measures_analysis_scale_phase_budgets() {
         ("node-ordering", durations.node_ordering, RELEASE_CEILING_NODE_ORDERING_MS),
         ("validation", durations.validation, RELEASE_CEILING_VALIDATION_MS),
     ];
+    let phase_population = phase_ceilings.iter().count();
+    assert!(phase_population >= MIN_PHASE_COUNT);
     for (phase_name, measured, release_ceiling_ms) in phase_ceilings {
         let ceiling = debug_ceiling(release_ceiling_ms);
         assert!(
@@ -345,6 +372,54 @@ fn measures_analysis_scale_phase_budgets() {
          derived from the named phases is {total_ceiling:?} ({release_total_ms} ms release \
          target x{DEBUG_UNOPTIMIZED_SHARED_RUNNER_CEILING_MULTIPLIER}); phase total measured \
          was {total_measured:?}"
+    );
+}
+
+#[test]
+fn records_authoritative_diff_for_bounded_review_inventory() {
+    let fixture = scale_fixture();
+    let population = fixture.inventory.files.len();
+    assert!(population >= MIN_SCALE_FILES);
+    let (_, durations) = analyze_pull_request_with_rules_and_phase_durations(
+        fixture.repo_path(),
+        &fixture.inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+    )
+    .expect("analyze bounded review inventory");
+    eprintln!(
+        "{AUTHORITATIVE_DIFF_METRIC}={} files={population}",
+        durations.authoritative_diff.as_millis()
+    );
+    assert!(
+        durations.authoritative_diff <= SCALE_AUTHORITATIVE_DIFF_CEILING,
+        "authoritative diff took {:?} for {population} files; ceiling is {:?}",
+        durations.authoritative_diff,
+        SCALE_AUTHORITATIVE_DIFF_CEILING
+    );
+}
+
+#[test]
+fn bounded_authoritative_diff_stays_within_recorded_ceiling() {
+    let fixture = bounded_diff_fixture();
+    let population = fixture.inventory.files.len();
+    assert!(population >= MIN_BOUNDED_DIFF_FILES);
+    let (_, durations) = analyze_pull_request_with_rules_and_phase_durations(
+        fixture.repo_path(),
+        &fixture.inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+    )
+    .expect("analyze bounded review inventory");
+    eprintln!(
+        "{AUTHORITATIVE_DIFF_METRIC}={} files={population}",
+        durations.authoritative_diff.as_millis()
+    );
+    assert!(
+        durations.authoritative_diff <= BOUNDED_AUTHORITATIVE_DIFF_CEILING,
+        "authoritative diff took {:?} for {population} files; ceiling is {:?}",
+        durations.authoritative_diff,
+        BOUNDED_AUTHORITATIVE_DIFF_CEILING
     );
 }
 

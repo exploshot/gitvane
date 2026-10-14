@@ -3066,11 +3066,16 @@ async fn revocation_reports_teardown_failure_after_worker_leaves_during_grant_dr
     let scheduler = fixture.scheduler.clone();
     let held = tokio::spawn(async move {
         scheduler
-            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
-                entered.send(()).map_err(|_| Error::RemoteCleanupLockPoisoned)?;
-                wait.recv_timeout(WAIT).map_err(|_| Error::RemoteCleanupLockPoisoned)?;
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).map_err(|_| Error::RemoteCleanupLockPoisoned)?;
+                    wait.recv_timeout(WAIT).map_err(|_| Error::RemoteCleanupLockPoisoned)?;
+                    Ok(())
+                },
+            )
             .await
     });
     timeout(WAIT, started).await??;

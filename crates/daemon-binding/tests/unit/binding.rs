@@ -766,11 +766,16 @@ async fn session_close_cancels_queued_read_and_keeps_worker_permits_until_comple
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::InitialGraph, Some(common), None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::InitialGraph,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -828,11 +833,18 @@ async fn closed_session_cancels_host_grant_while_initial_admission_is_queued() {
         let current = scheduler.clone();
         held.push(tokio::spawn(async move {
             current
-                .run(GitOperationKind::Read, None, None, move |_| {
-                    entered.send(()).unwrap();
-                    wait.recv_timeout(DEADLINE).unwrap();
-                    Ok(())
-                })
+                .run(
+                    GitOperationKind::Read,
+                    None,
+                    Some(
+                        workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job"),
+                    ),
+                    move |_| {
+                        entered.send(()).unwrap();
+                        wait.recv_timeout(DEADLINE).unwrap();
+                        Ok(())
+                    },
+                )
                 .await
         }));
         tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -1646,11 +1658,16 @@ async fn submodule_update_fetches_from_admitted_source_after_alias_is_retargeted
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     started.await.unwrap();
@@ -1738,11 +1755,16 @@ async fn revocation_drains_an_admitted_save_before_returning() {
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     started.await.unwrap();
@@ -1895,11 +1917,16 @@ async fn queued_remote_mutation_cannot_inherit_a_reenrolled_original_grant() {
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     started.await.unwrap();
@@ -1989,11 +2016,16 @@ async fn queued_mutation_cancellation_releases_only_the_cancelled_request() {
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Mutation, None, None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Mutation,
+                None,
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     started.await.unwrap();

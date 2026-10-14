@@ -6,7 +6,7 @@ import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/cons
 import { clearCredentialStoreCooldown } from '@/api/credentialStore'
 
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
-import { issueJobId } from '@/utils/jobId'
+import { ephemeralJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import {
@@ -51,6 +51,7 @@ import type {
   IpcReviewRepositoryRefusal,
   ReviewRepositoryPhase,
   ReviewRepositoryProgress,
+  JobId,
   ReviewAnalysis,
   ReviewAnalysisManifest,
   ReviewAnalysisPage,
@@ -187,7 +188,6 @@ interface ReviewAnalysisState {
   selectedDiff: DiffFile | null
   selectedDiffOrdinal: number | null
   selectedAnchor: ReviewAnchor | null
-  diffQueryKey: string
   diffError: string | null
   diffGeneration: number
   selectedDiffTaskId: BackgroundTaskId | null
@@ -520,13 +520,16 @@ async function fetchReadyManifest(
   headOid: string | null,
   onProgress: (progress: ReviewRepositoryProgress) => void,
   current: () => boolean,
+  waitForUnknownHead: boolean,
 ): Promise<ReviewAnalysisManifest | null> {
   const initial = await fetchManifest(review, onProgress)
-  if (initial !== null || headOid === null) return initial
+  if (initial !== null || headOid === null && !waitForUnknownHead) return initial
   while (current()) {
-    const progress = await getReviewPrecomputeProgress(review, headOid)
-    if (progress === null) return fetchManifest(review, onProgress)
-    onProgress(progress)
+    if (headOid !== null) {
+      const progress = await getReviewPrecomputeProgress(review, headOid)
+      if (progress === null) return fetchManifest(review, onProgress)
+      onProgress(progress)
+    }
     await new Promise<void>(resolve => setTimeout(resolve, REVIEW_PRECOMPUTE_POLL_MS))
     if (!current()) return null
     const manifest = await fetchManifest(review, onProgress)
@@ -546,6 +549,8 @@ interface ReviewDiffRequest {
   scopeKey: string
   state: ReviewFileDiffState
   promise: Promise<ReviewFileDiffState>
+  job: JobId | null
+  onJob: Array<(job: JobId) => void>
 }
 
 const fileDiffQueues = new WeakMap<object, Promise<ReviewFileDiffState>>()
@@ -569,7 +574,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     selectedDiff: null,
     selectedDiffOrdinal: null,
     selectedAnchor: null,
-    diffQueryKey: `${REVIEW_DIFF_QUERY_PREFIX}${crypto.randomUUID()}`,
     diffError: null,
     diffGeneration: 0,
     selectedDiffTaskId: null,
@@ -745,7 +749,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       this.visibleDiffFileIds = []
     },
-    async ensureFileDiff(fileId: string, retry = false): Promise<ReviewFileDiffState> {
+    async ensureFileDiff(fileId: string, retry = false, onJob?: (job: JobId) => void): Promise<ReviewFileDiffState> {
       const record = this.active
       const analysis = record.analysis
       if (analysis === null) return { diff: null, loading: false, error: REVIEW_ANALYSIS_COPY.anchorDiffMissing }
@@ -759,7 +763,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         diffRequests.set(toRaw(this), requests)
       }
       const pending = requests.get(key)
-      if (pending !== undefined) return pending.promise
+      if (pending !== undefined) {
+        if (onJob !== undefined) {
+          if (pending.job === null) pending.onJob.push(onJob)
+          else onJob(pending.job)
+        }
+        return pending.promise
+      }
       const cached = record.fileDiffs[fileId]
       if (cached !== undefined && (cached.diff !== null || !retry && cached.error !== null)) {
         if (cached.diff !== null && clearFailure(record, source) && record.review !== null) this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
@@ -769,11 +779,19 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const state = record.fileDiffs[fileId]
       const generation = this.fileDiffGeneration
       const current = (): boolean => generation === this.fileDiffGeneration && this.activeScopeKey === scopeKey
+      const entry: ReviewDiffRequest = {
+        scopeKey, state, promise: Promise.resolve(state), job: null, onJob: onJob === undefined ? [] : [onJob],
+      }
       const fetch = async (): Promise<ReviewFileDiffState> => {
         try {
           if (!current()) return state
-          const job = await issueJobId(this.diffQueryKey)
+          const job = await ephemeralJobId(REVIEW_DIFF_QUERY_PREFIX, [
+            scope.providerAccountId, scope.providerRepositoryId, scopeKey, fileId,
+          ])
           if (!current()) return state
+          entry.job = job
+          for (const notify of entry.onJob) notify(job)
+          entry.onJob = []
           const diff = await getReviewFileDiff(scope, fileId, job, toRaw(this))
           if (!current() || isSuperseded(diff)) return state
           if (diff === null) {
@@ -808,7 +826,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       const previous = fileDiffQueues.get(toRaw(this))
       const promise = previous === undefined ? fetch() : previous.then(fetch, fetch)
-      const entry = { scopeKey, state, promise }
+      entry.promise = promise
       requests.set(key, entry)
       fileDiffQueues.set(toRaw(this), promise)
       try {
@@ -1151,6 +1169,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           headOid,
           (progress) => this.updateProgress(key, generation, progress),
           () => this.isCurrent(key, generation),
+          false,
         )
         if (!this.isCurrent(key, generation)) return
         this.updateFailureToast({ kind: 'success', review, headOid })
@@ -1304,9 +1323,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         try {
           const attemptKey = key
           const attemptRestartCount = restartCount
-          const manifest = await analyzePullRequest(review, (progress) => {
+          const onProgress = (progress: ReviewRepositoryProgress): void => {
             if (attemptRestartCount === restartCount) this.updateProgress(attemptKey, generation, progress)
-          })
+          }
+          const started = await analyzePullRequest(review, onProgress)
+          const manifest = started ?? await fetchReadyManifest(
+            review, expectedHeadOid, onProgress, () => this.isCurrent(key, generation), true,
+          )
           if (!this.isCurrent(key, generation)) return
           if (!validManifest(manifest)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
           if (expectedHeadOid !== null && manifest.scope.headOid !== expectedHeadOid) {
@@ -1321,6 +1344,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             this.activeHeadOid = expectedHeadOid
             this.updateAnalysisTaskHead(review, expectedHeadOid, restartCount > 0)
           }
+          const queuedProgress = started === null
+            ? await getReviewPrecomputeProgress(review, manifest.scope.headOid) : null
+          if (!this.isCurrent(key, generation)) return
+          const publicationPending = !manifest.complete || queuedProgress !== null
           this.requestGeneration += 1
           const completedGeneration = this.requestGeneration
           const record = this.activate(manifest.scope)
@@ -1354,8 +1381,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           try {
             await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, completedGeneration)])
           } finally {
-            record.analyzing = false
+            record.analyzing = publicationPending
           }
+          if (publicationPending) void this.followPublication(review, manifest.scope.headOid, key, completedGeneration, record)
           if (this.isCurrent(key, completedGeneration)) this.updateFailureToast({ kind: 'success', review, headOid: expectedHeadOid })
           return
         } catch (reason: unknown) {
@@ -1529,7 +1557,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.selectedDiffTaskId = null
         return
       }
-      const state = await this.ensureFileDiff(fileId, true)
+      const state = await this.ensureFileDiff(fileId, true, job => {
+        if (current()) tasks.submitted(taskId, job)
+      })
       if (!current()) return
       this.selectedDiff = state.diff
       this.diffError = state.error

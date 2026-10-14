@@ -22,6 +22,12 @@ const REMOTE_URL: &str = "https://example.test/fixture";
 const READ_DEADLINE: Duration = Duration::from_secs(10);
 const EXECUTING_DIFF_BYTES: usize = 64 * 1024 * 1024;
 const TIMED_INTERACTIVE_OPERATION_COUNT: usize = 2;
+const FULL_DIFF_QUERY_KEY: &str = "background-full-diff";
+const DIFF_FILES_QUERY_KEY: &str = "background-diff-files";
+const DIFF_STATS_QUERY_KEY: &str = "background-diff-stats";
+const WORKTREE_WIP_QUERY_KEY: &str = "background-worktree-wip";
+const WORKTREE_WIP_TARGET_REF: &str = "HEAD";
+const MIN_DIFF_FILES: usize = 2;
 const SLOW_JOB_TEST_CHILD: &str = "GITVANE_SLOW_ADMISSION_TEST_CHILD";
 const SLOW_JOB_QUERY_KEY: &str = "admission-slow-status";
 
@@ -144,11 +150,16 @@ async fn same_query_key_loads_in_two_repositories_both_succeed() {
     let held_path = first_path.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Read, Some(held_path), None, move |_| {
-                entered.send(()).unwrap();
-                waiting.recv_timeout(READ_DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Read,
+                Some(held_path),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(READ_DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     started.await.unwrap();
@@ -203,11 +214,16 @@ async fn cancelled_public_job_waiting_for_admission_never_reads_repository() {
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Read, None, None, move |_| {
-                entered.send(()).unwrap();
-                waiting.recv_timeout(READ_DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Read,
+                None,
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(READ_DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     started.await.unwrap();
@@ -250,6 +266,7 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
     fixture(&path);
+    std::fs::write(path.join("nested-0/tracked-0.txt"), "changed\n").unwrap();
     let scope = scope(&path);
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let target = DiffTarget::WorkdirToIndex;
@@ -272,11 +289,18 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         let background_scheduler = scheduler.clone();
         background.push(tokio::spawn(async move {
             background_scheduler
-                .run(GitOperationKind::BackgroundRead, None, None, move |_| {
-                    entered.send(()).unwrap();
-                    waiting.recv().unwrap();
-                    Ok(index)
-                })
+                .run(
+                    GitOperationKind::BackgroundRead,
+                    None,
+                    Some(
+                        workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job"),
+                    ),
+                    move |_| {
+                        entered.send(()).unwrap();
+                        waiting.recv().unwrap();
+                        Ok(index)
+                    },
+                )
                 .await
         }));
         releases.push(release);
@@ -295,6 +319,62 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
             tokio::task::yield_now().await;
         }
     }).await.unwrap();
+    let full_diff_job = JobId { query_key: FULL_DIFF_QUERY_KEY.to_owned(), sequence: 1 };
+    let full_diff_scope = Arc::clone(&scope);
+    let full_diff_scheduler = scheduler.clone();
+    let full_diff_path = path.clone();
+    let full_diff_id = full_diff_job.clone();
+    let full_diff = tokio::spawn(async move {
+        read_with_job(
+            full_diff_scope,
+            &full_diff_scheduler,
+            full_diff_path,
+            ReadOperation::Diff { target: DiffTarget::WorkdirToIndex },
+            full_diff_id,
+        )
+        .await
+    });
+    tokio::time::timeout(READ_DEADLINE, async {
+        while !matches!(scheduler.poll(&full_diff_job), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    let queued_diff_operations = [
+        (
+            JobId { query_key: DIFF_FILES_QUERY_KEY.to_owned(), sequence: 1 },
+            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+        ),
+        (
+            JobId { query_key: DIFF_STATS_QUERY_KEY.to_owned(), sequence: 1 },
+            ReadOperation::DiffStats {
+                target: DiffTarget::WorkdirToIndex,
+                paths: Vec::new(),
+                tracked_only: false,
+            },
+        ),
+        (
+            JobId { query_key: WORKTREE_WIP_QUERY_KEY.to_owned(), sequence: 1 },
+            ReadOperation::WorktreeWipDiff { target_ref: WORKTREE_WIP_TARGET_REF.to_owned() },
+        ),
+    ];
+    let mut queued_diff_reads = Vec::new();
+    for (id, operation) in queued_diff_operations {
+        let read_scope = Arc::clone(&scope);
+        let read_scheduler = scheduler.clone();
+        let read_path = path.clone();
+        let queued_id = id.clone();
+        queued_diff_reads.push(tokio::spawn(async move {
+            read_with_job(read_scope, &read_scheduler, read_path, operation, queued_id).await
+        }));
+        tokio::time::timeout(READ_DEADLINE, async {
+            while !matches!(scheduler.poll(&id), Ok(progress) if progress.phase == JobPhase::Queued)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
     let timed = [
         ReadOperation::Status {},
         ReadOperation::DiffFile {
@@ -357,22 +437,49 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         held.await.unwrap().unwrap();
     }
     backlog.await.unwrap().unwrap();
+    let full_files = match full_diff.await.unwrap() {
+        ReadResult::Diff(files) => files,
+        _ => panic!("expected full diff"),
+    };
+    assert!(full_files.len() >= MIN_DIFF_FILES);
+    let progress = scheduler.poll(&full_diff_job).unwrap();
+    assert_eq!(progress.phase, JobPhase::Succeeded);
+    assert_eq!(progress.completed_units as usize, full_files.len());
+    assert_eq!(progress.total_units, Some(progress.completed_units));
+    let listing = queued_diff_reads.remove(0).await.unwrap();
+    assert!(matches!(listing, ReadResult::DiffFiles(files) if files.len() >= MIN_DIFF_FILES));
+    assert!(matches!(queued_diff_reads.remove(0).await.unwrap(), ReadResult::DiffStats(_)));
+    let wip_files = match queued_diff_reads.remove(0).await.unwrap() {
+        ReadResult::Diff(files) => files,
+        _ => panic!("expected WIP diff"),
+    };
+    assert!(wip_files.len() >= MIN_DIFF_FILES);
+    let listing_progress =
+        scheduler.poll(&JobId { query_key: DIFF_FILES_QUERY_KEY.to_owned(), sequence: 1 }).unwrap();
+    assert_eq!(listing_progress.phase, JobPhase::Succeeded);
+    assert!(listing_progress.completed_units as usize >= MIN_DIFF_FILES);
+    assert_eq!(listing_progress.total_units, Some(listing_progress.completed_units));
+    let wip_progress = scheduler
+        .poll(&JobId { query_key: WORKTREE_WIP_QUERY_KEY.to_owned(), sequence: 1 })
+        .unwrap();
+    assert_eq!(wip_progress.phase, JobPhase::Succeeded);
+    assert!(wip_progress.completed_units as usize > wip_files.len());
+    assert_eq!(wip_progress.total_units, Some(wip_progress.completed_units));
 }
 
 #[tokio::test]
-async fn read_delayed_in_admission_emits_slow_job_event() {
+async fn read_delayed_in_admission_keeps_scheduler_telemetry_off_stderr() {
     if std::env::var_os(SLOW_JOB_TEST_CHILD).is_none() {
         let executable = std::env::current_exe().unwrap();
         let output = std::process::Command::new(executable)
-            .arg("read_delayed_in_admission_emits_slow_job_event")
+            .arg("read_delayed_in_admission_keeps_scheduler_telemetry_off_stderr")
             .arg("--nocapture")
             .env(SLOW_JOB_TEST_CHILD, "1")
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("slowGitJob"));
-        assert!(stderr.contains(SLOW_JOB_QUERY_KEY));
+        assert!(!stderr.contains("slowGitJob"));
         return;
     }
 
@@ -390,11 +497,16 @@ async fn read_delayed_in_admission_emits_slow_job_event() {
     let held_scheduler = scheduler.clone();
     let holder = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Read, None, None, move |_| {
-                entered.send(()).unwrap();
-                waiting.recv().unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Read,
+                None,
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv().unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     started.await.unwrap();

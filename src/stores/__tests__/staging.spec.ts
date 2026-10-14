@@ -94,6 +94,32 @@ describe('NGG-80 staging', () => {
     expect(commands.stageFile).toHaveBeenCalledWith('/repo', 'after.ts')
   })
 
+  it('completes file staging while the Background diff refresh is pending', async () => {
+    let finishDiff!: (value: unknown) => void
+    commands.listDiffFiles.mockReturnValue(new Promise(done => { finishDiff = done }))
+    const store = readyStore()
+    const completed = await store.mutateFile('after.ts', 'stage')
+    expect(completed).toBe(true)
+    expect(commands.stageFile).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(commands.listDiffFiles).toHaveBeenCalledOnce())
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+    finishDiff({ status: 'ok', data: [diffFile] })
+    await vi.waitFor(() => expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(0))
+  })
+
+  it('completes default staging refresh while the Background diff refresh is pending', async () => {
+    let finishDiff!: (value: unknown) => void
+    commands.listDiffFiles.mockReturnValue(new Promise(done => { finishDiff = done }))
+    const store = readyStore()
+    const staging = store.ignoreFile('after.ts')
+    await vi.waitFor(() => expect(commands.listDiffFiles).toHaveBeenCalledOnce())
+    expect(await staging).toBe(true)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+    finishDiff({ status: 'ok', data: [diffFile] })
+    await vi.waitFor(() => expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(0))
+  })
+
   it('moves a file optimistically and restores it when staging fails', async () => {
     let resolve!: (value: unknown) => void
     commands.stageFile.mockReturnValue(new Promise(done => { resolve = done }))

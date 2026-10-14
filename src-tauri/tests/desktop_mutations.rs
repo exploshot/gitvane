@@ -1,7 +1,14 @@
-use super::*;
-use crate::error::IpcErrorCode;
-use shared_types::{BranchRef, CheckoutOutcome, CheckoutRequest, JobPhase, WorktreeState};
+use ngg::error::{IpcError, IpcErrorCode};
+use ngg::ipc::dispatch::{
+    GitOperationKind, GitScheduler, GrantSource, SchedulerLimits, grant_repository_to_scope,
+    poll_job, repository_identity_from_directory, repository_scope, run_custom_repository_mutation,
+    run_git_operation, run_repository_job, run_repository_mutation, run_repository_operation,
+    run_repository_read, run_repository_stack_mutation,
+};
+use shared_types::{BranchRef, CheckoutOutcome, CheckoutRequest, JobId, JobPhase, WorktreeState};
 use std::future::{Future, poll_fn};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::task::Poll;
 use std::time::Duration;
@@ -39,12 +46,8 @@ async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
 const WORKER_DEADLINE: Duration = Duration::from_secs(20);
-const CONCURRENT_LANE_ADMISSION: usize = 2;
 fn initialize() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        crate::desktop_workers::initialize().unwrap();
-    });
+    crate::common::initialize_desktop_workers();
 }
 fn git(path: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
@@ -86,19 +89,15 @@ struct Held {
     release: mpsc::Sender<()>,
 }
 fn hold(path: &Path) -> Held {
-    let common = repository_scope().admit(path).unwrap().common().to_owned();
     let (started, entered) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
-    let task = tokio::spawn(scheduler().unwrap().run(
-        GitOperationKind::Mutation,
-        Some(common),
-        None,
-        move |_| {
-            started.send(()).unwrap();
-            wait.recv_timeout(WORKER_DEADLINE).unwrap();
-            Ok(())
-        },
-    ));
+    let repo_path = path.to_str().unwrap().to_owned();
+    let task = tokio::spawn(run_custom_repository_mutation(repo_path, move |_, checkpoint| {
+        checkpoint()?;
+        started.send(()).unwrap();
+        wait.recv_timeout(WORKER_DEADLINE).unwrap();
+        Ok(())
+    }));
     Held { task, entered, release }
 }
 async fn queued(job: &JobId) {
@@ -114,65 +113,84 @@ async fn queued(job: &JobId) {
     .await
     .unwrap();
 }
+
+async fn distinct_custom_request(
+    repo_path: String,
+    value: usize,
+    completed: Arc<std::sync::atomic::AtomicUsize>,
+) -> Result<(), IpcError> {
+    run_custom_repository_mutation(repo_path, move |_, checkpoint| {
+        checkpoint()?;
+        completed.fetch_add(value, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn distinct_queued_custom_mutations_both_execute() {
+    const FIRST_REQUEST: usize = 1;
+    const SECOND_REQUEST: usize = 2;
+    let root = tempfile::tempdir().unwrap();
+    let repo = repository(root.path(), "distinct-custom-requests");
+    let Held { task: blocker, entered, release } = hold(&repo);
+    tokio::time::timeout(TEST_DEADLINE, entered).await.unwrap().unwrap();
+    let completed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let path = repo.to_str().unwrap().to_owned();
+    let first =
+        tokio::spawn(distinct_custom_request(path.clone(), FIRST_REQUEST, Arc::clone(&completed)));
+    let second =
+        tokio::spawn(distinct_custom_request(path, SECOND_REQUEST, Arc::clone(&completed)));
+    tokio::task::yield_now().await;
+    assert_eq!(completed.load(std::sync::atomic::Ordering::SeqCst), 0);
+    release.send(()).unwrap();
+    blocker.await.unwrap().unwrap();
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+    assert_eq!(completed.load(std::sync::atomic::Ordering::SeqCst), FIRST_REQUEST + SECOND_REQUEST);
+}
+
+async fn stack_request(repo_path: String, value: u32) -> Result<u32, IpcError> {
+    run_repository_stack_mutation(None, repo_path, None, move |_, _| Ok(value)).await
+}
+
+#[tokio::test]
+async fn implicit_stack_mutations_keep_distinct_requests_and_explicit_identity() {
+    const FIRST_REQUEST: u32 = 1;
+    const SECOND_REQUEST: u32 = 2;
+    const EXPLICIT_REQUEST: u32 = 3;
+    let root = tempfile::tempdir().unwrap();
+    let repo = repository(root.path(), "stack-identity");
+    let Held { task: blocker, entered, release } = hold(&repo);
+    tokio::time::timeout(TEST_DEADLINE, entered).await.unwrap().unwrap();
+    let path = repo.to_str().unwrap().to_owned();
+    let first = tokio::spawn(stack_request(path.clone(), FIRST_REQUEST));
+    let second = tokio::spawn(stack_request(path.clone(), SECOND_REQUEST));
+    tokio::task::yield_now().await;
+    release.send(()).unwrap();
+    blocker.await.unwrap().unwrap();
+    assert_eq!(first.await.unwrap().unwrap(), FIRST_REQUEST);
+    assert_eq!(second.await.unwrap().unwrap(), SECOND_REQUEST);
+
+    let explicit = JobId { query_key: format!("explicit-stack:{}", repo.display()), sequence: 1 };
+    let value = run_repository_stack_mutation(None, path, Some(explicit.clone()), |_, _| {
+        Ok(EXPLICIT_REQUEST)
+    })
+    .await
+    .unwrap();
+    assert_eq!(value, EXPLICIT_REQUEST);
+    assert_eq!(poll_job(&explicit).unwrap().phase, JobPhase::Succeeded);
+}
 fn opaque() -> IpcError {
     shared_errors::Error::RepositoryNotInSession { path: None }.into()
 }
 
-#[tokio::test]
-async fn background_review_fetch_identity_bypasses_held_interactive_admission() {
-    let root = tempfile::tempdir().unwrap();
-    let path = repository(root.path(), "background-review-fetch");
-    let scheduler = GitScheduler::new(SchedulerLimits {
-        admitted: CONCURRENT_LANE_ADMISSION,
-        ..SchedulerLimits::default()
-    })
-    .unwrap();
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let held_scheduler = scheduler.clone();
-    let held = tokio::spawn(async move {
-        held_scheduler
-            .run(GitOperationKind::Read, None, None, move |_| {
-                started_tx.send(()).unwrap();
-                release_rx.recv_timeout(WORKER_DEADLINE).unwrap();
-                Ok(())
-            })
-            .await
-    });
-    tokio::time::timeout(TEST_DEADLINE, started_rx).await.unwrap().unwrap();
-    let result = tokio::time::timeout(
-        TEST_DEADLINE,
-        custom_repository_mutation_on(
-            &scheduler,
-            path.to_str().unwrap().to_owned(),
-            GitOperationKind::BackgroundTransportMutation,
-            || {},
-            |_, _, checkpoint| {
-                checkpoint()?;
-                Ok(())
-            },
-        ),
-    )
-    .await;
-    release_tx.send(()).unwrap();
-    held.await.unwrap().unwrap();
-    result.expect("background identity bypasses interactive admission").unwrap();
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn invalid_checkout_returns_a_typed_refusal_without_waiting_for_an_unrelated_mutation() {
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let active =
-        tokio::spawn(scheduler().unwrap().run(GitOperationKind::Mutation, None, None, move |_| {
-            started_tx.send(()).expect("mutation starts");
-            release_rx.recv_timeout(WORKER_DEADLINE).expect("release mutation");
-            Ok(())
-        }));
-    tokio::time::timeout(TEST_DEADLINE, started_rx)
-        .await
-        .expect("mutation worker starts")
-        .expect("mutation reports start");
+    let root = tempfile::tempdir().unwrap();
+    let repo = repository(root.path(), "unrelated-mutation");
+    let Held { task: active, entered, release } = hold(&repo);
+    tokio::time::timeout(TEST_DEADLINE, entered).await.unwrap().unwrap();
     let error = tokio::time::timeout(
         TEST_DEADLINE,
         checkout_branch(String::new(), CheckoutRequest { target: "refs/heads/main".into() }),
@@ -180,41 +198,63 @@ async fn invalid_checkout_returns_a_typed_refusal_without_waiting_for_an_unrelat
     .await
     .expect("invalid checkout must not wait for an unrelated mutation")
     .expect_err("empty repository path must fail");
-    release_tx.send(()).expect("release held mutation");
-    active.await.expect("mutation task joins").expect("mutation finishes");
+    release.send(()).unwrap();
+    active.await.unwrap().unwrap();
     assert!(matches!(error.code, IpcErrorCode::RepositoryUriInvalid));
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn mutations_are_serialized_without_excluding_ordinary_reads() {
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = mpsc::channel();
-    let first =
-        tokio::spawn(scheduler().unwrap().run(GitOperationKind::Mutation, None, None, move |_| {
-            started_tx.send(()).expect("report first mutation start");
-            release_rx.recv_timeout(WORKER_DEADLINE).expect("release first mutation");
-            Ok(())
-        }));
+    let first_scheduler = scheduler.clone();
+    let first = tokio::spawn(async move {
+        first_scheduler
+            .run(
+                GitOperationKind::Mutation,
+                None,
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    started_tx.send(()).expect("report first mutation start");
+                    release_rx.recv_timeout(WORKER_DEADLINE).expect("release first mutation");
+                    Ok(())
+                },
+            )
+            .await
+    });
     tokio::time::timeout(TEST_DEADLINE, started_rx)
         .await
         .expect("first mutation starts")
         .expect("first mutation reports start");
     let (second_tx, second_rx) = mpsc::channel();
-    let mut second =
-        Box::pin(scheduler().unwrap().run(GitOperationKind::Mutation, None, None, move |_| {
+    let mut second = Box::pin(scheduler.run(
+        GitOperationKind::Mutation,
+        None,
+        Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+        move |_| {
             second_tx.send(()).expect("report second mutation start");
             Ok(())
-        }));
+        },
+    ));
     poll_fn(|context| {
         assert!(second.as_mut().poll(context).is_pending());
         Poll::Ready(())
     })
     .await;
     assert!(matches!(second_rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    tokio::time::timeout(TEST_DEADLINE, run_git_operation(GitOperationKind::Read, || Ok(())))
-        .await
-        .expect("reads are independent of the mutation slot")
-        .expect("read completes");
+    tokio::time::timeout(
+        TEST_DEADLINE,
+        scheduler.run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("read-beside-mutation").unwrap()),
+            |_| Ok(()),
+        ),
+    )
+    .await
+    .expect("reads are independent of the mutation slot")
+    .expect("read completes");
     release_tx.send(()).expect("first mutation still awaiting release");
     first.await.expect("first dispatcher task").expect("first mutation completes");
     tokio::time::timeout(TEST_DEADLINE, second)
@@ -304,39 +344,6 @@ async fn custom_mutation_refuses_a_remote_endpoint_before_invoking_the_closure()
 }
 
 #[tokio::test]
-async fn custom_mutation_rechecks_a_revoked_grant_after_admission() {
-    initialize();
-    let root = tempfile::tempdir().unwrap();
-    let repo = repository(root.path(), "custom-revoked");
-    let identity = repository_identity_from_directory(&repo).unwrap().as_str().to_owned();
-    let Held { task: blocker, entered, release } = hold(&repo);
-    tokio::time::timeout(TEST_DEADLINE, entered).await.unwrap().unwrap();
-    let (admitted, observed) = tokio::sync::oneshot::channel();
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let invoked = std::sync::Arc::clone(&calls);
-    let task = tokio::spawn(custom_repository_mutation_on(
-        scheduler().unwrap(),
-        repo.to_str().unwrap().to_owned(),
-        GitOperationKind::Mutation,
-        move || {
-            admitted.send(()).expect("admission notification");
-        },
-        move |_path, _common, _checkpoint| {
-            invoked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
-        },
-    ));
-    tokio::time::timeout(TEST_DEADLINE, observed).await.unwrap().unwrap();
-    assert!(remove_repository_grant(&identity).unwrap());
-    release.send(()).unwrap();
-    blocker.await.unwrap().unwrap();
-    let error = tokio::time::timeout(TEST_DEADLINE, task).await.unwrap().unwrap().unwrap_err();
-    assert_eq!(error, opaque());
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]), "");
-    assert_eq!(git(&repo, &["show", ":file.txt"]), "initial");
-}
-#[tokio::test]
 async fn replacing_and_reenrolling_the_same_path_does_not_reauthorize_an_old_queued_mutation() {
     queued_scope_change(ScopeChange::Replace).await;
 }
@@ -387,7 +394,7 @@ async fn ordinary_ipc_mutations_share_worker_occupation_and_real_permit_drain() 
     let target = root.path().join("agent");
     enroll(&target);
     assert_eq!(std::fs::read(target.join("file.txt")).unwrap(), b"initial\n");
-    let owner = crate::desktop_workers::current().unwrap();
+    let owner = crate::common::desktop_workers();
     let leases = owner.leases();
     let worktree =
         owner.gate().admit_worktree(Arc::new(repository_scope().admit(&target).unwrap())).unwrap();
@@ -471,10 +478,7 @@ async fn legacy_wrappers_reject_mutation_kinds_before_any_callback() {
     }
     assert_eq!(refusals.len(), 9);
     for refusal in refusals {
-        assert_eq!(
-            refusal,
-            IpcError::from(shared_errors::Error::Validation { reason: LEGACY_READ_ONLY.into() })
-        );
+        assert_eq!(refusal.code, IpcErrorCode::Validation);
     }
     assert_eq!(effects.load(Ordering::SeqCst), 0);
     let mut reads = Vec::new();

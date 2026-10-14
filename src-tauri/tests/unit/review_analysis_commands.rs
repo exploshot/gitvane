@@ -1460,12 +1460,14 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         capture_script().into_iter().chain(capture_script()).collect::<Vec<_>>(),
     );
     let account_scope = scope();
-    let provider = connected_service(
-        Arc::clone(&store),
-        &target.account,
-        connection_with_transport(&account_scope, Arc::clone(&transport)),
-    )
-    .await;
+    let provider = Arc::new(
+        connected_service(
+            Arc::clone(&store),
+            &target.account,
+            connection_with_transport(&account_scope, Arc::clone(&transport)),
+        )
+        .await,
+    );
     let review = WorkspaceReview {
         connection_id: "fixture-connection".to_owned(),
         remote_id: REMOTE_REPOSITORY_ID.to_owned(),
@@ -1564,7 +1566,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
             JobId { query_key: "missing-review-file".to_owned(), sequence: 1 },
             &store,
             &provider,
-            &ReviewRepositoryService::new(directory.path().join("app"))
+            &Arc::new(ReviewRepositoryService::new(directory.path().join("app")))
         )
         .await
         .unwrap()
@@ -1576,7 +1578,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         JobId { query_key: "linked-review-file".to_owned(), sequence: 1 },
         &store,
         &provider,
-        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Arc::new(ReviewRepositoryService::new(directory.path().join("app"))),
     )
     .await
     .unwrap()
@@ -2273,7 +2275,7 @@ async fn managed_file_diff_survives_a_link_without_a_recorded_worktree() {
         JobId { query_key: "linked-without-worktree-record".to_owned(), sequence: 1 },
         &fixture.store,
         &fixture.provider,
-        &ReviewRepositoryService::new(fixture.directory.path().join("app")),
+        &Arc::new(ReviewRepositoryService::new(fixture.directory.path().join("app"))),
     )
     .await
     .expect("GUI review file diff");
@@ -2314,7 +2316,7 @@ async fn missing_managed_repository_returns_unavailable_file_diff() {
         JobId { query_key: "missing-managed-review-file".to_owned(), sequence: 1 },
         &fixture.store,
         &fixture.provider,
-        &ReviewRepositoryService::new(fixture.directory.path().join("app")),
+        &Arc::new(ReviewRepositoryService::new(fixture.directory.path().join("app"))),
     )
     .await
     .expect("GUI missing repository is unavailable");
@@ -2328,7 +2330,7 @@ async fn gui_precompute_uses_shared_start_for_managed_review() {
     let queue = ReviewPrecomputeQueue::default();
     let review_id = fixture.target.pull_request.id.as_str().to_owned();
     let head_oid = fixture.head.clone();
-    let provider = Arc::new(fixture.provider);
+    let provider = Arc::clone(&fixture.provider);
     let store = Arc::clone(&fixture.store);
     let service = Arc::new(ReviewRepositoryService::new(fixture.directory.path().join("app")));
     let mut status = queue
@@ -2385,9 +2387,9 @@ struct ManagedCommandFixture {
     directory: tempfile::TempDir,
     worktree: std::path::PathBuf,
     store: Arc<store::SqlStore>,
-    provider: ProviderService,
+    provider: Arc<ProviderService>,
     target: ResolvedReviewTarget,
-    service: ReviewRepositoryService,
+    service: Arc<ReviewRepositoryService>,
     transport: Arc<ScriptedTransport>,
     wants: Arc<Mutex<Vec<Vec<git2::Oid>>>>,
     base: String,
@@ -2459,16 +2461,18 @@ impl ManagedCommandFixture {
             response(json!([github_changed_file()])),
             response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
         ]);
-        let provider = connected_service(
-            Arc::clone(&store),
-            &target.account,
-            connection_with_transport(&scope(), Arc::clone(&transport)),
-        )
-        .await;
+        let provider = Arc::new(
+            connected_service(
+                Arc::clone(&store),
+                &target.account,
+                connection_with_transport(&scope(), Arc::clone(&transport)),
+            )
+            .await,
+        );
         let source_path = worktree.clone();
         let wants = Arc::new(Mutex::new(Vec::new()));
         let observed = Arc::clone(&wants);
-        let service = ReviewRepositoryService::with_preparer(
+        let service = Arc::new(ReviewRepositoryService::with_preparer(
             app,
             Arc::new(move |root, request, control| {
                 git_engine::managed_review::ensure_managed_review_repository_with_driver(
@@ -2506,7 +2510,7 @@ impl ManagedCommandFixture {
                     },
                 )
             }),
-        );
+        ));
         Self { directory, worktree, store, provider, target, service, transport, wants, base, head }
     }
 
@@ -2893,9 +2897,9 @@ async fn precompute_failure_retains_link_local_repository_refusal() {
                     sink,
                     cancellation,
                     Arc::clone(&fixture.store),
-                    Arc::new(fixture.provider),
+                    Arc::clone(&fixture.provider),
                     credentials(),
-                    Arc::new(fixture.service),
+                    Arc::clone(&fixture.service),
                 )
             },
         )
@@ -2922,6 +2926,63 @@ async fn precompute_failure_retains_link_local_repository_refusal() {
             reason: crate::error::refusal::IpcReviewRepositoryRefusal::Offline
         })
     ));
+}
+
+#[tokio::test]
+async fn failed_precompute_manifest_polls_preserve_failure_without_reenqueue() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    const ACCOUNT: &str = "account";
+    const REVIEW: &str = "review";
+    const HEAD: &str = "head";
+    const DIGEST: &str = "rules";
+    const NEXT_DIGEST: &str = "new-rules";
+    const FAILURE: &str = "precompute failed";
+    const EXPECTED_POLLS: usize = 2;
+    const EXPECTED_ENQUEUES: usize = 1;
+    let queue = ReviewPrecomputeQueue::default();
+    let enqueues = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let attempts = Arc::clone(&enqueues);
+    let missing = Err(IpcError::not_found(MISSING_FIXTURE_ANALYSIS));
+    assert!(
+        manifest_poll_needs_precompute(&queue, REVIEW, HEAD, DIGEST, false, &missing)
+            .expect("missing manifest schedules precompute")
+    );
+    queue
+        .enqueue_with_progress(
+            ACCOUNT.to_owned(),
+            REVIEW.to_owned(),
+            HEAD.to_owned(),
+            DIGEST.to_owned(),
+            |_, _| async move {
+                attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(Error::Validation { reason: FAILURE.to_owned() })
+            },
+        )
+        .expect("precompute admitted");
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if queue.failure(REVIEW, HEAD).expect("failure state").is_some() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("precompute settles");
+    let errors = (0..EXPECTED_POLLS)
+        .map(|_| {
+            manifest_poll_needs_precompute(&queue, REVIEW, HEAD, DIGEST, false, &missing)
+                .expect_err("failed precompute remains visible")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(enqueues.load(std::sync::atomic::Ordering::SeqCst), EXPECTED_ENQUEUES);
+    assert!(errors.len() > enqueues.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(errors.iter().all(|error| error.code == IpcErrorCode::ReviewPrecomputeFailed));
+    assert!(errors.iter().all(|error| error.message.contains(FAILURE)));
+    assert!(
+        manifest_poll_needs_precompute(&queue, REVIEW, HEAD, NEXT_DIGEST, false, &missing)
+            .expect("new input revision may retry")
+    );
 }
 
 #[tokio::test]
@@ -2965,7 +3026,7 @@ async fn head_change_interrupts_managed_preparation_before_replacement_starts() 
     let account = fixture.target.account.id.as_str().to_owned();
     let key = fixture.target.pull_request.id.as_str().to_owned();
     let store = Arc::clone(&fixture.store);
-    let provider = Arc::new(fixture.provider);
+    let provider = Arc::clone(&fixture.provider);
     queue
         .enqueue_with_progress(
             account.clone(),
@@ -3733,3 +3794,11 @@ async fn republished_same_head_keeps_file_reads_current() {
 
 #[path = "review_card_pages.rs"]
 mod review_card_pages;
+
+#[test]
+fn review_repository_analysis_uses_background_lane() {
+    assert_eq!(
+        crate::review_repository::REVIEW_REPOSITORY_JOB_KIND.lane(),
+        workspace_runtime::jobs::JobLane::Background,
+    );
+}

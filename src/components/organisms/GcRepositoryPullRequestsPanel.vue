@@ -187,9 +187,6 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
     <template v-if="state.kind === 'resolved'">
       <GcPullRequestDashboard :repository="state.repository" :repo-path="repoPath" />
     </template>
-    <div v-else-if="state.kind === 'loading'" role="status" aria-busy="true" :aria-label="COPY.loading" data-pr-panel-loading class="flex flex-col gap-gc-8 p-gc-16">
-      <span v-for="row in COPY.loadingRows" :key="row" aria-hidden="true" class="h-gc-32 animate-pulse rounded-gc-6 bg-elev motion-reduce:animate-none" />
-    </div>
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
     <GcSurface variant="island" v-else-if="state.kind === 'credentialStoreUnavailable'" class="flex min-h-0 flex-1 flex-col" data-ui="pr-panel.card">

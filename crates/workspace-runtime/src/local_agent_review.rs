@@ -262,7 +262,7 @@ pub fn parse_review_output(
     })
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct PreparedLocalAgentReview {
     request: StartLocalAgentReviewRequest,
     files: Vec<DiffFile>,

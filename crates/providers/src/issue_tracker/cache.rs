@@ -464,7 +464,8 @@ impl PreviewCache {
         }
         let _reservation = LookupReservation { inner: Arc::clone(&self.inner), key, id };
         loop {
-            if let Some(completion) = receiver.borrow().clone() {
+            let current = receiver.borrow().clone();
+            if let Some(completion) = current {
                 return match completion {
                     Completion::Full(outcome) => outcome,
                     Completion::Warmed => {

@@ -626,7 +626,7 @@ pub struct AnchorReconciliationPlan {
     anchors: Vec<PlannedAnchor>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct ValidatedAnchorResolutions {
     resolutions: Vec<shared_types::AnchorResolution>,
 }

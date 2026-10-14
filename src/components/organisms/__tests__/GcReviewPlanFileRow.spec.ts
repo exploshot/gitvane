@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
-import GcReviewPlanFileRow from '@/components/molecules/GcReviewPlanFileRow.vue'
+import GcReviewPlanFileRow from '@/components/organisms/GcReviewPlanFileRow.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { reviewFile } from '@/tests/support/reviewAnalysisFixtures'
 

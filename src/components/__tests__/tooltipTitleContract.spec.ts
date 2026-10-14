@@ -39,8 +39,8 @@ const components = import.meta.glob('../**/*.vue', { import: 'default' }) as Rec
 
 const oid = 'a'.repeat(40)
 const title = 'native title must not render'
-const expectedConsumers = 16
-const expectedDeclarations = 29
+const expectedConsumers = 17
+const expectedDeclarations = 30
 const switcherRepoPath = '/repo'
 const switcherBranch = makeBranch('main', childCommit.sha)
 
@@ -68,6 +68,10 @@ const gap = { id: 0, oldStart: 1, newStart: 1, count: mixedHunk.oldStart - 1, he
   allowUp: true, allowDown: true }
 const fixtures: Record<string, Fixture> = {
   GcIconAction: { props: { label: 'Icon action', icon: 'copy', variant: 'icon', title }, trigger: 'button[aria-label="Icon action"]' },
+  GcProviderCheckGroup: { props: { group: { name: 'Checks', counts: { failure: 0, pending: 0, success: 1, skipped: 0, cancelled: 0 },
+    rows: [{ source: 'check', state: 'success', jobId: null, check: { id: 'check', name: 'Check', status: 'completed',
+      conclusion: 'success', headOid: oid, workflow: 'Checks', jobId: null, webUrl: 'https://example.test/check',
+      startedAt: null, completedAt: null } }] }, headOid: oid, log: null, unavailableJobLogs: {} }, trigger: '.check-link' },
   GcRepositoryDiffPanel: {
     props: { file: contextFile, path: 'after.ts', repoPath: '/repo', comparison: 'Working tree to index', focused: false },
     trigger: '[data-ui="repo.diff.less-context"]',

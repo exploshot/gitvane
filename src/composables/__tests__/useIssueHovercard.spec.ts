@@ -268,7 +268,9 @@ it.each([
   await Promise.resolve()
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   expect(anchor.isConnected).toBe(true)
-  expect(fetchIssue).not.toHaveBeenCalled()
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+  expect(hover.visible.value).toBe(false)
+  expect(hover.outcome.value).toBeNull()
   expect(hover.target.value).toBeNull()
 })
 

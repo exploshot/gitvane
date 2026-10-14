@@ -1,12 +1,36 @@
-import { onScopeDispose, shallowRef } from 'vue'
+import { onScopeDispose, shallowRef, watch } from 'vue'
 
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { BackgroundStatusSource } from '@/stores/backgroundTasks'
+import type { BackgroundStatusSource, BackgroundTaskId } from '@/stores/backgroundTasks'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 export function useBackgroundStatusTask(source: BackgroundStatusSource): void {
-  onScopeDispose(useBackgroundTasksStore().observeStatus(source))
+  const tasks = useBackgroundTasksStore()
+  let active: { id: BackgroundTaskId; key: string } | null = null
+  watch(() => [source.status?.() ?? { state: source.active?.() === true, error: source.failure?.() ?? null,
+    code: source.failureCode?.() ?? null, cancelled: source.cancelled?.() }, source.repoPath?.() ?? null,
+  source.subject?.() ?? null, source.identityKey?.() ?? null] as const, ([status, repoPath, subject, identityKey]) => {
+    const key = JSON.stringify([repoPath, subject, identityKey])
+    if (active !== null && active.key !== key) {
+      tasks.abandon(active.id)
+      active = null
+    }
+    if (status.state) {
+      if (active === null) active = { id: tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+        kind: source.kind, repoPath, subject, identityKey }), key }
+    } else if (active !== null) {
+      if (status.cancelled === true) tasks.abandon(active.id)
+      else if (status.error === null) tasks.settle(active.id)
+      else tasks.fail(active.id, status.error, source.retry?.() ?? null,
+        source.publishMessage !== false, status.code ?? undefined)
+      active = null
+    }
+  }, { immediate: true, flush: 'sync' })
+  onScopeDispose(() => {
+    if (active !== null) tasks.abandon(active.id)
+  })
 }
 
 export const useStoreStatusTask = useBackgroundStatusTask

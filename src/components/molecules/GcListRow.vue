@@ -12,7 +12,8 @@ const props = withDefaults(defineProps<{
   textWrap?: 'truncate' | 'wrap'
   disabled?: boolean
   as?: 'button' | 'a' | 'div'
-}>(), { selected: false, density: 'comfortable', layout: 'inline', textWrap: 'truncate', disabled: false, as: 'button' })
+  nativeTitle?: boolean
+}>(), { selected: false, density: 'comfortable', layout: 'inline', textWrap: 'truncate', disabled: false, as: 'button', nativeTitle: true })
 
 const emit = defineEmits<{ click: [event: MouseEvent] }>()
 const attrs = useAttrs()
@@ -63,7 +64,7 @@ function onKeydown(event: KeyboardEvent): void {
     :is="as"
     ref="element"
     v-bind="attrs"
-    :title="fullTitle"
+    :title="nativeTitle ? fullTitle : undefined"
     :type="as === 'button' ? 'button' : undefined"
     :disabled="as === 'button' ? disabled : undefined"
     :aria-disabled="disabled || undefined"

@@ -1410,7 +1410,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,
   get_store_identity: (): StoreIdentity => ({
-    fileName: 'state.redb', schemaVersion: 21, commitGraphCacheRows: commits.length,
+    fileName: 'state.redb', schemaVersion: 25, commitGraphCacheRows: commits.length,
     worktreeViewStateRows: 0, appSettingsRows: 1, workspaceSessionRows: 1,
   }),
   get_application_identity: (): ApplicationIdentity => ({ name: 'GitVane', version: '0.0.0-qa' }),

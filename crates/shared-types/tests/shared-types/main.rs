@@ -46,6 +46,8 @@ mod local_review;
 mod local_review_threads;
 #[path = "../microvm.rs"]
 mod microvm;
+#[path = "../microvm_bounded_sha256.rs"]
+mod microvm_bounded_sha256;
 #[path = "../ngg_109_contract.rs"]
 mod ngg_109_contract;
 #[path = "../performance_settings.rs"]

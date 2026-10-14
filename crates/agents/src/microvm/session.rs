@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use git_engine::AgentWorktreeIdentity;
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use shared_errors::AgentRunError;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
@@ -23,7 +22,7 @@ use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmState, SessionDescription,
-    SessionEvent, TeardownReport, TeardownResidue,
+    SessionEvent, TeardownReport, TeardownResidue, read_bounded_sha256,
 };
 use store::{MicroVmRecord, NewMicroVmRecord, SqlStore};
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -57,7 +56,6 @@ const MAX_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_KERNEL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_BASE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
-const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const SINGLE_LINK: u64 = 1;
 const ROOT_UID: u32 = 0;
 const MAX_RUNTIME: Duration = Duration::from_secs(24 * 60 * 60);
@@ -3690,7 +3688,7 @@ fn verify_file_digest(path: &Path, expected: [u8; SHA256_BYTES], bytes: u64) -> 
 }
 
 fn verify_file_hex(path: &Path, expected: &str, limit: u64, exact: bool) -> Result<()> {
-    let file = open_artifact(path)?;
+    let mut file = open_artifact(path)?;
     let metadata = file
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
@@ -3698,25 +3696,8 @@ fn verify_file_hex(path: &Path, expected: &str, limit: u64, exact: bool) -> Resu
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
     }
     let invalid = || refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
-    let mut digest = Sha256::new();
-    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-    let mut bounded = file.take(limit.checked_add(1).ok_or_else(invalid)?);
-    let mut read = 0_u64;
-    loop {
-        let count = bounded.read(&mut buffer).map_err(|_| invalid())?;
-        if count == 0 {
-            break;
-        }
-        read = read.checked_add(count as u64).ok_or_else(invalid)?;
-        if read > limit {
-            return Err(invalid());
-        }
-        digest.update(&buffer[..count]);
-    }
-    if read != metadata.len()
-        || (exact && read != limit)
-        || format!("{:x}", digest.finalize()) != expected
-    {
+    let actual = read_bounded_sha256(&mut file, metadata.len(), limit).map_err(|_| invalid())?;
+    if (exact && actual.bytes != limit) || actual.hex_digest() != expected {
         return Err(invalid());
     }
     Ok(())

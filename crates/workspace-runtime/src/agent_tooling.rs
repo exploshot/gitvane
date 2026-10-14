@@ -47,16 +47,6 @@ fn role(kind: RunKind) -> Result<AgentRole> {
     }
 }
 
-fn call_tool(call: &ToolCallInput) -> GitVaneTool {
-    match call {
-        ToolCallInput::RepositoryStatus(_) => GitVaneTool::RepositoryStatus,
-        ToolCallInput::CommitDiff(_) => GitVaneTool::CommitDiff,
-        ToolCallInput::ReviewSuggestionDraft(_) => GitVaneTool::ReviewSuggestionDraft,
-        ToolCallInput::CommitProposal(_) => GitVaneTool::CommitProposal,
-        ToolCallInput::ConflictProposal(_) => GitVaneTool::ConflictProposal,
-    }
-}
-
 fn digest(effective: &EffectiveConfiguration) -> Result<String> {
     let bytes = serde_json::to_vec(effective)
         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
@@ -503,7 +493,7 @@ impl<S: ToolingSource> RunTooling<S> {
         call: &ToolCallInput,
         now_ms: i64,
     ) -> Result<ToolDecision> {
-        self.authorize_tool_name(grant, fence, effective, call_tool(call), now_ms).await
+        self.authorize_tool_name(grant, fence, effective, call.tool(), now_ms).await
     }
 
     pub async fn authorize_tool_name(

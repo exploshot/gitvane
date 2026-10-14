@@ -1015,6 +1015,18 @@ pub enum ToolCallInput {
     ConflictProposal(ConflictProposalRequest),
 }
 
+impl ToolCallInput {
+    pub const fn tool(&self) -> GitVaneTool {
+        match self {
+            Self::RepositoryStatus(_) => GitVaneTool::RepositoryStatus,
+            Self::CommitDiff(_) => GitVaneTool::CommitDiff,
+            Self::ReviewSuggestionDraft(_) => GitVaneTool::ReviewSuggestionDraft,
+            Self::CommitProposal(_) => GitVaneTool::CommitProposal,
+            Self::ConflictProposal(_) => GitVaneTool::ConflictProposal,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(
     tag = "kind",

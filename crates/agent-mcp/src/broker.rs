@@ -23,16 +23,6 @@ fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
 }
 
-fn tool_name(input: &ToolCallInput) -> GitVaneTool {
-    match input {
-        ToolCallInput::RepositoryStatus(_) => GitVaneTool::RepositoryStatus,
-        ToolCallInput::CommitDiff(_) => GitVaneTool::CommitDiff,
-        ToolCallInput::ReviewSuggestionDraft(_) => GitVaneTool::ReviewSuggestionDraft,
-        ToolCallInput::CommitProposal(_) => GitVaneTool::CommitProposal,
-        ToolCallInput::ConflictProposal(_) => GitVaneTool::ConflictProposal,
-    }
-}
-
 fn now_ms() -> Result<i64> {
     workspace_runtime::unix_millis::now().map_err(|_| rejected(AgentToolingRejection::StaleGrant))
 }
@@ -188,7 +178,7 @@ pub async fn dispatch_tool_call<S: ToolReadSource>(
     if now_ms()? >= grant.expires_at_ms() {
         return Err(rejected(AgentToolingRejection::StaleGrant));
     }
-    let tool = tool_name(&input);
+    let tool = input.tool();
     if !grant.approved_tools().contains(&tool) {
         return Err(rejected(AgentToolingRejection::Denied));
     }

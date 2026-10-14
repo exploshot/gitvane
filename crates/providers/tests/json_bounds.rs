@@ -1,7 +1,7 @@
 #[path = "../src/json_bounds.rs"]
-mod json_bounds;
+mod bounds;
 
-use json_bounds::{Budgets, Violation, check_depth, check_value};
+use bounds::{Budgets, Violation, check_depth, check_value};
 
 const TEST_BUDGETS: Budgets = Budgets { depth: 2, nodes: 8, collection: 2, string: 3 };
 

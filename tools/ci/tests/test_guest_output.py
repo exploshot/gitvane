@@ -39,7 +39,7 @@ class GuestOutputTests(unittest.TestCase):
         child = service.split('if (child == 0) {', 1)[1].split('close(input[0]); close(standard[1]); close(error[1]);', 1)[0]
         self.assertIn('fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, STDERR_FILENO + 1)', child)
         self.assertLess(child.index('F_DUPFD_CLOEXEC'), child.index('dup2(error[1], STDERR_FILENO)'))
-        self.assertIn('report_step_to(diagnostic, "exec failed");', service)
+        self.assertIn('if (report_step_to(diagnostic, "exec failed") < 0) { _exit(126); }', service)
         redirected = service.split('dup2(error[1], STDERR_FILENO)', 1)[1].split('if (child < 0)', 1)[0]
         self.assertNotIn('report_step(', redirected)
 

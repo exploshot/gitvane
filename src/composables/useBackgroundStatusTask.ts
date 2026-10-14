@@ -1,6 +1,7 @@
 import { onScopeDispose, shallowRef, watch } from 'vue'
 
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
+import type { JobId } from '@/types/generated/bindings'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId, BackgroundTaskRetry } from '@/stores/backgroundTasks'
@@ -13,7 +14,7 @@ interface StatusTaskDetails {
   subject?: () => string | null
   identityKey?: () => string | null
   retry?: () => BackgroundTaskRetry | null
-  publishMessage?: boolean
+  job?: () => JobId | null
 }
 
 type StatusTaskSource = StatusTaskDetails & ({
@@ -36,7 +37,7 @@ export function useBackgroundStatusTask(source: StatusTaskSource): void {
   watch(() => [source.status?.() ?? { state: source.active?.() === true, error: source.failure?.() ?? null,
     code: source.failureCode?.() ?? null,
     cancelled: source.cancelled?.() }, source.repoPath?.() ?? null, source.subject?.() ?? null,
-    source.identityKey?.() ?? null] as const, ([status, repoPath, subject, identityKey]) => {
+    source.identityKey?.() ?? null, source.job?.() ?? null] as const, ([status, repoPath, subject, identityKey, job]) => {
     const key = JSON.stringify([repoPath, subject, identityKey])
     if (active !== null && active.key !== key) {
       tasks.abandon(active.id)
@@ -44,6 +45,7 @@ export function useBackgroundStatusTask(source: StatusTaskSource): void {
     }
     if (status.state) {
       if (active === null) active = { id: tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: source.kind, repoPath, subject, identityKey }), key }
+      if (job !== null) tasks.submitted(active.id, job)
     } else if (active !== null) {
       if (status.cancelled === true) tasks.abandon(active.id)
       else if (status.error === null) tasks.settle(active.id)

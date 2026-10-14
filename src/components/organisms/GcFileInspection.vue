@@ -3,15 +3,16 @@ import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import { ref, watch } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
 import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
 import { FILE_INSPECTION_COPY as COPY } from '@/constants/fileInspection'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
-import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry, JobId } from '@/types/generated/bindings'
 import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { issueJobId } from '@/utils/jobId'
 
 const props = defineProps<{ repoPath: string | null; path: string | null; revision: string | null; scrollContainer?: HTMLElement | null }>()
 const emit = defineEmits<{ navigate: [sha: string] }>()
@@ -25,7 +26,9 @@ const busy = ref(false)
 const failure = ref<string | null>(null)
 const cancelled = ref(false)
 const activeRead = ref<{ repoPath: string; path: string; revision: string; mode: 'history' | 'blame' | 'diff'; request: number } | null>(null)
+const activeJob = ref<JobId | null>(null)
 let generation = 0
+const blameQueryKey = `file-blame-${crypto.randomUUID()}`
 const readCommands = commandsForOwner({})
 const messages = useMessagesStore()
 function fail(reason: string): void {
@@ -39,10 +42,19 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => busy.value,
     : activeRead.value.mode === 'blame' ? COPY.blameTask : COPY.diffTask,
   identityKey: () => activeRead.value === null ? null : JSON.stringify([
     activeRead.value.path, activeRead.value.revision, activeRead.value.mode, activeRead.value.request,
-  ]), publishMessage: false, failure: () => failure.value, cancelled: () => cancelled.value })
+  ]), job: () => activeJob.value, publishMessage: false,
+  failure: () => failure.value, cancelled: () => cancelled.value })
+
+function cancelActiveJob(): void {
+  const job = activeJob.value
+  activeJob.value = null
+  if (job !== null) void commands.cancelJob({ job, reason: 'requestedByUser' }).catch(() => undefined)
+}
+onScopeDispose(cancelActiveJob)
 
 watch(() => [props.repoPath, props.path, props.revision], () => {
   generation += 1
+  cancelActiveJob()
   mode.value = null
   history.value = []
   blame.value = null
@@ -58,6 +70,7 @@ watch(() => [props.repoPath, props.path, props.revision], () => {
 async function open(modeName: 'history' | 'blame', revision = props.revision, path = props.path): Promise<void> {
   const repo = props.repoPath
   const request = ++generation
+  cancelActiveJob()
   mode.value = modeName
   history.value = []
   blame.value = null
@@ -81,15 +94,19 @@ async function open(modeName: 'history' | 'blame', revision = props.revision, pa
       if (result.status === 'error') { if (!isSchedulerSaturated(result.error)) fail(result.error.message); return }
       history.value = result.data
     } else {
-      const result = await commands.getFileBlame(repo, path, revision)
+      const job = await issueJobId(blameQueryKey)
       if (request !== generation) return
+      activeJob.value = job
+      const result = await readCommands.getFileBlame(repo, path, revision, job)
+      if (request !== generation) return
+      if (isSuperseded(result)) { cancelled.value = true; return }
       if (result.status === 'error') { if (!isSchedulerSaturated(result.error)) fail(result.error.message); return }
       blame.value = result.data
     }
   } catch (reason: unknown) {
     if (request === generation && !isSchedulerSaturated(reason)) fail(errorMessage(reason, COPY.unavailable))
   } finally {
-    if (request === generation) busy.value = false
+    if (request === generation) { busy.value = false; activeJob.value = null }
   }
 }
 
@@ -97,6 +114,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
   const repo = props.repoPath
   if (repo === null) { fail(COPY.unavailable); return }
   const request = ++generation
+  cancelActiveJob()
   const target: DiffTarget = entry.parentSha === null
     ? { kind: 'emptyTreeToTree', newSha: entry.sha }
     : { kind: 'treeToTree', oldSha: entry.parentSha, newSha: entry.sha }

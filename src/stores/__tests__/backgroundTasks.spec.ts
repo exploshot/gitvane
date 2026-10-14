@@ -240,6 +240,64 @@ describe('background tasks store', () => {
     tasks.settle(id)
   })
 
+  it('tracks a replacement page job without applying a stale poll', async () => {
+    const tasks = useBackgroundTasksStore()
+    const firstJob = { queryKey: 'history-page', sequence: 1 }
+    const secondJob = { queryKey: 'history-page', sequence: 2 }
+    const responses: Array<{ job: typeof firstJob; resolve: (value: unknown) => void }> = []
+    getJobProgress.mockImplementation((job: typeof firstJob) => new Promise(resolve => {
+      responses.push({ job, resolve })
+    }))
+    const id = tasks.begin({ kind: 'component-progress', repoPath: REPO, phase: 'running' })
+    tasks.reveal(id)
+    tasks.submitted(id, firstJob)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(1)
+    responses[0]?.resolve({ status: 'ok', data: {
+      job: firstJob, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+    } })
+    await Promise.resolve()
+    expect(tasks.running).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(2)
+    tasks.submitted(id, secondJob)
+    expect(tasks.tasks[0]?.progress).toBeNull()
+    responses[1]?.resolve({ status: 'error', error: { code: 'provider', message: 'Old page failed' } })
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(3)
+    expect(responses[2]?.job).toEqual(secondJob)
+    responses[2]?.resolve({ status: 'error', error: { code: 'job_not_found', message: 'Pending registration' } })
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(4)
+    responses[3]?.resolve({ status: 'ok', data: {
+      job: secondJob, phase: { kind: 'queued' }, completedUnits: 0, totalUnits: null,
+    } })
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.queued).toHaveLength(1)
+    expect(tasks.running).toHaveLength(0)
+    expect(tasks.tasks[0]?.queuedWaitMs).toBeNull()
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(5)
+    responses[4]?.resolve({ status: 'ok', data: {
+      job: secondJob, phase: { kind: 'running' }, completedUnits: 2, totalUnits: null,
+    } })
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.running).toHaveLength(1)
+    expect(tasks.tasks[0]?.job).toEqual(secondJob)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 2, total: null })
+    tasks.settle(id)
+  })
+
   it('keeps a tracked submission unpolled while its IPC promise is pending', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'tracked-submission', sequence: 1 }

@@ -12,13 +12,25 @@ const commands = vi.hoisted(() => ({
   getFileHistory: vi.fn(),
   getFileBlame: vi.fn(),
   getDiffFile: vi.fn(),
+  issueJobSequence: vi.fn(),
+  cancelJob: vi.fn(),
+  getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const selected = { repoPath: '/repo', path: 'new.txt', revision: 'revision' }
 
 describe('GcFileInspection', () => {
-  beforeEach(() => { vi.clearAllMocks(); setActivePinia(createPinia()) })
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setActivePinia(createPinia())
+    let sequence = 0
+    commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence }))
+    commands.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
+    commands.getJobProgress.mockImplementation(async job => ({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null,
+    } }))
+  })
 
   it('opens a rename history entry using its commit and historical path', async () => {
     commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{
@@ -47,7 +59,8 @@ describe('GcFileInspection', () => {
     expect(wrapper.emitted('navigate')).toEqual([['1234567890']])
     await wrapper.findAll('button').find(button => button.text() === 'Blame before this change')?.trigger('click')
     await flushPromises()
-    expect(commands.getFileBlame).toHaveBeenLastCalledWith('/repo', 'old.txt', 'parent')
+    expect(commands.getFileBlame).toHaveBeenLastCalledWith('/repo', 'old.txt', 'parent',
+      expect.objectContaining({ queryKey: expect.stringMatching(/^file-blame-/), sequence: 2 }))
   })
 
   it('keeps native titles off the blame tooltip trigger and its button ancestors', async () => {
@@ -122,8 +135,10 @@ describe('GcFileInspection', () => {
     expect(tasks.tasks[0]?.subject).toBe('Loading file history')
     expect(wrapper.text()).not.toContain('Loading file history')
     await wrapper.findAll('button').find(button => button.text() === 'Blame')?.trigger('click')
+    await flushPromises()
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.subject).toBe('Loading blame')
+    expect(tasks.tasks[0]?.job).toEqual(commands.getFileBlame.mock.calls[0]?.[3])
     finishHistory({ status: 'ok', data: [] })
     await flushPromises()
     expect(tasks.tasks).toHaveLength(1)

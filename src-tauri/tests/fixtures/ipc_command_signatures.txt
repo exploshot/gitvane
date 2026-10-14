@@ -266,7 +266,7 @@ async listDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null) : P
 async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null) : Promise<Result<DiffFile, IpcError>> {
 async getFileHistory(repoPath: string, path: string, revision: string | null) : Promise<Result<FileHistoryEntry[], IpcError>> {
-async getFileBlame(repoPath: string, path: string, revision: string | null) : Promise<Result<FileBlame, IpcError>> {
+async getFileBlame(repoPath: string, path: string, revision: string | null, job: JobId) : Promise<Result<FileBlame, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {
 async getDiffContext(repoPath: string, request: DiffContextRequest, job: JobId) : Promise<Result<DiffLine[], IpcError>> {
 async readWorkingFile(repoPath: string, path: string) : Promise<Result<WorkingFileRead, IpcError>> {

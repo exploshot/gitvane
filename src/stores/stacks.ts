@@ -83,6 +83,8 @@ import type {
   WorktreeOverlapReport,
 } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 
 export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -402,6 +404,10 @@ function newJobId(prefix: string): Promise<JobId> {
   return issueJobId(`${prefix}${STACK_JOB_SESSION}`)
 }
 
+function submissionPreviewIdentity(repoPath: string, stackId: string, rootBranch: string | null): string {
+  return JSON.stringify([repoPath, stackId, rootBranch])
+}
+
 interface StackStoreState {
   overlapGenerations: Record<string, number>
   repos: Record<string, StackRepoState>
@@ -412,7 +418,9 @@ interface StackStoreState {
   branchSummaryGenerations: Record<string, number>
   previewGenerations: Record<string, number>
   joinGenerations: Record<string, number>
-  submissionGenerations: Record<string, number>
+  submissionPreviewGenerations: Record<string, number>
+  submissionPreviewTaskIds: Record<string, BackgroundTaskId>
+  activeSubmissionPreviewKeys: Record<string, string | null>
   importDetectionGenerations: Record<string, number>
   restorePointGenerations: Record<string, number>
 }
@@ -493,7 +501,8 @@ export const useStacksStore = defineStore('stacks', {
   state: (): StackStoreState => ({
     overlapGenerations: {},
     repos: {}, revisions: {}, reloading: {}, generations: {}, reconciliationGenerations: {}, branchSummaryGenerations: {}, previewGenerations: {}, joinGenerations: {},
-    submissionGenerations: {}, importDetectionGenerations: {}, restorePointGenerations: {},
+    submissionPreviewGenerations: {}, submissionPreviewTaskIds: {}, activeSubmissionPreviewKeys: {},
+    importDetectionGenerations: {}, restorePointGenerations: {},
   }),
   getters: {
     stateFor(state) {
@@ -730,6 +739,7 @@ export const useStacksStore = defineStore('stacks', {
     },
     async afterMutation(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
+      this.invalidateSubmissionPreview(repoPath)
       state.preview = null
       state.previewState = 'idle'
       state.previewError = null
@@ -738,13 +748,13 @@ export const useStacksStore = defineStore('stacks', {
       state.submissionPreview = null
       state.submissionPreviewState = 'idle'
       state.submissionPreviewError = null
-      this.submissionGenerations[repoPath] = (this.submissionGenerations[repoPath] ?? 0) + 1
       const repository = useRepositoryStore()
       const tabId = Object.keys(repository.tabStates).find((candidate) => repository.tabStates[candidate].repoPath === repoPath) ?? null
       await repository.refreshRepository(tabId)
     },
     selectStack(repoPath: string, stackId: string | null): void {
       const state = this.repoState(repoPath)
+      this.invalidateSubmissionPreview(repoPath)
       state.selectedStackId = stackId
       state.branchSummaries = []
       state.branchSummaryState = 'idle'
@@ -762,7 +772,6 @@ export const useStacksStore = defineStore('stacks', {
       state.submissionPreviewError = null
       state.submissionError = null
       state.submissionReceipt = null
-      this.submissionGenerations[repoPath] = (this.submissionGenerations[repoPath] ?? 0) + 1
       state.restore = stackId === null ? null : state.restoresByStack[stackId] ?? null
       state.restoreError = null
       state.restoreAttemptOperationId = null
@@ -771,6 +780,15 @@ export const useStacksStore = defineStore('stacks', {
       state.joinNavigation = {}
       state.joinNavigationError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
+    },
+    invalidateSubmissionPreview(repoPath: string): void {
+      const identityKey = this.activeSubmissionPreviewKeys[repoPath]
+      if (identityKey === undefined || identityKey === null) return
+      this.submissionPreviewGenerations[identityKey] = (this.submissionPreviewGenerations[identityKey] ?? 0) + 1
+      const taskId = this.submissionPreviewTaskIds[identityKey]
+      if (taskId !== undefined) useBackgroundTasksStore().abandon(taskId)
+      delete this.submissionPreviewTaskIds[identityKey]
+      this.activeSubmissionPreviewKeys[repoPath] = null
     },
     rememberOperations(repoPath: string, operations: readonly StackOperation[]): void {
       const state = this.repoState(repoPath)
@@ -1047,19 +1065,40 @@ export const useStacksStore = defineStore('stacks', {
     async previewSubmission(repoPath: string, stack: Stack, rootBranch: string | null = null): Promise<boolean> {
       const state = this.repoState(repoPath)
       if (state.submissionBusy || state.selectedStackId !== stack.id) return false
-      const generation = (this.submissionGenerations[repoPath] ?? 0) + 1
-      this.submissionGenerations[repoPath] = generation
+      this.invalidateSubmissionPreview(repoPath)
+      const identityKey = submissionPreviewIdentity(repoPath, stack.id, rootBranch)
+      const generation = (this.submissionPreviewGenerations[identityKey] ?? 0) + 1
+      this.submissionPreviewGenerations[identityKey] = generation
+      this.activeSubmissionPreviewKeys[repoPath] = identityKey
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ phase: 'running', kind: 'stack-submission-preview', repoPath,
+        subject: stack.id, identityKey,
+        cancel: () => this.cancelSubmissionPreview(repoPath, stack.id, rootBranch) })
+      this.submissionPreviewTaskIds[identityKey] = taskId
       state.submissionPreviewState = 'loading'
       state.submissionPreview = null
       state.submissionPreviewError = null
       state.submissionError = null
       state.submissionReceipt = null
+      const current = (): boolean => this.activeSubmissionPreviewKeys[repoPath] === identityKey &&
+        this.submissionPreviewGenerations[identityKey] === generation && state.selectedStackId === stack.id
+      const settleTask = (): void => {
+        if (this.submissionPreviewTaskIds[identityKey] !== taskId) return
+        delete this.submissionPreviewTaskIds[identityKey]
+        tasks.settle(taskId)
+      }
+      const failTask = (error: IpcError): void => {
+        if (this.submissionPreviewTaskIds[identityKey] !== taskId) return
+        delete this.submissionPreviewTaskIds[identityKey]
+        tasks.fail(taskId, stackRefusalMessage(error), null, false, error.code)
+      }
       try {
         const result = await commands.previewStackSubmission({ repoPath, stackId: stack.id, rootBranch })
-        if (this.submissionGenerations[repoPath] !== generation) return false
+        if (!current()) return false
         if (result.status === 'error') {
           state.submissionPreviewError = result.error
           state.submissionPreviewState = 'error'
+          failTask(result.error)
           publishSubmissionPreviewFailure(repoPath, stack.id, result.error)
           return false
         }
@@ -1067,6 +1106,7 @@ export const useStacksStore = defineStore('stacks', {
           const error = malformedPayloadError()
           state.submissionPreviewError = error
           state.submissionPreviewState = 'error'
+          failTask(error)
           publishSubmissionPreviewFailure(repoPath, stack.id, error)
           return false
         }
@@ -1085,27 +1125,37 @@ export const useStacksStore = defineStore('stacks', {
           text: STACK_OVERRIDE_REJECTION_LABELS[override.reason], detail: `${override.forkBranch} → ${override.nativeChildBranch}`,
         })
         state.submissionPreviewState = 'ready'
+        settleTask()
         return true
       } catch (reason: unknown) {
-        if (this.submissionGenerations[repoPath] !== generation) return false
+        if (!current()) return false
         const error = toIpcError(reason, STACK_COPY.ipcFailed)
         state.submissionPreviewError = error
         state.submissionPreviewState = 'error'
+        failTask(error)
         publishSubmissionPreviewFailure(repoPath, stack.id, error)
         return false
       }
     },
-    cancelSubmissionPreview(repoPath: string): void {
+    cancelSubmissionPreview(repoPath: string, stackId?: string, rootBranch?: string | null): void {
       const state = this.repoState(repoPath)
+      const identityKey = stackId === undefined ? this.activeSubmissionPreviewKeys[repoPath]
+        : submissionPreviewIdentity(repoPath, stackId, rootBranch ?? null)
+      if (identityKey === undefined || identityKey === null || this.activeSubmissionPreviewKeys[repoPath] !== identityKey) return
+      this.submissionPreviewGenerations[identityKey] = (this.submissionPreviewGenerations[identityKey] ?? 0) + 1
+      const taskId = this.submissionPreviewTaskIds[identityKey]
+      if (taskId !== undefined) useBackgroundTasksStore().abandon(taskId)
+      delete this.submissionPreviewTaskIds[identityKey]
+      this.activeSubmissionPreviewKeys[repoPath] = null
       state.submissionPreview = null
       state.submissionPreviewState = 'idle'
       state.submissionPreviewError = null
-      this.submissionGenerations[repoPath] = (this.submissionGenerations[repoPath] ?? 0) + 1
     },
     async confirmSubmission(repoPath: string, preview: StackSubmissionPreview): Promise<boolean> {
       const state = this.repoState(repoPath)
       if (state.submissionBusy || state.selectedStackId !== preview.stackId || state.submissionPreview !== preview ||
-        state.submissionPreviewState !== 'ready') return false
+        state.submissionPreviewState !== 'ready' ||
+        this.activeSubmissionPreviewKeys[repoPath] !== submissionPreviewIdentity(repoPath, preview.stackId, preview.rootBranch)) return false
       state.submissionBusy = true
       state.submissionError = null
       try {

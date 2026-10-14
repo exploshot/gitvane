@@ -1004,16 +1004,12 @@ pub async fn model_with_store(
 }
 
 fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Failure> {
-    if payload.len() > MAX_JSON_INPUT_BYTES {
-        return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
-    }
-    let mut deserializer = serde_json::Deserializer::from_str(payload);
-    let value = serde_path_to_error::deserialize(&mut deserializer)
-        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
-    deserializer
-        .end()
-        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
-    Ok(value)
+    crate::commands::json_payload::parse(
+        payload,
+        label,
+        Some((MAX_JSON_INPUT_BYTES, INPUT_TOO_LARGE)),
+    )
+    .map_err(Failure::from)
 }
 
 fn repository_path(local: &Local) -> Result<String, Failure> {

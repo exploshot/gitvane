@@ -1,10 +1,11 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { nextTick, type ComputedRef, type Ref } from 'vue';
 import { useProvidersStore } from '@/stores/providers';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { isUnavailableRepositoryError } from '@/composables/issueErrors';
 import { parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences';
 import { relativeShort } from '@/composables/useRelativeTime';
-import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_RELATION_SOURCE_IDS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_RELATION_SOURCE_IDS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
 import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts';
 import type { IssueSource, ProviderIssue, ProviderRepository, TrackerIssuePreview } from '@/types/generated/bindings';
 import type { VisibleIssue, IssueDetailState } from '@/composables/useIssueIntake';
@@ -117,7 +118,7 @@ export function useIssueIntakeRows(context: IssueIntakeRowsContext) {
   }
   function updatedLabel(entry: VisibleIssue): string {
     const time = entryTime(entry)
-    return time === null ? copy.noUpdated : relativeShort(Math.floor(time / ISSUE_TIME_UNIT_MS), now.value)
+    return time === null ? copy.noUpdated : relativeShort(Math.floor(time / MILLISECONDS_PER_SECOND), now.value)
   }
   function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number): void {
     if (event.target instanceof HTMLButtonElement && event.key !== 'Escape') return

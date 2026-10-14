@@ -7,7 +7,7 @@ use std::time::Duration;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_provider_links::resolve_ownership_provider_kind;
 use gitvane_core::repository_provider_links::{
-    LocalRepositoryIdResolution, RemoteBranchReviewProviderTarget,
+    LocalRepositoryIdResolution, RemoteBranchReviewProviderTarget, RemoteBranchReviewSnapshot,
     check_start_pull_request_for_local, resolve_local_repository_id,
     resolve_remote_branch_review_for_local, resolve_reverse_link_for_remote_url,
     snapshot_remote_branch_review_at, start_pull_request_url_for_target,
@@ -48,6 +48,7 @@ const GITLAB_ORIGIN: &str = "https://gitlab.com:443";
 const GITLAB_REPOSITORY_PATH: &str = "team/project";
 const GITLAB_REMOTE_ID: &str = "gitlab-project";
 const UNKNOWN_REMOTE_URL: &str = "https://code.example.test/team/project.git";
+const UNRECOGNIZED_REMOTE_URL: &str = "not-a-provider-remote";
 const CUSTOM_GITLAB_REMOTE_URL: &str = "https://gitlab.corp.test/team/project.git";
 const CUSTOM_GITLAB_ORIGIN: &str = "https://gitlab.corp.test:443";
 const CREDENTIAL_REFERENCE: &str =
@@ -458,6 +459,58 @@ fn invalid_remote_reference_is_a_typed_unavailable_snapshot() {
         gitvane_core::repository_provider_links::RemoteBranchReviewSnapshotOutcome::Unavailable(
             RemoteBranchReviewUnavailableReason::InvalidRemoteReference
         )
+    ));
+}
+
+#[tokio::test]
+async fn provider_target_resolution_uses_the_selected_remote_and_registered_accounts() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let provider =
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
+    let mut snapshot = RemoteBranchReviewSnapshot {
+        canonical_git_dir: String::new(),
+        remote_ref_name: String::new(),
+        remote_url: REMOTE_URL.to_owned(),
+        source_branch: String::new(),
+        observed_oid: String::new(),
+    };
+
+    let recognized =
+        gitvane_core::repository_provider_links::resolve_remote_branch_review_provider_target(
+            &store, &provider, &snapshot,
+        )
+        .await;
+    let identity = providers::parse_remote_repository_identity(&snapshot.remote_url)
+        .expect("recognized remote identity");
+    let with_accounts = gitvane_core::repository_provider_links::resolve_remote_branch_review_provider_target_with_accounts(
+        &store,
+        &provider,
+        &snapshot,
+        identity,
+        Vec::new(),
+    )
+    .await;
+
+    assert!(matches!(
+        recognized,
+        Ok(Err(RemoteBranchReviewUnavailableReason::DisconnectedAccount))
+    ));
+    assert!(matches!(
+        with_accounts,
+        Ok(Err(RemoteBranchReviewUnavailableReason::DisconnectedAccount))
+    ));
+
+    snapshot.remote_url = UNRECOGNIZED_REMOTE_URL.to_owned();
+    let unrecognized =
+        gitvane_core::repository_provider_links::resolve_remote_branch_review_provider_target(
+            &store, &provider, &snapshot,
+        )
+        .await;
+
+    assert!(matches!(
+        unrecognized,
+        Ok(Err(RemoteBranchReviewUnavailableReason::UnrecognizedSelectedRemote))
     ));
 }
 

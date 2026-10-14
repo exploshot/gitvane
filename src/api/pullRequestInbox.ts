@@ -126,7 +126,7 @@ function isRow(value: unknown): value is PrInboxRow {
 function isAccountState(value: unknown): value is PrInboxAccountState {
   if (!fields(value)) return false
   switch (value.kind) {
-    case 'neverSynced': case 'partial': case 'complete': case 'truncated': case 'reconnectRequired': return true
+    case 'neverSynced': case 'partial': case 'complete': case 'truncated': case 'reconnectRequired': case 'credentialPending': return true
     case 'failed': return isStaleReason(value.reason)
     default: return false
   }

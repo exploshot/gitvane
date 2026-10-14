@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -25,6 +26,8 @@ const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this rep
 const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configured";
 const STORAGE_TASK_FAILED: &str = "issue tracker storage task failed";
 const INVALID_ISSUE_KEY: &str = "invalid issue key";
+const JIRA_CONNECTION_REQUIRED: &str = "connection is not Jira Cloud";
+const JIRA_LIST_FILTER: &str = "AND statusCategory != Done ORDER BY updated DESC";
 const CONNECTION_ORIGIN_CHANGED: &str = "remove the connection before changing its base URL";
 const CONNECTION_ORIGIN_MISMATCH: &str = "issue tracker connection origin does not match";
 const TRACKER_PROVIDER: &str = "YouTrack";
@@ -1363,6 +1366,77 @@ pub enum JiraIssueAction {
     RemotePrLink { url: String, title: String },
 }
 
+pub enum JiraIssueRead {
+    List { project_key: String, offset: u32 },
+    Show { issue_id: String },
+    Search { jql: String, offset: u32 },
+}
+
+pub enum JiraIssueReadOutcome {
+    Page { issues: Vec<TrackerIssuePreview>, offset: u32, has_more: bool },
+    Issue(TrackerIssueOutcome),
+}
+
+pub type JiraSearchPage = (Vec<TrackerIssuePreview>, bool);
+pub type JiraFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
+
+pub trait JiraIssueSource {
+    fn search<'a>(&'a self, jql: &'a str, top: u32, offset: u32) -> JiraFuture<'a, JiraSearchPage>;
+    fn preview<'a>(&'a self, issue_id: &'a str) -> JiraFuture<'a, TrackerIssueOutcome>;
+}
+
+impl JiraIssueSource for JiraClient {
+    fn search<'a>(&'a self, jql: &'a str, top: u32, offset: u32) -> JiraFuture<'a, JiraSearchPage> {
+        Box::pin(self.search_issues_page(jql, top, offset))
+    }
+
+    fn preview<'a>(&'a self, issue_id: &'a str) -> JiraFuture<'a, TrackerIssueOutcome> {
+        Box::pin(self.issue_preview(issue_id))
+    }
+}
+
+pub async fn jira_read_with_source(
+    query: JiraIssueRead,
+    source: &impl JiraIssueSource,
+) -> Result<JiraIssueReadOutcome, Error> {
+    match query {
+        JiraIssueRead::List { project_key, offset } => {
+            issue_tracker::validate_prefix(&project_key)?;
+            let jql = format!("project = {project_key} {JIRA_LIST_FILTER}");
+            let (issues, has_more) =
+                source.search(&jql, providers::jira::JIRA_PAGE_SIZE, offset).await?;
+            Ok(JiraIssueReadOutcome::Page { issues, offset, has_more })
+        }
+        JiraIssueRead::Show { issue_id } => {
+            issue_tracker::validate_issue_id(&issue_id)?;
+            Ok(JiraIssueReadOutcome::Issue(source.preview(&issue_id).await?))
+        }
+        JiraIssueRead::Search { jql, offset } => {
+            let (issues, has_more) =
+                source.search(&jql, providers::jira::JIRA_PAGE_SIZE, offset).await?;
+            Ok(JiraIssueReadOutcome::Page { issues, offset, has_more })
+        }
+    }
+}
+
+pub async fn jira_read_impl(
+    service: &TrackerService,
+    connection_id: &str,
+    query: JiraIssueRead,
+) -> Result<JiraIssueReadOutcome, Error> {
+    let connection =
+        service.connection_for_id(connection_id).await?.ok_or_else(|| Error::RecordNotFound {
+            table: "issue tracker connections",
+            detail: connection_id.to_owned(),
+        })?;
+    if connection.source != TrackerSource::Jira {
+        return Err(invalid(JIRA_CONNECTION_REQUIRED));
+    }
+    let client = JiraClient::from_keychain(&connection)?
+        .ok_or(Error::MissingCredential { host: connection.base_url, username: None })?;
+    jira_read_with_source(query, &client).await
+}
+
 pub async fn jira_action_admitted<F, Fut, E>(
     service: &TrackerService,
     repo_path: String,
@@ -1385,7 +1459,7 @@ where
     let connection =
         service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
     if connection.source != TrackerSource::Jira {
-        return Err(E::from(invalid("connection is not Jira Cloud")));
+        return Err(E::from(invalid(JIRA_CONNECTION_REQUIRED)));
     }
     let client = JiraClient::from_keychain(&connection)?.ok_or_else(|| {
         Error::MissingCredential { host: connection.base_url.clone(), username: None }

@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use shared_errors::{Error, Result};
 use shared_types::{
     MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection,
-    TrackerSource,
 };
 
 use crate::SqlStore;
@@ -19,9 +18,6 @@ pub const TRACKER_RECORD_BUDGET_BYTES: usize = 16 * 1024;
 pub const TRACKER_CONNECTION_LIMIT: u64 = 64;
 pub const TRACKER_BINDING_LIMIT: u64 = 4096;
 const ID_LIMIT: usize = 64;
-const LABEL_LIMIT: usize = 128;
-const URL_LIMIT: usize = 2048;
-const JIRA_CLOUD_HOST_SUFFIX: &str = ".atlassian.net";
 const PREFIX_BYTES: usize = 16;
 const PATH_LIMIT: usize = 4096;
 const IDENTITY_LIMIT: usize = 256;
@@ -47,37 +43,8 @@ struct BindingRecord {
 }
 
 pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<()> {
-    validate_id(&connection.connection_id)?;
-    let base = &connection.base_url;
-    if connection.label.is_empty()
-        || connection.label.len() > LABEL_LIMIT
-        || connection.label.trim() != connection.label
-        || connection.label.chars().any(char::is_control)
-        || base.len() > URL_LIMIT
-        || base.contains(['\\', '%'])
-    {
-        return Err(invalid(INVALID_CONNECTION));
-    }
-    let url = url::Url::parse(base).map_err(|_| invalid(INVALID_CONNECTION))?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.as_str() != base
-        || !url.path().ends_with('/')
-        || !url.path().bytes().all(|b| b.is_ascii_alphanumeric() || b"/._~-".contains(&b))
-        || url.path().split('/').any(|segment| segment == "." || segment == "..")
-        || url.path().contains("//")
-    {
-        return Err(invalid(INVALID_CONNECTION));
-    }
-    if connection.source == TrackerSource::Jira
-        && !url.host_str().is_some_and(|host| host.ends_with(JIRA_CLOUD_HOST_SUFFIX))
-    {
-        return Err(invalid(INVALID_CONNECTION));
-    }
+    shared_types::validate_tracker_connection(connection)
+        .map_err(|_| invalid(INVALID_CONNECTION))?;
     Ok(())
 }
 
@@ -148,8 +115,11 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 }
 
 fn decode_connection(key: &str, bytes: &[u8]) -> Result<TrackerConnection> {
-    let value: TrackerConnection = decode(bytes)?;
-    validate_tracker_connection(&value)?;
+    let mut value: TrackerConnection = decode(bytes)?;
+    value.base_url = shared_types::validate_tracker_connection(&value)
+        .map_err(|_| invalid(INVALID_CONNECTION))?
+        .as_str()
+        .to_owned();
     if value.connection_id != key {
         return Err(invalid(INVALID_RECORD));
     }
@@ -196,10 +166,14 @@ pub fn list_tracker_connections(store: &SqlStore) -> Result<Vec<TrackerConnectio
 }
 
 pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) -> Result<()> {
-    validate_tracker_connection(connection)?;
-    let bytes = encode(connection)?;
-    let connection_id = connection.connection_id.clone();
-    let base_url = connection.base_url.clone();
+    let mut canonical = connection.clone();
+    canonical.base_url = shared_types::validate_tracker_connection(connection)
+        .map_err(|_| invalid(INVALID_CONNECTION))?
+        .as_str()
+        .to_owned();
+    let bytes = encode(&canonical)?;
+    let connection_id = canonical.connection_id.clone();
+    let base_url = canonical.base_url.clone();
     store.call_blocking(move |sql| {
         write_transaction(
             sql,

@@ -5445,6 +5445,7 @@ name = "shared-types"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "libc",
  "rustix",
  "semver",
  "serde",
@@ -5454,6 +5455,7 @@ dependencies = [
  "specta",
  "syn 2.0.119",
  "tempfile",
+ "url",
 ]
 
 [[package]]

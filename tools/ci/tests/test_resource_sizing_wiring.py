@@ -109,6 +109,14 @@ class ResourceSizingWiringTests(unittest.TestCase):
         for name in ['vitest', 'typecheck']:
             self.assertIn('await this.probedCargoJobs(source, cargoJobs)', self.method(source, name))
 
+    def test_vitest_lane_prints_json_failure_summary_before_preserving_exit_status(self):
+        source = SOURCE.read_text()
+        body = self.method(source, 'vitestBody')
+        self.assertIn("--reporter=default --reporter=json", body)
+        self.assertIn('VITEST_FAILURE_REPORT', body)
+        self.assertIn('VITEST_FAILURE_SUMMARY', body)
+        self.assertIn('exit "$vitest_status"', body)
+
     def test_release_lto_paths_use_the_release_job_sizing(self):
         source = SOURCE.read_text()
         release_helper = self.method(source, 'probedReleaseCargoJobs')

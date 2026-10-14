@@ -159,6 +159,7 @@ function moveHostFocus(event: KeyboardEvent): void {
 }
 
 function resetForm(): void {
+  sshHosts.reset()
   step.value = 'list'
   query.value = ''
   selectedHost.value = null
@@ -183,6 +184,7 @@ function close(): void {
   if (connections.connecting) return
   const returningToClone = clones.consumeRemoteConnectReturn()
   open.value = false
+  sshHosts.reset()
   if (returningToClone) emit('return-to-clone')
 }
 
@@ -240,13 +242,9 @@ defineExpose({ show, close })
       <section v-if="step === 'list'" class="flex min-w-0 flex-col gap-gc-8" :aria-labelledby="hostsHeadingId" data-ui="remote-connect.list-step">
         <GcSectionHeader :id="hostsHeadingId" variant="eyebrow" as="h3" :title="copy.hostsHeading" />
 
-        <GcSurface v-if="sshHosts.state.value === 'loading'" as="p" padding="md" role="status" data-ui="remote-connect.hosts-loading" class="text-gc-12 text-tx2">
-          {{ copy.hostsLoading }}
-        </GcSurface>
+        <div v-if="sshHosts.state.value === 'error'"><GcButton size="text" variant="accent" type="button" data-ui="remote-connect.hosts-retry" class="self-start" @click="sshHosts.load">{{ copy.retry }}</GcButton></div>
 
-        <div v-else-if="sshHosts.state.value === 'error'"><GcButton size="text" variant="accent" type="button" data-ui="remote-connect.hosts-retry" class="self-start" @click="sshHosts.load">{{ copy.retry }}</GcButton></div>
-
-        <template v-else>
+        <template v-else-if="sshHosts.state.value === 'loaded'">
           <GcSurface v-if="sshHosts.hosts.value.length === 0" data-ui="remote-connect.hosts-empty"><GcEmptyState icon="remote" :line="copy.hostsEmpty" /></GcSurface>
           <template v-else>
             <div v-if="sshHosts.hosts.value.length >= SSH_HOST_FILTER_MIN_COUNT" class="flex flex-col gap-gc-4 text-gc-11_5 text-tx2">

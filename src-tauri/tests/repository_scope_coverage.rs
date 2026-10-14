@@ -549,8 +549,6 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
     "resolve_review_pull_request_id",
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
-const RECENT_REPOSITORY_DISCOVERY_COMMAND: &str = "load_recent_repositories";
-const RECENT_REPOSITORY_DISCOVERY_HELPER: &str = "classify_recent_repository_availability";
 const GLOBAL_SIGNING_WRITE_COMMAND: &str = "set_global_signing_value";
 const GLOBAL_SIGNING_WRITE_HELPER: &str = "global_signing_value";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
@@ -608,7 +606,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -832,7 +830,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
     ("src/repository_provider_link_commands.rs", "ReviewTabAdmission::discover_for_relink"),
     ("src/review_analysis_commands.rs", "get_review_file_diff_within"),
     ("src/review_analysis_commands.rs", "review_precompute_work"),
-    ("src/recent_repository_commands.rs", "classify_recent_repository_availability"),
+    ("../crates/workspace-runtime/src/recent_repositories.rs", "classify"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
     // see NGG-323
@@ -842,13 +840,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
     // see NGG-323
     // see NGG-323
     ("src/local_pull_request_commands.rs", "read_refusal"),
-    // see NGG-323/NGG-304
-    ("src/local_pull_request_commands.rs", "local_pull_request_record"),
     // see NGG-304
     ("src/local_review_thread_commands.rs", "author"),
-    ("src/local_review_thread_commands.rs", "dto_author"),
-    ("src/local_review_thread_commands.rs", "dto_thread"),
-    ("src/local_review_thread_commands.rs", "review_thread_refusal"),
     ("src/local_review_thread_commands.rs", "mutation_outcome"),
     ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),
@@ -4021,7 +4014,6 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let mut dispatched = BTreeSet::new();
     let mut engine_typed = BTreeSet::new();
     let mut escaping: Vec<String> = Vec::new();
-    let mut recent_repository_discovery = BTreeSet::new();
     let mut global_signing_write = BTreeSet::new();
     let mut chokepoint_sites = 0;
 
@@ -4057,11 +4049,7 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
             .iter()
             .filter_map(|call| called_engine_helper(command_file, call, imports, &helpers))
         {
-            if name.as_str() == RECENT_REPOSITORY_DISCOVERY_COMMAND
-                && helper == RECENT_REPOSITORY_DISCOVERY_HELPER
-            {
-                recent_repository_discovery.insert((name.clone(), helper.clone()));
-            } else if name.as_str() == GLOBAL_SIGNING_WRITE_COMMAND
+            if name.as_str() == GLOBAL_SIGNING_WRITE_COMMAND
                 && helper == GLOBAL_SIGNING_WRITE_HELPER
             {
                 global_signing_write.insert((name.clone(), helper.clone()));
@@ -4155,19 +4143,11 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
 
     assert!(escaping.is_empty(), "the repository-grant chokepoint is bypassed: {escaping:?}");
-    assert!(!recent_repository_discovery.is_empty());
     assert_eq!(
         global_signing_write,
         BTreeSet::from([(
             GLOBAL_SIGNING_WRITE_COMMAND.to_owned(),
             GLOBAL_SIGNING_WRITE_HELPER.to_owned(),
-        )]),
-    );
-    assert_eq!(
-        recent_repository_discovery,
-        BTreeSet::from([(
-            RECENT_REPOSITORY_DISCOVERY_COMMAND.to_owned(),
-            RECENT_REPOSITORY_DISCOVERY_HELPER.to_owned(),
         )]),
     );
 }

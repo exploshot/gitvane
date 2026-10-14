@@ -18,8 +18,8 @@ type Result<T> = std::result::Result<T, Error>;
 #[serde(rename_all = "camelCase", try_from = "WireHostSpecsRequest")]
 pub struct RemoteHostSpecsRequest {
     schema_version: u16,
-    host: String,
-    user: Option<String>,
+    pub host: String,
+    pub user: Option<String>,
     port: u16,
 }
 #[derive(Deserialize)]

@@ -1,20 +1,82 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use specta::Type;
+use std::io::{self, Read};
 
 use crate::{AgentRunId, IsolationClass};
 
 pub use shared_errors::microvm::{MicroVmSessionId, ResidueKind, TeardownResidue};
 
 const GUEST_DIGEST_HEX_BYTES: usize = 64;
+const SHA256_BYTES: usize = 32;
+const HASH_BUFFER_BYTES: usize = 64 * 1024;
+const OVERSIZE_PROBE_BYTES: u64 = 1;
 pub const MAX_SESSION_EVENT_BYTES: usize = 64 * 1024;
 pub const MAX_EGRESS_HOST_BYTES: usize = 253;
+
+#[derive(Debug)]
+pub struct BoundedSha256 {
+    pub bytes: u64,
+    pub digest: [u8; SHA256_BYTES],
+}
+
+impl BoundedSha256 {
+    pub fn hex_digest(&self) -> String {
+        self.digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+pub fn read_bounded_sha256(
+    reader: &mut impl Read,
+    expected_bytes: u64,
+    limit: u64,
+) -> io::Result<BoundedSha256> {
+    if expected_bytes == 0 || expected_bytes > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let bound = limit.checked_add(OVERSIZE_PROBE_BYTES).ok_or(io::ErrorKind::InvalidInput)?;
+    let mut bounded = reader.take(bound);
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+    let mut bytes = 0_u64;
+    loop {
+        let count = bounded.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        bytes = bytes.checked_add(count as u64).ok_or(io::ErrorKind::InvalidData)?;
+        if bytes > limit {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        digest.update(&buffer[..count]);
+    }
+    if bytes != expected_bytes {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(BoundedSha256 { bytes, digest: digest.finalize().into() })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestArchitecture {
     Aarch64,
     X86_64,
+}
+
+pub fn host_guest_architecture() -> Option<GuestArchitecture> {
+    #[cfg(target_arch = "aarch64")]
+    {
+        Some(GuestArchitecture::Aarch64)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        Some(GuestArchitecture::X86_64)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -248,6 +310,20 @@ pub enum SessionEvent {
         sequence: u64,
         outcome: GuestExit,
     },
+}
+
+impl SessionEvent {
+    pub fn sequence(&self) -> u64 {
+        match self {
+            Self::Stdout { sequence, .. }
+            | Self::Stderr { sequence, .. }
+            | Self::OutputTruncated { sequence, .. }
+            | Self::OutputFrameLimitExceeded { sequence }
+            | Self::EgressDenied { sequence, .. }
+            | Self::EgressAllowed { sequence, .. }
+            | Self::Exited { sequence, .. } => *sequence,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

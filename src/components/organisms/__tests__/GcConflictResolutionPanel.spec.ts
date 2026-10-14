@@ -6,6 +6,7 @@ import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEdito
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { useConflictStore } from '@/stores/conflict'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { ConflictBlob, IpcError, MergeConflict } from '@/types/generated/bindings'
 
@@ -226,10 +227,12 @@ describe('GcConflictResolutionPanel rendering', () => {
   })
 
   it('lists every conflicted file and the merge it belongs to', async () => {
-    const { wrapper } = await mountPanel()
+    const { wrapper, pinia } = await mountPanel()
     expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.merging('agent/worktree-pool', 'main'))
     expect(wrapper.get('[data-resolved-count]').text()).toBe(CONFLICT_COPY.resolvedOf(0, conflicts.length))
     expect(wrapper.get('[data-remaining]').text()).toBe(CONFLICT_COPY.remaining(conflicts.length))
+    expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
+    expect(useBackgroundTasksStore(pinia).tasks[0]?.progress).toEqual({ completed: 0, total: conflicts.length })
   })
 
   it('shows ours, result and theirs, and reveals the ancestor on request', async () => {
@@ -407,10 +410,11 @@ describe('GcConflictResolutionPanel choices', () => {
   })
 
   it('marks a file resolved in the sidebar once it has a choice', async () => {
-    const { wrapper } = await mountPanel()
+    const { wrapper, pinia } = await mountPanel()
     await wrapper.get('[data-choose="ours"]').trigger('click')
     expect(wrapper.get(`[data-path="${bothModified.path}"]`).attributes('data-resolved')).toBe('true')
     expect(wrapper.get('[data-resolved-count]').text()).toBe(CONFLICT_COPY.resolvedOf(1, conflicts.length))
+    expect(useBackgroundTasksStore(pinia).tasks[0]?.progress).toEqual({ completed: 1, total: conflicts.length })
   })
 })
 

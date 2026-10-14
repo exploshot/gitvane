@@ -111,6 +111,7 @@ async fn author_command_resolves_os_sandbox_from_run_services() {
         .expect("run services")
         .with_runner_for_test(Arc::new(OsSandboxOnlyRunner)),
     );
+    services.reconcile().await.expect("startup reconciliation");
     let app = tauri::test::mock_app();
     assert!(app.manage(services));
     let request = AgentRunRequest::new(

@@ -24,6 +24,7 @@ sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["process", "sync", "rt", "time", "io-util"] }
 url = { workspace = true }
 
@@ -33,7 +34,6 @@ objc2-foundation = { workspace = true }
 block2 = { workspace = true }
 dispatch2 = { workspace = true }
 objc2-virtualization = { workspace = true }
-tempfile = { workspace = true }
 
 [dev-dependencies]
 agents = { path = ".", features = ["test-support"] }

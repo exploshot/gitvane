@@ -34,7 +34,7 @@ const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
-const AGENT_HISTORY_RETENTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+pub const AGENT_HISTORY_RETENTION_TASK_LABEL: &str = "agent history retention";
 const CODEX_PROGRAM: &str = "codex";
 const CLAUDE_PROGRAM: &str = "claude";
 const PATH_ENVIRONMENT: &str = "PATH";
@@ -83,36 +83,6 @@ async fn require_granted_run(
     dispatch::repository_scope()
         .require_granted_common_directory(Path::new(&record.run.repository_id))
         .map_err(IpcError::from)
-}
-
-pub struct AgentHistoryRetentionTask {
-    handle: tauri::async_runtime::JoinHandle<()>,
-    stop: tokio::sync::watch::Sender<bool>,
-}
-
-impl AgentHistoryRetentionTask {
-    pub fn new(
-        handle: tauri::async_runtime::JoinHandle<()>,
-        stop: tokio::sync::watch::Sender<bool>,
-    ) -> Self {
-        Self { handle, stop }
-    }
-
-    pub async fn stop(mut self) {
-        if let Err(error) = self.stop.send(true) {
-            eprintln!("agent history retention cancellation failed: {error}");
-        }
-        match tokio::time::timeout(AGENT_HISTORY_RETENTION_SHUTDOWN_DEADLINE, &mut self.handle)
-            .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => eprintln!("agent history retention task failed: {error}"),
-            Err(error) => {
-                eprintln!("agent history retention shutdown timed out: {error}");
-                self.handle.abort();
-            }
-        }
-    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]

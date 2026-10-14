@@ -41,7 +41,8 @@ const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
 const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
-const EXPECTED_REFUSED_REVIEW_RUNS: i64 = 0;
+const EXPECTED_UNAVAILABLE_SANDBOX_REVIEW_RUNS: i64 = 0;
+const EXPECTED_AVAILABLE_SANDBOX_REVIEW_RUNS: i64 = 1;
 const CHECK_TIMEOUT_SECONDS: u64 = 5;
 const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CHECK_EXIT_SEQUENCE: u64 = 1;
@@ -1014,11 +1015,12 @@ fn review_resources(root: &Path) -> std::path::PathBuf {
 }
 
 #[tokio::test]
-async fn local_review_agent_refuses_uninstalled_guest_on_owned_host() {
+async fn local_review_agent_without_guest_follows_host_isolation_availability() {
     let fixture = common::repository();
     assert!(!include_str!("../../workspace-runtime/src/guest_image_pins.txt").is_empty());
     let data = fixture.temp.path().join("review-data");
     let resource = review_resources(fixture.temp.path());
+    assert!(!gitvane_core::agent_run_setup::guest_image_installed(&data).unwrap());
     let (code, snapshot) = json_command(&fixture.path, &data, &["agent", "model", "snapshot"]);
     assert_eq!(code, 0, "{snapshot}");
     let revision = snapshot["result"]["revision"].as_str().expect("registry revision");
@@ -1038,6 +1040,13 @@ async fn local_review_agent_refuses_uninstalled_guest_on_owned_host() {
         &["agent", "model", "add", "--profile", &profile, "--revision", revision],
     );
     assert_eq!(code, 0, "{added}");
+    let (code, enabled) = json_command(
+        &fixture.path,
+        &data,
+        &["repo", "settings", "set", "repository.osSandboxAgentsEnabled", "true"],
+    );
+    assert_eq!(code, 0, "{enabled}");
+    assert_eq!(enabled["result"]["repository"]["osSandboxAgentsEnabled"], true);
     let resource = resource.to_str().expect("resource path");
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
@@ -1050,7 +1059,8 @@ async fn local_review_agent_refuses_uninstalled_guest_on_owned_host() {
         .expect("capability command");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let capability: Value = serde_json::from_slice(&output.stdout).expect("capability JSON");
-    assert_eq!(capability["result"]["data"], false);
+    let sandbox_available = agents::os_sandbox::available();
+    assert_eq!(capability["result"]["data"], sandbox_available);
     let start = request(json!({
         "repositoryPath":fixture.path.to_str().expect("repository path"),
         "localPullRequestId":"missing-review",
@@ -1077,7 +1087,10 @@ async fn local_review_agent_refuses_uninstalled_guest_on_owned_host() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let started: Value = serde_json::from_slice(&output.stdout).expect("start JSON");
     assert_eq!(started["result"]["data"]["kind"], "unavailable");
-    assert_eq!(started["result"]["data"]["data"], "runtimeUnavailable");
+    assert_eq!(
+        started["result"]["data"]["data"],
+        if sandbox_available { "pullRequestUnavailable" } else { "runtimeUnavailable" }
+    );
 
     let changed = detached_commit(&fixture, fixture.head, SECOND_CONTENT);
     let base = fixture.repo.find_object(fixture.head, None).expect("base object");
@@ -1123,8 +1136,8 @@ async fn local_review_agent_refuses_uninstalled_guest_on_owned_host() {
         .expect("review command");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let refused: Value = serde_json::from_slice(&output.stdout).expect("review refusal JSON");
-    assert_eq!(refused["result"]["data"]["kind"], "unavailable");
-    assert_eq!(refused["result"]["data"]["data"], "runtimeUnavailable");
+    assert_eq!(refused["result"]["data"]["kind"], "unavailable", "{refused}");
+    assert_eq!(refused["result"]["data"]["data"], "runtimeUnavailable", "{refused}");
     let database = store::sql_database_path(&data);
     let mut connection =
         diesel::SqliteConnection::establish(database.to_str().expect("database path"))
@@ -1132,7 +1145,14 @@ async fn local_review_agent_refuses_uninstalled_guest_on_owned_host() {
     let runs: RunCount = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
         .get_result(&mut connection)
         .expect("review runs");
-    assert_eq!(runs.count, EXPECTED_REFUSED_REVIEW_RUNS);
+    assert_eq!(
+        runs.count,
+        if sandbox_available {
+            EXPECTED_AVAILABLE_SANDBOX_REVIEW_RUNS
+        } else {
+            EXPECTED_UNAVAILABLE_SANDBOX_REVIEW_RUNS
+        }
+    );
 }
 
 #[test]

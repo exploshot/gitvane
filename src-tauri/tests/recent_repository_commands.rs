@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use shared_types::recent_repositories::{RecentRepositoryAvailability, RecentRepositoryEntry};
 
 const HEAD_FILE: &str = "HEAD";
@@ -26,8 +28,11 @@ fn recent_repository_availability_survives_missing_and_unopenable_paths() {
         availability: None,
     });
 
-    ngg::recent_repository_commands::classify_recent_repository_availability(&mut entries)
-        .expect("classify recent repositories");
+    ngg::recent_repository_commands::classify_recent_repository_availability(
+        &mut entries,
+        &HashMap::new(),
+    )
+    .expect("classify recent repositories");
 
     assert_eq!(entries.len(), 4);
     assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::Available));
@@ -53,9 +58,36 @@ fn malformed_recent_repository_endpoint_does_not_hide_a_valid_entry() {
             availability: None,
         },
     ];
-    ngg::recent_repository_commands::classify_recent_repository_availability(&mut entries)
-        .expect("classify recent repositories");
+    ngg::recent_repository_commands::classify_recent_repository_availability(
+        &mut entries,
+        &HashMap::new(),
+    )
+    .expect("classify recent repositories");
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::InvalidRepository));
     assert_eq!(entries[1].availability, Some(RecentRepositoryAvailability::Available));
+}
+
+#[test]
+fn recorded_identity_change_is_distinct_from_missing_and_unreadable() {
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("original");
+    let occupant = directory.path().join("occupant");
+    git2::Repository::init(&original).unwrap();
+    git2::Repository::init(&occupant).unwrap();
+    let stale = shared_types::RepositoryIdentity::from_directory(&original).unwrap();
+    let path = occupant.to_str().unwrap().to_owned();
+    let mut recorded = HashMap::new();
+    recorded.insert(path.clone(), vec![stale.as_str().to_owned()]);
+    let mut entries = [RecentRepositoryEntry { path, opened_at: 0, availability: None }];
+
+    ngg::recent_repository_commands::classify_recent_repository_availability(
+        &mut entries,
+        &recorded,
+    )
+    .unwrap();
+
+    assert_eq!(entries.len(), 1);
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(entries[0].availability, Some(RecentRepositoryAvailability::IdentityChanged));
 }

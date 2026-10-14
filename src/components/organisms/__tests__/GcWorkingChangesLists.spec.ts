@@ -7,7 +7,7 @@ import type { Ref } from 'vue'
 
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -79,7 +79,8 @@ describe('working changes groups', () => {
     pending[0].resolve({ status: 'error', error: { code, message: 'Changes failed' } })
     await flushPromises()
     expect(useMessagesStore().items.filter(item => item.text === 'Changes failed'))
-      .toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+      .toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === 'Changes failed')?.failure?.code).toBe(code)
   })
   it('tracks one peer comparison load without inline loading copy', async () => {
     const wrapper = create()

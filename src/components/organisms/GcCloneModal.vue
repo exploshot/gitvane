@@ -7,14 +7,12 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import GcCloneProgress from '@/components/organisms/GcCloneProgress.vue'
-import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import { CLONE_MODAL_COPY, CLONE_TAB_LABELS, CLONE_TABS, localCloneDestination, localCloneDirectoryName } from '@/constants/clone'
-import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import {
   isCloneDestinationCandidate, isCloneUrlCandidate, REMOTE_CLONE_COPY as remoteCopy,
 } from '@/constants/remoteClone'
+import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import { useLocalCloneStore } from '@/stores/localClone'
 import { useMessagesStore } from '@/stores/messages'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
@@ -26,7 +24,6 @@ const emit = defineEmits<{ 'connect-remote': [] }>()
 const clones = useRemoteCloneStore()
 const localClones = useLocalCloneStore()
 const connections = useRemoteConnectionsStore()
-const navigation = useRepositoryNavigation()
 const messages = useMessagesStore()
 
 const open = ref(false)
@@ -36,7 +33,6 @@ const url = ref('')
 const destination = ref('')
 const jobId = ref<string | null>(null)
 const localJobId = ref<string | null>(null)
-const openingLocal = ref(false)
 const browsing = ref(false)
 let dialogGeneration = 0
 
@@ -119,41 +115,19 @@ async function startRemote(): Promise<void> {
   if (connection === null || !canStartRemoteClone.value) return
   const requestGeneration = dialogGeneration
   const startedJobId = await clones.startClone(connection.sessionId, connection.incarnation, { url: url.value, destination: destination.value })
-  if (startedJobId !== null && requestGeneration === dialogGeneration) jobId.value = startedJobId
-}
-
-async function cancelRemote(): Promise<void> {
-  if (job.value === null) return
-  await clones.cancelClone(job.value.jobId)
+  if (startedJobId !== null && requestGeneration === dialogGeneration) {
+    jobId.value = startedJobId
+    close()
+  }
 }
 
 async function startLocal(): Promise<void> {
   if (!canStartLocalClone.value) return
   const requestGeneration = dialogGeneration
   const startedJobId = await localClones.startClone({ url: url.value, destination: destination.value })
-  if (startedJobId !== null && requestGeneration === dialogGeneration) localJobId.value = startedJobId
-}
-
-async function cancelLocal(): Promise<void> {
-  if (localJob.value === null) return
-  await localClones.cancelClone(localJob.value.jobId)
-}
-
-async function openLocal(): Promise<void> {
-  if (localJob.value?.status !== 'succeeded' || openingLocal.value) return
-  const requestGeneration = dialogGeneration
-  openingLocal.value = true
-  try {
-    const opened = await navigation.openPath(localJob.value.destination)
-    if (requestGeneration !== dialogGeneration) return
-    if (opened.status !== 'unavailable') close()
-  } catch (reason: unknown) {
-    if (requestGeneration === dialogGeneration) {
-      messages.add({ key: 'clone:local-open', severity: 'error', source: CLONE_MODAL_COPY.title,
-        text: errorMessage(reason, LOCAL_CLONE_COPY.openFailed) })
-    }
-  } finally {
-    openingLocal.value = false
+  if (startedJobId !== null && requestGeneration === dialogGeneration) {
+    localJobId.value = startedJobId
+    close()
   }
 }
 
@@ -194,14 +168,8 @@ defineExpose({ show, close, reopenOnRemoteTab })
             </div>
           </div>
 
-
-          
-
         </template>
 
-        <template v-else>
-          <GcCloneProgress :job="localJob" @cancel="cancelLocal" />
-        </template>
       </div>
 
       <div v-else role="tabpanel" data-ui="clone-modal.panel-remote" class="flex flex-col gap-gc-16">
@@ -225,14 +193,8 @@ defineExpose({ show, close, reopenOnRemoteTab })
              />
           </label>
 
-
-          
-
         </template>
 
-        <template v-else>
-          <GcCloneProgress :job="job" @cancel="cancelRemote" />
-        </template>
       </div>
     </div>
     <template #actions>
@@ -242,8 +204,6 @@ defineExpose({ show, close, reopenOnRemoteTab })
         <GcIcon v-if="localClones.starting" name="spinner" size="control" class="animate-spin" />
         {{ localClones.starting ? remoteCopy.starting : remoteCopy.start }}
       </GcButton>
-      <GcButton v-else-if="tab === 'local' && localJob?.status === 'succeeded'" data-ui="clone-modal.local-open" variant="primary"
-        :disabled="openingLocal" @click="openLocal">{{ LOCAL_CLONE_COPY.open }}</GcButton>
       <GcButton v-else-if="tab === 'remote' && activeConnection === null" data-ui="clone-modal.remote-connect" variant="primary" @click="requestRemoteConnect">
         {{ CLONE_MODAL_COPY.remoteConnectAction }}
       </GcButton>

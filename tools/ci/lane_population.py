@@ -9,6 +9,7 @@ from pathlib import Path
 
 SNAPSHOT = 'tools/ci/cargo_test_targets.py'
 HEADERS = 'headers'
+EXPECTED_TEST_COUNT = 'expected-test-count'
 GATED = 'gated'
 PLATFORM = 'platform'
 SOURCE_SEPARATOR = ','
@@ -24,20 +25,20 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'agent-mcp': ('agent_mcp_integration', 77),
-    'git-engine': ('git_engine_integration', 2215),
+    'agent-mcp': ('agent_mcp_integration', 81),
+    'git-engine': ('git_engine_integration', 2221),
     'agents': ('agents_integration', 333),
     'gitvane-core': ('issue_tracker_origin', 30),
-    'store': ('store_integration', 1002),
-    'ngg': ('ngg_integration', 621),
-    'providers': ('providers_integration', 929),
-    'shared-errors': ('shared_errors_integration', 29),
-    'shared-types': ('shared_types_integration', 431),
-    'workspace-runtime': ('workspace_runtime_integration', 1115),
-    'gitvane-cli': ('gitvane_cli_integration', 1279),
+    'store': ('store_integration', 1011),
+    'ngg': ('ngg_integration', 627),
+    'providers': ('providers_integration', 937),
+    'shared-errors': ('shared_errors_integration', 30),
+    'shared-types': ('shared_types_integration', 444),
+    'workspace-runtime': ('workspace_runtime_integration', 1124),
+    'gitvane-cli': ('gitvane_cli_integration', 1322),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 317, 'git-engine': 2212, 'ngg': 619, 'workspace-runtime': 1118, 'gitvane-cli': 1278}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1139}
+MACOS_CONSOLIDATED_TESTS = {'agents': 317, 'git-engine': 2218, 'ngg': 626, 'shared-types': 445, 'workspace-runtime': 1131, 'gitvane-cli': 1324}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1152}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
     ('gitvane-core', 'stack_land', 27),
@@ -53,8 +54,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 352
-TOOLS_CI_TEST_DIGEST = '83c882bce6aa4f19c9b39d5c6fdf60d4341f07e677e318ba3c9fb34b50106fb9'
+TOOLS_CI_TEST_COUNT = 353
+TOOLS_CI_TEST_DIGEST = '31daf53ab51f1d827d76e88fbbdf9fa24b584f49750daa3c0bd12d38058b0d2a'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -72,12 +73,12 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1136)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1145)
 EXPECTED_NAME_DIGESTS = {
-    'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
-    'git-engine': '5c1cbb3f9c1f4d9ed872f1116d902eb6c17e084d5f72bcb31a45fd1dfa10d4b0',
+    'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
+    'git-engine': '80d99306222a63b68d46b0ea7ac21aa81f925bf650e0554f3cad015583775572',
     'agents': '6bff52933f3060c0c0b12808ffc7e8cc0aa8a3783bb9c7ea357e1036f5c34b30',
-    'ngg': 'bc78ca152d5231e9e7e37d4dab5f7e8b5bd3f347e094990a8df2afc2f1252b22',
+    'ngg': 'bef747fa1710b5961340a19d9827cd3853a75f090390a40ee5341b53fafa3f92',
     'gitvane-core': '899848e23208343b8cb3057f7d21f5467a55e551ff03ca8b314286c684e81329',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
@@ -91,26 +92,27 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': 'd66a479bb15f0bea244376adac9cc3caa1b131dccf7d2752dfcf507ebd06e6c5',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'f4559a7b9205307af1380b46952a52c68912aea5085fa894a31c6304af07e983',
-    'store': 'cd62ae0060cffa2f1ff9cf198b3b0393d324ee56b2fafbc322ef062a1060e022',
-    'providers': '22b89c3175e1d5b7e7f794842f1112856b6a8fd5ff66c004b6cb4d4e8eb76e1b',
-    'shared-errors': 'b1c86137d20aa24921b6ead30757a6c7f13774913075242ffeba105f50c4529c',
-    'shared-types': 'c4734c072acb1c542a5821e2f735fab51c7c0beae5fae0659ec369fc23ccbe55',
-    'workspace-runtime': '4b54edaa7c1faa2f9b39b9961129bebcb19078997802d03609f47c676b51c0f2',
-    'workspace-runtime+lease-test-support': '01724700f5e990414359ac4ff6da0a6c63811920a64e011b47ac211ae54b6d5e',
-    'gitvane-cli': 'd7fde5fd31a05eefcc1bdcf98082eaa294eea39982dc23b34f00685b30a817a1',
+    'store': '3fefcb4c594202721e10a5d9f3f2fb59399107a89161c38aef9d26f8485506ac',
+    'providers': 'fb8e02074c768f087c1fcdc848895fc97f0a575c5e2139eb1152bbd8fffd303f',
+    'shared-errors': 'eaae959c0dbfc247b946fa560e749262b9862a562713f6fdb005ea8da673ac34',
+    'shared-types': '36ac5af2f8fb6c7f17e768c35894f24b1066e5e822c370436bb26da029ca1adf',
+    'workspace-runtime': '47b3c6013f788e8b3d3b015faeabe13fdfbd1883586a9c633dfde5849117ec59',
+    'workspace-runtime+lease-test-support': 'cafab9aca9cafec9ca312391fc42c7a5f099b1b658580782873e51834517bfcc',
+    'gitvane-cli': '8ba7a4c7ddf18c9ddba661ae25425d781158c3df63e0750a4a7f47f5a654e8a6',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {
     'agents': 'ec2efc1d3ee5f94e9b3574ae17ba64057b5054cf8bd39083de0ddc30ead5b83e',
-    'git-engine': '1246b9e37c1cc754665272504b1e50d9c8bbe63944e91c71170b9a73feeb12c0',
-    'ngg': '3c047b70716e0fbc0d7a6cacfd87036cf59e6907160dd6c1059b73edfbad54c2',
-    'workspace-runtime': '919ad378a4a2167290e8cd415dfbb431c7516dadb35b9cdd37469b4cad3a1bfd',
-    'workspace-runtime+lease-test-support': '9dfd5952d6870cb095c92bf8c0150c2282be25e7e0ab19f23b65ee50fd553988',
-    'gitvane-cli': '8b80e950b157d0191e4232565b0c466d3c80ff19ea7a9c5fe698e23fd513b892',
+    'git-engine': '70126905f75eb870b5a380e82e3eee7c7377a5e304de3bbd110323971d26ba71',
+    'ngg': '31497a5cce771cac61bead12489d1a4602256a99501586981aadad87d64241b6',
+    'shared-types': 'e3123f69a706cc3e46b0fd557c53d60597a70ccfe247c7b71e4521aa3e55c4c7',
+    'workspace-runtime': '21d5eacb121011f297e4603c5548fd5650e1cb2f0c89a9fdefe1bdaefbc2c099',
+    'workspace-runtime+lease-test-support': 'dd7ee9ee5f74b0bf04e69638df695c7b24d64fb246f6de0bce189dcda769fd3c',
+    'gitvane-cli': 'a341129124bf8d049d1f984a2b1bf23497fd934939473067a1dd3f1a64b501dc',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2214),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1001),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2220),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1010),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -204,11 +206,15 @@ def cargo(arguments, launcher=None):
     return ''.join(collected)
 
 
-def headers(arguments, launcher=None):
-    check_populations(cargo(arguments, launcher), selected_unit_names(arguments))
+def headers(arguments, launcher=None, expected_test_count=None):
+    check_populations(
+        cargo(arguments, launcher),
+        selected_unit_names(arguments),
+        expected_test_count,
+    )
 
 
-def check_populations(output, names):
+def check_populations(output, names, expected_test_count=None):
     reported = []
     harness_name = None
     for line in output.splitlines():
@@ -228,6 +234,10 @@ def check_populations(output, names):
     empty = [name for name, count in reported if count == 0]
     if empty:
         raise ValueError(f'selected test binaries reported an empty population: {", ".join(empty)}')
+    if expected_test_count is not None and sum(counts) != expected_test_count:
+        raise ValueError(
+            f'{sum(counts)} tests ran, {expected_test_count} were expected'
+        )
     print(f'lane population: {sum(counts)} tests across {len(names)} selected binaries')
 
 
@@ -417,6 +427,13 @@ def main(argv, launcher=None):
     mode, rest = argv[0], argv[1:]
     if mode == HEADERS:
         headers(rest, launcher)
+    elif mode == EXPECTED_TEST_COUNT:
+        if len(rest) < 2:
+            raise ValueError(f'{EXPECTED_TEST_COUNT} requires a count and test arguments')
+        expected_test_count = int(rest[0])
+        if expected_test_count < 1:
+            raise ValueError(f'{EXPECTED_TEST_COUNT} must be positive')
+        headers(rest[1:], launcher, expected_test_count)
     elif mode == GATED:
         if not rest:
             raise ValueError('gated mode requires the cfg-gated source path')

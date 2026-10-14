@@ -29,18 +29,8 @@ pub struct GuestLayerStatus {
 }
 
 pub fn host_architecture() -> Result<GuestArchitecture> {
-    #[cfg(target_arch = "aarch64")]
-    {
-        Ok(GuestArchitecture::Aarch64)
-    }
-    #[cfg(target_arch = "x86_64")]
-    {
-        Ok(GuestArchitecture::X86_64)
-    }
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    {
-        Err(refused(MicroVmRefusal::WrongArchitecture))
-    }
+    shared_types::microvm::host_guest_architecture()
+        .ok_or_else(|| refused(MicroVmRefusal::WrongArchitecture))
 }
 
 fn architecture_name(architecture: GuestArchitecture) -> &'static str {

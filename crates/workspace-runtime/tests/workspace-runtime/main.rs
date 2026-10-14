@@ -84,6 +84,8 @@ mod local_agent_review;
 mod local_checks;
 #[path = "../local_clone.rs"]
 mod local_clone;
+#[path = "../local_review_quality_conversions.rs"]
+mod local_review_quality_conversions;
 #[path = "../message_insights.rs"]
 mod message_insights;
 #[path = "../microvm_launch.rs"]
@@ -126,6 +128,8 @@ mod remote_job_control;
 mod remote_transport_contract;
 #[path = "../remote_watch.rs"]
 mod remote_watch;
+#[path = "../repository_admission_schedule.rs"]
+mod repository_admission_schedule;
 #[path = "../repository_admission_worktrees.rs"]
 mod repository_admission_worktrees;
 #[path = "../repository_insights.rs"]
@@ -154,6 +158,8 @@ mod source_registry;
 mod stack_mutation;
 #[path = "../transport.rs"]
 mod transport;
+#[path = "../unix_millis.rs"]
+mod unix_millis;
 #[path = "../worker_control.rs"]
 mod worker_control;
 #[path = "../worktree_placement.rs"]

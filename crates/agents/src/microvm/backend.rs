@@ -16,7 +16,7 @@ use std::{
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
-use shared_types::microvm::{GuestArchitecture, GuestExit};
+use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
 pub const MIN_VCPUS: u8 = 1;
 pub const MAX_VCPUS: u8 = 8;
@@ -406,6 +406,7 @@ impl DevicePlan {
     pub fn share_file(&self) -> &File {
         &self.share_file
     }
+    #[cfg(target_os = "macos")]
     pub(crate) fn artifact_digests(&self) -> ([u8; SHA256_BYTES], [u8; SHA256_BYTES]) {
         (self.kernel_sha256, self.base_disk_sha256)
     }
@@ -513,23 +514,8 @@ pub(crate) fn verify_digest(
     if bytes == 0 {
         return Err(invalid());
     }
-    let mut digest = Sha256::new();
-    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-    let mut bounded = file.take(bytes.checked_add(1).ok_or_else(invalid)?);
-    let mut read = 0_u64;
-    loop {
-        let count = bounded.read(&mut buffer).map_err(|_| invalid())?;
-        if count == 0 {
-            break;
-        }
-        read = read.checked_add(count as u64).ok_or_else(invalid)?;
-        if read > bytes {
-            return Err(invalid());
-        }
-        digest.update(&buffer[..count]);
-    }
-    let actual: [u8; SHA256_BYTES] = digest.finalize().into();
-    if read != bytes || actual != expected {
+    let actual = read_bounded_sha256(file, bytes, bytes).map_err(|_| invalid())?;
+    if actual.digest != expected {
         return Err(invalid());
     }
     Ok(())
@@ -605,18 +591,8 @@ fn open_regular(
 }
 
 fn host_architecture() -> Result<GuestArchitecture> {
-    #[cfg(target_arch = "aarch64")]
-    {
-        Ok(GuestArchitecture::Aarch64)
-    }
-    #[cfg(target_arch = "x86_64")]
-    {
-        Ok(GuestArchitecture::X86_64)
-    }
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    {
-        Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture))
-    }
+    shared_types::microvm::host_guest_architecture()
+        .ok_or_else(|| refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture))
 }
 
 fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {

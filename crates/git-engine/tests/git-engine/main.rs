@@ -32,6 +32,8 @@ mod branches_batch;
 mod branches_tag_targets;
 #[path = "../canonical_oid_validation.rs"]
 mod canonical_oid_validation;
+#[path = "../../src/capped_output.rs"]
+mod capped_output;
 #[path = "../change_token.rs"]
 mod change_token;
 #[path = "../changelog.rs"]
@@ -230,10 +232,14 @@ mod review_diff_scale;
 mod revision;
 #[path = "../revision_tree_listing.rs"]
 mod revision_tree_listing;
+#[path = "../scan_checkpoint.rs"]
+mod scan_checkpoint;
 #[path = "../script_fixture.rs"]
 mod script_fixture;
 #[path = "../seed_header_snapshot.rs"]
 mod seed_header_snapshot;
+#[path = "../shared_output_reader.rs"]
+mod shared_output_reader;
 #[path = "../signing.rs"]
 mod signing;
 #[path = "../ssh_terminal_handoff.rs"]

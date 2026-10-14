@@ -443,11 +443,11 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
     let bus = BusService::new(store.bus()?);
     let tooling = tooling_service(Arc::clone(&scope), Arc::clone(&store));
     let host = Arc::new(SharedMcpHost::new(
-        &tooling,
+        tooling.tooling(),
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&store),
-        bus.clone(),
+        Some(bus.clone()),
     ));
     let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory();
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(

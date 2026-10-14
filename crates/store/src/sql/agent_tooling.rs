@@ -135,29 +135,10 @@ fn parse_scope(value: &str) -> Result<ToolApprovalScope> {
     }
 }
 
-fn tool_name(tool: GitVaneTool) -> &'static str {
-    match tool {
-        GitVaneTool::RepositoryStatus => "repository_status",
-        GitVaneTool::CommitDiff => "commit_diff",
-        GitVaneTool::ReviewSuggestionDraft => "review_suggestion_draft",
-        GitVaneTool::CommitProposal => "commit_proposal",
-        GitVaneTool::ConflictProposal => "conflict_proposal",
-    }
-}
-
 fn parse_tool(value: &str) -> Result<GitVaneTool> {
-    match value {
-        "repository_status" => Ok(GitVaneTool::RepositoryStatus),
-        "commit_diff" => Ok(GitVaneTool::CommitDiff),
-        "review_suggestion_draft" => Ok(GitVaneTool::ReviewSuggestionDraft),
-        "commit_proposal" => Ok(GitVaneTool::CommitProposal),
-        "conflict_proposal" => Ok(GitVaneTool::ConflictProposal),
-        _ => Err(sql_failure(
-            APPROVAL_MATCH_OPERATION,
-            MCP_TOOL_APPROVALS_TABLE,
-            CORRUPT_RECORD.to_owned(),
-        )),
-    }
+    GitVaneTool::from_wire_name(value).ok_or_else(|| {
+        sql_failure(APPROVAL_MATCH_OPERATION, MCP_TOOL_APPROVALS_TABLE, CORRUPT_RECORD.to_owned())
+    })
 }
 
 fn approval_keys(approval: &ToolApproval) -> (String, String) {
@@ -383,7 +364,7 @@ fn put_approval(
             repository_identity: scope_repository_identity,
             origin_repository_identity: repository_identity.to_owned(),
             configuration_digest: approval.configuration_digest().to_owned(),
-            tool: tool_name(approval.tool()),
+            tool: approval.tool().wire_name(),
         };
         diesel::insert_into(mcp_tool_approvals::table)
             .values(&row)
@@ -411,7 +392,7 @@ fn revoke_approval(
             .filter(mcp_tool_approvals::repository_identity.eq(repository_identity))
             .filter(mcp_tool_approvals::origin_repository_identity.eq(origin_repository_identity))
             .filter(mcp_tool_approvals::configuration_digest.eq(approval.configuration_digest()))
-            .filter(mcp_tool_approvals::tool.eq(tool_name(approval.tool()))),
+            .filter(mcp_tool_approvals::tool.eq(approval.tool().wire_name())),
     )
     .execute(connection)
     .map_err(|error| {

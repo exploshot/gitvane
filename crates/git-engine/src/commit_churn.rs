@@ -3,7 +3,9 @@ use shared_errors::{Error, Result};
 use shared_types::CommitNode;
 
 use crate::history_stream::CommitHistorySnapshot;
-use crate::repository::{git_err, open_captured_repository};
+use crate::repository::{
+    FirstParentTreeError, first_parent_tree, git_err, open_captured_repository,
+};
 
 const OPERATION: &str = "commit_churn";
 const COUNT_OVERFLOW: &str = "commit churn exceeds the supported range";
@@ -36,17 +38,11 @@ where
             continue;
         }
         let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
-        let previous = if commit.parent_count() == 0 {
-            None
-        } else {
-            Some(
-                commit
-                    .parent(0)
-                    .map_err(|error| git_err(OPERATION, error))?
-                    .tree()
-                    .map_err(|error| git_err(OPERATION, error))?,
-            )
-        };
+        let previous = first_parent_tree(&commit).map_err(|error| match error {
+            FirstParentTreeError::Parent(error) | FirstParentTreeError::Tree(error) => {
+                git_err(OPERATION, error)
+            }
+        })?;
         let diff = repository
             .diff_tree_to_tree(previous.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(OPERATION, error))?;

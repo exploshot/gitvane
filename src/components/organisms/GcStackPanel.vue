@@ -3,11 +3,12 @@ import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import { computed, ref } from 'vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
@@ -26,7 +27,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcStackConflictAgentHook from '@/components/organisms/GcStackConflictAgentHook.vue'
 import GcStackRail from '@/components/organisms/GcStackRail.vue'
 import { useStackPanel } from '@/composables/useStackPanel'
-import { STACK_COLUMN_HEADER_CLASSES, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
+import { STACK_COLUMN_HEADER_CLASSES, STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
 import { SECTION_LABEL_CLASSES } from '@/constants/shell'
 import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 
@@ -95,7 +96,7 @@ function toggleRestorePoint(operationId: string) {
     >
       <div v-if="repositoryReady" class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
     </GcStackRail>
-    <GcIsland as="main" class="sp-main">
+    <GcSurface variant="island" as="main" class="sp-main">
       <div id="stack-import-review" />
       <div v-show="!importReview || !repositoryReady" class="sp-main-content">
       <GcEmptyState v-if="!repositoryReady" icon="branch" :line="STACK_COPY.idle" data-stack-unavailable />
@@ -118,7 +119,7 @@ function toggleRestorePoint(operationId: string) {
             data-stack-empty
           />
           <GcEmptyState v-if="state.loadState === 'ready' && stack?.nodes.length === 0 && !trunkAvailable" icon="branch" line="" data-stack-trunk-unavailable />
-          <GcIsland v-else-if="state.loadState === 'ready' && stack?.nodes.length === 0" class="sp-trunk-empty" data-stack-trunk-empty>
+          <GcSurface variant="island" v-else-if="state.loadState === 'ready' && stack?.nodes.length === 0" class="sp-trunk-empty" data-stack-trunk-empty>
             <GcSectionHeader variant="eyebrow" class="sp-empty-top" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.stackOverview"><template #actions><GcRefChip :label="stack.trunkBranch" tone="trunk" /></template></GcSectionHeader>
             <div class="sp-empty-hero"><div class="sp-empty-copy">
               <p :class="SECTION_LABEL_CLASSES">{{ STACK_VIEW_COPY.buildFromTrunk }}</p>
@@ -129,7 +130,7 @@ function toggleRestorePoint(operationId: string) {
             </div>
             </div>
             <div class="sp-empty-bottom"><GcStatusPill tone="success" :label="STACK_VIEW_COPY.healthyTrunk" /><span>{{ STACK_VIEW_COPY.readyForBranch }}</span></div>
-          </GcIsland>
+          </GcSurface>
           <GcButton v-if="state.loadState === 'ready' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
 
       <form v-if="createStackOpen && repositoryReady && state.loadState === 'ready'" data-stack-create-form class="sp-create-form" @submit.prevent="submitCreateStack">
@@ -141,7 +142,7 @@ function toggleRestorePoint(operationId: string) {
       </form>
 
       <template v-if="repositoryReady && state.loadState === 'ready' && state.discoveryState === 'available' && stack !== null && stack.nodes.length > 0">
-        <GcIsland as="header" class="sp-title"><div class="sp-title-meta">
+        <GcSurface variant="island" as="header" class="sp-title"><div class="sp-title-meta">
           <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.stackOverview" />
           <GcStatusPill data-stack-provenance-badge tone="neutral" :label="provenanceLabel(stack)" />
         </div>
@@ -170,11 +171,11 @@ function toggleRestorePoint(operationId: string) {
                 :disabled="previewBusy || mutationBusy"
                 @click="previewSubmission()"
               >
-                {{ state.submissionPreviewState === 'loading' ? STACK_COPY.submissionPreviewLoading : STACK_COPY.submissionPreview }}
+                {{ STACK_COPY.submissionPreview }}
               </GcButton>
           <GcButton data-stack-check-merges variant="ghost" :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
           <GcButton data-stack-more class="sp-more" variant="secondary" :aria-label="STACK_VIEW_COPY.moreActions" @click="showRecoveries = !showRecoveries">{{ STACK_VIEW_COPY.moreGlyph }}</GcButton>
-        </div></GcIsland>
+        </div></GcSurface>
 
         <GcButton v-if="state.branchSummaryState === 'error'" data-stack-row-retry @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
         <p v-if="showRestackPreview && state.preview?.rootBranch" data-stack-preview-scope>{{ STACK_VIEW_COPY.subtreeScope(state.preview.rootBranch) }}</p>
@@ -182,7 +183,7 @@ function toggleRestorePoint(operationId: string) {
         <GcStackUpstreamMergeBanner v-if="state.submissionPreview === null && (state.upstreamMergeBanner === null || state.upstreamMergeBanner.stackId === stack.id)" :repo-path="repoPath" @continue-scan="continueUpstreamMergeScan" />
         <p v-if="state.upstreamMergeReparentedEdge !== null" data-stack-reparent-upstream-merge-done role="status">{{ STACK_COPY.upstreamMergeReparented(state.upstreamMergeReparentedEdge.childBranch, state.upstreamMergeReparentedEdge.parentBranch) }}</p>
 
-          <GcIsland class="sp-lanes" :data-stack-mode="presentationMode"><div class="sp-branches-head"><strong>{{ STACK_VIEW_COPY.branches }}</strong><span>{{ STACK_VIEW_COPY.branchHint }}</span></div><GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="presentationMode === 'native' ? nativeChildByBranch : {}" :selected-branch="selectedBranch" :current-branch="state.branchSummaries.find((row) => row.checkedOut)?.branchName ?? null" :node-colors="nodeColors" :expanded-branches="expandedCommits" :compact="presentationMode === 'native'" :show-step="false" :show-legend="false" :overview="presentationMode === 'tree'" @select="selectedBranch = $event">
+          <GcSurface variant="island" class="sp-lanes" :data-stack-mode="presentationMode"><div class="sp-branches-head"><strong>{{ STACK_VIEW_COPY.branches }}</strong><span>{{ STACK_VIEW_COPY.branchHint }}</span></div><GcStackLaneGraph :stack="stack" :canonical-step-order="canonicalStepOrder" :native-child-by-branch="presentationMode === 'native' ? nativeChildByBranch : {}" :selected-branch="selectedBranch" :current-branch="state.branchSummaries.find((row) => row.checkedOut)?.branchName ?? null" :node-colors="nodeColors" :expanded-branches="expandedCommits" :compact="presentationMode === 'native'" :show-step="false" :show-legend="false" :overview="presentationMode === 'tree'" @select="selectedBranch = $event">
             <template #state="{ row }">
               <GcStackNodeRow v-if="row.node !== null" compact lane :branch-name="row.branchName" :verdict="!showRestackPreview || nodeOutcome(row.branchName) !== null ? null : nodeVerdict(row.branchName)"
                 :outcome="nodeOutcome(row.branchName)" :state-label="state.submissionPreview?.layersBottomToTop.some((layer) => layer.branchName === row.branchName) ? STACK_VIEW_COPY.layer(stackNodeDepth(stack, row.branchName) + 1) : undefined" :depth="stackNodeDepth(stack, row.branchName)"
@@ -232,7 +233,7 @@ function toggleRestorePoint(operationId: string) {
               </div>
               <span v-else />
             </template>
-          </GcStackLaneGraph></GcIsland>
+          </GcStackLaneGraph></GcSurface>
 
 
               <GcStackRestackPreview
@@ -332,25 +333,21 @@ function toggleRestorePoint(operationId: string) {
                   v-if="!confirmingUndo" data-stack-undo :disabled="mutationBusy"
                   @click="confirmingUndo = true"
                 >{{ STACK_COPY.undo }}</GcButton>
-                <div v-else data-ui="stacks.undo-confirm" class="flex flex-col gap-gc-6">
-                  <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
-                  <div class="flex gap-gc-8">
-                    <GcButton data-stack-undo-confirm variant="primary" :disabled="mutationBusy" @click="undoRestack">
-                      {{ state.restoreBusy ? STACK_COPY.undoing : STACK_COPY.undoConfirm }}
-                    </GcButton>
-                    <GcButton data-stack-undo-cancel :disabled="mutationBusy" @click="confirmingUndo = false">
-                      {{ STACK_COPY.undoCancel }}
-                    </GcButton>
-                  </div>
-                </div>
+                <GcConfirmationDialog
+                  v-else :body="STACK_COPY.undoConfirmQuestion"
+                  :busy="mutationBusy" :cancel-disabled="mutationBusy"
+                  :cancel-label="STACK_COPY.undoCancel"
+                  :confirm-label="state.restoreBusy ? STACK_COPY.undoing : STACK_COPY.undoConfirm"
+                  :ui="STACK_CONFIRMATION_UI.undo" :hooks="STACK_CONFIRMATION_HOOKS.undo" @confirm="undoRestack" @cancel="confirmingUndo = false"
+                />
               </template>
             </div>
 
       </div>
-    </GcIsland>
-    <GcIsland v-if="repositoryReady && state.loadState === 'ready'" as="aside" class="sp-inspector">
+    </GcSurface>
+    <GcSurface variant="island" v-if="repositoryReady && state.loadState === 'ready'" as="aside" class="sp-inspector">
 
-        <GcIsland v-if="stack !== null && stack.nodes.length > 0" as="section" class="sp-detail" data-stack-selected-detail>
+        <GcSurface variant="island" v-if="stack !== null && stack.nodes.length > 0" as="section" class="sp-detail" data-stack-selected-detail>
           <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.details" />
           <template v-if="selectedNode !== null">
             <GcSectionHeader variant="eyebrow" as="h3" :title="rowSummary(selectedNode.branchName)?.checkedOut ? STACK_VIEW_COPY.branchState : STACK_VIEW_COPY.selectedBranch" class="my-gc-12" />
@@ -373,8 +370,8 @@ function toggleRestorePoint(operationId: string) {
             <div class="sp-walk"><span>{{ STACK_VIEW_COPY.walk(walkPosition + 1, orderedNodes.length) }}</span><div><GcButton data-stack-walk-prev variant="ghost" :disabled="walkPosition <= 0" @click="walkBranch(-1)">{{ STACK_VIEW_COPY.previous }}</GcButton><GcButton data-stack-walk-next variant="ghost" :disabled="walkPosition >= orderedNodes.length - 1" @click="walkBranch(1)">{{ STACK_VIEW_COPY.next }}</GcButton></div></div>
           </template>
           <GcEmptyState v-else icon="branch" :line="STACK_VIEW_COPY.noSelection" layout="stage" />
-        </GcIsland>
-        <GcIsland as="section" class="sp-detail sp-timeline-section" data-stack-timeline>
+        </GcSurface>
+        <GcSurface variant="island" as="section" class="sp-detail sp-timeline-section" data-stack-timeline>
           <GcSectionHeader variant="eyebrow" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.timeline" />
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
@@ -389,25 +386,21 @@ function toggleRestorePoint(operationId: string) {
             </li>
           </ol>
           <p class="sp-operations-footer">{{ STACK_VIEW_COPY.restorePointNote }}</p>
-        </GcIsland>
+        </GcSurface>
           <template v-if="staleCheckoutRefused">
             <GcButton
               v-if="!confirmingCheckoutRefresh" data-stack-refresh-checkout :disabled="mutationBusy"
               @click="confirmingCheckoutRefresh = true"
             >{{ STACK_COPY.refreshCheckout }}</GcButton>
-            <div v-else data-ui="stacks.refresh-checkout-confirm" class="flex flex-col gap-gc-6">
-              <p class="text-gc-12 text-tx2">{{ STACK_COPY.refreshCheckoutConfirmQuestion }}</p>
-              <div class="flex gap-gc-8">
-                <GcButton data-stack-refresh-checkout-confirm variant="primary" :disabled="mutationBusy" @click="refreshStaleCheckout">
-                  {{ state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm }}
-                </GcButton>
-                <GcButton data-stack-refresh-checkout-cancel :disabled="mutationBusy" @click="confirmingCheckoutRefresh = false">
-                  {{ STACK_COPY.refreshCheckoutCancel }}
-                </GcButton>
-              </div>
-            </div>
+            <GcConfirmationDialog
+              v-else :body="STACK_COPY.refreshCheckoutConfirmQuestion"
+              :busy="mutationBusy" :cancel-disabled="mutationBusy"
+              :cancel-label="STACK_COPY.refreshCheckoutCancel"
+              :confirm-label="state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm"
+              :ui="STACK_CONFIRMATION_UI.refreshCheckout" :hooks="STACK_CONFIRMATION_HOOKS.refreshCheckout" @confirm="refreshStaleCheckout" @cancel="confirmingCheckoutRefresh = false"
+            />
           </template>
-          <GcIsland data-stack-restore-points class="sp-detail sp-restore-points flex flex-col gap-gc-8">
+          <GcSurface variant="island" data-stack-restore-points class="sp-detail sp-restore-points flex flex-col gap-gc-8">
             <GcSectionHeader variant="eyebrow" :title="STACK_COPY.restorePointsHeading" />
             <GcRepositoryUnavailableState v-if="state.restorePointLoadState === 'error' && state.restorePointError !== null && isRepositoryPathUnavailableCode(state.restorePointError.code)" reason="path" />
             <GcEmptyState v-else-if="state.restorePointLoadState === 'error'" icon="clock" :line="STACK_COPY.restorePointsNotLoaded">
@@ -427,34 +420,33 @@ function toggleRestorePoint(operationId: string) {
               </div>
               <GcButton class="sp-restore-disclosure" size="textXs" variant="ghost" :aria-expanded="expandedRestorePoints.includes(point.operationId)" @click="toggleRestorePoint(point.operationId)"><GcIcon :name="expandedRestorePoints.includes(point.operationId) ? 'chevronDown' : 'chevronRight'" size="tiny" aria-hidden="true" />{{ STACK_VIEW_COPY.showBranches(point.branches.length) }}</GcButton>
               <ul v-if="expandedRestorePoints.includes(point.operationId)" class="sp-restore-branches"><li v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">{{ STACK_COPY.restorePointBranch(branch.branchName, '') }}<GcOidToken :oid="branch.targetOid" mode="compact" /></li></ul>
-              <div v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId === point.operationId" data-stack-restore-confirm class="flex flex-col gap-gc-6">
-                <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
-                <div class="flex gap-gc-8">
-                  <GcButton data-stack-restore-confirm-action variant="primary" :disabled="mutationBusy" @click="restorePoint(point.operationId)">{{ STACK_COPY.undoConfirm }}</GcButton>
-                  <GcButton data-stack-restore-cancel :disabled="mutationBusy" @click="confirmingRestorePointId = null">{{ STACK_COPY.undoCancel }}</GcButton>
-                </div>
-              </div>
+              <GcConfirmationDialog
+                v-if="point.status.kind === 'restorable' && !state.restorePointOperationErrors[point.operationId] && confirmingRestorePointId === point.operationId"
+                :body="STACK_COPY.undoConfirmQuestion" :busy="mutationBusy"
+                :cancel-disabled="mutationBusy"
+                :cancel-label="STACK_COPY.undoCancel" :confirm-label="STACK_COPY.undoConfirm"
+                :ui="STACK_CONFIRMATION_UI.restorePoint" :hooks="STACK_CONFIRMATION_HOOKS.restorePoint" @confirm="restorePoint(point.operationId)"
+                @cancel="confirmingRestorePointId = null"
+              />
               <template v-if="point.status.kind === 'refused' && point.status.reason === STACK_RESTORE_POINT_CHECKOUT_STALE">
                 <GcButton
                   v-if="confirmingRestorePointRefreshId !== point.operationId" data-stack-restore-point-refresh :disabled="mutationBusy"
                   @click="confirmingRestorePointRefreshId = point.operationId"
                 >{{ STACK_COPY.refreshCheckout }}</GcButton>
-                <div v-else data-stack-restore-point-refresh-confirm class="flex flex-col gap-gc-6">
-                  <p class="text-gc-12 text-tx2">{{ STACK_COPY.refreshCheckoutConfirmQuestion }}</p>
-                  <div class="flex gap-gc-8">
-                    <GcButton data-stack-restore-point-refresh-confirm-action variant="primary" :disabled="mutationBusy" @click="refreshRestorePointCheckout(point.operationId)">
-                      {{ state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm }}
-                    </GcButton>
-                    <GcButton data-stack-restore-point-refresh-cancel :disabled="mutationBusy" @click="confirmingRestorePointRefreshId = null">
-                      {{ STACK_COPY.refreshCheckoutCancel }}
-                    </GcButton>
-                  </div>
-                </div>
+                <GcConfirmationDialog
+                  v-else :body="STACK_COPY.refreshCheckoutConfirmQuestion"
+                  :busy="mutationBusy" :cancel-disabled="mutationBusy"
+                  :cancel-label="STACK_COPY.refreshCheckoutCancel"
+                  :confirm-label="state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm"
+                  :ui="STACK_CONFIRMATION_UI.restorePointRefresh" :hooks="STACK_CONFIRMATION_HOOKS.restorePointRefresh"
+                  @confirm="refreshRestorePointCheckout(point.operationId)"
+                  @cancel="confirmingRestorePointRefreshId = null"
+                />
               </template>
             </li></ol>
             <GcButton v-if="restorePoints.length > STACK_RESTORE_POINT_PREVIEW_LIMIT" class="sp-restore-show-all" size="textXs" variant="ghost" :aria-expanded="showAllRestorePoints" @click="showAllRestorePoints = !showAllRestorePoints">{{ showAllRestorePoints ? STACK_VIEW_COPY.showFewerRestorePoints : STACK_VIEW_COPY.showAllRestorePoints(restorePoints.length) }}</GcButton>
-          </GcIsland>
-    </GcIsland>
+          </GcSurface>
+    </GcSurface>
     </template>
   </section>
 </template>

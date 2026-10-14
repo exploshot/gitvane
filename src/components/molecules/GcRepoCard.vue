@@ -17,8 +17,9 @@ withDefaults(defineProps<{
   disabled?: boolean
   statusTone?: 'clean' | 'changed' | 'conflicted' | 'unknown'
   unavailable?: boolean
+  regrant?: boolean
   removable?: boolean
-}>(), { active: false, disabled: false, statusTone: 'unknown', unavailable: false, removable: false })
+}>(), { active: false, disabled: false, statusTone: 'unknown', unavailable: false, regrant: false, removable: false })
 
 defineEmits<{ open: []; remove: [] }>()
 
@@ -55,7 +56,7 @@ const statusId = useId()
     </span>
     <span class="repo-actions">
       <span class="repo-freshness" :title="DASHBOARD_ROW_COPY.lastOpened(openedAt)"><slot name="freshness"><time :datetime="openedAtIso">{{ openedAt }}</time></slot></span>
-      <GcButton size="sm" variant="surface" type="button" :disabled="disabled" class="repo-open" @click.stop="$emit('open')">{{ active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.openRecent }}</GcButton>
+      <GcButton size="sm" variant="surface" type="button" :disabled="disabled" class="repo-open" @click.stop="$emit('open')">{{ active ? WORKSPACE_COPY.resume : regrant ? WORKSPACE_COPY.reopenRecent : WORKSPACE_COPY.openRecent }}</GcButton>
       <GcMenuButton v-if="removable" :label="`${DASHBOARD_ROW_COPY.moreActions}: ${name}`" :disabled="disabled" trigger-class="repo-overflow" @click.stop>
         <GcIcon name="moreHorizontal" size="control" />
         <template #panel>

@@ -32,4 +32,12 @@ describe('GcCredentialWaitingState', () => {
     await buttons[1]?.trigger('click')
     expect(wrapper.emitted('openSettings')).toHaveLength(1)
   })
+
+  it('places the waiting status beside cached review content in compact mode', () => {
+    const wrapper = mount(GcCredentialWaitingState, { props: { compact: true } })
+
+    expect(wrapper.getComponent(GcEmptyState).props('layout')).toBe('inline')
+    expect(wrapper.attributes('role')).toBe('status')
+    expect(wrapper.classes()).toContain('credential-waiting-state--compact')
+  })
 })

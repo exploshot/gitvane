@@ -446,12 +446,26 @@ impl RepositoryRecord {
 
 impl ProviderAccountRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_provider_origin(&self.host, &self.origin)?;
-        validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
-        match &self.login {
-            Some(login) => validate_login(login),
-            None => Ok(()),
-        }
+        validate_provider_account_fields(
+            &self.host,
+            &self.origin,
+            &self.remote_account_id,
+            self.login.as_deref(),
+        )
+    }
+}
+
+pub(crate) fn validate_provider_account_fields(
+    host: &ProviderHost,
+    origin: &str,
+    remote_account_id: &str,
+    login: Option<&str>,
+) -> Result<()> {
+    validate_provider_origin(host, origin)?;
+    validate_text_field(remote_account_id, MAX_TEXT_FIELD_BYTES)?;
+    match login {
+        Some(login) => validate_login(login),
+        None => Ok(()),
     }
 }
 

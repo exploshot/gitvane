@@ -41,6 +41,22 @@ fn error_codes_are_unique_and_cover_every_variant() {
 }
 
 #[test]
+fn every_registered_error_code_has_a_class() {
+    assert!(ERROR_CODES.len() >= ErrorClass::ALL.len());
+    for code in ERROR_CODES {
+        assert!(shared_errors::error_class_for_code(code).is_some(), "{code}");
+    }
+    assert_eq!(
+        shared_errors::error_class_for_code("remote_connect_resource_bundle_failed_verification"),
+        Some(ErrorClass::Refused)
+    );
+    assert_eq!(
+        shared_errors::error_class_for_code("remote_connect_launcher_exited"),
+        Some(ErrorClass::Transport)
+    );
+}
+
+#[test]
 fn history_index_retry_reasons_share_a_busy_error_code() {
     fn assert_busy(reason: HistoryIndexRetry) {
         let error = Error::HistoryIndexRetry { reason };

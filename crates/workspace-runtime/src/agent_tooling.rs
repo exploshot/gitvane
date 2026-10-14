@@ -23,7 +23,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use store::{
     SqlStore, get_tool_approval_scope, list_server_activations, list_tool_calls,
     matching_tool_approvals, put_tool_approval, set_server_activation,
@@ -48,26 +47,6 @@ fn role(kind: RunKind) -> Result<AgentRole> {
     }
 }
 
-fn tool_name(tool: GitVaneTool) -> &'static str {
-    match tool {
-        GitVaneTool::RepositoryStatus => "repository_status",
-        GitVaneTool::CommitDiff => "commit_diff",
-        GitVaneTool::ReviewSuggestionDraft => "review_suggestion_draft",
-        GitVaneTool::CommitProposal => "commit_proposal",
-        GitVaneTool::ConflictProposal => "conflict_proposal",
-    }
-}
-
-fn call_tool(call: &ToolCallInput) -> GitVaneTool {
-    match call {
-        ToolCallInput::RepositoryStatus(_) => GitVaneTool::RepositoryStatus,
-        ToolCallInput::CommitDiff(_) => GitVaneTool::CommitDiff,
-        ToolCallInput::ReviewSuggestionDraft(_) => GitVaneTool::ReviewSuggestionDraft,
-        ToolCallInput::CommitProposal(_) => GitVaneTool::CommitProposal,
-        ToolCallInput::ConflictProposal(_) => GitVaneTool::ConflictProposal,
-    }
-}
-
 fn digest(effective: &EffectiveConfiguration) -> Result<String> {
     let bytes = serde_json::to_vec(effective)
         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
@@ -77,10 +56,7 @@ fn digest(effective: &EffectiveConfiguration) -> Result<String> {
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(AgentToolingRejection::StaleGrant))
+    crate::unix_millis::now().map_err(|_| rejected(AgentToolingRejection::StaleGrant))
 }
 
 pub struct ToolingContext {
@@ -361,7 +337,7 @@ impl<S: ToolingSource> RunTooling<S> {
         if grant.expires_at_ms() <= now
             || grant.approved_tools().iter().any(|tool| {
                 !RoleToolTemplate::new(role).tools().contains(tool)
-                    || !effective.permits(HOST_TOOL_SERVER, tool_name(*tool))
+                    || !effective.permits(HOST_TOOL_SERVER, tool.wire_name())
             })
         {
             return Err(rejected(AgentToolingRejection::StaleGrant));
@@ -412,7 +388,7 @@ impl<S: ToolingSource> RunTooling<S> {
             .copied()
             .map(|tool| ToolGrantPreviewDecision {
                 tool,
-                decision: if context.effective.permits(HOST_TOOL_SERVER, tool_name(tool)) {
+                decision: if context.effective.permits(HOST_TOOL_SERVER, tool.wire_name()) {
                     ToolDecision::Allowed
                 } else {
                     ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy }
@@ -455,7 +431,7 @@ impl<S: ToolingSource> RunTooling<S> {
         let template = RoleToolTemplate::new(context.role);
         if tools.iter().any(|tool| {
             !template.tools().contains(tool)
-                || !context.effective.permits(HOST_TOOL_SERVER, tool_name(*tool))
+                || !context.effective.permits(HOST_TOOL_SERVER, tool.wire_name())
         }) {
             return Err(rejected(AgentToolingRejection::Denied));
         }
@@ -517,7 +493,7 @@ impl<S: ToolingSource> RunTooling<S> {
         call: &ToolCallInput,
         now_ms: i64,
     ) -> Result<ToolDecision> {
-        self.authorize_tool_name(grant, fence, effective, call_tool(call), now_ms).await
+        self.authorize_tool_name(grant, fence, effective, call.tool(), now_ms).await
     }
 
     pub async fn authorize_tool_name(
@@ -537,7 +513,7 @@ impl<S: ToolingSource> RunTooling<S> {
                         && stored.role == context.role
                         && stored.repository_identity == context.repository_identity
                         && stored.configuration_digest == grant.configuration_digest(),
-                    stored.effective.permits(HOST_TOOL_SERVER, tool_name(tool)),
+                    stored.effective.permits(HOST_TOOL_SERVER, tool.wire_name()),
                 ),
                 None => (false, false),
             }

@@ -30,8 +30,8 @@ import { issueJobId } from '@/utils/jobId'
 const purge = useHistoryPurgeStore()
 const messages = useMessagesStore()
 const { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
-  confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, previewReport, report, repositoryName,
-  canConfirm, validInput, purges, existing } = storeToRefs(purge)
+  confirmationName, finalizeConfirmed, busy, previewReport, report, repositoryName,
+  canConfirm, validInput, purges, existing, purgeJob } = storeToRefs(purge)
 const selectedRemote = ref<RemoteRef | null>(null)
 const remoteConfirmed = ref(false)
 const pushPending = ref(false)
@@ -189,10 +189,6 @@ function addSelectedAuditPaths(): void {
       <GcSurface as="p" padding="sm" class="text-gc-12 text-tx2" data-ui="history-purge.rotation">
         <a :href="copy.providerGuidanceUrl" target="_blank" rel="noopener noreferrer" class="text-ac underline">{{ copy.providerGuidance }}</a>
       </GcSurface>
-      <p v-if="purgeJob" role="status" data-ui="history-purge.progress" class="text-gc-12 text-tx2">
-        {{ progress === null ? copy.working : copy.processing(progress.completedUnits, progress.totalUnits) }}
-      </p>
-      <p v-if="cancelling" role="status" class="text-gc-12 text-tx2">{{ copy.cancelling }}</p>
       <template v-if="step === 'paths'">
         <label class="flex flex-col gap-gc-4 text-gc-12">{{ copy.paths }}
           <GcTextarea v-model="pathsText" rows="4" data-ui="history-purge.paths" surface="raised" class="p-gc-8 font-mono text-gc-12" />
@@ -235,6 +231,7 @@ function addSelectedAuditPaths(): void {
         </section>
       </template>
       <template v-else-if="step === 'preview' || step === 'confirm'">
+        <p v-if="purgeJob !== null" data-ui="history-purge.running-background">{{ copy.runningInBackground }}</p>
         <div v-if="activeReport" class="flex flex-col gap-gc-6 text-gc-12" data-ui="history-purge.report">
           <dl class="grid grid-cols-2 gap-gc-4">
             <dt>{{ copy.scanned }}</dt><dd>{{ activeReport.commitsScanned }}</dd>
@@ -280,10 +277,9 @@ function addSelectedAuditPaths(): void {
         <GcButton size="sm" type="button" variant="primary" data-ui="history-purge.preview" :disabled="!validInput || busy" @click="purge.preview()">{{ busy ? copy.working : copy.preview }}</GcButton>
       </template>
       <template v-else-if="step === 'preview' || step === 'confirm'">
-        <GcButton size="sm" type="button" @click="back">{{ copy.back }}</GcButton>
-        <GcButton size="sm" v-if="purgeJob" type="button" data-ui="history-purge.cancel" :disabled="cancelling" @click="purge.cancelPurge()">{{ copy.cancel }}</GcButton>
+        <GcButton v-if="purgeJob === null" size="sm" type="button" @click="back">{{ copy.back }}</GcButton>
         <GcButton size="sm" v-if="step === 'preview'" type="button" variant="primary" data-ui="history-purge.continue" @click="purge.continueToConfirmation()">{{ copy.continue }}</GcButton>
-        <GcButton size="sm" v-else type="button" variant="primary" data-ui="history-purge.run" :disabled="!canConfirm || busy" @click="purge.purge()">{{ busy ? copy.working : copy.run }}</GcButton>
+        <GcButton size="sm" v-else-if="purgeJob === null" type="button" variant="primary" data-ui="history-purge.run" :disabled="!canConfirm || busy" @click="purge.purge()">{{ busy ? copy.working : copy.run }}</GcButton>
       </template>
       <template v-else-if="report || existing">
         <GcButton size="sm" type="button" data-ui="history-purge.undo" :disabled="busy" @click="purge.undo()">{{ copy.undo }}</GcButton>

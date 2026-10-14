@@ -66,7 +66,8 @@ const SCROLL_HOST_WIDTH_PX = 400
 const SCROLLBAR_WIDTH_PX = 15
 
 beforeEach(() => {
-  vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'unavailable', reason: 'unavailable' })
+  vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'available', since: 0,
+    codeownersPath: 'CODEOWNERS', files: [], directories: [] })
   fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: graphData([]) })
   fetchBranches.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchRepositoryStatus.mockReset().mockResolvedValue({ status: 'ok', data: emptyStatus })
@@ -384,9 +385,10 @@ describe('GcRepositoryStatusPanel', () => {
 
     expect(fetchCommitGraph).toHaveBeenCalledTimes(1)
     expect(store.graphLoadError).toEqual(error)
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]?.count).toBe(1)
-    expect(messages.items.filter(item => item.text === error.message)).toHaveLength(1)
+    const graphMessages = messages.items.filter(item => item.text === error.message)
+    expect(graphMessages).toHaveLength(1)
+    expect(graphMessages[0]?.count).toBe(1)
+    expect(graphMessages[0]?.failure?.code).toBe(error.code)
     expect(wrapper.exists()).toBe(true)
     expect(sidebar.exists()).toBe(true)
   })
@@ -498,7 +500,7 @@ describe('GcRepositoryStatusPanel', () => {
     store.registerTab('status-panel-test-tab')
     const wrapper = shallowMount(GcRepositoryView, {
       global: { plugins: [pinia], stubs: {
-        GcIsland: false,
+        GcSurface: false,
         GcCommitGraphPanel: false,
         GcCommitGraphView: false,
         GcCommitGraphList: true,

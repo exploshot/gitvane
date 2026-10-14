@@ -25,6 +25,7 @@ mod account_registry;
 mod authorized_repository;
 mod branch_health_cache;
 pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
+mod bounded_record_codec;
 mod cache_compaction;
 mod cache_retention;
 mod cache_roles;
@@ -40,6 +41,9 @@ pub use graph_insights::{
     graph_date_map, graph_date_selection, put_commit_heat,
 };
 #[cfg(test)]
+#[path = "../tests/unit/bounded_record_codec.rs"]
+mod bounded_record_codec_tests;
+#[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
 mod gitlab_review_lock;
@@ -48,6 +52,8 @@ mod job_sequence_ledger;
 mod ownership_gaps;
 mod pr_flow_insights_cache;
 mod provider_profiles;
+#[cfg(unix)]
+mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
@@ -125,7 +131,7 @@ pub use authorized_repository::{
     AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
     AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES, AuthorizedRepositoryGrant, AuthorizedRepositoryLoad,
     DurableGrantee, load_authorized_repositories, record_authorized_repository,
-    remove_authorized_repository,
+    rekey_authorized_repository, remove_authorized_repository,
 };
 pub use cache_compaction::{
     CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,
@@ -381,8 +387,8 @@ pub use sql::{
     SystemBusClock,
 };
 pub use sql::{
-    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,
-    replace_recent_repositories,
+    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, list_recent_repositories,
+    load_recent_repositories, replace_recent_repositories,
 };
 #[cfg(feature = "test-fixtures")]
 pub use sql::{

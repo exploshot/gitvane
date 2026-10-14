@@ -4,6 +4,48 @@ use std::time::{Duration, SystemTime};
 
 use super::*;
 
+const BOUNDED_TREE_ENTRY_LIMIT: usize = 2;
+const CALLBACK_FAILURE: &str = "callback failed";
+
+#[test]
+fn bounded_tree_walk_collects_entries_and_propagates_callback_errors() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init(directory.path()).unwrap();
+    let blob = repository.blob(b"content").unwrap();
+    let mut builder = repository.treebuilder(None).unwrap();
+    builder.insert("tracked", blob, REGULAR_FILE_MODE as i32).unwrap();
+    let tree_id = builder.write().unwrap();
+    let tree = repository.find_tree(tree_id).unwrap();
+    let mut visited = Vec::new();
+    let complete = super::super::metadata::walk_bounded_tree(
+        &repository,
+        &tree,
+        BOUNDED_TREE_ENTRY_LIMIT,
+        super::super::metadata::TreeDepthPolicy::Skip,
+        &|| Ok(()),
+        || false,
+        |root, entry| {
+            visited.push(format!("{root}{}", String::from_utf8_lossy(entry.name_bytes())));
+            Ok(TreeWalkResult::Ok)
+        },
+    )
+    .unwrap();
+    assert!(complete);
+    assert!(!visited.is_empty());
+    assert_eq!(visited, vec!["tracked".to_string()]);
+
+    let result = super::super::metadata::walk_bounded_tree(
+        &repository,
+        &tree,
+        BOUNDED_TREE_ENTRY_LIMIT,
+        super::super::metadata::TreeDepthPolicy::Skip,
+        &|| Ok(()),
+        || false,
+        |_, _| Err(Error::Validation { reason: CALLBACK_FAILURE.to_string() }),
+    );
+    assert!(matches!(result, Err(Error::Validation { reason }) if reason == CALLBACK_FAILURE));
+}
+
 #[test]
 fn growing_candidate_consumes_actual_remaining_budget_before_next_file() {
     let directory = tempfile::tempdir().unwrap();

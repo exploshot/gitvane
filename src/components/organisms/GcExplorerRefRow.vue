@@ -18,7 +18,7 @@ import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcExplorerWorktreeControl from '@/components/molecules/GcExplorerWorktreeControl.vue'
 import GcModal from '@/components/atoms/GcModal.vue'

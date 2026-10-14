@@ -6,7 +6,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import {
   AGENT_TOOLING_COPY as copy, AGENT_TOOLING_SCOPE_OPTIONS,
@@ -63,7 +63,7 @@ function activate(active: boolean): void {
 <template>
   <section class="flex flex-col gap-gc-12" data-ui="agent-tooling.panel">
     <GcSectionHeader variant="panel" :title="copy.title" />
-    <GcIsland class="p-gc-14" data-ui="agent-tooling.scope">
+    <GcSurface variant="island" class="p-gc-14" data-ui="agent-tooling.scope">
       <GcFormField inline class="flex items-center gap-gc-8 text-gc-12 text-tx2" :label="copy.scope">
         
         <GcSelect v-if="tooling.scope !== null" :value="tooling.scope" :disabled="tooling.busy" data-ui="agent-tooling.scope-select"
@@ -72,8 +72,8 @@ function activate(active: boolean): void {
         </GcSelect>
       </GcFormField>
       <GcButton v-if="tooling.scopeError" size="row" @click="tooling.refreshScope()">{{ copy.retry }}</GcButton>
-    </GcIsland>
-    <GcIsland class="p-gc-14" data-ui="agent-tooling.grant">
+    </GcSurface>
+    <GcSurface variant="island" class="p-gc-14" data-ui="agent-tooling.grant">
       <div class="flex items-center justify-between gap-gc-8">
         <GcSectionHeader variant="panel" as="h3" :title="copy.grant" />
         <GcButton size="row" :disabled="tooling.busy" @click="tooling.refreshPreview()">{{ copy.preview }}</GcButton>
@@ -104,8 +104,8 @@ function activate(active: boolean): void {
           : tooling.grantState === 'expired' ? copy.grantExpired : copy.grantUnavailable }}
       </p>
       <p v-if="tooling.grant" class="break-all text-gc-11_5 text-tx3">{{ copy.grantExpires }}: {{ tooling.grant.expiresAtMs }}</p>
-    </GcIsland>
-    <GcIsland class="p-gc-14" data-ui="agent-tooling.activation">
+    </GcSurface>
+    <GcSurface variant="island" class="p-gc-14" data-ui="agent-tooling.activation">
       <GcSectionHeader variant="panel" as="h3" :title="copy.activation" />
       <p class="text-gc-12 text-tx3">{{ copy.activationDetail }}</p>
       <GcButton v-if="tooling.configurationError" size="row" @click="tooling.refreshConfiguration()">{{ copy.retry }}</GcButton>
@@ -146,8 +146,8 @@ function activate(active: boolean): void {
           <span v-if="server.activation"> · {{ copy.recordedDefinitionDigest }}: {{ server.activation.definitionDigest }}</span>
         </li>
       </ul>
-    </GcIsland>
-    <GcIsland class="p-gc-14" data-ui="agent-tooling.audit">
+    </GcSurface>
+    <GcSurface variant="island" class="p-gc-14" data-ui="agent-tooling.audit">
       <div class="flex items-center justify-between gap-gc-8">
         <GcSectionHeader variant="panel" as="h3" :title="copy.audit" />
         <GcButton size="row" :disabled="tooling.busy" @click="tooling.refreshCalls()">{{ copy.auditRefresh }}</GcButton>
@@ -162,10 +162,10 @@ function activate(active: boolean): void {
           <p>{{ copy.elapsed }}: {{ call.elapsedMs }}</p>
         </li>
       </ol>
-    </GcIsland>
-    <GcIsland class="p-gc-14" data-ui="agent-tooling.proposals">
+    </GcSurface>
+    <GcSurface variant="island" class="p-gc-14" data-ui="agent-tooling.proposals">
       <GcSectionHeader variant="panel" as="h3" :title="copy.proposal" />
       <p class="text-gc-12 text-tx3">{{ copy.proposalDetail }}</p>
-    </GcIsland>
+    </GcSurface>
   </section>
 </template>

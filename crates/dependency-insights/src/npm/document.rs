@@ -3,7 +3,6 @@ use std::fmt;
 use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use shared_types::dependency_insights::MAX_DEPENDENCY_PATH_BYTES;
 
 pub const MAX_NPM_DOCUMENT_BYTES: usize = 4_194_304;
 pub const MAX_NPM_DOCUMENT_DEPTH: usize = 64;
@@ -48,12 +47,7 @@ impl Document<'_> {
     }
 
     pub fn validate_path(self, path: &str) -> Result<()> {
-        if path.is_empty()
-            || path.len() > MAX_DEPENDENCY_PATH_BYTES
-            || path.contains(['\\', ':'])
-            || path.chars().any(char::is_control)
-            || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
-        {
+        if !crate::input::validate_dependency_path(path, false) {
             return Err(self.error(INVALID_PATH));
         }
         Ok(())

@@ -1,12 +1,10 @@
+use shared_errors::{Error, FlowRejection, Result};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use shared_errors::{Error, FlowRejection, Result};
-use shared_types::agent_runtime::AgentRunId;
-use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
 use tokio::sync::watch;
 
 use crate::flow_execution::{self, FlowNodeRunner, FlowProgress};
@@ -17,10 +15,7 @@ fn rejected(reason: FlowRejection) -> Error {
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
+    crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
 }
 
 pub struct FlowService {
@@ -240,8 +235,7 @@ impl FlowService {
     }
 
     pub async fn list(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
-        reconcile_running(self.store.as_ref()).await?;
-        self.store.list_flow_executions(flow_id).await
+        list_flow_executions(self.store.as_ref(), flow_id).await
     }
 
     async fn claim(
@@ -507,4 +501,23 @@ pub async fn reconcile_running(store: &store::SqlStore) -> Result<()> {
         reconcile_execution(store, execution.id).await?;
     }
     Ok(())
+}
+
+pub async fn list_flow_executions(
+    store: &store::SqlStore,
+    flow_id: String,
+) -> Result<Vec<FlowExecution>> {
+    reconcile_running(store).await?;
+    store.list_flow_executions(flow_id).await
+}
+
+pub async fn get_flow_execution_for_run(
+    store: &store::SqlStore,
+    run_id: String,
+) -> Result<Option<FlowExecution>> {
+    AgentRunId::try_from(run_id.clone())?;
+    match store.get_flow_execution_for_run(run_id).await? {
+        Some(execution) => reconcile_execution(store, execution.id).await.map(Some),
+        None => Ok(None),
+    }
 }

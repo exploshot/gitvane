@@ -209,12 +209,7 @@ defineExpose({ focus })
         </span>
       </div>
 
-      <p v-if="browser.state.value === 'loading'" role="status" data-ui="remote-connect.directory-loading" class="text-gc-11_5 text-tx3">
-        {{ copy.pickerLoading }}
-      </p>
-
-
-      <template v-else>
+      <template v-if="browser.state.value === 'loaded'">
         <GcEmptyState v-if="visibleEntries.length === 0" data-ui="remote-connect.directory-empty" icon="folder" :line="copy.pickerEmpty" />
         <ul
           v-else :id="listboxId" role="listbox" :aria-labelledby="currentPathId" data-ui="remote-connect.directory-list"

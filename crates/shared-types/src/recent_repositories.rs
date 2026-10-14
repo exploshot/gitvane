@@ -37,4 +37,5 @@ pub enum RecentRepositoryAvailability {
     Missing,
     InvalidRepository,
     PermissionDenied,
+    IdentityChanged,
 }

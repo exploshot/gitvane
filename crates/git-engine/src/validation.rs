@@ -14,6 +14,22 @@ pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 pub(crate) const CANONICAL_OID_HEX_LEN: usize = 40;
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 
+#[derive(Debug)]
+pub(crate) struct GitDirectoryCanonicalizationError {
+    path: PathBuf,
+    source: std::io::Error,
+}
+
+impl GitDirectoryCanonicalizationError {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn source(&self) -> &std::io::Error {
+        &self.source
+    }
+}
+
 pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
     value.len() == CANONICAL_OID_HEX_LEN
         && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -246,8 +262,15 @@ pub(crate) fn reject_git_directory_path(
     path: &str,
     canonical_target: &Path,
 ) -> Result<(), Error> {
-    let common = canonicalize_git_directory(repo.commondir())?;
-    for git_dir in canonical_git_directories(repo)? {
+    let (git_directories, common) =
+        canonical_git_directories(repo).map_err(|error| Error::Validation {
+            reason: format!(
+                "repository git directory '{}' cannot be canonicalized: {}",
+                error.path().display(),
+                error.source()
+            ),
+        })?;
+    for git_dir in git_directories {
         if path_is_within_directory(canonical_target, &git_dir, path)? {
             if repo.is_worktree() && git_dir == common {
                 let workdir = canonical_repository_workdir(repo)?;
@@ -352,19 +375,20 @@ fn probe_case_sensitivity(directory: &Path) -> Result<CaseSensitivity, Error> {
     }
 }
 
-fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
+pub(crate) fn canonical_git_directories(
+    repo: &Repository,
+) -> Result<(Vec<PathBuf>, PathBuf), GitDirectoryCanonicalizationError> {
     let mut directories = vec![canonicalize_git_directory(repo.path())?];
     let commondir = canonicalize_git_directory(repo.commondir())?;
     if !directories.contains(&commondir) {
-        directories.push(commondir);
+        directories.push(commondir.clone());
     }
-    Ok(directories)
+    Ok((directories, commondir))
 }
 
-fn canonicalize_git_directory(path: &Path) -> Result<PathBuf, Error> {
-    path.canonicalize().map_err(|err| Error::Validation {
-        reason: format!("repository git directory cannot be canonicalized: {err}"),
-    })
+fn canonicalize_git_directory(path: &Path) -> Result<PathBuf, GitDirectoryCanonicalizationError> {
+    path.canonicalize()
+        .map_err(|source| GitDirectoryCanonicalizationError { path: path.to_path_buf(), source })
 }
 
 fn reject_non_regular_file(path: &str, canonical_target: &Path) -> Result<(), Error> {

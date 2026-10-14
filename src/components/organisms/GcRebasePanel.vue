@@ -9,7 +9,7 @@ import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
 import GcRebaseRecoveryList from '@/components/molecules/GcRebaseRecoveryList.vue'
@@ -72,7 +72,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
 
 <template>
   <section :aria-label="REBASE_COPY.heading" :aria-busy="session?.busy === true" class="min-w-0">
-    <GcIsland class="flex flex-col gap-gc-12 p-gc-16">
+    <GcSurface variant="island" class="flex flex-col gap-gc-12 p-gc-16">
       <GcSectionHeader variant="panel" :title="REBASE_COPY.heading" />
       <GcEmptyState v-if="!session || repoPath === null" icon="branch" :line="REBASE_COPY.idle" />
       <template v-else>
@@ -137,6 +137,6 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
           <GcButton :disabled="locked || recoveriesLoading || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>
         </template>
       </template>
-    </GcIsland>
+    </GcSurface>
   </section>
 </template>

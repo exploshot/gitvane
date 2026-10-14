@@ -3,7 +3,6 @@ import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcConflictProgress from '@/components/atoms/GcConflictProgress.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -14,6 +13,7 @@ import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEdito
 import GcConflictSidePane from '@/components/molecules/GcConflictSidePane.vue'
 import type { ConflictHunkText } from '@/composables/useConflicts'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundProgressTask } from '@/composables/useBackgroundProgressTask'
 import {
   CONFLICT_COPY, CONFLICT_LAYOUT, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_LABEL_OFFSET, HUNK_STEP,
 } from '@/constants/conflict'
@@ -22,6 +22,7 @@ import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
 import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
+import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const props = withDefaults(defineProps<{
   repoPath: string | null
@@ -42,6 +43,18 @@ const {
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => loadState.value === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => CONFLICT_COPY.loading,
+  failure: () => isSchedulerSaturated(error.value) ? null : error.value?.message ?? null,
+  publishMessage: false,
+})
+useBackgroundProgressTask({
+  kind: 'component-progress',
+  active: () => loadState.value === 'ready' && conflicts.value.length > EMPTY_COUNT
+    && unresolvedCount.value > EMPTY_COUNT,
+  progress: () => ({ completed: resolvedCount.value, total: conflicts.value.length }),
+  repoPath: () => props.repoPath,
+  subject: () => CONFLICT_COPY.progress,
+  identityKey: () => JSON.stringify([props.sourceWorktreePath, props.mergeRequest,
+    props.rebaseRequest, props.rebasePause]),
 })
 
 const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT
@@ -161,7 +174,6 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
       <p v-if="mergingLabel !== null" data-merging class="min-w-0 truncate font-mono text-gc-12 text-tx2">{{ mergingLabel }}</p>
       <div v-if="!readyToContinue" class="ml-auto flex shrink-0 items-center gap-gc-8">
         <span data-resolved-count class="text-gc-12 text-tx2">{{ CONFLICT_COPY.resolvedOf(resolvedCount, conflicts.length) }}</span>
-        <GcConflictProgress :resolved="resolvedCount" :total="conflicts.length" />
       </div>
     </header>
     <slot name="agent" />

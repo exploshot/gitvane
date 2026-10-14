@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import type { IpcError, Result, SshConfigHosts } from '@/types/generated/bindings'
@@ -12,7 +13,10 @@ function ok(data: SshConfigHosts): Result<SshConfigHosts, IpcError> {
   return { status: 'ok', data }
 }
 
-beforeEach(() => { listSshConfigHosts.mockReset() })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  listSshConfigHosts.mockReset()
+})
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('useSshConfigHosts', () => {

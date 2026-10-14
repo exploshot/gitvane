@@ -17,6 +17,7 @@ import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
@@ -108,7 +109,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
 function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
   return {
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
-    freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }, providerAccountId: 'account-1',
+    freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND) }, providerAccountId: 'account-1',
     needsFactRefresh: false, ...overrides,
   }
 }
@@ -166,12 +167,10 @@ describe('GcRepositoryPullRequestsPanel', () => {
     const wrapper = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
     await vi.waitFor(() => expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1))
     expect(begin.mock.calls.filter(([start]) => start.subject === COPY.loading)).toHaveLength(1)
+    expect(wrapper.attributes('data-pr-panel-state')).toBe('loading')
     expect(wrapper.text()).not.toContain(COPY.loading)
-    const busy = wrapper.get('[data-pr-panel-loading]')
-    expect(busy.attributes('aria-busy')).toBe('true')
-    expect(busy.attributes('aria-label')).toBe(COPY.loading)
-    expect(busy.findAll('span')).toHaveLength(COPY.loadingRows.length)
-    expect(COPY.loadingRows.length).toBeGreaterThan(0)
+    expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
+    expect(wrapper.find('.animate-pulse').exists()).toBe(false)
     const task = tasks.tasks.find(item => item.subject === COPY.loading)
     finish(ok({ repository: providerRepository }))
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved'))

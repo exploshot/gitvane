@@ -304,17 +304,16 @@ describe('GcRemoteConnectDialog host list states', () => {
     }))
   })
 
-  it('shows a distinct loading state while the ssh config is being read', async () => {
+  it('gates the host list while the ssh config is being read', async () => {
     let resolveHosts: (value: unknown) => void = () => {}
     commands.listSshConfigHosts.mockReturnValue(new Promise((resolve) => { resolveHosts = resolve }))
     const wrapper = mountDialog()
     await wrapper.get('[data-ui="remote-connect.trigger"]').trigger('click')
     await flushPromises()
-    const loading = wrapper.get('[data-ui="remote-connect.hosts-loading"]')
-    expect(loading.attributes('role')).toBe('status')
-    expect(loading.text()).toBe(REMOTE_CONNECT_COPY.hostsLoading)
-    expect(wrapper.find('[data-ui="remote-connect.hosts-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.hosts-loading"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="remote-connect.hosts-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.host-option"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.hosts-error"]').exists()).toBe(false)
     resolveHosts({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
     await flushPromises()
   })

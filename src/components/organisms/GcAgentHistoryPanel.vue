@@ -2,9 +2,9 @@
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundStatusRequest, useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { getAgentRunDetail, getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
@@ -32,17 +32,18 @@ const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const loadingMore = ref(false)
 const error = ref<string | null>(null)
 const downloading = ref<string | null>(null)
-const pool = ref<ModelPoolObservability | null>(null)
-const poolPhase = ref<'loading' | 'ready' | 'unavailable'>('loading')
+const { value: pool, phase: poolPhase, reload: loadPool, retry: retryPool } = useBackgroundStatusRequest<ModelPoolObservability>({
+  kind: 'component-progress', subject: () => AGENT_RUN_COPY.poolLoading,
+  identityKey: () => JSON.stringify([props.runId, props.revision]),
+  request: () => getModelPoolObservability(props.runId),
+  unavailable: 'unavailable', failureMessage: AGENT_RUN_COPY.poolUnavailable,
+})
 const availablePool = computed(() => {
   const value = pool.value
   return value !== null && value !== 'unavailable' ? value.available : null
 })
 const capacitySeries = computed(() => [...(availablePool.value?.capacity ?? [])].reverse())
 let generation = 0
-let poolGeneration = 0
-let poolPendingGeneration: number | null = null
-let poolReloadQueued = false
 let historyReloadInFlight = false
 let historyReloadQueued = false
 let disposed = false
@@ -60,40 +61,6 @@ function formatReset(reset: LimitSignal['reset']): string {
   return `${AGENT_RUN_COPY.poolResetEstimated}: ${formatTime(reset.estimated.atMs)}`
 }
 
-async function loadPool(reset = true): Promise<void> {
-  if (poolPendingGeneration !== null) {
-    if (reset) {
-      poolReloadQueued = true
-      pool.value = null
-      poolPhase.value = 'loading'
-    }
-    return
-  }
-  const current = ++poolGeneration
-  const runId = props.runId
-  const revision = props.revision
-  poolPendingGeneration = current
-  if (reset) {
-    pool.value = null
-    poolPhase.value = 'loading'
-  }
-  try {
-    const result = await getModelPoolObservability(runId)
-    if (current !== poolGeneration || runId !== props.runId || revision !== props.revision || poolReloadQueued) return
-    pool.value = result
-    poolPhase.value = result === 'unavailable' ? 'unavailable' : 'ready'
-  } catch {
-    if (current !== poolGeneration || runId !== props.runId || revision !== props.revision || poolReloadQueued) return
-    pool.value = null
-    poolPhase.value = 'unavailable'
-  } finally {
-    if (poolPendingGeneration === current) poolPendingGeneration = null
-    if (poolReloadQueued && !disposed) {
-      poolReloadQueued = false
-      void loadPool()
-    }
-  }
-}
 useBackgroundStatusTask({ kind: 'component-progress', active: () => phase.value === 'loading',
   subject: () => AGENT_RUN_COPY.historyLoading, identityKey: () => props.runId,
   failure: () => error.value })
@@ -201,13 +168,12 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   generation += 1
-  poolGeneration += 1
   if (poolRefreshTimer !== null) clearInterval(poolRefreshTimer)
 })
 </script>
 
 <template>
-  <GcIsland class="p-gc-14" data-ui="agent-history.panel">
+  <GcSurface variant="island" class="p-gc-14" data-ui="agent-history.panel">
     <GcSectionHeader variant="panel" :title="AGENT_RUN_COPY.history" />
     <div v-if="phase === 'loading'" />
     <div v-else-if="phase === 'unavailable'" />
@@ -235,9 +201,8 @@ onBeforeUnmount(() => {
     </div>
     <section class="mt-gc-12" data-ui="agent-history.pool">
       <GcSectionHeader variant="eyebrow" as="h3" :title="AGENT_RUN_COPY.poolHistory" />
-      <GcEmptyState v-if="poolPhase === 'loading'" icon="spinner" :line="AGENT_RUN_COPY.poolLoading" />
-      <div v-else-if="poolPhase === 'unavailable'" data-ui="agent-history.pool-unavailable">
-        <GcButton size="row" @click="loadPool()">{{ AGENT_RUN_COPY.poolRetry }}</GcButton>
+      <div v-if="poolPhase === 'unavailable'" data-ui="agent-history.pool-unavailable">
+        <GcButton size="row" @click="retryPool()">{{ AGENT_RUN_COPY.poolRetry }}</GcButton>
       </div>
       <div v-else-if="availablePool" data-ui="agent-history.pool-ready">
         <GcSectionHeader variant="eyebrow" as="h4" :title="AGENT_RUN_COPY.poolBindings" class="mt-gc-12" />
@@ -271,5 +236,5 @@ onBeforeUnmount(() => {
         </ol>
       </div>
     </section>
-  </GcIsland>
+  </GcSurface>
 </template>

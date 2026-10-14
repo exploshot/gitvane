@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
@@ -30,7 +30,7 @@ defineEmits<{
 </script>
 
 <template>
-          <GcIsland
+          <GcSurface variant="island"
             as="aside"
             class="agents-rail"
             :aria-label="AGENT_WORKBENCH_COPY.workspaceAgents"
@@ -118,7 +118,7 @@ defineEmits<{
                   {{ agentRuns.owners.length }} {{ ownershipOpen ? '⌄' : '›' }}
                 </span>
               </GcButton>
-              <GcIsland
+              <GcSurface variant="island"
                 v-show="ownershipOpen"
                 class="agents-ownership"
                 data-ui="agent-runs.worktrees"
@@ -152,9 +152,9 @@ defineEmits<{
                     </span>
                   </li>
                 </ul>
-              </GcIsland>
+              </GcSurface>
             </div>
-          </GcIsland>
+          </GcSurface>
 </template>
 
 <style scoped>

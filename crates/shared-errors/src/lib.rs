@@ -120,7 +120,8 @@ pub enum TransportCause {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub enum CredentialStoreUnavailableReason {
     Locked,
     PromptPending,
@@ -558,6 +559,9 @@ pub enum Error {
         "Repository access is unavailable in this session. Reopen the repository to grant access."
     )]
     RepositoryNotInSession { path: Option<PathBuf> },
+
+    #[error("repository identity changed at '{}'; run `gv repo grant regrant {}` to grant access", path.display(), path.display())]
+    RepositoryIdentityChanged { path: PathBuf },
 
     #[error("provider repository {repository} is not admitted by the selected grant")]
     ProviderRepositoryNotAdmitted { repository: String },

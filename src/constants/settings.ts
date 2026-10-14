@@ -397,7 +397,6 @@ export const MODEL_PROVIDER_COPY = {
   laneLocal: 'Local',
   markClaude: 'CC',
   markCodex: 'CX',
-  laneLoading: 'Loading accounts…',
   changeFailed: 'Could not change this account. Refresh and try again.',
   invalidChange: 'This change was refused. Refresh accounts and check for active work before retrying.',
   invalidConcurrency: 'Concurrency must be a positive whole number.',
@@ -430,7 +429,6 @@ export const MODEL_PROVIDER_COPY = {
 } as const
 
 export const MODEL_PROVIDER_MIN_CONCURRENCY = 1
-export const MODEL_PROVIDER_MS_PER_SECOND = 1000
 export const MODEL_PROVIDER_ENDPOINT_PREFIX = 'https://'
 export const MODEL_PROVIDER_REFRESH_INTERVAL_MS = 5_000
 export const MODEL_PROVIDER_LOGIN_POLL_INTERVAL_MS = 500

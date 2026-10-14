@@ -248,6 +248,15 @@ fn malformed_retry_after_dates_propagate_through_rate_limit_observation() {
 }
 
 #[test]
+fn an_oversized_numeric_retry_after_is_a_malformed_date_in_pagination() {
+    let oversized = headers(&[("retry-after", "1234567890123456789")]);
+    assert!(matches!(
+        RateLimit::from_headers(&oversized, || Ok(now())),
+        Err(Error::Validation { reason }) if reason == "provider retry-after date is malformed"
+    ));
+}
+
+#[test]
 fn a_malformed_reset_on_a_rate_limited_response_still_applies_the_default_cool_off() {
     let ledger = RateLimitLedger::new().unwrap();
     let account = scope("42");

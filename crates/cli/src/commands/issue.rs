@@ -1,11 +1,12 @@
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use clap::{Subcommand, ValueEnum};
-use gitvane_core::issue_trackers::{self, TrackerPersistence, TrackerService};
+use gitvane_core::issue_trackers::{
+    self, JiraIssueAction, JiraIssueRead, JiraIssueReadOutcome, JiraIssueSource,
+    TrackerPersistence, TrackerService,
+};
 use gitvane_core::provider_commands::{self, ProviderIssueBrowserSource};
-use providers::jira::JiraClient;
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState, ProviderRepository};
@@ -29,6 +30,15 @@ const TRACKER_CONNECT_PARTIAL_CODE: &str = "tracker_connect_partial";
 const TRACKER_CONNECT_PARTIAL_MESSAGE: &str = "Issue tracker connection requires repair";
 const ISSUE_BROWSER_FAILED: &str = "could not open the issue in your browser";
 const ISSUE_BROWSER_OPENED: &str = "Issue opened in browser\n";
+const JIRA_ACTION_REQUIRES_REPOSITORY: &str = "Jira action requires a local repository";
+const JIRA_TRANSITIONS_COMMAND: &str = "issue.jira.transitions";
+const JIRA_TRANSITION_COMMAND: &str = "issue.jira.transition";
+const JIRA_COMMENT_COMMAND: &str = "issue.jira.comment";
+const JIRA_LINK_PR_COMMAND: &str = "issue.jira.link-pr";
+const JIRA_LIST_COMMAND: &str = "issue.jira.list";
+const JIRA_SHOW_COMMAND: &str = "issue.jira.show";
+const JIRA_SEARCH_COMMAND: &str = "issue.jira.search";
+const JIRA_UPDATED: &str = "Jira issue updated\n";
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum ProviderIssueStateArg {
@@ -66,27 +76,63 @@ pub enum IssueCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum JiraIssueCommand {
+    #[command(about = "List available Jira issue transitions")]
+    Transitions {
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Jira issue to inspect")]
+        issue_id: String,
+    },
+    #[command(about = "Transition a Jira issue")]
+    Transition {
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Jira issue to transition")]
+        issue_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Jira transition to apply")]
+        transition_id: String,
+    },
+    #[command(about = "Comment on a Jira issue")]
+    Comment {
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Jira issue to comment on")]
+        issue_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Comment text")]
+        body: String,
+    },
+    #[command(name = "link-pr", about = "Link a pull request to a Jira issue")]
+    LinkPr {
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Jira issue to link")]
+        issue_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Pull request URL")]
+        url: String,
+        #[arg(value_parser = crate::parse_text, help = "Pull request title")]
+        title: String,
+    },
     #[command(about = "List open issues in a Jira project")]
     List {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira project key")]
         project_key: String,
         #[arg(long, default_value_t = 0, help = "Number of issues to skip")]
         offset: u32,
     },
     #[command(about = "Show a Jira issue")]
     Show {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
         connection_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Jira issue to show")]
         issue_id: String,
     },
     #[command(about = "Search Jira using JQL")]
     Search {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
         connection_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Jira Query Language expression")]
         jql: String,
         #[arg(long, default_value_t = 0, help = "Number of issues to skip")]
         offset: u32,
@@ -155,15 +201,15 @@ pub enum TrackerCommand {
     },
     #[command(about = "Add a Jira Cloud tracker using an API token")]
     Add {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to add")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira base URL")]
         base_url: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Local connection label")]
         label: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira account email")]
         email: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the Jira token")]
         token_env: String,
     },
     #[command(about = "Disconnect an issue tracker")]
@@ -498,10 +544,33 @@ fn issue_list_text(result: &TrackerIssueListOutcome) -> String {
 
 pub async fn run(command: IssueCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match command {
-        IssueCommand::Jira { command } => run_jira(command).await,
+        IssueCommand::Jira { command } => run_jira(command, global).await,
         IssueCommand::Provider { command } => run_provider(command).await,
         IssueCommand::Tracker { command } => run_tracker(command, global).await,
     }
+}
+
+pub async fn jira_action_output<F, Fut>(
+    command_name: &'static str,
+    action: JiraIssueAction,
+    execute: F,
+) -> Result<Output, Failure>
+where
+    F: FnOnce(JiraIssueAction) -> Fut,
+    Fut: Future<Output = Result<Vec<shared_types::JiraTransition>, Error>>,
+{
+    let transitions = execute(action).await?;
+    let text = if command_name == JIRA_TRANSITIONS_COMMAND {
+        transitions
+            .iter()
+            .map(|transition| {
+                format!("{}  {}\n", transition.id, crate::views::sanitize(&transition.name))
+            })
+            .collect::<String>()
+    } else {
+        JIRA_UPDATED.to_owned()
+    };
+    Output::new(command_name, &transitions, text)
 }
 
 async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -723,41 +792,84 @@ async fn run_repository_tracker(
     }
 }
 
-async fn run_jira(command: JiraIssueCommand) -> Result<Output, Failure> {
-    let connection_id = match &command {
-        JiraIssueCommand::List { connection_id, .. }
-        | JiraIssueCommand::Show { connection_id, .. }
-        | JiraIssueCommand::Search { connection_id, .. } => connection_id,
+async fn run_jira(command: JiraIssueCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    let (connection_id, issue_id, action, command_name) = match command {
+        JiraIssueCommand::Transitions { connection_id, issue_id } => {
+            (connection_id, issue_id, JiraIssueAction::Transitions, JIRA_TRANSITIONS_COMMAND)
+        }
+        JiraIssueCommand::Transition { connection_id, issue_id, transition_id } => (
+            connection_id,
+            issue_id,
+            JiraIssueAction::Transition(transition_id),
+            JIRA_TRANSITION_COMMAND,
+        ),
+        JiraIssueCommand::Comment { connection_id, issue_id, body } => {
+            (connection_id, issue_id, JiraIssueAction::Comment(body), JIRA_COMMENT_COMMAND)
+        }
+        JiraIssueCommand::LinkPr { connection_id, issue_id, url, title } => (
+            connection_id,
+            issue_id,
+            JiraIssueAction::RemotePrLink { url, title },
+            JIRA_LINK_PR_COMMAND,
+        ),
+        other => return run_jira_read(other).await,
     };
-    let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
-    let connection = store::get_tracker_connection(&sql, connection_id)?.ok_or_else(|| {
-        Error::RecordNotFound { table: "issue tracker connections", detail: connection_id.clone() }
-    })?;
-    if connection.source != TrackerSource::Jira {
-        return Err(Error::Validation { reason: "connection is not Jira Cloud".to_owned() }.into());
+    let target = Target::open(global).await?;
+    let output = async {
+        let repo_path = repository_path(&target)?;
+        let service = tracker_service()?;
+        jira_action_output(command_name, action, |action| async {
+            issue_trackers::jira_action_admitted(
+                &service,
+                repo_path,
+                connection_id,
+                issue_id,
+                action,
+                bindings,
+            )
+            .await
+        })
+        .await
     }
-    let client = JiraClient::from_keychain(&connection)?
-        .ok_or(Error::MissingCredential { host: connection.base_url, username: None })?;
-    jira_with_source(command, &client).await
+    .await;
+    Failure::settle(output, target.close().await)
 }
 
-pub type JiraSearchPage = (Vec<TrackerIssuePreview>, bool);
-
-pub type JiraFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
-
-pub trait JiraIssueSource {
-    fn search<'a>(&'a self, jql: &'a str, top: u32, offset: u32) -> JiraFuture<'a, JiraSearchPage>;
-
-    fn preview<'a>(&'a self, issue_id: &'a str) -> JiraFuture<'a, TrackerIssueOutcome>;
+async fn run_jira_read(command: JiraIssueCommand) -> Result<Output, Failure> {
+    let (connection_id, command_name, query) = jira_read_query(command)?;
+    let service = tracker_service()?;
+    let result = issue_trackers::jira_read_impl(&service, &connection_id, query).await?;
+    jira_read_output(command_name, result)
 }
 
-impl JiraIssueSource for JiraClient {
-    fn search<'a>(&'a self, jql: &'a str, top: u32, offset: u32) -> JiraFuture<'a, JiraSearchPage> {
-        Box::pin(self.search_issues_page(jql, top, offset))
+fn jira_read_query(
+    command: JiraIssueCommand,
+) -> Result<(String, &'static str, JiraIssueRead), Failure> {
+    match command {
+        JiraIssueCommand::List { connection_id, project_key, offset } => {
+            Ok((connection_id, JIRA_LIST_COMMAND, JiraIssueRead::List { project_key, offset }))
+        }
+        JiraIssueCommand::Show { connection_id, issue_id } => {
+            Ok((connection_id, JIRA_SHOW_COMMAND, JiraIssueRead::Show { issue_id }))
+        }
+        JiraIssueCommand::Search { connection_id, jql, offset } => {
+            Ok((connection_id, JIRA_SEARCH_COMMAND, JiraIssueRead::Search { jql, offset }))
+        }
+        _ => Err(Error::Validation { reason: JIRA_ACTION_REQUIRES_REPOSITORY.to_owned() }.into()),
     }
+}
 
-    fn preview<'a>(&'a self, issue_id: &'a str) -> JiraFuture<'a, TrackerIssueOutcome> {
-        Box::pin(self.issue_preview(issue_id))
+fn jira_read_output(
+    command_name: &'static str,
+    result: JiraIssueReadOutcome,
+) -> Result<Output, Failure> {
+    match result {
+        JiraIssueReadOutcome::Page { issues, offset, has_more } => {
+            jira_page_output(command_name, issues, offset, has_more)
+        }
+        JiraIssueReadOutcome::Issue(issue) => {
+            Output::new(command_name, &issue, preview_text(&issue))
+        }
     }
 }
 
@@ -765,25 +877,9 @@ pub async fn jira_with_source(
     command: JiraIssueCommand,
     source: &impl JiraIssueSource,
 ) -> Result<Output, Failure> {
-    match command {
-        JiraIssueCommand::List { project_key, offset, .. } => {
-            providers::issue_tracker::validate_prefix(&project_key)?;
-            let jql =
-                format!("project = {project_key} AND statusCategory != Done ORDER BY updated DESC");
-            let (issues, has_more) =
-                source.search(&jql, providers::jira::JIRA_PAGE_SIZE, offset).await?;
-            jira_page_output("issue.jira.list", issues, offset, has_more)
-        }
-        JiraIssueCommand::Show { issue_id, .. } => {
-            let result = source.preview(&issue_id).await?;
-            Output::new("issue.jira.show", &result, preview_text(&result))
-        }
-        JiraIssueCommand::Search { jql, offset, .. } => {
-            let (issues, has_more) =
-                source.search(&jql, providers::jira::JIRA_PAGE_SIZE, offset).await?;
-            jira_page_output("issue.jira.search", issues, offset, has_more)
-        }
-    }
+    let (_, command_name, query) = jira_read_query(command)?;
+    let result = issue_trackers::jira_read_with_source(query, source).await?;
+    jira_read_output(command_name, result)
 }
 
 fn open_issue_url(url: &str) -> Result<(), Error> {

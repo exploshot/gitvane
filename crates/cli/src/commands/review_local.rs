@@ -168,13 +168,7 @@ pub fn output_admitted<T: Serialize>(
 }
 
 fn parse<T: DeserializeOwned>(value: &str) -> Result<T, Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(value);
-    let request = serde_path_to_error::deserialize(&mut deserializer)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REQUEST}: {error}") })?;
-    deserializer
-        .end()
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REQUEST}: {error}") })?;
-    Ok(request)
+    crate::commands::json_payload::parse(value, INVALID_REQUEST, None)
 }
 
 fn repository(local: &Local) -> Result<&str, Error> {
@@ -216,7 +210,7 @@ pub(crate) fn services(
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
     let tooling = AgentToolingService::new(Arc::clone(&scope), Arc::clone(&store), source);
-    let mcp_host = Arc::new(gitvane_core::agent_mcp_host::WorkspaceMcpHost::new(
+    let mcp_host = Arc::new(gitvane_core::agent_tooling::SharedMcpHost::new(
         tooling.tooling(),
         Arc::clone(&scope),
         scheduler.clone(),

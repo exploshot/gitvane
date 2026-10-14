@@ -1,14 +1,20 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { UI_LOCALE } from '@/constants/locale'
 
 export type BackgroundTaskKind =
   | 'refresh' | 'diff' | 'fetch' | 'pull' | 'push' | 'indexing'
   | 'localPullRequests' | 'issues' | 'pr-sync' | 'agentRuns' | 'flows'
   | 'pr-load' | 'pr-files' | 'pr-comments' | 'pr-checks' | 'pr-approvals'
-  | 'review-analysis' | 'review-analysis-page'
+  | 'review-analysis' | 'review-analysis-page' | 'review-file-diff'
   | 'preview'
   | 'workspace-restore' | 'component-progress'
   | 'repository-load' | 'repository-status'
   | 'history-search' | 'worktree-prune'
+  | 'history-purge'
+  | 'agent-mailbox-refresh'
+  | 'stack-submission-preview'
+  | 'branch-integration-page'
+  | 'clone'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_JOB_POLL_MS = 40
@@ -16,10 +22,10 @@ export const BACKGROUND_TASK_UNSCHEDULED_PHASE = 'running' as const
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
 export const BACKGROUND_TASK_ELAPSED_TICK_MS = 1_000
 export const BACKGROUND_TASK_FAILURE_LIMIT = 5
+export const BACKGROUND_TASK_TERMINAL_LIMIT = 5
 export const BACKGROUND_TASK_PERCENT = 100
 
 const SECONDS_PER_MINUTE = 60
-const MILLISECONDS_PER_SECOND = 1_000
 const SECOND_DIGITS = 2
 const QUEUED_LABEL = 'Queued'
 
@@ -33,6 +39,12 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'indexing': return 'Indexing history'
     case 'history-search': return 'Searching code history'
     case 'worktree-prune': return 'Pruning stale worktrees'
+    case 'history-purge': return 'Purging history'
+    case 'agent-mailbox-refresh': return 'Refreshing agent mailboxes'
+    case 'stack-submission-preview': return subject === null
+      ? 'Building stack submission preview' : `Building submission preview for ${subject}`
+    case 'branch-integration-page': return 'Loading branch integration commits'
+    case 'clone': return subject === null ? 'Cloning repository' : `Cloning ${subject}`
     case 'localPullRequests': return 'Loading local pull requests'
     case 'pr-sync': return subject === null ? 'Syncing pull requests' : `Syncing pull requests for ${subject}`
     case 'agentRuns': return 'Loading agent runs'
@@ -45,6 +57,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'pr-approvals': return 'Loading pull request approvals'
     case 'review-analysis': return 'Analyzing pull request'
     case 'review-analysis-page': return 'Loading review stack'
+    case 'review-file-diff': return subject === null ? 'Loading review file diff' : `Loading diff for ${subject}`
     case 'preview': return 'Preparing preview'
     case 'workspace-restore': return 'Restoring workspace view'
     case 'repository-load': return 'Loading repository'
@@ -62,7 +75,6 @@ function formatElapsed(milliseconds: number): string {
 
 export const BACKGROUND_TASK_COPY = {
   label: taskLabel,
-  failed: (kind: BackgroundTaskKind, subject: string | null) => `${taskLabel(kind, subject)} failed`,
   more: (count: number) => `+${count}`,
   failureCount: (count: number) => `${count} failed`,
   trigger: 'Background tasks',
@@ -70,8 +82,12 @@ export const BACKGROUND_TASK_COPY = {
   running: 'Running',
   queued: QUEUED_LABEL,
   failures: 'Recent failures',
+  outcomes: 'Recent outcomes',
+  finished: 'Finished',
+  finishedAnnouncement: 'Background tasks finished',
+  cancelled: 'Cancelled',
+  failed: 'Failed',
   idle: 'No background tasks',
-  finished: 'Background tasks finished',
   cancel: 'Cancel',
   cancelling: 'Cancelling…',
   retry: 'Retry',

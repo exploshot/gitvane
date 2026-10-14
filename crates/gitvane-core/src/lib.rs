@@ -1,4 +1,3 @@
-pub mod agent_mcp_host;
 pub mod agent_run_egress;
 pub mod agent_run_setup;
 pub mod agent_tooling;
@@ -46,3 +45,5 @@ pub mod stack_provider_binding;
 pub mod stack_submission;
 pub mod stack_submission_recovery;
 pub mod stack_submission_sources;
+
+pub use agent_mcp::rpc;

@@ -187,10 +187,10 @@ interface ReviewAnalysisState {
   selectedDiff: DiffFile | null
   selectedDiffOrdinal: number | null
   selectedAnchor: ReviewAnchor | null
-  diffLoading: boolean
   diffQueryKey: string
   diffError: string | null
   diffGeneration: number
+  selectedDiffTaskId: BackgroundTaskId | null
   analysisTasks: Record<string, ReviewAnalysisTask>
 }
 
@@ -569,10 +569,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     selectedDiff: null,
     selectedDiffOrdinal: null,
     selectedAnchor: null,
-    diffLoading: false,
     diffQueryKey: `${REVIEW_DIFF_QUERY_PREFIX}${crypto.randomUUID()}`,
     diffError: null,
     diffGeneration: 0,
+    selectedDiffTaskId: null,
     analysisTasks: {},
   }),
   getters: {
@@ -841,12 +841,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       return worker
     },
     clearSelectedDiff(): void {
+      const tasks = useBackgroundTasksStore()
+      if (this.selectedDiffTaskId !== null) tasks.abandon(this.selectedDiffTaskId)
+      this.selectedDiffTaskId = null
       if (this.selectedDiffOrdinal !== null) this.pinPage(this.selectedDiffOrdinal, false)
       this.selectedDiffOrdinal = null
       this.diffGeneration += 1
       this.selectedDiff = null
       this.selectedAnchor = null
-      this.diffLoading = false
       this.diffError = null
     },
     isCurrent(key: string, generation: number): boolean {
@@ -1490,6 +1492,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async selectAnchor(anchor: ReviewAnchor, fileId: string): Promise<void> {
       const record = this.active
+      const tasks = useBackgroundTasksStore()
+      if (this.selectedDiffTaskId !== null) tasks.abandon(this.selectedDiffTaskId)
+      this.selectedDiffTaskId = null
       const analysis = record.analysis
       if (analysis === null) return
       const scope = analysis.scope
@@ -1501,21 +1506,39 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const generation = ++this.diffGeneration
       this.selectedAnchor = anchor
       this.selectedDiff = null
-      this.diffLoading = true
       this.diffError = null
+      const file = analysis.files.find(candidate => candidate.id === fileId)
+      const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'review-file-diff',
+        subject: file?.path ?? fileId, identityKey: JSON.stringify([scopeKey, fileId]) })
+      tasks.reveal(taskId)
+      this.selectedDiffTaskId = taskId
+      const current = (): boolean => generation === this.diffGeneration && this.activeScopeKey === scopeKey
+        && this.selectedDiffTaskId === taskId
+      const failTask = (message: string, code?: string): void => {
+        tasks.fail(taskId, message, {
+          available: () => this.activeScopeKey === scopeKey && this.diffGeneration === generation,
+          run: () => { void this.selectAnchor(anchor, fileId) },
+        }, true, code)
+      }
       if (anchor.baseOid !== scope.baseOid || anchor.headOid !== scope.headOid) {
-        this.diffLoading = false
         const reason = new ReviewAnalysisLocalError('anchorScopeMismatch')
         this.diffError = reason.message
         fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.fileDiff, fileId))
         if (record.review !== null) this.updateFailureToast({ kind: 'failure', review: record.review, headOid: scope.headOid })
+        failTask(reason.message)
+        this.selectedDiffTaskId = null
         return
       }
       const state = await this.ensureFileDiff(fileId, true)
-      if (generation !== this.diffGeneration || this.activeScopeKey !== scopeKey) return
+      if (!current()) return
       this.selectedDiff = state.diff
       this.diffError = state.error
-      this.diffLoading = false
+      this.selectedDiffTaskId = null
+      if (state.error !== null) {
+        const failureCode = record.failures[failureSource(REVIEW_FAILURE_SOURCE.fileDiff, fileId)]?.code
+        failTask(state.error, failureCode)
+      } else if (state.diff === null) tasks.abandon(taskId)
+      else tasks.settle(taskId)
     },
   },
 })

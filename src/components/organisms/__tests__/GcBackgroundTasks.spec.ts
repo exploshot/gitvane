@@ -6,6 +6,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -122,6 +123,60 @@ describe('GcBackgroundTasks', () => {
     await nextTick()
     expect(panel()?.querySelector('[data-ui="background-tasks.task"]')).toBeNull()
     expect(panel()?.querySelector('[data-ui="background-tasks.idle"]')?.textContent).toBe(BACKGROUND_TASK_COPY.idle)
+  })
+
+  it('renders clone stage progress in the shared Background jobs row', async () => {
+    const { tasks, wrapper } = setup()
+    const id = tasks.begin({ phase: 'running', kind: 'clone', subject: '/repo' })
+    tasks.describe(id, 'Receiving objects…')
+    tasks.report(id, 3, 9)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()?.querySelector('[data-ui="background-tasks.task-label"]')?.textContent)
+      .toBe(BACKGROUND_TASK_COPY.label('clone', '/repo'))
+    expect(panel()?.querySelector('[data-ui="background-tasks.detail"]')?.textContent).toBe('Receiving objects…')
+    expect(panel()?.querySelector('[data-ui="background-tasks.count"]')?.textContent)
+      .toBe(BACKGROUND_TASK_COPY.count(3, 9))
+  })
+
+  it('shows clone terminal outcomes in Background jobs', async () => {
+    const { tasks, messages, wrapper } = setup()
+    const finished = tasks.begin({ phase: 'running', kind: 'clone', subject: '/finished' })
+    const cancelled = tasks.begin({ phase: 'running', kind: 'clone', subject: '/cancelled' })
+    const failed = tasks.begin({ phase: 'running', kind: 'clone', subject: '/failed' })
+    tasks.finishClone(finished, 'finished')
+    tasks.finishClone(cancelled, 'cancelled')
+    tasks.finishClone(failed, 'failed', 'Clone failed')
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.completed-task"]')).toHaveLength(3)
+    expect(panel()?.textContent).toContain(BACKGROUND_TASK_COPY.finished)
+    expect(panel()?.textContent).toContain(BACKGROUND_TASK_COPY.cancelled)
+    expect(panel()?.textContent).toContain(BACKGROUND_TASK_COPY.failed)
+    const rows = [...(panel()?.querySelectorAll('[data-ui="background-tasks.completed-task"]') ?? [])]
+    expect(rows.map(row => row.querySelector('[data-ui="background-tasks.outcome"]')?.textContent))
+      .toEqual([BACKGROUND_TASK_COPY.finished, BACKGROUND_TASK_COPY.cancelled, BACKGROUND_TASK_COPY.failed])
+    expect(wrapper.findAllComponents(GcIcon)
+      .filter(icon => icon.element.closest('[data-ui="background-tasks.completed-task"]') !== null)
+      .map(icon => icon.props('name'))).toEqual(['check', 'close', 'failed'])
+    expect(rows[2]?.textContent).not.toContain('Clone failed')
+    expect(messages.items[0]?.text).toBe('Clone failed')
+  })
+
+  it('summarizes the most recently completed clone outcome', async () => {
+    const { tasks, wrapper } = setup()
+    const first = tasks.begin({ phase: 'running', kind: 'clone', subject: '/first' })
+    const second = tasks.begin({ phase: 'running', kind: 'clone', subject: '/second' })
+    vi.setSystemTime(new Date('2026-10-13T10:00:00.000Z'))
+    tasks.finishClone(second, 'cancelled')
+    vi.setSystemTime(new Date('2026-10-13T10:00:01.000Z'))
+    tasks.finishClone(first, 'finished')
+    await nextTick()
+    expect(wrapper.get(TRIGGER).attributes('aria-label'))
+      .toBe(`${BACKGROUND_TASK_COPY.trigger}: ${BACKGROUND_TASK_COPY.label('clone', '/first')} ${BACKGROUND_TASK_COPY.finished.toLocaleLowerCase()}`)
+    expect(tasks.tasks.find(task => task.id === first)?.completedAt).toBe(Date.parse('2026-10-13T10:00:01.000Z'))
   })
 
   it('labels agent run loading in Background tasks', async () => {

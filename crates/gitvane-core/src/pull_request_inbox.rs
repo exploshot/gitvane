@@ -365,7 +365,11 @@ pub(crate) async fn account_statuses(
                 .as_ref()
                 .map(|id| id.as_str().to_string()),
             bucket: None,
-            state: PrInboxAccountState::ReconnectRequired,
+            state: if account.credential_pending {
+                PrInboxAccountState::CredentialPending
+            } else {
+                PrInboxAccountState::ReconnectRequired
+            },
             last_complete_at,
             team_membership: None,
         });

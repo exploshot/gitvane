@@ -1,7 +1,9 @@
+use crate::elapsed_milliseconds::elapsed_milliseconds;
 use crate::inbox::{BusDoorbell, doorbell_message};
 use crate::relay::{
     RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer, RelaySender,
 };
+use crate::rpc::success as json_rpc_success;
 use agents::RepositoryLeaseFence;
 use agents::microvm::session::McpHostChannel;
 use rmcp::model::{
@@ -31,7 +33,7 @@ use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf};
 use tokio::sync::mpsc;
@@ -264,31 +266,7 @@ fn rejected(reason: AgentToolingRejection) -> Error {
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(AgentToolingRejection::StaleGrant))
-}
-
-fn tool_name(tool: GitVaneTool) -> &'static str {
-    match tool {
-        GitVaneTool::RepositoryStatus => "repository_status",
-        GitVaneTool::CommitDiff => "commit_diff",
-        GitVaneTool::ReviewSuggestionDraft => "review_suggestion_draft",
-        GitVaneTool::CommitProposal => "commit_proposal",
-        GitVaneTool::ConflictProposal => "conflict_proposal",
-    }
-}
-
-fn named_tool(name: &str) -> Option<GitVaneTool> {
-    match name {
-        "repository_status" => Some(GitVaneTool::RepositoryStatus),
-        "commit_diff" => Some(GitVaneTool::CommitDiff),
-        "review_suggestion_draft" => Some(GitVaneTool::ReviewSuggestionDraft),
-        "commit_proposal" => Some(GitVaneTool::CommitProposal),
-        "conflict_proposal" => Some(GitVaneTool::ConflictProposal),
-        _ => None,
-    }
+    workspace_runtime::unix_millis::now().map_err(|_| rejected(AgentToolingRejection::StaleGrant))
 }
 
 fn named_bus_tool(name: &str) -> Option<BusMcpTool> {
@@ -670,8 +648,11 @@ async fn send_rejection<C: RelayChannel>(
     id: Value,
     result: CallToolResult,
 ) -> Result<()> {
-    let response = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
-        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+    let response = serde_json::to_vec(
+        &json_rpc_success(id, result)
+            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?,
+    )
+    .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
     sender.send(&response).await
 }
 
@@ -752,7 +733,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             Some(name) => name,
             None => UNKNOWN_TOOL,
         };
-        let decision = match named_tool(name) {
+        let decision = match GitVaneTool::from_wire_name(name) {
             Some(tool)
                 if !ambiguous
                     && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
@@ -817,8 +798,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         )]);
         let result_bytes = serde_json::to_vec(&result)
             .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
-            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+        let elapsed_ms = elapsed_milliseconds(start.elapsed().as_millis())?;
         let record = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
@@ -843,9 +823,8 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         decision: ToolDecision,
         error: &Error,
     ) -> Result<()> {
-        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
-            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?
-            .min(MAX_TOOL_CALL_ELAPSED_MS);
+        let elapsed_ms =
+            elapsed_milliseconds(start.elapsed().as_millis())?.min(MAX_TOOL_CALL_ELAPSED_MS);
         let record = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
@@ -873,11 +852,10 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let digest = format!("{:x}", Sha256::digest(&raw));
         let valid_payload = raw.len() <= MAX_TOOL_PAYLOAD_BYTES;
         let audit_name = if valid_tool_name(name) { name } else { UNKNOWN_TOOL };
-        let tool = named_tool(name);
+        let tool = GitVaneTool::from_wire_name(name);
         let bus_tool = named_bus_tool(name);
         let outcome_sequence = self.next_sequence()?;
-        let attempt_elapsed_ms = u64::try_from(start.elapsed().as_millis())
-            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+        let attempt_elapsed_ms = elapsed_milliseconds(start.elapsed().as_millis())?;
         let attempt = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
@@ -1020,8 +998,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let completion = (|| -> Result<(String, u64)> {
             let result_bytes = serde_json::to_vec(&result)
                 .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-            let elapsed_ms = u64::try_from(start.elapsed().as_millis())
-                .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+            let elapsed_ms = elapsed_milliseconds(start.elapsed().as_millis())?;
             if elapsed_ms > MAX_TOOL_CALL_ELAPSED_MS {
                 return Err(rejected(AgentToolingRejection::LimitExceeded));
             }
@@ -1065,9 +1042,12 @@ fn valid_tool_name(name: &str) -> bool {
 }
 
 fn serialized_response_len(result: &CallToolResult, id: &rmcp::model::RequestId) -> Result<usize> {
-    serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
-        .map(|bytes| bytes.len())
-        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))
+    serde_json::to_vec(
+        &json_rpc_success(id, result)
+            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?,
+    )
+    .map(|bytes| bytes.len())
+    .map_err(|_| rejected(AgentToolingRejection::RejectedResult))
 }
 
 impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static> ServerHandler
@@ -1110,7 +1090,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
                 .await
                 .map_err(mcp_error)?;
             if decision == ToolDecision::Allowed {
-                tools.push(Tool::new(tool_name(tool), "GitVane tool", schema(tool)));
+                tools.push(Tool::new(tool.wire_name(), "GitVane tool", schema(tool)));
             }
         }
         for tool in BusMcpTool::ALL {

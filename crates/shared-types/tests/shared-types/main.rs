@@ -30,12 +30,16 @@ mod diff_layout_settings;
 mod diff_target_wire;
 #[path = "../enum_field_wire.rs"]
 mod enum_field_wire;
+#[path = "../unit/guest_architecture.rs"]
+mod guest_architecture;
 #[path = "../guest_manifest.rs"]
 mod guest_manifest;
 #[path = "../ipc_refusal.rs"]
 mod ipc_refusal;
 #[path = "../issue_tracker_contract.rs"]
 mod issue_tracker_contract;
+#[path = "../issue_tracker_validation.rs"]
+mod issue_tracker_validation;
 #[path = "../local_agent_review.rs"]
 mod local_agent_review;
 #[path = "../local_review.rs"]
@@ -44,6 +48,8 @@ mod local_review;
 mod local_review_threads;
 #[path = "../microvm.rs"]
 mod microvm;
+#[path = "../microvm_bounded_sha256.rs"]
+mod microvm_bounded_sha256;
 #[path = "../ngg_109_contract.rs"]
 mod ngg_109_contract;
 #[path = "../performance_settings.rs"]

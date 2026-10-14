@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useToastStore } from '@/stores/toasts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const commands = vi.hoisted(() => ({
   getFileHistory: vi.fn(),
@@ -96,9 +97,131 @@ describe('GcFileInspection', () => {
     commands.getFileHistory.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const wrapper = mount(GcFileInspection, { props: selected })
     await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    const tasks = useBackgroundTasksStore()
+    const activeTask = tasks.tasks[0]?.id
+    const settle = vi.spyOn(tasks, 'settle')
+    const abandon = vi.spyOn(tasks, 'abandon')
     await wrapper.setProps({ repoPath: '/another' })
+    expect(abandon).toHaveBeenCalledWith(activeTask)
+    expect(settle).not.toHaveBeenCalled()
+    expect(tasks.tasks).toHaveLength(0)
     finish({ status: 'ok', data: [{ sha: '1234567890', path: 'old.txt', summary: 'stale', timestamp: 100 }] })
     await flushPromises()
     expect(wrapper.text()).not.toContain('stale')
+  })
+
+  it('keeps the newer read tracked when an older mode completes late', async () => {
+    let finishHistory: (value: unknown) => void = vi.fn()
+    let finishBlame: (value: unknown) => void = vi.fn()
+    commands.getFileHistory.mockReturnValue(new Promise(resolve => { finishHistory = resolve }))
+    commands.getFileBlame.mockReturnValue(new Promise(resolve => { finishBlame = resolve }))
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.subject).toBe('Loading file history')
+    expect(wrapper.text()).not.toContain('Loading file history')
+    await wrapper.findAll('button').find(button => button.text() === 'Blame')?.trigger('click')
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.subject).toBe('Loading blame')
+    finishHistory({ status: 'ok', data: [] })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.subject).toBe('Loading blame')
+    finishBlame({ status: 'ok', data: { revision: 'revision', path: 'new.txt', lines: [] } })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('tracks a selected-entry diff until its read finishes', async () => {
+    let finishDiff: (value: unknown) => void = vi.fn()
+    commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{
+      sha: '1234567890', path: 'new.txt', previousPath: null,
+      parentSha: null, summary: 'created', timestamp: 100,
+    }] })
+    commands.getDiffFile.mockReturnValue(new Promise(resolve => { finishDiff = resolve }))
+    const wrapper = mount(GcFileInspection, { props: selected, global: { stubs: { GcCommitDiffPreview: true } } })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'created')?.trigger('click')
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.subject).toBe('Loading file diff')
+    finishDiff({ status: 'ok', data: { hunks: [] } })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('abandons a superseded diff without reporting success', async () => {
+    let finishDiff: (value: unknown) => void = vi.fn()
+    commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{
+      sha: '1234567890', path: 'new.txt', previousPath: null,
+      parentSha: null, summary: 'created', timestamp: 100,
+    }] })
+    commands.getDiffFile.mockReturnValue(new Promise(resolve => { finishDiff = resolve }))
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    const settle = vi.spyOn(tasks, 'settle')
+    const abandon = vi.spyOn(tasks, 'abandon')
+    await wrapper.findAll('button').find(button => button.text() === 'created')?.trigger('click')
+    const activeTask = tasks.tasks[0]?.id
+    finishDiff({ status: 'superseded' })
+    await flushPromises()
+    expect(abandon).toHaveBeenCalledWith(activeTask)
+    expect(settle).not.toHaveBeenCalled()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('preserves a prior failure when a newer diff is superseded', async () => {
+    commands.getFileHistory.mockResolvedValueOnce({ status: 'error', error: { message: 'history failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: [{
+        sha: '1234567890', path: 'new.txt', previousPath: null,
+        parentSha: null, summary: 'created', timestamp: 100,
+      }] })
+    commands.getDiffFile.mockResolvedValue({ status: 'superseded' })
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.failures).toHaveLength(1)
+    const priorFailure = tasks.failures[0]
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'created')?.trigger('click')
+    await flushPromises()
+    expect(tasks.failures).toEqual([priorFailure])
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('gives consecutive identical reads separate tasks', async () => {
+    let finishFirst: (value: unknown) => void = vi.fn()
+    let finishSecond: (value: unknown) => void = vi.fn()
+    commands.getFileHistory.mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve }))
+      .mockReturnValueOnce(new Promise(resolve => { finishSecond = resolve }))
+    const wrapper = mount(GcFileInspection, { props: selected })
+    const historyButton = wrapper.findAll('button').find(button => button.text() === 'File history')
+    await historyButton?.trigger('click')
+    const tasks = useBackgroundTasksStore()
+    const first = tasks.tasks[0]
+    const settle = vi.spyOn(tasks, 'settle')
+    const abandon = vi.spyOn(tasks, 'abandon')
+    await historyButton?.trigger('click')
+    const second = tasks.tasks[0]
+    expect(first?.id).not.toBe(second?.id)
+    expect(first?.identityKey).not.toBe(second?.identityKey)
+    expect(abandon).toHaveBeenCalledWith(first?.id)
+    expect(tasks.tasks).toHaveLength(1)
+    finishFirst({ status: 'ok', data: [] })
+    await flushPromises()
+    expect(tasks.tasks[0]?.id).toBe(second?.id)
+    expect(settle).not.toHaveBeenCalled()
+    finishSecond({ status: 'ok', data: [] })
+    await flushPromises()
+    expect(settle).toHaveBeenCalledWith(second?.id)
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks).toHaveLength(0)
   })
 })

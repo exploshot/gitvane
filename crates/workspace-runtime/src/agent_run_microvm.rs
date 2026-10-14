@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::guest_manifest::decode_guest_manifest;
-use shared_types::microvm::GuestArchitecture;
+use shared_types::microvm::{GuestArchitecture, read_bounded_sha256};
 use std::fs::{self, File};
 use std::io::Read;
 #[cfg(target_os = "macos")]
@@ -89,7 +89,6 @@ const PLUTIL_JSON_FORMAT: &str = "json";
 const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const SECURE_DIRECTORY_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
@@ -637,7 +636,7 @@ fn verify_disk(
     bytes: u64,
     read_only: bool,
 ) -> Result<u64> {
-    let file = File::from(
+    let mut file = File::from(
         open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
             .map_err(artifact_open_error)?,
     );
@@ -652,32 +651,12 @@ fn verify_disk(
     {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-    let mut bounded = file.take(
-        bytes.checked_add(1).ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?,
-    );
-    let mut read = 0_u64;
-    loop {
-        let count = bounded
-            .read(&mut buffer)
-            .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-        if count == 0 {
-            break;
-        }
-        read = read
-            .checked_add(count as u64)
-            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-        if read > bytes {
-            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-        }
-        hasher.update(&buffer[..count]);
-    }
-    let actual: [u8; SHA256_BYTES] = hasher.finalize().into();
-    if read != bytes || actual != expected {
+    let actual = read_bounded_sha256(&mut file, bytes, bytes)
+        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
+    if actual.digest != expected {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
-    Ok(bytes)
+    Ok(actual.bytes)
 }
 
 fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
@@ -896,18 +875,8 @@ fn plist_extract(plist: &[u8], key: &str, format: &str) -> Result<Vec<u8>> {
 }
 
 fn host_architecture() -> Result<GuestArchitecture> {
-    #[cfg(target_arch = "aarch64")]
-    {
-        Ok(GuestArchitecture::Aarch64)
-    }
-    #[cfg(target_arch = "x86_64")]
-    {
-        Ok(GuestArchitecture::X86_64)
-    }
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    {
-        Err(artifact_error(MicroVmRefusal::WrongArchitecture))
-    }
+    shared_types::microvm::host_guest_architecture()
+        .ok_or_else(|| artifact_error(MicroVmRefusal::WrongArchitecture))
 }
 
 fn artifact_open_error(error: rustix::io::Errno) -> Error {

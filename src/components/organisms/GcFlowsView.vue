@@ -5,7 +5,7 @@ import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import { provide } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -31,7 +31,7 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
 </script>
 
 <template>
-  <GcIsland class="flows-view" data-ui="agent-workspace.flows">
+  <GcSurface variant="island" class="flows-view" data-ui="agent-workspace.flows">
     <template v-if="phase === 'unavailable'"><GcButton @click="refresh">{{ FLOW_COPY.retry }}</GcButton></template>
     <template v-else-if="phase === 'loading'"><div data-ui="flow.loading" /></template>
     <template v-else-if="record === null || draft === null">
@@ -89,7 +89,7 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
           @cancel="runModalOpen = false" @start="startExecution" />
       </GcModal>
     </template>
-  </GcIsland>
+  </GcSurface>
 </template>
 
 <style scoped>

@@ -408,7 +408,7 @@ describe('independent provider review tabs', () => {
     const providers = useProvidersStore()
     providers.accountsLoaded = true
     providers.unavailable = [{ connectionId: 'missing', detail: 'waiting for approval',
-      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }]
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }]
     const id = open(7, 'missing')
     const reviews = useReviewTabsStore()
     await reviews.load(id)
@@ -417,6 +417,19 @@ describe('independent provider review tabs', () => {
     expect(commands.getProviderReview).not.toHaveBeenCalled()
     expect(reviews.records[id]?.unavailable?.kind).toBe('credentialPending')
     expect(reviews.records[id]?.error).toBeNull()
+  })
+  it.each(['locked', 'denied'] as const)('keeps %s credentials out of the pending state', async (reason) => {
+    const providers = useProvidersStore()
+    providers.accountsLoaded = true
+    providers.unavailable = [{ connectionId: 'missing', detail: `credential store ${reason}`,
+      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: reason, canDisconnect: true }]
+    const id = open(7, 'missing')
+    const reviews = useReviewTabsStore()
+
+    await reviews.load(id)
+
+    expect(reviews.records[id]?.unavailable?.kind).toBe('error')
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
   })
   it('waits for an in-flight account load before classifying a pending credential', async () => {
     const providers = useProvidersStore()
@@ -433,7 +446,7 @@ describe('independent provider review tabs', () => {
     expect(reviews.records[id]?.error).toBeNull()
     expect(reviews.records[id]?.unavailable).toBeNull()
     pending.resolve({ status: 'ok', data: { accounts: [], unavailable: [{ connectionId: account.connectionId,
-      detail: 'waiting for approval', errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, canDisconnect: true }] } })
+      detail: 'waiting for approval', errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true }] } })
     await accountLoad
     expect(await loading).toBe(false)
     expect(reviews.records[id]?.unavailable?.kind).toBe('credentialPending')

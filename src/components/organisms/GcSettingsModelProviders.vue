@@ -85,7 +85,7 @@ async function copyCommand(command: string): Promise<void> {
         </div>
       </div>
     </div>
-    <div v-else class="gc-settings-row"><GcButton :disabled="providers.loading" data-model-provider-refresh @click="providers.load()">{{ providers.loading ? copy.laneLoading : copy.retry }}</GcButton></div>
+    <div v-else class="gc-settings-row"><GcButton :disabled="providers.loading" data-model-provider-refresh @click="providers.load()">{{ copy.retry }}</GcButton></div>
   </GcSettingsGroup>
 
   <GcSettingsGroup :title="copy.connectedHeading">
@@ -110,7 +110,6 @@ async function copyCommand(command: string): Promise<void> {
       />
       <GcEmptyState v-if="providers.snapshot.accounts.length === 0" icon="agents" :line="copy.noAccounts" data-model-provider-empty />
     </template>
-    <p v-else class="gc-settings-row gc-settings-description">{{ providers.loading ? copy.laneLoading : copy.loadFailed }}</p>
   </GcSettingsGroup>
 
   <GcSettingsGroup :title="copy.otherConnections">

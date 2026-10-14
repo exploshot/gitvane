@@ -2,10 +2,12 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
 import { ref } from 'vue'
-import type { TrackerIssueOutcome } from '@/types/generated/bindings'
+import type { ProviderIssue, TrackerIssueOutcome } from '@/types/generated/bindings'
+import type { IssueHoverOutcome } from '@/composables/useIssueHovercard'
 
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
@@ -27,7 +29,7 @@ const found: Extract<TrackerIssueOutcome, { kind: 'found' }> = { kind: 'found', 
   latestComment: { author: { login: 'bob', name: 'Bob', avatar: null }, createdAtMillis: 1_800_000_123_456 },
 } }
 const enter = vi.fn()
-function fixture(outcome: TrackerIssueOutcome | null = found, loading = false) {
+function fixture(outcome: IssueHoverOutcome | null = found, loading = false) {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const anchor = document.createElement('button'); document.body.append(anchor)
   const wrapper = mount(GcIssueHovercard, { props: { id: 'issue-test', target: { reference, anchor }, loading, outcome }, attachTo: document.body,
@@ -77,7 +79,7 @@ it('renders full tracker details, comments and custom values as untrusted data',
     comments: [{ body: 'Reply **bold** <img src=x>', author: 'reviewer', createdAtMillis: 1_800_000_123_456 }],
     customFields: [{ name: 'Team', values: ['Platform'] }],
     linkedIssues: [{ source: 'youTrack', id: 'NGG-22', title: 'Dependency', relationship: 'blocks', webUrl: null }],
-    linkedPullRequests: null,
+    linkedPullRequests: [{ source: 'gitHub', id: '43', title: 'Tracker pull request', relationship: 'related', webUrl: null }],
   } } })
   await flushPromises()
   const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
@@ -85,6 +87,54 @@ it('renders full tracker details, comments and custom values as untrusted data',
   expect(panel.textContent).toContain('Reply bold')
   expect(panel.textContent).toContain('Platform')
   expect(panel.querySelector('script,img')).toBeNull()
+  const labels = Array.from(panel.querySelectorAll<HTMLElement>('.issue-detail-sections > div > p'))
+  expect(labels).toHaveLength(4)
+  expect(labels.map(label => label.textContent)).toEqual([
+    ISSUE_HOVER_COPY.description,
+    REPOSITORY_ISSUES_COPY.customFields,
+    ISSUE_HOVER_COPY.comments,
+    ISSUE_HOVER_COPY.linkedPullRequests,
+  ])
+  for (const label of labels) expect(label.classList.contains('text-tx3')).toBe(true)
+})
+it('keeps provider detail labels and section order in the hovercard', async () => {
+  const providerIssue: ProviderIssue = {
+    number: 973,
+    id: '973',
+    title: 'Provider details',
+    author: 'author',
+    state: 'open',
+    assignee: null,
+    assignees: [],
+    labels: [],
+    source: 'gitHub',
+    webUrl: 'https://github.com/example/repo/issues/973',
+    updatedAtMillis: null,
+    description: 'Description content',
+    commentCount: 1,
+    details: {
+      description: 'Description content',
+      comments: [{ body: 'Comment content', author: 'reviewer', createdAtMillis: 1 }],
+      customFields: [{ name: 'Team', values: ['Platform'] }],
+      linkedIssues: [{ source: 'gitHub', id: '42', title: 'Related issue', relationship: 'related', webUrl: null }],
+      linkedPullRequests: [{ source: 'gitHub', id: '43', title: 'Related pull request', relationship: 'related', webUrl: null }],
+    },
+  }
+  fixture({ kind: 'provider', connectionId: reference.connectionId, issueId: reference.issueId, issue: providerIssue })
+  await flushPromises()
+  const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
+  const labels = Array.from(panel.querySelectorAll<HTMLElement>('.issue-detail-sections > div > p'))
+  expect(labels).toHaveLength(5)
+  expect(labels.map(label => label.textContent)).toEqual([
+    ISSUE_HOVER_COPY.description,
+    ISSUE_HOVER_COPY.comments,
+    REPOSITORY_ISSUES_COPY.customFields,
+    ISSUE_HOVER_COPY.linkedIssues,
+    ISSUE_HOVER_COPY.linkedPullRequests,
+  ])
+  for (const label of labels) expect(label.classList.contains('text-tx3')).toBe(true)
+  expect(panel.textContent).toContain(ISSUE_HOVER_COPY.linkedPullRequests)
+  expect(panel.textContent).not.toContain(REPOSITORY_ISSUES_COPY.linkedPullRequests)
 })
 it('shows full long tracker description and comment bodies safely', async () => {
   const description = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <script>alert(1)</script> Description end`

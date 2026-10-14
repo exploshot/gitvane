@@ -7,7 +7,7 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcFileInput from '@/components/atoms/GcFileInput.vue'
 import GcFeedbackAttachmentPreview from '@/components/molecules/GcFeedbackAttachmentPreview.vue'
-import { computed, nextTick, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -25,7 +25,11 @@ import {
 import { commands } from '@/api/ipcCommands'
 import type { FeedbackAttachment, FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
 import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { trackFeedbackTask, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+
+const FEEDBACK_TASK_KIND = 'component-progress'
+const FEEDBACK_LOAD_TASK_IDENTITY = 'feedback-kind-loader'
+const FEEDBACK_SUBMIT_TASK_IDENTITY = 'feedback-submitter'
 
 const open = ref(false)
 const formId = `feedback-form-${useId()}`
@@ -49,6 +53,8 @@ const attachmentBusy = computed(() => capturePending.value || logsPending.value 
 const hasScreenshot = computed(() => attachments.value.some(attachment => attachment.kind === 'viewScreenshot'))
 const hasLogs = computed(() => attachments.value.some(attachment => attachment.kind === 'logs'))
 let successCount = 0
+let loadSequence = 0
+let submitSequence = 0
 watch(error, failure => {
   if (failure) messages.add({ key: `feedback:${failure}`, severity: 'error', source: copy.title, text: failure })
 })
@@ -65,13 +71,17 @@ async function load(): Promise<void> {
   if (loading.value) return
   loading.value = true
   error.value = ''
-  try {
-    const result = await commands.getFeedbackKinds()
-    if (result.status === 'error') { error.value = result.error.message; return }
-    kinds.value = result.data
-    if (!result.data.some(kind => kind.id === kindId.value)) kindId.value = defaultKindId()
-  } catch { error.value = copy.failed }
-  finally { loading.value = false }
+  const sequence = ++loadSequence
+  const tracked = await trackFeedbackTask(tasks, { kind: FEEDBACK_TASK_KIND, subject: copy.loadTask,
+    identityKey: FEEDBACK_LOAD_TASK_IDENTITY, phase: 'running' }, commands.getFeedbackKinds,
+  { isCurrent: () => sequence === loadSequence,
+    caught: () => copy.failed,
+    onFailure: message => { error.value = message } })
+  if (tracked.kind === 'completed') {
+    kinds.value = tracked.value
+    if (!tracked.value.some(kind => kind.id === kindId.value)) kindId.value = defaultKindId()
+  }
+  if (sequence === loadSequence) loading.value = false
 }
 
 function defaultKindId(): string {
@@ -95,7 +105,11 @@ function reset(): void {
 }
 
 function close(): void {
-  if (!sending.value && !attachmentBusy.value) open.value = false
+  if (sending.value || attachmentBusy.value) return
+  open.value = false
+  loadSequence += 1
+  loading.value = false
+  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
 }
 
 function reportAttachmentError(message: string): void {
@@ -269,35 +283,33 @@ async function submit(): Promise<void> {
   if (sending.value || loading.value || attachmentBusy.value || !kindId.value || !emailValid.value) return
   sending.value = true
   error.value = ''
-  const task = attachments.value.length > 0
-    ? tasks.begin({ kind: 'component-progress', subject: copy.submitProgress, phase: 'running' }) : null
-  let failed = false
-  try {
-    const reporter: FeedbackReporter = anonymous.value
-      ? { kind: 'anonymous' }
-      : { kind: 'named', email: email.value }
-    const result = await commands.submitFeedback({ reporter, summary: summary.value, description: description.value,
-      kindId: kindId.value, attachments: [...attachments.value] })
-    if (result.status === 'error') {
-      failed = true
-      error.value = result.error.message
-      if (task !== null) tasks.fail(task, result.error.message, null, false)
-      return
-    }
+  const sequence = ++submitSequence
+  const reporter: FeedbackReporter = anonymous.value
+    ? { kind: 'anonymous' }
+    : { kind: 'named', email: email.value }
+  const tracked = await trackFeedbackTask(tasks, { kind: FEEDBACK_TASK_KIND, subject: copy.send,
+    identityKey: FEEDBACK_SUBMIT_TASK_IDENTITY, phase: 'running' },
+  () => commands.submitFeedback({ reporter, summary: summary.value, description: description.value,
+    kindId: kindId.value, attachments: [...attachments.value] }),
+  { isCurrent: () => sequence === submitSequence,
+    caught: () => copy.uncertain,
+    onFailure: message => { error.value = message } })
+  if (tracked.kind === 'completed') {
     successCount += 1
     messages.add({ key: `${copy.successKey}:${successCount}`, severity: 'info', source: copy.title,
-      text: anonymous.value ? copy.received : copy.receivedWithId(result.data.issueId) })
+      text: reporter.kind === 'anonymous' ? copy.received : copy.receivedWithId(tracked.value.issueId) })
     reset()
     open.value = false
-  } catch {
-    failed = true
-    error.value = copy.uncertain
-    if (task !== null) tasks.fail(task, copy.uncertain, null, false)
-  } finally {
-    if (task !== null && !failed) tasks.settle(task)
-    sending.value = false
   }
+  if (sequence === submitSequence) sending.value = false
 }
+
+onBeforeUnmount(() => {
+  loadSequence += 1
+  submitSequence += 1
+  tasks.abandonOwner(FEEDBACK_LOAD_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
+  tasks.abandonOwner(FEEDBACK_SUBMIT_TASK_IDENTITY, [FEEDBACK_TASK_KIND], false)
+})
 </script>
 
 <template>
@@ -324,13 +336,11 @@ async function submit(): Promise<void> {
         <GcFormField class="flex items-center gap-gc-6" :label="copy.logs" inline><GcCheckbox :model-value="hasLogs" :label="copy.logs" :disabled="sending || attachmentBusy" data-ui="feedback.logs" @update:model-value="toggleLogs" /></GcFormField>
         <GcFeedbackAttachmentPreview v-for="(attachment, index) in attachments" :key="`${attachment.kind}:${index}`" :attachment="attachment" :log-text="attachment.kind === 'logs' ? logText ?? undefined : undefined" :disabled="sending || attachmentBusy" @remove="removeAttachment(attachment)" />
       </section>
-      <p v-if="loading" role="status">{{ copy.loading }}</p>
-
       <GcButton size="text" variant="accent" v-if="kinds.length === 0 && !loading" type="button"  @click="load">{{ copy.retry }}</GcButton>
     </form>
     <template #actions>
       <GcButton size="sm" type="button" :disabled="sending" @click="close">{{ copy.close }}</GcButton>
-      <GcButton size="sm" variant="primary" type="submit" :form="formId" :disabled="sending || loading || attachmentBusy || kinds.length === 0 || !emailValid">{{ sending ? copy.sending : copy.send }}</GcButton>
+      <GcButton size="sm" variant="primary" type="submit" :form="formId" :disabled="sending || loading || attachmentBusy || kinds.length === 0 || !emailValid">{{ copy.send }}</GcButton>
     </template>
   </GcModal>
 </template>

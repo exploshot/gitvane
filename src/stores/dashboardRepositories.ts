@@ -16,6 +16,7 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { RepositoryGrantList } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
@@ -80,7 +81,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     }
     const saved = recent.repositories.find((entry) => entry.path === path)
     if (saved?.availability !== undefined && saved.availability !== 'available') {
-      return unavailable(WORKSPACE_COPY.unavailable, REPOSITORY_UNAVAILABLE_REASON_COPY[saved.availability])
+      return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY[saved.availability])
     }
     const snapshot = snapshots.value[path]
     if (!isRemoteRepository(path) && snapshot !== undefined) {
@@ -109,6 +110,23 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     return { ...entry, ...snapshot, summary: dashboardRepositorySummary(snapshot), source }
   }))
   const statusIssues = computed(() => rows.value.filter((row) => row.phase === 'unavailable'))
+  watch(rows, (current) => {
+    const messages = useMessagesStore()
+    for (const row of current) {
+      if (row.phase !== 'unavailable' || row.message === null
+        || row.availability === undefined && row.detail === null) continue
+      const key = row.availability === 'identityChanged'
+        ? `repository-identity-changed:${row.path}` : `repository-status:${row.path}`
+      if (messages.items.some((item) => item.key === key)) continue
+      messages.add({ key, severity: 'error', source: WORKSPACE_COPY.identityChangedSource,
+        text: row.message, detail: row.detail ?? row.path,
+        ...(row.availability === 'identityChanged' ? {
+          identity: { kind: 'repository-open' as const, subject: row.path },
+          failure: { kind: 'repository-identity', code: 'repository_identity_changed', repository: row.path },
+        } : {}),
+      })
+    }
+  }, { immediate: true })
 
   function showStatusIssues(): void {
     statusIssueRequest.value += 1
@@ -210,6 +228,11 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       }
       if (exists === null) {
         fail(path, WORKSPACE_COPY.accessUnavailable, probeError)
+        continue
+      }
+      const saved = recent.repositories.find((entry) => entry.path === path)
+      if (saved?.availability === 'identityChanged') {
+        snapshots.value[path] = unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged)
         continue
       }
       if (grants?.has(path)) queue.push(path)

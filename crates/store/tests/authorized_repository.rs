@@ -5,7 +5,8 @@ use store::{
     AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
     AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES, AuthorizedRepositoryGrant,
     DURABLE_RECORD_BUDGET_BYTES, DurableGrantee, load_authorized_repositories, open_app_sql_store,
-    record_authorized_repository, remove_authorized_repository, sql_database_path,
+    record_authorized_repository, rekey_authorized_repository, remove_authorized_repository,
+    sql_database_path,
 };
 
 fn insert_grant(connection: &rusqlite::Connection, identity: &str) {
@@ -245,6 +246,52 @@ fn grant_limit_rejects_new_identity_and_allows_update_at_capacity() {
     assert_eq!(load.grants.len(), AUTHORIZED_REPOSITORY_LIST_LIMIT as usize);
     let updated = load.grants.iter().find(|grant| grant.identity == "directory:0000").unwrap();
     assert_eq!(updated.canonical_path, "/repo/updated");
+    rekey_authorized_repository(
+        &store,
+        DurableGrantee::Gui,
+        "directory:0000",
+        "volume:00000000000000000000000000000001:0",
+        "/repo/updated",
+    )
+    .unwrap();
+    let migrated = load_authorized_repositories(&store, DurableGrantee::Gui).unwrap();
+    assert_eq!(migrated.grants.len(), AUTHORIZED_REPOSITORY_LIST_LIMIT as usize);
+    assert!(
+        migrated
+            .grants
+            .iter()
+            .any(|grant| grant.identity == "volume:00000000000000000000000000000001:0")
+    );
+    assert!(!migrated.grants.iter().any(|grant| grant.identity == "directory:0000"));
+}
+
+#[test]
+fn rekey_failure_rolls_back_the_removed_row_and_never_creates_a_duplicate() {
+    let root = tempfile::tempdir().unwrap();
+    let store = open_app_sql_store(root.path()).unwrap();
+    let old = "directory:1:2";
+    let new = "volume:00000000000000000000000000000001:2";
+    record_authorized_repository(&store, DurableGrantee::Gui, old, "/repo").unwrap();
+    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_repository_rekey BEFORE INSERT ON durable_authorized_repositories
+         WHEN NEW.record_key = 'volume:00000000000000000000000000000001:2'
+         BEGIN SELECT RAISE(ABORT, 'injected rekey failure'); END;",
+        )
+        .unwrap();
+    assert!(rekey_authorized_repository(&store, DurableGrantee::Gui, old, new, "/repo").is_err());
+    let grants = load_authorized_repositories(&store, DurableGrantee::Gui).unwrap().grants;
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].identity, old);
+    assert_eq!(grants[0].canonical_path, "/repo");
+    connection.execute_batch("DROP TRIGGER fail_repository_rekey;").unwrap();
+    record_authorized_repository(&store, DurableGrantee::Gui, new, "/other").unwrap();
+    assert!(rekey_authorized_repository(&store, DurableGrantee::Gui, old, new, "/repo").is_err());
+    let grants = load_authorized_repositories(&store, DurableGrantee::Gui).unwrap().grants;
+    assert_eq!(grants.len(), 2);
+    assert!(grants.iter().any(|grant| grant.identity == old && grant.canonical_path == "/repo"));
+    assert!(grants.iter().any(|grant| grant.identity == new && grant.canonical_path == "/other"));
 }
 
 const PAYLOAD_LIMIT_UPDATE_TRIGGER: &str = "durable_authorized_repositories_payload_limit_update";

@@ -6,9 +6,8 @@ import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcPrFileTree from '@/components/organisms/GcPrFileTree.vue'
 import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
@@ -16,11 +15,9 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
-import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
-import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
+import GcReviewLineComment from '@/components/organisms/GcReviewLineComment.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
-import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
@@ -332,7 +329,7 @@ function downloadPatch(): void {
         :files="files" :files-truncated="filesTruncated" :expected-file-count="expectedFileCount"
         :files-page-error="filesPageError" :stack-scope="stackScope"
         @selected-path="emit('selectedPath', $event)" @clear-stack-scope="emit('clearStackScope')" />
-      <GcIsland
+      <GcSurface variant="island"
         data-ui="pr-diff-pane"
         class="diff-pane"
         :style="{ '--diff-file-header-height': `${REVIEW_DIFF_STICKY_PX.fileHeader}px`, '--diff-hunk-summary-height': `${REVIEW_DIFF_STICKY_PX.hunkSummary}px` }"
@@ -438,79 +435,37 @@ function downloadPatch(): void {
                       v-if="reviewTabId && baseOid && headOid"
                       #line-actions="{ line }"
                     >
-                      <div
+                      <GcReviewLineComment
                         v-if="line && selectedFile && lineHasExpandedContent(selectedFile.path, line)"
-                        class="rv-line-actions rv-line-actions--expanded"
-                      >
-                        <GcPrCommentThread
-                          v-if="publishedThreadFor(selectedFile.path, line).length > 0"
-                          :comments="publishedThreadFor(selectedFile.path, line).map(toReviewThreadComment)"
-                          :pr-author="prAuthor ?? ''"
-                          :resolved="publishedThreadFor(selectedFile.path, line).some(comment => comment.resolved === true)"
-                          resolve-disabled
-                          :reply-disabled="commentActionsDisabled"
-                          :replying="replyingKey === lineKey(line)"
-                          @start-reply="openReply(line)"
-                          @cancel-reply="closeReply"
-                          @reply="body => saveSelectedLineComment(line, body)"
-                        />
-                        <ul
-                          v-if="commentsFor(selectedFile.path, line).length > 0"
-                          class="rv-line-comments"
-                        >
-                          <li
-                            v-for="comment in commentsFor(selectedFile.path, line)"
-                            :key="comment.id"
-                          >
-                            <GcPrCommentComposer
-                              v-if="editingCommentId === comment.id"
-                              :initial-body="comment.body"
-                              :saved-body="comment.body"
-                              :saving="draftsSaving"
-                              :save-label="draftCopy.saveDraft"
-                              :disabled="commentActionsDisabled"
-                              @save="body => saveEditComment(comment.id, body)"
-                              @cancel="cancelEditComment"
-                            />
-                            <template v-else>
-                              <GcStatusPill tone="accent" :label="draftCopy.pending" />
-                              <div
-                                class="rv-line-comment-body"
-                                v-html="renderSafeMarkdown(comment.body)"
-                              />
-                              <GcButton size="micro" variant="link"
-                                type="button"
-                                :disabled="commentActionsDisabled"
-                                @click="startEditComment(comment.id)"
-                              >
-                                {{ draftCopy.editComment }}
-                              </GcButton>
-                              <GcButton size="micro" variant="link"
-                                type="button"
-                                :disabled="commentActionsDisabled"
-                                @click="void removeLineComment(comment.id)"
-                              >
-                                {{ draftCopy.removeDraftComment }}
-                              </GcButton>
-                            </template>
-                          </li>
-                        </ul>
-                        <GcPrCommentComposer
-                          v-if="activeComposerMatches(line)"
-                          :ref="setLineComposerRef"
-                          inline
-                          :initial-body="composerBody(selectedFile.path, line)"
-                          :context-label="commentLineLabel(line)"
-                          :context-path="selectedFile.path"
-                          :status-label="draftsSaving ? draftCopy.saving : (draftRecord?.syncState === 'saved' ? draftCopy.saved : undefined)"
-                          :saving="draftsSaving"
-                          :save-label="draftCopy.addComment"
-                          :disabled="commentActionsDisabled"
-                          @save="saveActiveLineComment"
-                          @update:body="setComposerBody(selectedFile.path, line, $event)"
-                          @cancel="discardComposer"
-                        />
-                      </div>
+                        :ref="activeComposerMatches(line) ? setLineComposerRef : undefined"
+                        :path="selectedFile.path"
+                        :line="line"
+                        :thread="publishedThreadFor(selectedFile.path, line).map(toReviewThreadComment)"
+                        :drafts="commentsFor(selectedFile.path, line)"
+                        :pr-author="prAuthor ?? ''"
+                        :resolved="publishedThreadFor(selectedFile.path, line).some(comment => comment.resolved === true)"
+                        :replying="replyingKey === lineKey(line)"
+                        :editing-comment-id="editingCommentId"
+                        :active-composer="activeComposerMatches(line)"
+                        :composer-body="composerBody(selectedFile.path, line)"
+                        :context-label="commentLineLabel(line)"
+                        :status-label="draftsSaving ? draftCopy.saving : (draftRecord?.syncState === 'saved' ? draftCopy.saved : undefined)"
+                        :saving="draftsSaving"
+                        :disabled="commentActionsDisabled"
+                        button-size="micro"
+                        button-variant="link"
+                        :flush-inline-margin="false"
+                        @start-reply="openReply(line)"
+                        @cancel-reply="closeReply"
+                        @reply="body => saveSelectedLineComment(line, body)"
+                        @save-edit="saveEditComment"
+                        @cancel-edit="cancelEditComment"
+                        @start-edit="startEditComment"
+                        @remove="commentId => void removeLineComment(commentId)"
+                        @save="saveActiveLineComment"
+                        @update-body="setComposerBody(selectedFile.path, line, $event)"
+                        @cancel="discardComposer"
+                      />
                     </template>
                   </GcDiffHunk>
                 </details>
@@ -524,7 +479,7 @@ function downloadPatch(): void {
           icon="fileDiff"
           :line="REVIEW_DIFF_COPY.selectFile"
         />
-      </GcIsland>
+      </GcSurface>
     </div>
   </section>
 </template>
@@ -535,11 +490,6 @@ function downloadPatch(): void {
 .diff-pane { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow-y: auto; }
 .diff-file-header { position: sticky; top: 0; z-index: 3; height: var(--diff-file-header-height); flex: none; background: var(--gc-panel); }
 .diff-hunk-summary { position: sticky; top: var(--diff-file-header-height); z-index: 2; height: var(--diff-hunk-summary-height); line-height: var(--diff-hunk-summary-height); }
-.rv-line-actions { font-size: var(--gc-size-12); }
-.rv-line-actions--expanded { display: grid; gap: var(--gc-size-4); padding: var(--gc-size-4) 0 var(--gc-size-6) var(--gc-review-gutter-width, var(--gc-size-56)); }
-.rv-line-comments { display: grid; gap: var(--gc-size-4); }
-.rv-line-comments li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-4) var(--gc-size-8); }
-.rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .diff-layout { grid-template-columns: 1fr; grid-template-rows: minmax(var(--gc-size-96), 25%) minmax(0, 1fr); }
   .diff-toolbar > div:last-child { width: 100%; margin-left: 0; }

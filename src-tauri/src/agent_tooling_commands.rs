@@ -1,6 +1,8 @@
 use crate::error::IpcError;
 use crate::ipc::dispatch;
-use gitvane_core::agent_tooling::{SharedMcpHost, SharedToolingService, tooling_service};
+use gitvane_core::agent_tooling::{
+    SharedMcpHost, SharedToolingService, redact_agent_tooling_error, tooling_service,
+};
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
@@ -30,22 +32,16 @@ pub fn initialize_mcp_host(
     bus: BusService,
 ) -> shared_errors::Result<SharedMcpHost> {
     Ok(SharedMcpHost::new(
-        service,
+        service.tooling(),
         dispatch::repository_scope_handle(),
         dispatch::scheduler()?.runtime_clone(),
         store,
-        bus,
+        Some(bus),
     ))
 }
 
-fn safe_error(error: Error) -> IpcError {
-    match error {
-        Error::AgentTooling { .. }
-        | Error::RepositoryNotInSession { .. }
-        | Error::RepositoryPathUnavailable { .. }
-        | Error::RepositoryNotFound { .. } => IpcError::from(error),
-        _ => IpcError::from(Error::AgentTooling { reason: AgentToolingRejection::Denied }),
-    }
+pub fn safe_error(error: Error) -> IpcError {
+    IpcError::from(redact_agent_tooling_error(error))
 }
 
 #[tauri::command]

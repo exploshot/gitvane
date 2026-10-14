@@ -7,7 +7,6 @@ import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
@@ -113,7 +112,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
             :agent-runs="agentRuns" :run-list="runList" :matching-runs="matchingRuns"
             :selected-run-id="selectedRunId" :run-title="runTitle" :run-group="runGroup"
             @retry="retryAgentRuns" @select-run="selectRun" @new-task="taskModalOpen = true" />
-          <GcIsland
+          <GcSurface variant="island"
             as="main"
             class="agents-main"
           >
@@ -305,16 +304,16 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
                     <GcEmptyState v-if="detail.steps.length === 0" icon="agents" :line="AGENT_RUN_COPY.noSteps" />
                   </div>
                 </template>
-                <div v-if="selectedRun" v-show="detailTab === 'events'">
-                  <GcAgentHistoryPanel
-                    ref="historyPanel"
-                    :key="selectedRunId"
-                    :run-id="selectedRunId"
-                    :revision="selectedRun.revision"
-                    @state="history = $event"
-                  />
-                </div>
               </template>
+              <div v-if="selectedRun" v-show="detailTab === 'events'">
+                <GcAgentHistoryPanel
+                  ref="historyPanel"
+                  :key="selectedRunId"
+                  :run-id="selectedRunId"
+                  :revision="selectedRun.revision"
+                  @state="history = $event"
+                />
+              </div>
               <div
                 v-if="selectedRunId !== null"
                 v-show="detailTab === 'messages'"
@@ -343,7 +342,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
               :partial="partialHistory"
               :loading-more="historyPanel?.loadingMore === true" :run-unavailable="selectedRunUnavailable"
               @load-more="loadMoreHistory" />
-          </GcIsland>
+          </GcSurface>
         </div>
         <GcAgentMap
           v-if="surface === 'map'"
@@ -371,7 +370,6 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
           :run-count="runList.length" :running-count="runningCount"
           :queued-count="queuedCount" :attention-count="attentionCount" :metric-isolation="metricIsolation"
           :metric-throughput="metricThroughput" :detail="detail" :selected-run-id="selectedRunId"
-          :selected-run-unavailable="selectedRunUnavailable" :history-phase="history.phase"
           :completed-steps="completedSteps" :artifact-bytes="artifactBytes" :agent-cost="agentCost" />
         <GcFlowsView v-if="surface === 'flows'"
           :run-id="selectedRunId" :run-detail="detail"

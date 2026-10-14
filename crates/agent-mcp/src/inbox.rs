@@ -1,4 +1,5 @@
 use crate::broker::{ToolBroker, ToolReadSource};
+use crate::rpc::JSON_RPC_VERSION;
 use serde_json::{Value, json};
 use shared_errors::{AgentBusRejection, AgentToolingRejection, Error, Result};
 use shared_types::agent_bus::{
@@ -8,7 +9,6 @@ use shared_types::agent_bus::{
 };
 use shared_types::agent_tooling::RunToolGrant;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use store::StoredBusRunPrincipal;
 use tokio::sync::watch;
 use workspace_runtime::agent_bus::BusService;
@@ -17,7 +17,6 @@ pub const MCP_INBOX_MAX_PAGE: u32 = 16;
 pub const MCP_INBOX_MIN_PAGE: u32 = 1;
 pub const MCP_MESSAGE_MAX_BODY_BYTES: usize = 24_576;
 const INBOX_START_SEQUENCE: i64 = 0;
-const JSON_RPC_VERSION: &str = "2.0";
 pub const DOORBELL_METHOD: &str = "notifications/tools/list_changed";
 
 pub fn doorbell_message() -> Value {
@@ -36,8 +35,7 @@ fn denied() -> Error {
 }
 
 fn now_ms() -> Result<i64> {
-    let duration = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| invalid())?;
-    i64::try_from(duration.as_millis()).map_err(|_| invalid())
+    workspace_runtime::unix_millis::now().map_err(|_| invalid())
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {

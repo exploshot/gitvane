@@ -1,9 +1,10 @@
 use git2::{ErrorCode, Repository};
 use shared_errors::Error;
-use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::thread;
+
+use crate::capped_output::read_capped_output;
 
 const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
     "GIT_DIR",
@@ -39,7 +40,6 @@ const MAX_FETCH_CONFIG_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_FETCH_CONFIG_ERROR_BYTES: usize = 16 * 1024;
 const MAX_PULL_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_PULL_CONFIG_ERROR_BYTES: usize = 16 * 1024;
-const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
 const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
 const PROCESS_STDERR_UNAVAILABLE: &str = "Git subprocess stderr pipe is unavailable";
 const PROCESS_STDERR_READER_FAILED: &str = "Git subprocess stderr reader failed";
@@ -266,22 +266,6 @@ pub(crate) fn capture_capped_output(
         return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
     }
     Ok(Output { status, stdout, stderr })
-}
-
-fn read_capped_output(mut input: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
-    let mut bytes = Vec::new();
-    let mut buffer = [0; OUTPUT_READ_BUFFER_BYTES];
-    let mut exceeded = false;
-    loop {
-        let read = input.read(&mut buffer)?;
-        if read == 0 {
-            return Ok((bytes, exceeded));
-        }
-        let remaining = limit.saturating_sub(bytes.len());
-        let retained = read.min(remaining);
-        bytes.extend_from_slice(&buffer[..retained]);
-        exceeded |= retained < read;
-    }
 }
 
 fn remove_repository_location(command: &mut Command) {

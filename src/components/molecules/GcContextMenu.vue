@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
-import { focusableWithin, trapTab } from '@/composables/useFocusTrap'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
+import { useMenuInteraction } from '@/composables/useMenuInteraction'
 import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS, withoutEmptySeparatorGroups } from '@/constants/contextMenu'
 import type { ContextMenuAction, ContextMenuCommand } from '@/constants/contextMenu'
 
@@ -18,11 +18,7 @@ const panel = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLElement | null>(null)
 const requested = ref({ x: 0, y: 0 })
 const reasonPrefix = `gc-menu-reason-${useId()}`
-let anchorRect: DOMRect | null = null
-
-function menuItems(): HTMLElement[] {
-  return focusableWithin(panel.value)
-}
+const interaction = useMenuInteraction({ panel, invoker: () => trigger.value, dismiss: () => close(true) })
 
 function place(): void {
   const margin = CONTEXT_MENU_GEOMETRY.viewportMargin
@@ -37,48 +33,20 @@ function place(): void {
 
 function removeListeners(): void {
   document.removeEventListener('pointerdown', onOutside)
-  document.removeEventListener('keydown', onKeydown)
-  document.removeEventListener('scroll', onScroll, true)
-  window.removeEventListener('resize', onViewportChange)
 }
 
 function close(restore = false): void {
   const wasOpen = open.value
   open.value = false
   removeListeners()
-  if (wasOpen) emit('close')
-  if (!restore || !wasOpen) return
-  const invoker = trigger.value
-  if (invoker !== null && invoker.isConnected) invoker.focus()
+  interaction.stop(restore && wasOpen, () => {
+    if (wasOpen) emit('close')
+  })
 }
 
 function onOutside(event: Event): void {
   if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
   close(true)
-}
-
-function onScroll(event: Event): void {
-  if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
-  const anchor = trigger.value
-  if (anchor === null || !anchor.isConnected || anchorRect === null) {
-    close(true)
-    return
-  }
-  const rect = anchor.getBoundingClientRect()
-  if (rect.left !== anchorRect.left || rect.top !== anchorRect.top
-    || rect.right !== anchorRect.right || rect.bottom !== anchorRect.bottom) close(true)
-}
-
-function onViewportChange(): void { close(true) }
-
-function focusAt(index: number): void {
-  const elements = menuItems()
-  if (elements.length === 0) {
-    panel.value?.focus()
-    return
-  }
-  const bounded = ((index % elements.length) + elements.length) % elements.length
-  elements[bounded]?.focus()
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -88,30 +56,7 @@ function onKeydown(event: KeyboardEvent): void {
     close(true)
     return
   }
-  const elements = menuItems()
-  const active = document.activeElement
-  const index = active instanceof HTMLElement ? elements.indexOf(active) : -1
-  if (event.key === CONTEXT_MENU_KEYS.next) {
-    event.preventDefault()
-    focusAt(index + 1)
-    return
-  }
-  if (event.key === CONTEXT_MENU_KEYS.previous) {
-    event.preventDefault()
-    focusAt(index <= 0 ? elements.length - 1 : index - 1)
-    return
-  }
-  if (event.key === CONTEXT_MENU_KEYS.first) {
-    event.preventDefault()
-    focusAt(0)
-    return
-  }
-  if (event.key === CONTEXT_MENU_KEYS.last) {
-    event.preventDefault()
-    focusAt(elements.length - 1)
-    return
-  }
-  trapTab(panel.value, event)
+  interaction.onKeydown(event)
 }
 
 function onMouseDown(event: MouseEvent): void {
@@ -128,18 +73,15 @@ function onContextMenu(event: MouseEvent): void {
   trigger.value = invoker instanceof HTMLElement
     ? invoker
     : event.currentTarget instanceof HTMLElement ? event.currentTarget : null
-  anchorRect = trigger.value?.getBoundingClientRect() ?? null
   requested.value = { x: event.clientX, y: event.clientY }
   place()
   open.value = true
   document.addEventListener('pointerdown', onOutside)
-  document.addEventListener('keydown', onKeydown)
-  document.addEventListener('scroll', onScroll, true)
-  window.addEventListener('resize', onViewportChange)
+  interaction.start(onKeydown)
   void nextTick(() => {
     if (!open.value) return
     place()
-    focusAt(0)
+    interaction.focusFirst()
     emit('open')
   })
 }

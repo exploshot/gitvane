@@ -1,3 +1,4 @@
+use crate::jobs::{GitOperationKind, GitScheduler};
 use shared_types::endpoint::parse_repository_endpoint;
 use shared_types::{
     RebaseRecoveryEntry, RepositoryEndpoint, RepositoryIdentity, RepositoryIdentityError,
@@ -6,10 +7,10 @@ use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::RwLock;
 #[cfg(unix)]
 use std::sync::RwLockReadGuard;
 use std::sync::RwLockWriteGuard;
+use std::sync::{Arc, RwLock};
 
 #[cfg(unix)]
 use std::os::fd::{AsFd, OwnedFd};
@@ -21,6 +22,7 @@ const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
 const REPOSITORY_SCOPE_METADATA_OPERATION: &str = "repository_scope_metadata";
 
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const RECORDED_REPOSITORY_IDENTITY_INVALID: &str = "recorded repository identity is invalid";
 
 const GIT_DIRECTORY: &str = ".git";
 
@@ -46,6 +48,9 @@ fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_error
         RepositoryIdentityError::NotUtf8 { .. } => {
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_string() }
         }
+        RepositoryIdentityError::MalformedRecorded => shared_errors::Error::Validation {
+            reason: RECORDED_REPOSITORY_IDENTITY_INVALID.to_owned(),
+        },
     }
 }
 
@@ -568,9 +573,10 @@ impl RepositoryScope {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoredGrant {
     Granted,
+    Rekeyed,
     Unavailable(shared_types::RepositoryUnavailableReason),
     IdentityMismatch,
 }
@@ -581,10 +587,12 @@ impl RepositoryScope {
         recorded_identity: &str,
         canonical: &Path,
     ) -> shared_errors::Result<RestoredGrant> {
+        let recorded = RepositoryIdentity::parse_recorded(recorded_identity)
+            .map_err(map_repository_identity_error)?;
         match RepositoryIdentity::from_directory(canonical) {
-            Ok(identity) if identity.as_str() == recorded_identity => {
+            Ok(identity) if identity == recorded => {
                 match self.grant_repository_identity(
-                    identity,
+                    identity.clone(),
                     canonical,
                     GrantSource::RestoredGrant,
                 ) {
@@ -1039,6 +1047,23 @@ pub struct RepositoryAdmission {
     #[cfg(unix)]
     gitdir_pin: std::sync::Arc<std::fs::File>,
     authority: std::sync::Arc<()>,
+}
+
+pub async fn admit_and_validate_scheduled_repository(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    path: &Path,
+) -> shared_errors::Result<Arc<RepositoryAdmission>> {
+    let admission = Arc::new(scope.admit(path)?);
+    let admission_scope = Arc::clone(&scope);
+    let admitted = Arc::clone(&admission);
+    scheduler
+        .run(GitOperationKind::Read, None, None, move |_| {
+            admission_scope.validate_repository_admission(&admitted)?;
+            Ok(())
+        })
+        .await?;
+    Ok(admission)
 }
 
 impl RepositoryAdmission {

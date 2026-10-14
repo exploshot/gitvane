@@ -3,13 +3,16 @@ import { computed, ref, watch } from 'vue'
 
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { isRecord } from '@/composables/validation'
-import { HISTORY_PURGE_COPY, HISTORY_PURGE_JOB_PREFIX, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
+import { HISTORY_PURGE_COPY, HISTORY_PURGE_JOB_PREFIX, HISTORY_PURGE_MESSAGE_KIND, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
-import type { IpcError, JobId, JobProgress, PathMatcher, PurgeManifest, PurgeReport, PurgeRequest, RefScope, SecretPattern } from '@/types/generated/bindings'
+import type { IpcError, JobId, PathMatcher, PurgeManifest, PurgeReport, PurgeRequest, RefScope, SecretPattern } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
 
 function isPurgeReport(value: unknown): value is PurgeReport {
   if (!isRecord(value)) return false
@@ -62,11 +65,12 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   const finalizeConfirmed = ref(false)
   const busy = ref(false)
   const purgeJob = ref<JobId | null>(null)
-  const progress = ref<JobProgress | null>(null)
+  const activePurgeRepoPath = ref<string | null>(null)
   const cancelling = ref(false)
   const error = ref<IpcError | null>(null)
   const previewReport = ref<PurgeReport | null>(null)
   const report = ref<PurgeReport | null>(null)
+  const unacknowledgedReports = ref(new Map<string, PurgeReport>())
   const purges = ref<PurgeManifest[]>([])
   const existing = ref<PurgeManifest | null>(null)
   const repositoryName = computed(() => repoPath.value === null ? null : repositoryPathSegment(repoPath.value))
@@ -83,6 +87,13 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         severity: 'warning', source: HISTORY_PURGE_COPY.title, text })
     }
   }
+
+  function publishFailure(kind: keyof typeof HISTORY_PURGE_MESSAGE_KIND, path: string, failure: IpcError): void {
+    error.value = failure
+    useMessagesStore().add({ key: `history-purge:${HISTORY_PURGE_MESSAGE_KIND[kind]}:${path}`,
+      severity: 'error', source: HISTORY_PURGE_COPY.title, text: failure.message })
+  }
+
   watch([pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore], () => {
     if (step.value === 'result') return
     previewReport.value = null
@@ -94,7 +105,15 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   }, { flush: 'sync' })
 
   function open(path: string, initialPaths: string[] = []): void {
-    if (purgeJob.value !== null) return
+    if (purgeJob.value !== null) {
+      if (activePurgeRepoPath.value === path) repoPath.value = path
+      return
+    }
+    if (repoPath.value === path && report.value !== null && !busy.value && initialPaths.length === 0) {
+      repoPath.value = path
+      return
+    }
+    if (initialPaths.length > 0 || (busy.value && repoPath.value === path)) unacknowledgedReports.value.delete(path)
     session += 1
     sessionId.value = session
     repoPath.value = path
@@ -112,17 +131,23 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     confirmationName.value = ''
     finalizeConfirmed.value = false
     previewReport.value = null
-    report.value = null
+    report.value = unacknowledgedReports.value.get(path) ?? null
     existing.value = null
     purges.value = []
     error.value = null
-    progress.value = null
     cancelling.value = false
-    step.value = 'paths'
+    step.value = report.value === null ? 'paths' : 'result'
   }
 
   function close(): void {
-    if (purgeJob.value !== null) return
+    if (purgeJob.value !== null) {
+      repoPath.value = null
+      return
+    }
+    if (report.value !== null) {
+      report.value = null
+      step.value = 'paths'
+    }
     session += 1
     sessionId.value = session
     repoPath.value = null
@@ -187,13 +212,16 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       if (session !== activeSession || repoPath.value !== path || JSON.stringify(request(true)) !== snapshot) return false
       const result = await commands.purgeHistory(path, input, job)
       if (session !== activeSession || repoPath.value !== path || JSON.stringify(request(true)) !== snapshot) return false
-      if (result.status === 'error') { error.value = result.error; return false }
-      if (!isPurgeReport(result.data)) { error.value = { code: 'validation', message: HISTORY_PURGE_COPY.invalid }; return false }
+      if (result.status === 'error') { publishFailure('preview', path, result.error); return false }
+      if (!isPurgeReport(result.data)) {
+        publishFailure('preview', path, { code: 'validation', message: HISTORY_PURGE_COPY.invalid })
+        return false
+      }
       previewReport.value = result.data
       step.value = 'preview'
       return true
     } catch (reason: unknown) {
-      error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      publishFailure('preview', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       return false
     } finally {
       busy.value = false
@@ -214,7 +242,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     try {
       job = await newJob()
     } catch (reason: unknown) {
-      error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      publishFailure('purge', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       busy.value = false
       return false
     }
@@ -223,9 +251,16 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       return false
     }
     error.value = null
-    progress.value = null
     cancelling.value = false
     purgeJob.value = job
+    activePurgeRepoPath.value = path
+    const backgroundTasks = useBackgroundTasksStore()
+    const taskId = backgroundTasks.begin({ kind: 'history-purge', phase: 'running', job, repoPath: path,
+      cancel: () => {
+        void cancelPurge(taskId).then(cancelled => {
+          if (!cancelled) backgroundTasks.setCancelling(taskId, false)
+        })
+      } })
     let pollPending = false
     const interval = setInterval(() => {
       if (pollPending) return
@@ -233,49 +268,84 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       void commands.getJobProgress(job).then(result => {
         if (purgeJob.value?.queryKey !== job.queryKey) return
         if (result.status === 'error') {
-          if (result.error.code !== 'job_not_found') error.value = result.error
+          if (result.error.code !== 'job_not_found' && result.error.code !== IPC_JOB_CANCELLED_ERROR_CODE) {
+            error.value = result.error
+            useMessagesStore().add({ key: `history-purge:progress:${job.queryKey}`, severity: 'error',
+              source: HISTORY_PURGE_COPY.title, text: result.error.message })
+          }
           return
         }
-        progress.value = result.data
+        backgroundTasks.report(taskId, result.data.completedUnits, result.data.totalUnits)
       }).catch((reason: unknown) => {
-        if (purgeJob.value?.queryKey === job.queryKey) error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+        if (purgeJob.value?.queryKey === job.queryKey) {
+          error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+          useMessagesStore().add({ key: `history-purge:progress:${job.queryKey}`, severity: 'error',
+            source: HISTORY_PURGE_COPY.title, text: error.value.message })
+        }
       }).finally(() => { pollPending = false })
     }, HISTORY_PURGE_POLL_INTERVAL_MS)
     try {
       const result = await commands.purgeHistory(path, {
         ...request(false), expectedPlanFingerprint: fingerprint,
       }, job)
-      if (result.status === 'error') { error.value = result.error; return false }
-      if (!isPurgeReport(result.data)) { error.value = { code: 'validation', message: HISTORY_PURGE_COPY.invalid }; return false }
+      if (result.status === 'error') {
+        if (result.error.code === IPC_JOB_CANCELLED_ERROR_CODE) backgroundTasks.finishClone(taskId, 'cancelled')
+        else {
+          publishFailure('purge', path, result.error)
+          backgroundTasks.fail(taskId, result.error.message, null, false, result.error.code)
+        }
+        return false
+      }
+      if (!isPurgeReport(result.data)) {
+        const failure = { code: 'validation', message: HISTORY_PURGE_COPY.invalid }
+        publishFailure('purge', path, failure)
+        backgroundTasks.fail(taskId, HISTORY_PURGE_COPY.invalid, null, false, failure.code)
+        return false
+      }
       error.value = null
       report.value = result.data
+      unacknowledgedReports.value.set(path, result.data)
       step.value = 'result'
       publishResultWarnings(path)
       secretsText.value = ''
-      if (!await useRepositoryStore().refreshRepository()) error.value = { code: 'validation', message: HISTORY_PURGE_COPY.refreshed }
+      backgroundTasks.finishClone(taskId, 'finished')
+      if (!await useRepositoryStore().refreshRepository()) {
+        publishFailure('refresh', path, { code: 'validation', message: HISTORY_PURGE_COPY.refreshed })
+      }
       return true
     } catch (reason: unknown) {
-      error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      const failure = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      publishFailure('purge', path, failure)
+      backgroundTasks.fail(taskId, failure.message, null, false, failure.code)
       return false
     } finally {
       clearInterval(interval)
       purgeJob.value = null
+      activePurgeRepoPath.value = null
       cancelling.value = false
       busy.value = false
     }
   }
 
-  async function cancelPurge(): Promise<boolean> {
+  async function cancelPurge(taskId: BackgroundTaskId): Promise<boolean> {
     const job = purgeJob.value
     if (job === null || cancelling.value) return false
     cancelling.value = true
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
-      if (result.status === 'error') { error.value = result.error; cancelling.value = false; return false }
-      progress.value = result.data
+      if (result.status === 'error') {
+        const backgroundTasks = useBackgroundTasksStore()
+        const task = backgroundTasks.tasks.find(candidate => candidate.id === taskId)
+        if (task !== undefined) backgroundTasks.recordFailure(task, result.error.message, null, true, result.error.code)
+        cancelling.value = false
+        return false
+      }
       return true
     } catch (reason: unknown) {
-      error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      const cancellationError = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      const backgroundTasks = useBackgroundTasksStore()
+      const task = backgroundTasks.tasks.find(candidate => candidate.id === taskId)
+      if (task !== undefined) backgroundTasks.recordFailure(task, cancellationError.message, null, true, cancellationError.code)
       cancelling.value = false
       return false
     }
@@ -291,7 +361,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     try {
       const result = await commands.undoHistoryPurge(path, id)
       if (session !== activeSession || repoPath.value !== path) return false
-      if (result.status === 'error') { error.value = result.error; return false }
+      if (result.status === 'error') { publishFailure('undo', path, result.error); return false }
+      if (unacknowledgedReports.value.get(path)?.purgeId === id) unacknowledgedReports.value.delete(path)
       report.value = null
       existing.value = null
       close()
@@ -299,7 +370,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       return true
     } catch (reason: unknown) {
       if (session !== activeSession || repoPath.value !== path) return false
-      error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      publishFailure('undo', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       return false
     } finally {
       if (session === activeSession && repoPath.value === path) busy.value = false
@@ -316,14 +387,15 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     try {
       const result = await commands.finalizeHistoryPurge(path, id)
       if (session !== activeSession || repoPath.value !== path) return false
-      if (result.status === 'error') { error.value = result.error; return false }
+      if (result.status === 'error') { publishFailure('finalize', path, result.error); return false }
+      if (unacknowledgedReports.value.get(path)?.purgeId === id) unacknowledgedReports.value.delete(path)
       report.value = null
       existing.value = null
       close()
       return true
     } catch (reason: unknown) {
       if (session !== activeSession || repoPath.value !== path) return false
-      error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      publishFailure('finalize', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       return false
     } finally {
       if (session === activeSession && repoPath.value === path) busy.value = false
@@ -336,18 +408,21 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     try {
       const result = await commands.listHistoryPurges(path)
       if (activeSession !== session || repoPath.value !== path) return false
-      if (result.status === 'error') { error.value = result.error; return false }
-      if (!isPurgeManifests(result.data)) { error.value = { code: 'validation', message: HISTORY_PURGE_COPY.invalid }; return false }
+      if (result.status === 'error') { publishFailure('list', path, result.error); return false }
+      if (!isPurgeManifests(result.data)) {
+        publishFailure('list', path, { code: 'validation', message: HISTORY_PURGE_COPY.invalid })
+        return false
+      }
       purges.value = result.data
       return true
     } catch (reason: unknown) {
-      error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      publishFailure('list', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       return false
     }
   }
 
   return { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
-    confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, purges, existing,
+    confirmationName, finalizeConfirmed, busy, purgeJob, cancelling, error, previewReport, report, purges, existing,
     repositoryName, canConfirm, validInput, open, close, request, addAuditedPaths, removeAuditedPath, preview, continueToConfirmation,
     purge, cancelPurge, undo, finalize, list, openExisting }
 })

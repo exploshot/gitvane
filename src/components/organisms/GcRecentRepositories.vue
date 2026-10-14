@@ -6,13 +6,14 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import { useDashboardAttention } from '@/composables/useDashboardAttention'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { useOpenRepository } from '@/composables/useOpenRepository'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CHECKED_TIME_FORMAT, DASHBOARD_ROW_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
@@ -27,6 +28,7 @@ const emit = defineEmits<{ clearAttentionFilter: [] }>()
 const repository = useRepositoryStore()
 const recentStore = useRecentRepositories()
 const { openPath } = useRepositoryNavigation()
+const { openRepository } = useOpenRepository()
 const { repoPath, loadState } = storeToRefs(repository)
 const dashboard = useDashboardRepositoriesStore()
 const toasts = useToastStore()
@@ -112,7 +114,7 @@ defineExpose({ showAllRepositories })
 </script>
 
 <template>
-  <GcIsland class="recent-repositories overflow-hidden">
+  <GcSurface variant="island" class="recent-repositories overflow-hidden">
     <div ref="heading" tabindex="-1" class="flex flex-wrap items-center gap-gc-12 px-gc-16 pt-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac">
       <GcSectionHeader variant="panel" :title="WORKSPACE_COPY.recent" />
       <GcButton v-if="repositories.length > 0" variant="ghost" size="row" :disabled="refreshing" class="ml-auto gap-gc-6" @click="dashboard.refresh()">
@@ -150,16 +152,16 @@ defineExpose({ showAllRepositories })
         :active="recent.path === repoPath && loadState === 'ready'"
         :disabled="loadState === 'loading'"
         :unavailable="recent.phase === 'unavailable'"
+        :regrant="recent.phase === 'unavailable'"
         removable
         :status-tone="recent.phase !== 'ready' || recent.summary === null ? 'unknown' : recent.summary.conflicts > 0 ? 'conflicted' : recent.summary.dirty > 0 ? 'changed' : 'clean'"
-        @open="openPath(recent.path)"
+        @open="recent.phase === 'unavailable' ? openRepository(recent.path) : openPath(recent.path)"
         @remove="removeRepository(recent.path)"
       >
         <template #status>
-          <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="warning" :label="WORKSPACE_COPY.unavailableBadge" :title="recent.detail ?? recent.message" />
-          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.message }}</span>
+          <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
+          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : WORKSPACE_COPY.notChecked }}</span>
         </template>
-        <template #unavailable>{{ WORKSPACE_COPY.unavailable }}</template>
         <template #branch>
           <template v-if="recent.summary">
             <span v-if="recent.summary.detached" class="text-amber">{{ WORKSPACE_COPY.detachedHead }}</span>
@@ -191,7 +193,7 @@ defineExpose({ showAllRepositories })
       </GcRepoCard>
     </div>
     
-  </GcIsland>
+  </GcSurface>
 </template>
 
 <style scoped>

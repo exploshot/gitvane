@@ -3,6 +3,7 @@ use shared_types::agent_tooling::{
     MAX_PROPOSAL_DRAFT_REF_BYTES, MAX_ROLE_TOOLS, MAX_TOOL_PATCH_BYTES, MAX_TOOL_PAYLOAD_BYTES,
     ToolPatch, ToolResult,
 };
+use shared_types::repository_configuration::{McpDecision, McpPolicy, McpPolicyEntry};
 use shared_types::{
     AgentProposalDraftRef, AgentRole, AgentRunId, AgentRunInput, AgentStreamEvent, CliSessionId,
     GitVaneTool, LimitSignal, McpServerActivation, ModelProvenance, RoleToolTemplate, RunToolGrant,
@@ -53,6 +54,84 @@ fn grant() -> Value {
         "approvedTools": ["repository_status", "commit_diff"],
         "expiresAtMs": 1_700_000_000_000_i64
     })
+}
+
+#[test]
+fn gitvane_tool_wire_names_are_canonical_and_strict() {
+    let tools = [
+        (GitVaneTool::RepositoryStatus, "repository_status"),
+        (GitVaneTool::CommitDiff, "commit_diff"),
+        (GitVaneTool::ReviewSuggestionDraft, "review_suggestion_draft"),
+        (GitVaneTool::CommitProposal, "commit_proposal"),
+        (GitVaneTool::ConflictProposal, "conflict_proposal"),
+    ];
+    let variants = enum_variants("GitVaneTool");
+    assert!(!variants.is_empty());
+    assert_eq!(variants.len(), tools.len());
+    for (tool, name) in tools {
+        assert_eq!(tool.wire_name(), name);
+        assert_eq!(GitVaneTool::from_wire_name(name), Some(tool));
+    }
+    assert_eq!(GitVaneTool::from_wire_name("repository_status_extra"), None);
+}
+
+#[test]
+fn tool_call_inputs_identify_every_tool() {
+    let cases = [
+        (json!({"name": "repository_status", "arguments": {}}), GitVaneTool::RepositoryStatus),
+        (
+            json!({"name": "commit_diff", "arguments": {"path": "src/lib.rs"}}),
+            GitVaneTool::CommitDiff,
+        ),
+        (
+            json!({"name": "review_suggestion_draft", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}}),
+            GitVaneTool::ReviewSuggestionDraft,
+        ),
+        (
+            json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": "message"}}),
+            GitVaneTool::CommitProposal,
+        ),
+        (
+            json!({"name": "conflict_proposal", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}),
+            GitVaneTool::ConflictProposal,
+        ),
+    ];
+    let variants = enum_variants("ToolCallInput");
+    assert!(!variants.is_empty());
+    assert_eq!(variants.len(), cases.len());
+    for (wire, expected) in cases {
+        let input: ToolCallInput = serde_json::from_value(wire).unwrap();
+        assert_eq!(input.tool(), expected);
+    }
+}
+
+#[test]
+fn mcp_policy_accepts_every_canonical_tool_name_and_rejects_unknown_names() {
+    let tools = [
+        GitVaneTool::RepositoryStatus,
+        GitVaneTool::CommitDiff,
+        GitVaneTool::ReviewSuggestionDraft,
+        GitVaneTool::CommitProposal,
+        GitVaneTool::ConflictProposal,
+    ];
+    let variants = enum_variants("GitVaneTool");
+    assert!(!variants.is_empty());
+    assert_eq!(variants.len(), tools.len());
+    let policy = McpPolicy {
+        default_decision: McpDecision::Deny,
+        entries: tools
+            .iter()
+            .map(|tool| McpPolicyEntry {
+                server: "gitvane".to_owned(),
+                tool: tool.wire_name().to_owned(),
+                decision: McpDecision::Allow,
+            })
+            .collect(),
+    };
+    for tool in tools {
+        assert!(policy.permits("gitvane", tool.wire_name()));
+    }
+    assert!(!policy.permits("gitvane", "unknown_tool"));
 }
 
 fn call_record() -> Value {

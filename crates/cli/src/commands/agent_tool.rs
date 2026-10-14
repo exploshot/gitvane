@@ -4,7 +4,9 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::{Subcommand, ValueEnum};
-use gitvane_core::agent_tooling::{SharedToolingService, tooling_service};
+use gitvane_core::agent_tooling::{
+    SharedToolingService, redact_agent_tooling_error, tooling_service,
+};
 use serde::Serialize;
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
@@ -196,14 +198,8 @@ fn parse_tools(value: &str) -> Result<Vec<GitVaneTool>, Failure> {
     Ok(tools)
 }
 
-fn safe_error(error: Error) -> Failure {
-    match error {
-        Error::AgentTooling { .. }
-        | Error::RepositoryNotInSession { .. }
-        | Error::RepositoryPathUnavailable { .. }
-        | Error::RepositoryNotFound { .. } => error.into(),
-        _ => Error::AgentTooling { reason: AgentToolingRejection::Denied }.into(),
-    }
+pub fn safe_error(error: Error) -> Failure {
+    redact_agent_tooling_error(error).into()
 }
 
 fn output<T: Serialize>(command: &'static str, value: &T, text: String) -> Result<Output, Failure> {

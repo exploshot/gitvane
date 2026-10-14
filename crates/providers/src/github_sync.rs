@@ -9,7 +9,7 @@ use shared_types::{
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome},
-    identity::{AccountScope, Deployment, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
+    identity::{AccountScope, RemoteRepositoryId, RepositoryIdentity},
     sync::{
         FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
         PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
@@ -20,7 +20,7 @@ use crate::contract::{
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
 use crate::github::GithubAdapter;
-use crate::transport::{GitHubSyncRequest, is_cloud_github_api};
+use crate::transport::GitHubSyncRequest;
 use crate::wire;
 
 const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
@@ -37,14 +37,8 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         cursor: PullRequestSyncCursor,
     ) -> Result<CapabilityOutcome<PullRequestSyncPage>> {
-        if self.scope().instance().kind() != ProviderKind::GitHub {
-            return Err(wire::rejected("provider kind"));
-        }
-        if self.scope().instance().deployment() != Deployment::Cloud {
+        if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
-        }
-        if !is_cloud_github_api(self.scope().instance().origin()) {
-            return Err(Error::Validation { reason: UNSUPPORTED_CLOUD_ORIGIN.to_owned() });
         }
         cursor.verify(self.scope(), repository.remote_id())?;
         self.repository_path(repository).await?;

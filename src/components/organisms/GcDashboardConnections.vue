@@ -10,7 +10,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { isPrInboxChangedEvent, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
@@ -19,32 +19,24 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { DASHBOARD_PR_ALL_ID, DASHBOARD_PR_BUCKETS, DASHBOARD_PR_COPY as copy } from '@/constants/dashboardPullRequests'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
-import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { useProvidersStore } from '@/stores/providers'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
-import { useMessagesStore } from '@/stores/messages'
 import type { PrInboxBucket, PrInboxPage } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{ bucket?: PrInboxBucket | null }>(), { bucket: null })
 const emit = defineEmits<{ 'update:bucket': [bucket: PrInboxBucket | null] }>()
 const providers = useProvidersStore()
-const store = useDashboardPullRequestsStore()
 const inbox = usePullRequestInboxStore()
+const store = inbox
 const shell = useShellStore()
 const { accounts } = storeToRefs(providers)
-const { pages, loading, syncing, error, syncError } = storeToRefs(store)
-const messages = useMessagesStore()
+const { dashboardPages: pages, dashboardLoading: loading, dashboardSyncing: syncing,
+  dashboardError: error, dashboardSyncError: syncError } = storeToRefs(store)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
-  subject: () => copy.loading, failure: () => error.value })
+  subject: () => copy.loading })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => syncing.value,
-  subject: () => copy.refreshing, failure: () => syncError.value })
-watch(syncError, failure => {
-  if (failure && !messages.items.some(item => item.detail === failure)) messages.add({
-    key: `dashboard-pr:sync:${failure}`, severity: 'error', source: copy.title,
-    text: copy.refreshFailed, detail: failure,
-  })
-})
+  subject: () => copy.refreshing })
 const accountKey = computed(() => JSON.stringify(accounts.value.map(account => [account.connectionId, account.login])))
 const groups = computed(() => DASHBOARD_PR_BUCKETS.filter(bucket => props.bucket === null || props.bucket === bucket).map(bucket => ({ bucket, page: pages.value[bucket], notice: pageNotice(pages.value[bucket], bucket) })))
 const filterTabs = [
@@ -82,7 +74,7 @@ function updatedLabel(timestamp: number | null): string | null {
   return copy.updated(relativeShort(timestamp, Date.now()))
 }
 
-watch(accountKey, key => { void store.initialize(key) }, { immediate: true })
+watch(accountKey, key => { void store.initializeDashboard(key) }, { immediate: true })
 watch(() => props.bucket, async bucket => {
   if (bucket === null) return
   await nextTick()
@@ -95,24 +87,23 @@ onMounted(() => {
   if (!isTauri()) return
   void listen<unknown>(PR_INBOX_CHANGED_EVENT, event => {
     if (!alive) return
-    if (!isPrInboxChangedEvent(event.payload)) { store.eventError = copy.invalidEvent; return }
-    store.eventError = null
-    void store.load()
+    if (!isPrInboxChangedEvent(event.payload)) { store.reportDashboardEventError(copy.invalidEvent); return }
+    void store.loadDashboard()
   }).then(stop => {
     if (!alive) { stop(); return }
     unlisten = stop
   }).catch(() => {
-    if (alive) store.eventError = copy.eventsUnavailable
+    if (alive) store.reportDashboardEventError(copy.eventsUnavailable)
   })
 })
 onBeforeUnmount(() => { alive = false; unlisten?.() })
 </script>
 
 <template>
-  <GcIsland data-connection-id="reviews" data-connection-actionable="true" class="dashboard-pr-card">
+  <GcSurface variant="island" data-connection-id="reviews" data-connection-actionable="true" class="dashboard-pr-card">
     <div class="dashboard-pr-toolbar flex items-center justify-between gap-gc-12 px-gc-16 py-gc-12">
       <GcSectionHeader variant="panel" :title="copy.title" icon="pullRequests" />
-      <GcButton variant="ghost" size="row" class="dashboard-pr-refresh gap-gc-6" :disabled="loading || syncing" :aria-label="copy.refresh" @click="store.refresh()">
+      <GcButton variant="ghost" size="row" class="dashboard-pr-refresh gap-gc-6" :disabled="loading || syncing" :aria-label="copy.refresh" @click="store.refreshDashboard()">
         <GcIcon name="spinner" size="branch" class="dashboard-pr-spinner" :class="{ 'dashboard-pr-spinner-active': loading || syncing }" />
         <span class="dashboard-pr-refresh-label" aria-hidden="true">{{ copy.refresh }}</span>
       </GcButton>
@@ -152,7 +143,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
     <div class="dashboard-pr-footer px-gc-16 py-gc-12">
       <GcButton size="textStrong" variant="accent" type="button" @click="openReviews">{{ copy.viewAll }}</GcButton>
     </div>
-  </GcIsland>
+  </GcSurface>
 </template>
 
 <style scoped>

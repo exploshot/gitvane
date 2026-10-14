@@ -1,6 +1,6 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, shallowRef } from 'vue'
+import { defineComponent, shallowRef, watch } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
@@ -171,6 +171,38 @@ describe('omitted diff context', () => {
     expect(state.gaps.value[0]!.count).toBe(0)
     expect(state.gaps.value[1]).toMatchObject({ oldStart: added ? 1 : 3, newStart: added ? 3 : 1, count: 3 })
     expect(state.unavailableReason.value).toBeNull()
+  })
+
+  it('marks a context job submitted only after the context IPC promise resolves', async () => {
+    const pending = deferred()
+    getDiffContext.mockReturnValueOnce(pending.promise)
+    const { state } = setup()
+    const transitions: boolean[] = []
+    const stop = watch(() => state.gaps.value[1]?.submitted === true, value => { transitions.push(value) }, { flush: 'sync' })
+    const request = state.expand(1, 'down')
+    await vi.waitFor(() => expect(getDiffContext).toHaveBeenCalledOnce())
+    expect(state.gaps.value[1]?.loading).toBe(true)
+    expect(state.gaps.value[1]?.submitted).toBe(false)
+    expect(transitions).not.toContain(true)
+    pending.resolve({ status: 'ok', data: lines(34, 35, 20) })
+    await request
+    expect(transitions).toContain(true)
+    stop()
+  })
+
+  it('clears the submitted flag while a later expansion of the same gap is pending', async () => {
+    getDiffContext.mockResolvedValueOnce({ status: 'ok', data: lines(34, 35, 20) })
+    const { state } = setup()
+    await state.expand(1, 'down')
+    expect(state.gaps.value[1]?.submitted).toBe(true)
+    const pending = deferred()
+    getDiffContext.mockReturnValueOnce(pending.promise)
+    const request = state.expand(1, 'down')
+    await vi.waitFor(() => expect(getDiffContext).toHaveBeenCalledTimes(2))
+    expect(state.gaps.value[1]).toMatchObject({ loading: true, submitted: false })
+    pending.resolve({ status: 'ok', data: lines(54, 55, 20) })
+    await request
+    expect(state.gaps.value[1]?.submitted).toBe(true)
   })
 
   it('serializes requests per gap while permitting independent gaps to load', async () => {

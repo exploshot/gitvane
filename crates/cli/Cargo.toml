@@ -38,6 +38,7 @@ tokio = { workspace = true, features = ["net", "io-std", "io-util", "signal", "s
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+providers = { workspace = true, features = ["test-support"] }
 daemon-binding = { path = "../daemon-binding", features = ["test-support"] }
 diesel = { workspace = true }
 flate2 = { workspace = true }

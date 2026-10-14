@@ -30,7 +30,7 @@ const commands = vi.hoisted(() => ({
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   listAgentWorktreeLeases: vi.fn(), breakAgentWorktreeLease: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers() })
@@ -813,7 +813,7 @@ describe('GcWorktreeManager', () => {
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(linked.path, linkedBranch))
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.text === WORKTREE_COPY.branchSurvives(linked.path, linkedBranch))).toHaveLength(1)
     expect(partial?.count).toBe(1)
     expect(partial?.text).toContain(linked.path)
     expect(partial?.detail).toContain(branchSurvivesFailure.message)

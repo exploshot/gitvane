@@ -1,7 +1,14 @@
 use serde::{Deserialize, Serialize};
+use shared_errors::{Error, Result};
 use specta::Type;
+use url::Url;
 
 pub const MAX_REPOSITORY_ISSUE_PREFIXES: usize = 16;
+const TRACKER_CONNECTION_ID_LIMIT: usize = 64;
+const TRACKER_CONNECTION_LABEL_LIMIT: usize = 128;
+const TRACKER_CONNECTION_URL_LIMIT: usize = 2048;
+const JIRA_CLOUD_HOST_SUFFIX: &str = ".atlassian.net";
+const INVALID_TRACKER_CONNECTION: &str = "invalid issue tracker connection";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +33,63 @@ pub struct TrackerConnection {
     pub label: String,
     #[serde(default)]
     pub source: TrackerSource,
+}
+
+pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<Url> {
+    let id = &connection.connection_id;
+    if id.is_empty()
+        || id.len() > TRACKER_CONNECTION_ID_LIMIT
+        || !id.bytes().next().is_some_and(|byte| byte.is_ascii_alphanumeric())
+        || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+        || connection.label.is_empty()
+        || connection.label.len() > TRACKER_CONNECTION_LABEL_LIMIT
+        || connection.label.trim() != connection.label
+        || connection.label.chars().any(char::is_control)
+    {
+        return Err(invalid_tracker_connection());
+    }
+    let raw = &connection.base_url;
+    if raw.is_empty()
+        || raw.chars().any(|character| character.is_control() || character.is_whitespace())
+        || raw.contains(['\\', '%'])
+    {
+        return Err(invalid_tracker_connection());
+    }
+    let mut base = Url::parse(raw).map_err(|_| invalid_tracker_connection())?;
+    if base.scheme() != "https"
+        || base.host_str().is_none()
+        || !base.username().is_empty()
+        || base.password().is_some()
+        || base.query().is_some()
+        || base.fragment().is_some()
+    {
+        return Err(invalid_tracker_connection());
+    }
+    let authority_end = raw.find("://").ok_or_else(invalid_tracker_connection)? + 3;
+    let path = match raw[authority_end..].find('/') {
+        Some(offset) => &raw[authority_end + offset..],
+        None => "",
+    };
+    if path.split('/').any(|segment| matches!(segment, "." | ".."))
+        || path.contains("//")
+        || !path.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte))
+    {
+        return Err(invalid_tracker_connection());
+    }
+    if !base.path().ends_with('/') {
+        base.set_path(&format!("{}/", base.path()));
+    }
+    if base.as_str().len() > TRACKER_CONNECTION_URL_LIMIT
+        || connection.source == TrackerSource::Jira
+            && !base.host_str().is_some_and(|host| host.ends_with(JIRA_CLOUD_HOST_SUFFIX))
+    {
+        return Err(invalid_tracker_connection());
+    }
+    Ok(base)
+}
+
+fn invalid_tracker_connection() -> Error {
+    Error::Validation { reason: INVALID_TRACKER_CONNECTION.to_owned() }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

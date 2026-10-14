@@ -47,6 +47,7 @@ pub mod preview_configuration;
 pub mod preview_mapping;
 pub mod pull_request_inbox_sweep;
 pub mod reads;
+pub mod recent_repositories;
 pub mod remote_codec;
 pub mod remote_watch;
 pub mod repository_lease_admin;
@@ -59,6 +60,7 @@ pub mod stack_mutation;
 pub mod structural_helper;
 pub mod subproject_path;
 pub mod transport;
+pub mod unix_millis;
 pub mod workdir_files;
 pub mod worker_control;
 

@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
@@ -9,7 +10,7 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
-import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
+import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT } from '@/constants/reviewDrafts'
 import { UI_LOCALE } from '@/constants/locale'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
@@ -55,9 +56,20 @@ describe('GcReviewHeader', () => {
   it('shows the draft save time in a compact status chip', () => {
     const savedAt = 1_700_000_000
     const wrapper = mount(GcReviewHeader, { props: { detail, draftNotice: REVIEW_DRAFT_COPY.persisted, draftSavedAt: savedAt } })
-    const expectedTime = new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(savedAt * REVIEW_DRAFT_TIMESTAMP_MS))
+    const expectedTime = new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(savedAt * MILLISECONDS_PER_SECOND))
     expect(wrapper.get('.review-autosave-badge').text()).toBe(REVIEW_DRAFT_COPY.savedAt(expectedTime))
     expect(wrapper.get('.review-autosave-badge').attributes('title')).toBe(REVIEW_DRAFT_COPY.persisted)
+  })
+
+  it('shows the tab title, number, and repository before provider details load', () => {
+    const wrapper = mount(GcReviewHeader, { props: {
+      context: { connectionId: 'github|account', remoteId: 'repository', fullPath: 'owner/repository', number: 7 },
+      fallbackTitle: '#7 Review title',
+    } })
+
+    expect(wrapper.get('.review-number').text()).toBe('#7')
+    expect(wrapper.get('.review-title-text').text()).toBe('Review title')
+    expect(wrapper.get('.review-meta').text()).toBe('owner/repository')
   })
 
   it('keeps provider review actions in one header group and one overflow menu', async () => {

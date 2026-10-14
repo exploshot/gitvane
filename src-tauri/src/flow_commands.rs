@@ -10,7 +10,10 @@ use shared_types::flow::{
 use tauri::{AppHandle, Runtime, State};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::flow_live::LiveFlowRunner;
-use workspace_runtime::flow_service::{FlowService, reconcile_execution, reconcile_running};
+use workspace_runtime::flow_service::{
+    FlowService, get_flow_execution_for_run as lookup_flow_execution_for_run,
+    list_flow_executions as list_flow_executions_shared, reconcile_execution,
+};
 use workspace_runtime::flows;
 use workspace_runtime::local_checks::LocalCheckGuest;
 
@@ -121,8 +124,7 @@ pub async fn list_flow_executions(
     store: State<'_, Arc<store::SqlStore>>,
     flow_id: String,
 ) -> Result<Vec<FlowExecution>, IpcError> {
-    reconcile_running(store.as_ref()).await?;
-    store.list_flow_executions(flow_id).await.map_err(IpcError::from)
+    list_flow_executions_shared(store.as_ref(), flow_id).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -140,13 +142,7 @@ pub async fn get_flow_execution_for_run(
     store: State<'_, Arc<store::SqlStore>>,
     run_id: String,
 ) -> Result<Option<FlowExecution>, IpcError> {
-    match store.get_flow_execution_for_run(run_id).await? {
-        Some(execution) => reconcile_execution(store.as_ref(), execution.id)
-            .await
-            .map(Some)
-            .map_err(IpcError::from),
-        None => Ok(None),
-    }
+    lookup_flow_execution_for_run(store.as_ref(), run_id).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

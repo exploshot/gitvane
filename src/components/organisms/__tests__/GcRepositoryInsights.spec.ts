@@ -2,6 +2,7 @@ import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
@@ -13,7 +14,7 @@ import {
   INSIGHTS_SECONDS_PER_MINUTE, INSIGHTS_WEEKDAYS,
 } from '@/constants/repositoryInsights'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getRepositoryActivity: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getRepositoryActivity: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
@@ -67,6 +68,7 @@ describe('repository insights', () => {
   })
 
   it('keeps commit charts available while line statistics build', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: {
       ...activity(), isComplete: false, countsComplete: true, lineIndexedCount: 0, linesComplete: false,
       calendar: [{ day: today, commits: 1, additions: 0, deletions: 0 }],
@@ -74,15 +76,99 @@ describe('repository insights', () => {
     } })
     const wrapper = mountInsights()
     await flushPromises()
-    expect(wrapper.text()).toContain('Building line statistics')
+    expect(wrapper.text()).not.toContain('Building')
+    expect(wrapper.text()).not.toContain('Updating the selected range')
     expect(wrapper.findAll('section[aria-label="Contribution calendar"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
-    expect(wrapper.get('section[aria-label="Largest commits"]').text()).not.toContain('No commits in this date range.')
+    expect(wrapper.find('section[aria-label="Largest commits"]').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
+    await flushPromises()
+    expect(wrapper.find('section[aria-label="Largest commits"]').exists()).toBe(true)
+  })
+  it('keeps the Background jobs task active across partial ready polls', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pinia = createPinia()
+    commands.getRepositoryActivity
+      .mockResolvedValueOnce({ status: 'ok', data: { ...activity(), isComplete: false } })
+      .mockResolvedValueOnce({ status: 'ok', data: activity() })
+    const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ kind: 'refresh', repoPath: '/repo', identityKey: null, outcome: null })
+    const taskId = tasks.tasks[0]?.id
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.id).toBe(taskId)
+    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+    wrapper.unmount()
+  })
+  it('withholds count charts until activity counts are complete', async () => {
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: {
+      ...activity(), isComplete: false, countsComplete: false, lineIndexedCount: 0,
+      linesComplete: false, calendar: [], punchCard: [], volume: [], largest: [],
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('.insights-stats').exists()).toBe(false)
+    expect(wrapper.find('section[aria-label="Contribution calendar"]').exists()).toBe(false)
+    expect(wrapper.find('section[aria-label="Commit times (UTC)"]').exists()).toBe(false)
+    expect(wrapper.find('section[aria-label="Commit volume"]').exists()).toBe(false)
+  })
+  it('tracks query refresh in Background jobs with repository identity and completion', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pinia = createPinia()
+    commands.getRepositoryActivity
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })
+      .mockResolvedValue({ status: 'ok', data: activity() })
+    const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
+    await flushPromises()
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toMatchObject([{ kind: 'refresh', repoPath: '/repo', identityKey: null, outcome: null }])
+    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+    wrapper.unmount()
+  })
+  it('reports query refresh failure to Background jobs and the message centre', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pinia = createPinia()
+    commands.getRepositoryActivity
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'validation', message: 'Invalid history token' } })
+    const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
+    await flushPromises()
+    expect(useBackgroundTasksStore(pinia).failures).toMatchObject([
+      { kind: 'refresh', repoPath: '/repo', message: 'Invalid history token' },
+    ])
+    expect(useMessagesStore(pinia).items).toMatchObject([
+      { severity: 'error', text: 'validation: Invalid history token' },
+    ])
+    wrapper.unmount()
+  })
+  it('tracks a pending filter query and reports its failure', async () => {
+    const pinia = createPinia()
+    const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
+    await flushPromises()
+    let finish: ((value: unknown) => void) | undefined
+    commands.getRepositoryActivity.mockImplementationOnce(() => new Promise<unknown>(resolve => { finish = resolve }))
+    await wrapper.get('[data-ui="insights.from"]').setValue(new Date((today - 1) * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toMatchObject([{ kind: 'refresh', repoPath: '/repo', identityKey: null, outcome: null }])
+    finish?.({ status: 'error', error: { code: 'validation', message: 'Invalid history token' } })
+    await flushPromises()
+    expect(tasks.failures).toMatchObject([
+      { kind: 'refresh', repoPath: '/repo', message: 'Invalid history token' },
+    ])
+    expect(useMessagesStore(pinia).items).toMatchObject([
+      { severity: 'error', text: 'validation: Invalid history token' },
+    ])
+    wrapper.unmount()
   })
   it('polls activity building after history is complete and renders the ready cache', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: {
-      snapshot: 'snapshot', indexedCount: 1, isComplete: true, totalCount: 1,
-    } })
     commands.getRepositoryActivity
       .mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })
       .mockResolvedValue({ status: 'ok', data: activity() })
@@ -218,38 +304,6 @@ describe('repository insights', () => {
     expect(wrapper.text()).not.toContain('No commits in this date range.')
   })
 
-  it('preserves a typed progress failure instead of reporting repository loss', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })
-    commands.getCommitIndexProgress.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'validation', message: 'Invalid history token',
-    } })
-    const wrapper = mountInsights()
-    await flushPromises()
-    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
-    await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('validation: Invalid history token')
-    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
-    expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(1)
-  })
-
-  it('drops an older progress failure after a newer activity query completes', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })
-    let resolveProgress: (value: unknown) => void = () => {}
-    commands.getCommitIndexProgress.mockReturnValueOnce(new Promise(resolve => { resolveProgress = resolve }))
-    const wrapper = mountInsights()
-    await flushPromises()
-    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
-    await wrapper.get('[data-ui="insights.from"]').setValue(new Date(today * INSIGHTS_DAY_MS).toISOString().slice(0, 10))
-    await flushPromises()
-    resolveProgress({ status: 'error', error: { code: 'validation', message: 'Old progress failed' } })
-    await flushPromises()
-    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
-    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
-    expect(wrapper.findAll('section[aria-label="Contribution calendar"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
-  })
-
   it('drops an older index status after another repository becomes ready', async () => {
     let resolveOld: (value: unknown) => void = () => {}
     commands.getCommitIndexStatus.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
@@ -328,7 +382,8 @@ describe('repository insights', () => {
   })
 
   it('keeps the previous range visible while a new range waits for activity', async () => {
-    const wrapper = mountInsights()
+    const pinia = createPinia()
+    const wrapper = mount(GcRepositoryInsights, { props: { repoPath: '/repo' }, global: { plugins: [pinia] } })
     await flushPromises()
     await wrapper.get('.insights-presets button:first-child').trigger('click')
     await flushPromises()
@@ -337,10 +392,13 @@ describe('repository insights', () => {
     await wrapper.get('.insights-presets button:nth-child(2)').trigger('click')
     expect(wrapper.find('[data-ui="insights.loading"]').exists()).toBe(false)
     expect(wrapper.get('.insights-stats').text()).toContain('Total commits1')
-    expect(wrapper.get('[role="status"]').text()).toContain('Updating the selected range')
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.tasks).toMatchObject([{ kind: 'refresh', repoPath: '/repo' }])
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('.insights-presets [aria-selected="true"]')).toHaveLength(1)
     resolveRange({ status: 'ok', data: activity() })
     await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 

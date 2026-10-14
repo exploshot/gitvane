@@ -3,11 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::Error;
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest, JobId,
-    ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,
-    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
-    LocalPullRequestListOutcome, LocalPullRequestOpenOutcome, LocalPullRequestProjection,
-    LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestSource,
-    LocalPullRequestState, LocalRepositoryIdentity, OpenLocalPullRequestRequest,
+    ListLocalPullRequestsRequest, LocalPullRequestAdvanceOutcome, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestListOutcome,
+    LocalPullRequestOpenOutcome, LocalPullRequestProjection, LocalPullRequestReadRefusal,
+    LocalPullRequestRecord, LocalRepositoryIdentity, OpenLocalPullRequestRequest,
     ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
 };
 use tauri::Window;
@@ -80,32 +79,6 @@ impl LocalPullRequestProjectionWriter for store::SqlStore {
     }
 }
 
-fn source(source: LocalPullRequestSource) -> String {
-    match source {
-        LocalPullRequestSource::Commit { oid } => oid.as_str().to_owned(),
-        LocalPullRequestSource::Branch { name } => name,
-    }
-}
-
-fn local_pull_request_record(
-    identity: LocalRepositoryIdentity,
-    value: git_engine::LocalPullRequest,
-) -> LocalPullRequestRecord {
-    LocalPullRequestRecord {
-        repository_identity: identity,
-        id: LocalPullRequestId::new(value.id.as_str()),
-        title: value.title,
-        state: match value.state {
-            git_engine::LocalPullRequestState::Open => LocalPullRequestState::Open,
-            git_engine::LocalPullRequestState::Merged => LocalPullRequestState::Closed,
-        },
-        base_oid: LocalCommitOid::new(value.base_oid),
-        head_oid: LocalCommitOid::new(value.head_oid),
-        revision: value.revision,
-        revision_oid: shared_types::LocalPullRequestRevisionOid::new(value.revision_oid),
-    }
-}
-
 fn read_refusal(value: git_engine::LocalPullRequestReadRefusal) -> LocalPullRequestReadRefusal {
     match value {
         git_engine::LocalPullRequestReadRefusal::NamespaceLimit { observed_at_least, max } => {
@@ -156,8 +129,8 @@ fn create_local_pull_request_impl(
     let engine = git_engine::CreateLocalPullRequestRequest {
         id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
         title: request.title,
-        base: source(request.base),
-        head: source(request.head),
+        base: workspace_runtime::local_review_quality::source(request.base),
+        head: workspace_runtime::local_review_quality::source(request.head),
     };
     match git_engine::create_local_pull_request(
         path,
@@ -165,7 +138,7 @@ fn create_local_pull_request_impl(
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )? {
         git_engine::CreateLocalPullRequestOutcome::Created(value) => {
-            let record = local_pull_request_record(identity, value);
+            let record = workspace_runtime::local_review_quality::record(identity, &value);
             let projection = publish(writer, record.clone())?;
             Ok(LocalPullRequestCreateOutcome::Created { record, projection })
         }
@@ -209,7 +182,7 @@ fn open_local_pull_request_impl(
     let projected_before_open = writer.get(identity.clone(), request.id.clone())?;
     match git_engine::open_local_pull_request(path, &id)? {
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
-            let record = local_pull_request_record(identity, value);
+            let record = workspace_runtime::local_review_quality::record(identity, &value);
             reconcile(writer, record.clone(), projected_before_open)?;
             Ok(LocalPullRequestOpenOutcome::Found { record })
         }
@@ -239,7 +212,9 @@ fn list_local_pull_requests_impl(
         git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
             let records = values
                 .into_iter()
-                .map(|value| local_pull_request_record(identity.clone(), value))
+                .map(|value| {
+                    workspace_runtime::local_review_quality::record(identity.clone(), &value)
+                })
                 .collect::<Vec<_>>();
             for record in &records {
                 let expected = projected_by_id.get(record.id.as_str()).copied().cloned();

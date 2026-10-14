@@ -107,13 +107,21 @@ const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} -- env HOME=${RUST_TEST_H
 const CARGO_TARGET_TMP_PATH = `${CARGO_TARGET_PATH}/tmp`
 const GNU_RUST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
+const ROOT_OWNERSHIP_EXPECTED_TEST_COUNT = '1'
 const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'store_integration', '--', `sql_permissions::${ROOT_OWNERSHIP_TEST}`, '--exact']
+const STORE_PACKAGE = 'store'
+const STORE_INTEGRATION_TEST = 'store_integration'
+const STORE_PERMISSION_TEST_PREFIX = 'sql_permissions::'
 const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
 const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--', `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}`, '--exact']
 const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST]
 const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['crates/store/src/schema.rs', 'crates/workspace-runtime/src/preview_react_adapter.js', 'crates/workspace-runtime/src/vue_preview_adapter.js', 'crates/agents/src/microvm/preview_svelte_adapter.js', 'crates/agents/src/microvm/preview_svelte_plugin.mjs', 'crates/shared-types/src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
+const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
+const VITEST_FAILURE_REPORT = '/tmp/vitest-results.json'
+const VITEST_OUTPUT_LOG = '/tmp/vitest-output.log'
+const VITEST_OUTPUT_TAIL_LINES = 80
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
 const ESLINT_SOURCE_IGNORE = ['vendor/**', 'dist/**', 'docs/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', 'tools/tauri-mcp/**', '.claude/**', 'crates/**']
 const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
@@ -182,6 +190,7 @@ const E2E_FIXTURE_PACKAGE = 'git-engine'
 const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_POPULATION_HEADERS = 'headers'
+const LANE_POPULATION_EXPECTED_TEST_COUNT = 'expected-test-count'
 const LANE_POPULATION_GATED = 'gated'
 const LANE_POPULATION_PLATFORM = 'platform'
 const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
@@ -856,7 +865,6 @@ export class Ci {
 
   private async testBody(source: Directory): Promise<string> {
     return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS]))
       .withExec([...LANE_POPULATION, 'consolidated'])
       .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
@@ -880,8 +888,17 @@ export class Ci {
     testTarget: string,
     filter: string = '',
   ): Promise<string> {
-    const filterArgs = filter.length === 0 ? [] : ['--', filter]
-    return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
+    const rootOwnershipTest = packageName === STORE_PACKAGE && testTarget === STORE_INTEGRATION_TEST
+    const filterArgs = rootOwnershipTest
+      ? ['--', ...(filter.length === 0 ? [] : [filter]), '--skip', `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}`]
+      : filter.length === 0 ? [] : ['--', filter]
+    let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
+    if (rootOwnershipTest) {
+      container = container.withExec([...LANE_POPULATION, LANE_POPULATION_EXPECTED_TEST_COUNT, ROOT_OWNERSHIP_EXPECTED_TEST_COUNT, ...ROOT_OWNERSHIP_TEST_ARGS])
+    }
+    return this.rustTestContainer(container)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
+      .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs])
       .stdout()
   }
@@ -939,12 +956,12 @@ export class Ci {
   }
 
   private async storeSqlTestsBody(source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store',
         '--test', 'store_integration', '--no-fail-fast', '--',
         'sql_schema::', 'sql_pull_request_sync::', 'sql_migrations::',
         'sql_roundtrip::', 'sql_types::', 'sql_permissions::',
-        'sql_worker::', 'sql_backup::', 'sql_invariants::',
+        'sql_worker::', 'sql_backup::', 'sql_invariants::', '--skip', ROOT_OWNERSHIP_TEST,
         'sql_schema_conformance::', 'sql_review_analysis::',
         'sql_migration_review_analysis::'])
       .stdout()
@@ -1224,7 +1241,7 @@ export class Ci {
         .withWorkdir('/src'),
       runId,
     )
-      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs', 'ci/tests/vitest-failure-summary.test.mjs'])
       .withExec(['node', '--test', 'tools/e2e/tests/test_indexed_history_scale.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
       .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])
@@ -1299,8 +1316,7 @@ export class Ci {
         .withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', CARGO_REAL_ACCEPTANCE])
-      rust = rust.withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
-        .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
+      rust = rust.withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
       rust = this.rustTestContainer(rust)
         .withExec([...LANE_POPULATION, 'consolidated'])
         .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
@@ -1415,8 +1431,9 @@ export class Ci {
   private async vitestBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     return this.withLaneRunId(this.frontendContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
       .withDirectory('/src', dag.directory().withDirectory('/', source, { include: FRONTEND_TEST_SOURCE }))
+      .withFile(`/src/${VITEST_FAILURE_SUMMARY}`, source.file(VITEST_FAILURE_SUMMARY))
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['pnpm', 'test'])
+      .withExec(['sh', '-c', `pnpm test --reporter=default --reporter=json --outputFile=${VITEST_FAILURE_REPORT} >${VITEST_OUTPUT_LOG} 2>&1; vitest_status=$?; node ${VITEST_FAILURE_SUMMARY} ${VITEST_FAILURE_REPORT}; summary_status=$?; if [ "$summary_status" -ne 0 ]; then tail -n ${VITEST_OUTPUT_TAIL_LINES} ${VITEST_OUTPUT_LOG}; exit "$summary_status"; fi; exit "$vitest_status"`])
       .stdout()
   }
 

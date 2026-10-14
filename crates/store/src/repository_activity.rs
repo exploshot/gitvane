@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
 
-use bincode::Options;
 use redb::{Database, ReadableTable, WriteTransaction};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -367,23 +366,17 @@ where
 }
 
 fn encode<T: Serialize>(value: &T, limit: u64) -> Result<Vec<u8>, Error> {
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(limit)
-        .serialize(value)
-        .map_err(failure)
+    crate::bounded_record_codec::encode(value, limit, OPERATION, SUBJECT)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limit: u64) -> Result<T, Error> {
-    if bytes.len() as u64 > limit {
-        return Err(failure("activity cache record exceeds decode budget"));
-    }
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(limit)
-        .reject_trailing_bytes()
-        .deserialize(bytes)
-        .map_err(failure)
+    crate::bounded_record_codec::decode(
+        bytes,
+        limit,
+        OPERATION,
+        SUBJECT,
+        "activity cache record exceeds decode budget",
+    )
 }
 
 fn day_key(day: i64) -> u64 {

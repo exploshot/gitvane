@@ -69,6 +69,8 @@ pub use ssh_connect::{
 
 mod ssh_capture;
 mod ssh_invocation;
+#[cfg(feature = "test-support")]
+pub use ssh_invocation::{SshInvocationError as TestSshInvocationError, validate_identity};
 mod ssh_spawn;
 
 mod ssh_destination;

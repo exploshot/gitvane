@@ -7,18 +7,21 @@ use shared_types::{
 };
 
 use crate::contract::{
+    account::verify_account as verify_account_value,
     capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
+    description::{
+        DescriptionUpdate, prepare_description, update_description as update_description_workflow,
+    },
     dto::*,
     identity::*,
     time::Timestamp,
 };
-use crate::token_scope::account_mismatch;
 use crate::transport::{
     ApiClient, GuardedPage, MISSING_NATIVE_STACK,
     diagnostics::ConnectionFailure,
     pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
 };
-use crate::wire;
+use crate::{transport::is_cloud_github_api, wire};
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
@@ -66,6 +69,23 @@ fn uncertain_stack_readback<T>(error: &Error) -> WriteOutcome<T> {
 }
 
 impl GithubAdapter {
+    pub(crate) fn cloud_change_request_sync_available(
+        &self,
+        unsupported_origin_reason: &str,
+    ) -> Result<bool> {
+        let instance = self.scope().instance();
+        if instance.kind() != ProviderKind::GitHub {
+            return Err(wire::rejected("provider kind"));
+        }
+        if instance.deployment() != Deployment::Cloud {
+            return Ok(false);
+        }
+        if !is_cloud_github_api(instance.origin()) {
+            return Err(Error::Validation { reason: unsupported_origin_reason.to_owned() });
+        }
+        Ok(true)
+    }
+
     pub fn new(client: ApiClient) -> Result<Self> {
         if client.scope().instance().kind() != ProviderKind::GitHub {
             return Err(wire::rejected("provider kind"));
@@ -164,11 +184,7 @@ impl GithubAdapter {
 
     pub async fn verify_account(&self) -> Result<AccountId> {
         let value = self.client.get(&["user"]).await?;
-        let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
-        if &account != self.scope().account() {
-            return Err(account_mismatch(self.scope().instance().kind()));
-        }
-        Ok(account)
+        verify_account_value(&value, self.scope())
     }
 
     // see NGG-359: refusals are typed outcomes, transport failures are errors.
@@ -754,31 +770,36 @@ impl GithubAdapter {
         expected_body: &str,
         body: &str,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
-        let body = validate_outgoing_description(body)?;
-        let current = self.change_request(repository, number).await?;
-        if current.head_oid != expected_head {
-            return Err(wire::rejected("review head changed"));
-        }
-        if current.body != expected_body {
-            return Err(description_body_stale(number, self.scope().instance().kind().label()));
-        }
+        let (expected_head, body) = prepare_description(expected_head, body)?;
         let mut path = self.repository_path(repository).await?;
-        path.extend(["pulls".into(), positive_number(number)?]);
-        let outcome = self.client.patch(&borrow_path(&path), json!({ "body": body })).await?;
-        let (_written, fault) = match outcome.into_parts() {
-            Ok(parts) => parts,
-            Err(uncertain) => return Ok(uncertain),
-        };
-        let verified = self.change_request(repository, number).await?;
-        confirm_description(
-            verified,
-            &expected_head,
-            &body,
-            number,
-            fault,
-            self.scope().instance().kind().label(),
+        let number_path = positive_number(number)?;
+        path.extend(["pulls".into(), number_path]);
+        let current = parse_change_request(
+            &self.client.get(&borrow_path(&path)).await?,
+            self.scope().instance(),
+            repository.remote_id(),
+        )?;
+        if current.number != number {
+            return Err(wire::rejected("pull request number"));
+        }
+        let provider = self.scope().instance().kind().label();
+        update_description_workflow(
+            current,
+            DescriptionUpdate {
+                expected_head: &expected_head,
+                expected_body,
+                body: &body,
+                number,
+                provider,
+            },
+            move |body| async move {
+                let mut path = self.repository_path(repository).await?;
+                path.extend(["pulls".into(), positive_number(number)?]);
+                self.client.patch(&borrow_path(&path), json!({ "body": body })).await
+            },
+            move || async move { self.change_request(repository, number).await },
         )
+        .await
     }
 
     // see NGG-377: capability probe (404/422 on GET /stacks means unavailable).
@@ -1028,61 +1049,6 @@ const NATIVE_STACK_READBACK_MISMATCH: &str =
     "the provider confirmed the native stack write but the read-back does not match";
 const NATIVE_STACK_PAGE_LIMIT_EXCEEDED: &str =
     "the provider native stack list exceeded the observation page limit";
-const DESCRIPTION_READBACK_MISMATCH: &str =
-    "the provider confirmed the description update but the read-back body does not match";
-const DESCRIPTION_HEAD_MOVED: &str =
-    "the head moved during description update: the read-back head no longer matches expected_head";
-const DESCRIPTION_BODY_STALE: &str =
-    "the description changed since it was last read: refresh before writing";
-
-// see NGG-378: shared by GitLab's PUT-based description update.
-pub(crate) fn validate_outgoing_description(body: &str) -> Result<String> {
-    let checked = wire::outgoing_prose(body, "body")?;
-    crate::stack_markers::assert_markers_well_formed(&checked)?;
-    Ok(checked)
-}
-
-pub(crate) fn description_body_stale(number: u64, provider: &str) -> Error {
-    Error::Provider {
-        provider: provider.to_string(),
-        detail: format!("{DESCRIPTION_BODY_STALE}: change request {number}"),
-    }
-}
-
-// see NGG-378: shared by GitLab's PUT-based description update.
-pub(crate) fn confirm_description(
-    verified: ChangeRequest,
-    expected_head: &str,
-    body: &str,
-    number: u64,
-    fault: Option<String>,
-    provider: &str,
-) -> Result<WriteOutcome<ChangeRequest>> {
-    if !verified.anchors_to(expected_head) {
-        return Err(Error::Provider {
-            provider: provider.to_string(),
-            detail: format!(
-                "{DESCRIPTION_HEAD_MOVED}: change request {number} expected '{expected_head}', \
-                 found '{}'",
-                verified.head_oid
-            ),
-        });
-    }
-    if verified.body != body {
-        return Err(Error::Provider {
-            provider: provider.to_string(),
-            detail: format!(
-                "{DESCRIPTION_READBACK_MISMATCH}: change request {number} description was not \
-                 applied as sent"
-            ),
-        });
-    }
-    Ok(match fault {
-        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
-        None => WriteOutcome::Confirmed(verified),
-    })
-}
-
 // see NGG-377: shared by GitLab's PUT-based retarget (crate::github::confirm_retarget).
 pub(crate) fn confirm_retarget(
     verified: ChangeRequest,

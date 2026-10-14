@@ -5,9 +5,9 @@ import { REPOSITORY_COPY } from '@/constants/copy'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositoryEndpoint, Result, IpcError } from '@/types/generated/bindings'
 
-const { openRepository, canonicalizeRepositoryPath } = vi.hoisted(() => ({ openRepository: vi.fn(), canonicalizeRepositoryPath: vi.fn() }))
+const { openRepository, canonicalizeRepositoryPath, listRepositoryGrants } = vi.hoisted(() => ({ openRepository: vi.fn(), canonicalizeRepositoryPath: vi.fn(), listRepositoryGrants: vi.fn() }))
 
-vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository, canonicalizeRepositoryPath } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository, canonicalizeRepositoryPath, listRepositoryGrants } }))
 
 const { useOpenRepository } = await import('@/composables/useOpenRepository')
 const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
@@ -24,6 +24,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   openRepository.mockReset()
   canonicalizeRepositoryPath.mockReset()
+  listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
 
 afterEach(() => {
@@ -101,6 +102,26 @@ describe('useOpenRepository', () => {
     expect(canonicalizeRepositoryPath).toHaveBeenCalledWith(expectedPath)
     expect(load).toHaveBeenCalledWith(expectedPath, useWorkspaceStore().repositoryTabFor(expectedPath)?.id, true)
     expect(picker.error.value).toBeNull()
+  })
+
+  it('reloads the tab when its confirmed grant overtakes an older load', async () => {
+    const path = '/repositories/granted'
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: path })
+    const tabId = useWorkspaceStore().openRepositoryTab(path)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: path, loadState: 'loading' })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
+      repository.$patch({ loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+
+    const picker = useOpenRepository()
+    await picker.openRepository(path)
+
+    expect(load).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledWith(path, tabId, true)
+    expect(picker.openResult.value).toBe('opened')
   })
 
   it('rejects a selection whose filesystem identity differs from the blocked tab', async () => {
@@ -256,15 +277,12 @@ describe('useOpenRepository', () => {
       })
     })
     const inFlight = repository.loadRepository(path, tabId)
-    const navigation = useRepositoryNavigation()
-
-    expect(await navigation.openPath(path)).toEqual({ status: 'pending' })
     expect(repository.pendingRepositoryLoad(tabId)).not.toBeNull()
 
+    const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
     const opening = picker.openRepository()
-    await Promise.resolve()
-    await Promise.resolve()
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE }))
 
     expect(picker.openResult.value).toBe('pending')
     expect(picker.opening.value).toBe(true)

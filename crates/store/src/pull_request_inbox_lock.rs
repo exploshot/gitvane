@@ -1,17 +1,9 @@
 use std::path::PathBuf;
 
-#[cfg(unix)]
-use sha2::{Digest, Sha256};
 use shared_errors::Result;
 
-#[cfg(unix)]
-use crate::error::store_err;
 #[cfg(not(unix))]
 use crate::error::store_failure;
-#[cfg(unix)]
-use crate::secure_fs::create_private_file;
-#[cfg(unix)]
-use crate::sql::sidecar_path;
 
 #[cfg(unix)]
 const INBOX_LOCK_SUFFIX: &str = "-pr-inbox-";
@@ -44,16 +36,13 @@ impl PullRequestInboxLock {
 
     #[cfg(unix)]
     pub fn acquire(&self, account: &crate::RecordId) -> Result<PullRequestInboxLockGuard> {
-        use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
-
-        let digest = Sha256::digest(account.as_str().as_bytes());
-        let suffix = format!("{INBOX_LOCK_SUFFIX}{digest:x}");
-        let path = sidecar_path(&self.database_path, &suffix);
-        create_private_file(&path)?;
-        let file = open(&path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(store_err(INBOX_LOCK_OPERATION, INBOX_LOCK_TABLE))?;
-        flock(&file, FlockOperation::LockExclusive)
-            .map_err(store_err(INBOX_LOCK_OPERATION, INBOX_LOCK_TABLE))?;
+        let file = crate::sidecar_lock::acquire(
+            &self.database_path,
+            INBOX_LOCK_SUFFIX,
+            account.as_str(),
+            INBOX_LOCK_OPERATION,
+            INBOX_LOCK_TABLE,
+        )?;
         Ok(PullRequestInboxLockGuard { _file: file })
     }
 

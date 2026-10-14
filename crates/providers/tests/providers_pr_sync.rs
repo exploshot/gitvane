@@ -783,7 +783,11 @@ async fn test_zero_http_on_ghes_and_cursor_and_scope_mismatch() {
         PullRequestSyncCursor::first(custom_adapter.scope(), custom_repo.remote_id());
     let err_origin =
         custom_adapter.sync_pull_requests(&custom_repo, custom_cursor).await.unwrap_err();
-    assert!(err_origin.to_string().contains("origin"));
+    assert!(matches!(
+        err_origin,
+        Error::Validation { reason }
+            if reason == "custom GitHub origin is not supported for cloud sync"
+    ));
     custom_transport.assert_zero_requests();
 }
 

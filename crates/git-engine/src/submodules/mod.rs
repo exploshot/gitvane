@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use git2::{
     Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
     Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
-    TreeWalkMode, TreeWalkResult,
+    TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
@@ -27,15 +27,16 @@ use shared_types::{
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
 use crate::remotes::{RemoteEndpoint, RemoteSession, classify_remote_url, filesystem_remote_path};
 use crate::repository::{git_err, open_repository, repository_directory_error};
+use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, with_deadline};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
 use crate::submodules::limits::{
-    CANCEL_CHECK_INTERVAL, GITLINK_MODE, MAX_GITFILE_BYTES, MAX_HEAD_TREE_DEPTH,
-    MAX_HEAD_TREE_ENTRIES, MAX_INDEX_ENTRIES_SCANNED, MAX_SUBMODULE_ENTRIES,
-    MAX_SUBMODULE_PATH_BYTES, MAX_SUBMODULE_PATH_DEPTH,
+    CANCEL_CHECK_INTERVAL, GITLINK_MODE, MAX_GITFILE_BYTES, MAX_HEAD_TREE_ENTRIES,
+    MAX_INDEX_ENTRIES_SCANNED, MAX_SUBMODULE_ENTRIES, MAX_SUBMODULE_PATH_BYTES,
+    MAX_SUBMODULE_PATH_DEPTH,
 };
 use crate::submodules::metadata::{
-    Head, IndexRead, MAX_TOTAL_TREE_BYTES, read_head, read_index, tree_size,
+    Head, IndexRead, TreeDepthPolicy, read_head, read_index, tree_size, walk_bounded_tree,
 };
 use crate::submodules::safe_read::{
     BoundedRead, Located, OpenMode, PATH_SEPARATOR, Resolver, read_bounded, safe_components,
@@ -46,7 +47,6 @@ const INDEX_STAGE_MASK: u16 = 0x3000;
 const INDEX_STAGE_SHIFT: u16 = 12;
 const NO_WORKDIR_REASON: &str = "repository has no working directory";
 const UNKNOWN_PATH_REASON: &str = "submodule path is not present in this repository";
-const OPERATION_TIME_BUDGET: Duration = Duration::from_secs(10);
 const SCAN_TIMEOUT_REASON: &str = "submodule scan exceeded its time budget";
 const GITDIR_PREFIX: &str = "gitdir:";
 const COMMONDIR_FILE: &str = "commondir";
@@ -125,15 +125,7 @@ pub fn list_submodules<F>(repo_path: &str, checkpoint: F) -> Result<SubmoduleLis
 where
     F: Fn() -> Result<(), Error>,
 {
-    let supplied = checkpoint;
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    let bounded = || {
-        supplied()?;
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    };
+    let bounded = with_deadline(&checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repository = open_repository(repo_path)?;
@@ -178,15 +170,7 @@ pub fn inspect_submodule<F>(
 where
     F: Fn() -> Result<(), Error>,
 {
-    let supplied = checkpoint;
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    let bounded = || {
-        supplied()?;
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    };
+    let bounded = with_deadline(&checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repository = open_repository(repo_path)?;
@@ -230,17 +214,6 @@ where
     Ok(SubmoduleInspection { entry, checkout })
 }
 
-// see NGG-193: bounds discover() to OPERATION_TIME_BUDGET.
-fn deadline_checkpoint() -> impl Fn() -> Result<(), Error> {
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    move || {
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    }
-}
-
 // see NGG-193: local metadata only; child clone/checkout is a later slice.
 pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
@@ -248,7 +221,7 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
@@ -286,7 +259,7 @@ fn configured_name(
     path: &str,
     operation: &'static str,
 ) -> Result<String, Error> {
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(repository, workdir, checkpoint)?;
     let configured = configured_entry(&discovery, path)?;
@@ -498,7 +471,7 @@ fn require_owned_child_gitdir(
     let child_workdir = child_workdir
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
     let mut resolver = Resolver::new(workdir);
-    let checkpoint = deadline_checkpoint();
+    let checkpoint = deadline_only(SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     validated_gitdir(repository, &child_workdir, path, &mut resolver, &checkpoint)?
         .map_err(|_| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
     Ok(())
@@ -1000,7 +973,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
@@ -1228,65 +1201,33 @@ fn collect_head_gitlinks(
     gitlinks: &mut BTreeMap<String, Oid>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    let mut visited = 0usize;
-    let mut bytes = 0usize;
     let mut overflowed = false;
-    let mut aborted_for_budget = false;
-    let mut failure = None;
-    let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-        visited += 1;
-        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
-            && let Err(error) = checkpoint()
-        {
-            failure = Some(error);
-            return TreeWalkResult::Abort;
-        }
-        if visited > MAX_HEAD_TREE_ENTRIES || gitlinks.len() >= MAX_SUBMODULE_ENTRIES {
-            overflowed = true;
-            aborted_for_budget = true;
-            return TreeWalkResult::Abort;
-        }
-        if root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH {
-            overflowed = true;
-            return TreeWalkResult::Skip;
-        }
-        if entry.kind() == Some(ObjectType::Tree) {
-            match tree_size(repository, entry.id()) {
-                Ok(Some(size)) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => {
-                    bytes += size;
-                }
-                Ok(Some(_)) | Ok(None) => {
-                    overflowed = true;
-                    return TreeWalkResult::Skip;
-                }
-                Err(error) => {
-                    failure = Some(error);
-                    return TreeWalkResult::Abort;
-                }
+    let collected = Cell::new(gitlinks.len());
+    let complete = walk_bounded_tree(
+        repository,
+        tree,
+        MAX_HEAD_TREE_ENTRIES,
+        TreeDepthPolicy::Skip,
+        checkpoint,
+        || collected.get() >= MAX_SUBMODULE_ENTRIES,
+        |root, entry| {
+            if entry.filemode() != GITLINK_MODE {
+                return Ok(TreeWalkResult::Ok);
             }
-        }
-        if entry.filemode() != GITLINK_MODE {
-            return TreeWalkResult::Ok;
-        }
-        let Ok(name) = std::str::from_utf8(entry.name_bytes()) else {
-            overflowed = true;
-            return TreeWalkResult::Ok;
-        };
-        if let Some(path) = normalized_path(&format!("{root}{name}")) {
-            gitlinks.insert(path, entry.id());
-        } else {
-            overflowed = true;
-        }
-        TreeWalkResult::Ok
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if aborted_for_budget {
-        return Ok(false);
-    }
-    walked.map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
-    Ok(!overflowed)
+            let Ok(name) = std::str::from_utf8(entry.name_bytes()) else {
+                overflowed = true;
+                return Ok(TreeWalkResult::Ok);
+            };
+            if let Some(path) = normalized_path(&format!("{root}{name}")) {
+                gitlinks.insert(path, entry.id());
+                collected.set(gitlinks.len());
+            } else {
+                overflowed = true;
+            }
+            Ok(TreeWalkResult::Ok)
+        },
+    )?;
+    Ok(complete && !overflowed)
 }
 
 fn collect_index_gitlinks(

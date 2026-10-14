@@ -12,13 +12,15 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
 import { INDEX_COPY, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
-import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
+import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
 import { IpcApiError } from '@/api/ipcResult'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn(), getJobProgress: vi.fn() }))
 const insights = vi.hoisted(() => ({ dateMap: vi.fn(), dateSelection: vi.fn(), heatRange: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 vi.mock('@/composables/graphInsights', async importOriginal => ({
@@ -26,7 +28,13 @@ vi.mock('@/composables/graphInsights', async importOriginal => ({
   graphInsightsIpc: insights,
 }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks() })
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.resetAllMocks()
+  commands.getJobProgress.mockImplementation(async job => ({ status: 'ok', data: {
+    job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null,
+  } }))
+})
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 const commits = [100, 200, 300].map((timestamp, index) => ({
@@ -258,6 +266,44 @@ it('shows repository loss from the indexed range as unavailable', async () => {
 const insightReadStages = ['dateMap', 'dateSelection', 'heatRange'] as const
 it('covers every graph insight read stage', () => {
   expect(insightReadStages.length).toBeGreaterThan(0)
+})
+
+it.each(insightReadStages)('waits for %s submission before polling', async insight => {
+  readyHistory()
+  const pinia = createPinia()
+  const tasks = useBackgroundTasksStore(pinia)
+  const submitted = vi.spyOn(tasks, 'submitted')
+  let resolve!: (value: unknown) => void
+  const pending = new Promise<unknown>(done => { resolve = done })
+  if (insight === 'dateMap') insights.dateMap.mockReturnValueOnce(pending)
+  const wrapper = graph(pinia)
+  await vi.advanceTimersByTimeAsync(HISTORY_SETTLE_MS)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  if (insight !== 'dateMap') {
+    submitted.mockClear()
+    if (insight === 'dateSelection') {
+      insights.dateSelection.mockReturnValueOnce(pending)
+      await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
+    } else {
+      insights.heatRange.mockReturnValueOnce(pending)
+      await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+    }
+    await vi.advanceTimersByTimeAsync(GRAPH_HEAT_REQUEST_DELAY_MS)
+  }
+  expect(insights[insight]).toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+  expect(submitted).not.toHaveBeenCalled()
+  expect(commands.getJobProgress).not.toHaveBeenCalled()
+  if (insight === 'dateMap') resolve({ status: 'ready', data: COMMIT_DATE_MAP })
+  else if (insight === 'dateSelection') resolve({ status: 'ready', data: {
+    refs: [], snapshot: 'snapshot', indexedCount: commits.length,
+    fromTimestamp: START_TO_MIDDLE[0], toTimestamp: START_TO_MIDDLE[1], firstPosition: 0, lastPosition: 1,
+  } })
+  else resolve({ status: 'ready', data: { snapshot: 'snapshot', start: 0, metric: 'churn',
+    points: Array.from({ length: commits.length }, (_, position) => ({ position, value: 20 })) } })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(submitted).toHaveBeenCalledOnce()
 })
 
 it.each(insightReadStages)('shows %s protocol rejection as an error', async insight => {

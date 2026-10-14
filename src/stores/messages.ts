@@ -50,11 +50,14 @@ export const useMessagesStore = defineStore('messages', {
     add(input: MessageInput, options: { toast?: boolean } = {}): number {
       if (input.failure?.code === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
         if (input.identity?.kind === 'provider-account') {
-          if (this.credentialStoreReportedAccounts.includes(input.identity.subject)) return 0
-          this.credentialStoreReportedAccounts.push(input.identity.subject)
-          this.credentialStoreReported = true
+          if (this.credentialStoreReportedAccounts.includes(input.identity.subject)) {
+            if (input.action === undefined) return 0
+          } else {
+            this.credentialStoreReportedAccounts.push(input.identity.subject)
+            this.credentialStoreReported = true
+          }
         } else if (input.identity?.kind !== 'review-analysis') {
-          if (this.credentialStoreReported) return 0
+          if (this.credentialStoreReported && input.action === undefined) return 0
           this.credentialStoreReported = true
         }
       }
@@ -65,6 +68,7 @@ export const useMessagesStore = defineStore('messages', {
         && item.identity.kind === identity.kind && item.identity.subject === identity.subject)
         && (input.identity !== undefined || input.failure !== undefined || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
       if (previous !== undefined) {
+        const sameFailureCode = previous.failure?.code === input.failure?.code
         previous.count += 1
         previous.timestamp = timestamp
         previous.read = false
@@ -73,12 +77,12 @@ export const useMessagesStore = defineStore('messages', {
         previous.failure = input.failure
         previous.severity = input.severity
         if (input.failure === undefined || previous.source === MESSAGE_COPY.operationSource) previous.source = input.source
-        previous.action = input.action
+        previous.action = input.action ?? (sameFailureCode ? previous.action : undefined)
         previous.identity = identity
         this.items = [...this.items.filter(item => item.id !== previous.id), previous]
         if (options.toast !== false) {
           const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
-            message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: input.action,
+            message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: previous.action,
             journaled: true }
           const toasts = useToastStore()
           if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)

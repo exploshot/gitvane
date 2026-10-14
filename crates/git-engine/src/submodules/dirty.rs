@@ -3,21 +3,20 @@ use std::fs::Metadata;
 use std::path::Path;
 use std::time::Instant;
 
-use git2::{Index, IndexEntry, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
+use git2::{Index, IndexEntry, ObjectType, Oid, Repository, Tree, TreeWalkResult};
 use shared_errors::Error;
 use shared_types::{SubmoduleDirty, SubmoduleDirtyUnknown};
 
 use crate::repository::git_err;
-use crate::submodules::SUBMODULE_HEAD_TREE_OPERATION;
 use crate::submodules::limits::{
     CANCEL_CHECK_INTERVAL, DIRTY_TIME_BUDGET, EXECUTABLE_FILE_MODE, GITLINK_MODE,
     MAX_CHILD_HEAD_TREE_ENTRIES, MAX_CHILD_INDEX_ENTRIES, MAX_CHILD_WALK_DEPTH,
     MAX_CHILD_WALK_ENTRIES, MAX_CONTENT_CHECK_FILES, MAX_CONTENT_FILE_BYTES,
-    MAX_CONTENT_TOTAL_BYTES, MAX_DIRTY_FINDINGS, MAX_HEAD_TREE_DEPTH, MAX_IGNORE_QUERIES,
-    MAX_LINK_TARGET_BYTES, OWNER_EXECUTE_BIT, REGULAR_FILE_MODE, SYMLINK_MODE,
+    MAX_CONTENT_TOTAL_BYTES, MAX_DIRTY_FINDINGS, MAX_IGNORE_QUERIES, MAX_LINK_TARGET_BYTES,
+    OWNER_EXECUTE_BIT, REGULAR_FILE_MODE, SYMLINK_MODE,
 };
 use crate::submodules::metadata::{
-    Head, IndexRead, MAX_TOTAL_TREE_BYTES, read_head, read_index, tree_size,
+    Head, IndexRead, TreeDepthPolicy, read_head, read_index, walk_bounded_tree,
 };
 use crate::submodules::safe_read::{
     BoundedRead, Located, OpenMode, PATH_SEPARATOR, Resolver, read_bounded,
@@ -229,57 +228,24 @@ fn collect_tree(
     tracked: &mut BTreeMap<Vec<u8>, (Oid, i32)>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    let mut overflowed = false;
-    let mut visited = 0usize;
-    let mut bytes = 0usize;
-    let mut aborted_for_budget = false;
-    let mut failure = None;
-    let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-        visited += 1;
-        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
-            && let Err(error) = checkpoint()
-        {
-            failure = Some(error);
-            return TreeWalkResult::Abort;
-        }
-        if visited > MAX_CHILD_HEAD_TREE_ENTRIES
-            || root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH
-        {
-            overflowed = true;
-            aborted_for_budget = true;
-            return TreeWalkResult::Abort;
-        }
-        if entry.kind() == Some(ObjectType::Tree) {
-            match tree_size(repository, entry.id()) {
-                Ok(Some(size)) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => {
-                    bytes += size;
-                }
-                Ok(Some(_)) | Ok(None) => {
-                    overflowed = true;
-                    return TreeWalkResult::Skip;
-                }
-                Err(error) => {
-                    failure = Some(error);
-                    return TreeWalkResult::Abort;
-                }
+    let complete = walk_bounded_tree(
+        repository,
+        tree,
+        MAX_CHILD_HEAD_TREE_ENTRIES,
+        TreeDepthPolicy::Abort,
+        checkpoint,
+        || false,
+        |root, entry| {
+            let filemode = entry.filemode();
+            if filemode == GITLINK_MODE || entry.kind() == Some(ObjectType::Blob) {
+                let mut path = root.as_bytes().to_vec();
+                path.extend_from_slice(entry.name_bytes());
+                tracked.insert(path, (entry.id(), filemode));
             }
-        }
-        let filemode = entry.filemode();
-        if filemode == GITLINK_MODE || entry.kind() == Some(ObjectType::Blob) {
-            let mut path = root.as_bytes().to_vec();
-            path.extend_from_slice(entry.name_bytes());
-            tracked.insert(path, (entry.id(), filemode));
-        }
-        TreeWalkResult::Ok
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if aborted_for_budget {
-        return Ok(false);
-    }
-    walked.map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
-    Ok(!overflowed)
+            Ok(TreeWalkResult::Ok)
+        },
+    )?;
+    Ok(complete)
 }
 
 fn compare_worktree(

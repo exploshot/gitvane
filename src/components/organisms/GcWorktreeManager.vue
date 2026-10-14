@@ -6,8 +6,8 @@ import { computed, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -136,8 +136,11 @@ watch(
     if (checkoutPending) return
     if (loadedGeneration.get(key) === generation) return
     loadedGeneration.set(key, generation)
+    if (worktreeLoadState.value === 'ready' && previous === undefined) {
+      void store.loadAgentWorktreeLeases()
+      return
+    }
     if (store.checkoutWorktreeListGeneration === generation || (previous?.checkoutPending && worktreeLoadState.value !== 'idle')) {
-      if (worktreeLoadState.value === 'ready') void store.loadAgentWorktreeLeases()
       return
     }
     refreshWorktrees()
@@ -182,7 +185,7 @@ function requestBreakLease(leaseId: string): void {
 </script>
 
 <template>
-  <GcIsland>
+  <GcSurface variant="island">
     <section :aria-label="WORKTREE_COPY.heading" :aria-busy="busy" data-ui="worktree-manager" class="flex flex-col gap-gc-12 p-gc-14 font-sans text-gc-13 text-tx">
       <div class="flex flex-wrap items-center justify-between gap-gc-8">
         <GcSectionHeader variant="eyebrow" :title="WORKTREE_COPY.heading" />
@@ -290,5 +293,5 @@ function requestBreakLease(leaseId: string): void {
         </GcEmptyState>
       </template>
     </section>
-  </GcIsland>
+  </GcSurface>
 </template>

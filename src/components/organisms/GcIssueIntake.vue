@@ -1,15 +1,17 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
+import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.vue'
 import GcJiraIssueActions from '@/components/organisms/GcJiraIssueActions.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
@@ -28,10 +30,13 @@ const {
   nextCursor, history, loading, loadError, opening, starting, shell,
   resolve, refresh, next, previous, moreTrackers, prepareJiraFlow, selectEntry, onRowClick,
   toggleMenu, openEntry, startEntry, entryAssignee, entryInitials, entryStateLabel, sourceLabel,
-  linkedBranches, linkedPullRequests, updatedLabel, onRowKeydown, retryCredentialStore, renderSafeMarkdown,
-  relativeShort, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_TIME_UNIT_MS, copy,
+  linkedBranches, linkedPullRequests, updatedLabel, onRowKeydown, retryCredentialStore,
+  relativeShort, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, copy,
   useProvidersStore
 } = useIssueIntake(props)
+function commentAge(createdAtMillis: number): string {
+  return relativeShort(Math.floor(createdAtMillis / MILLISECONDS_PER_SECOND), now.value)
+}
 watch(state, current => {
   if (current.kind !== 'unavailable' && current.kind !== 'authorization') return
   if (messages.items.some(item => item.text === current.message)) return
@@ -52,7 +57,7 @@ function onJiraUpdated(): void {
       :loading="loading" :tracker-loading="trackerLoading" @refresh="refresh()"
     />
     <div class="issue-content">
-      <GcIsland class="issue-card">
+      <GcSurface variant="island" class="issue-card">
         <div class="issue-main">
           <GcCredentialWaitingState v-if="state.kind === 'credentialStoreUnavailable'" data-ui="issues.credential-store-unavailable" show-account-settings
             @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await resolve(repoPath) })"
@@ -117,14 +122,9 @@ function onJiraUpdated(): void {
           <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
             <GcIssueFields v-if="!detailLoading" :issue="selected.issue" />
-            <section v-if="!detailLoading"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.description" class="mb-gc-6" /><div v-if="selected.issue.details?.description" data-issue-description v-html="renderSafeMarkdown(selected.issue.details.description)" /><div v-else-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" data-issue-description v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><div v-else-if="selected.kind === 'provider' && selected.issue.description" data-issue-description v-html="renderSafeMarkdown(selected.issue.description)" /><GcEmptyState v-else icon="file" :line="copy.noDescription" /><p v-if="selected.kind === 'tracker' && !selected.issue.details?.description && selected.issue.descriptionExcerpt">{{ copy.descriptionExcerpt }}</p></section>
-            <section v-if="!detailLoading"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.comments" class="mb-gc-6" />
-              <ul v-if="selected.issue.details?.comments?.length" class="space-y-gc-8"><li v-for="(comment, index) in selected.issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? copy.unknownAuthor }}</strong> · {{ relativeShort(Math.floor(comment.createdAtMillis / ISSUE_TIME_UNIT_MS), now) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul>
-              <GcEmptyState v-else-if="selected.issue.details?.comments || selected.issue.commentCount === 0" icon="messageSquare" :line="copy.noComments" />
-            </section>
-            <section v-if="!detailLoading"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.customFields" class="mb-gc-6" /><dl v-if="selected.issue.details?.customFields?.length"><div v-for="field in selected.issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl><GcEmptyState v-else-if="selected.issue.details?.customFields" icon="file" :line="copy.noCustomFields" /></section>
-            <section><GcSectionHeader variant="eyebrow" as="h3" :title="copy.branches" class="mb-gc-6" /><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><GcEmptyState v-else icon="branch" :line="copy.noBranches" /></section>
-            <section v-if="!detailLoading"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.linkedPullRequests" class="mb-gc-6" /><ul v-if="selected.issue.details?.linkedPullRequests?.length || linkedPullRequests(selected).length"><li v-for="link in selected.issue.details?.linkedPullRequests ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.id }} · {{ link.title }}</li><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><GcEmptyState v-else-if="selected.issue.details?.linkedPullRequests" icon="pullRequests" :line="copy.noLinkedPullRequests" /></section>
+            <GcIssueDetailSections :issue="selected.issue" variant="full" :ready="!detailLoading" :labels="copy" :age-label="commentAge" :source-label="sourceLabel" :related-pull-requests="linkedPullRequests(selected)">
+              <section><GcSectionHeader variant="eyebrow" as="h3" :title="copy.branches" class="mb-gc-6" /><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><GcEmptyState v-else icon="branch" :line="copy.noBranches" /></section>
+            </GcIssueDetailSections>
             <section v-if="!detailLoading"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.linkedIssues" class="mb-gc-6" /><ul v-if="selected.issue.details?.linkedIssues?.length"><li v-for="link in selected.issue.details?.linkedIssues ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.relationship }} · {{ link.id }} {{ link.title }}</li></ul><GcEmptyState v-else-if="selected.issue.details?.linkedIssues" icon="file" :line="copy.noLinkedIssues" /></section>
             <div class="issue-detail-actions"><GcButton size="sm" type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</GcButton><GcButton size="sm" type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</GcButton></div>
             <GcButton v-if="selected.kind === 'tracker' && selected.source === ISSUE_SOURCE_IDS.jira" size="sm" type="button" @click="prepareJiraFlow(selected.issue)">{{ copy.prepareFlow }}</GcButton>
@@ -133,7 +133,7 @@ function onJiraUpdated(): void {
               @updated="onJiraUpdated" />
           </div>
         </aside>
-      </GcIsland>
+      </GcSurface>
       <p class="issue-shortcuts">{{ copy.shortcutHint }}</p>
     </div>
   </section>

@@ -2,7 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import {
   CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS,
   disabledItem, menuItem, menuSeparator, withoutEmptySeparatorGroups,
@@ -26,10 +26,11 @@ const MEASURED_HEIGHT = 200
 enableAutoUnmount(afterEach)
 afterEach(() => vi.restoreAllMocks())
 
-function mountMenu() {
+function mountMenu(onClose?: () => void) {
   const wrapper = mount(GcContextMenu, {
     attachTo: document.body,
     props: { actions },
+    attrs: onClose === undefined ? {} : { onClose },
     slots: { default: '<button type="button" data-invoker>Row</button>' },
     global: { stubs: { teleport: true } },
   })
@@ -158,10 +159,13 @@ describe('GcContextMenu', () => {
   })
 
   it('closes on Escape and returns focus to the invoker', async () => {
-    const wrapper = mountMenu()
+    let focusedAtClose: Element | null = null
+    const wrapper = mountMenu(() => { focusedAtClose = document.activeElement })
     const invoker = await open(wrapper)
+    const focusedItem = commands(wrapper)[0].element
     expect(commands(wrapper).length).toBeGreaterThan(0)
     press(CONTEXT_MENU_KEYS.dismiss)
+    expect(focusedAtClose).toBe(focusedItem)
     await nextTick()
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
     expect(document.activeElement).toBe(invoker)

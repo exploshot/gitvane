@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcHistoryPurgeWizard from '@/components/organisms/GcHistoryPurgeWizard.vue'
 import { HISTORY_PURGE_COPY, HISTORY_SIZE_SCHEMA_VERSION } from '@/constants/historyPurge'
+import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { JobId } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -16,6 +18,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const REPO = '/work/example'
+const OTHER_REPO = '/work/other'
 const PURGE_REMOTE_BUTTON_POPULATION_FLOOR = 1
 const PURGE_CONFIRMATION_LABEL_POPULATION_FLOOR = 1
 const REPORT = {
@@ -390,7 +393,7 @@ describe('GcHistoryPurgeWizard', () => {
     expect(nextSessionRemote?.attributes('disabled')).toBeUndefined()
   })
 
-  it('shows commit progress and a cancel action while purge runs', async () => {
+  it('registers the purge in Background jobs without modal progress or cancellation', async () => {
     let finish: ((value: unknown) => void) | undefined
     commands.purgeHistory.mockResolvedValueOnce({ status: 'ok', data: REPORT })
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
@@ -403,12 +406,46 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
     await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
     await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
-    expect(wrapper.find('[data-ui="history-purge.cancel"]').exists()).toBe(true)
-    await wrapper.get('[data-ui="history-purge.cancel"]').trigger('click')
+    expect(wrapper.find('[data-ui="history-purge.cancel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="history-purge.progress"]').exists()).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', phase: 'running' }))
+    await wrapper.get('[data-modal-close]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="history-purge.progress"]').text()).toContain('2 / 4')
-    expect(commands.cancelJob).toHaveBeenCalledWith({ job: store.purgeJob, reason: 'requestedByUser' })
-    finish?.({ status: 'error', error: { code: 'cancelled', message: 'Cancelled' } })
+    expect(wrapper.find('[data-ui="history-purge.wizard"]').exists()).toBe(false)
+    expect(store.purgeJob).not.toBeNull()
+    store.open(REPO)
     await flushPromises()
+    expect(wrapper.get('[data-ui="history-purge.running-background"]').text()).toBe(HISTORY_PURGE_COPY.runningInBackground)
+    expect(wrapper.find('[data-ui="history-purge.progress"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="history-purge.cancel"]').exists()).toBe(false)
+    finish?.({ status: 'error', error: { code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'Cancelled' } })
+    await flushPromises()
+  })
+
+  it('reopens a completed background purge with its terminal actions', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    commands.purgeHistory.mockResolvedValueOnce({ status: 'ok', data: REPORT })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const { wrapper, store } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
+    await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
+    await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
+    await wrapper.get('[data-modal-close]').trigger('click')
+    finish?.({ status: 'ok', data: REPORT })
+    await flushPromises()
+    store.open(OTHER_REPO)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="history-purge.wizard"]').attributes('data-step')).toBe('paths')
+    expect(wrapper.find('[data-ui="history-purge.paths"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.id"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="history-purge.undo"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="history-purge.finalize"]').exists()).toBe(false)
+    store.open(REPO)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="history-purge.id"]').text()).toContain(REPORT.purgeId)
+    expect(wrapper.find('[data-ui="history-purge.undo"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.finalize"]').exists()).toBe(true)
   })
 })

@@ -160,7 +160,26 @@ describe('native feedback form', () => {
     expect(submitFeedback).toHaveBeenCalledTimes(1)
     expect(wrapper.get('textarea').element.value).toBe('Keep these reproduction steps')
     expect(useMessagesStore().items.at(-1)?.text).toContain('Check your email')
+    expect(useBackgroundTasksStore().failures.some(failure => failure.subject === 'Send feedback')).toBe(true)
     wrapper.unmount()
+  })
+
+  it('keeps a returned submission failure after close and unmount', async () => {
+    submitFeedback.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Service unavailable' } })
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.summary"]').setValue('Keep this report')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.failures).toEqual([expect.objectContaining({ subject: 'Send feedback', message: 'Service unavailable' })])
+    expect(useMessagesStore().items.at(-1)?.text).toBe('Service unavailable')
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.summary"]').element.value).toBe('Keep this report')
+    await wrapper.get('[data-modal-close]').trigger('click')
+    expect(tasks.failures).toEqual([expect.objectContaining({ subject: 'Send feedback', message: 'Service unavailable' })])
+    wrapper.unmount()
+    expect(tasks.failures).toEqual([expect.objectContaining({ subject: 'Send feedback', message: 'Service unavailable' })])
   })
 
   it('submits another report after reopening with a cleared form', async () => {
@@ -195,6 +214,44 @@ describe('native feedback form', () => {
     expect(useMessagesStore().items.at(-1)?.text).toContain('browser verification')
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(submitFeedback).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('tracks kind loading and abandons it when the modal closes', async () => {
+    let resolveKinds: ((value: { status: 'ok'; data: Array<{ id: string; name: string }> }) => void) | undefined
+    getFeedbackKinds.mockReturnValueOnce(new Promise<{ status: 'ok'; data: Array<{ id: string; name: string }> }>(
+      resolve => { resolveKinds = resolve }))
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.some(task => task.subject === 'Load feedback kinds')).toBe(true)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    await wrapper.get('[data-modal-close]').trigger('click')
+    expect(tasks.tasks).toHaveLength(0)
+    resolveKinds?.({ status: 'ok', data: [{ id: 'kind-1', name: 'Question' }] })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('tracks attachment-free submission and settles it after success', async () => {
+    let resolveSubmission: ((value: { status: 'ok'; data: { issueId: string } }) => void) | undefined
+    submitFeedback.mockReturnValueOnce(new Promise<{ status: 'ok'; data: { issueId: string } }>(
+      resolve => { resolveSubmission = resolve }))
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.summary"]').setValue('Keep this draft')
+    await wrapper.get('form').trigger('submit')
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.some(task => task.subject === 'Send feedback')).toBe(true)
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain('Sending…')
+    resolveSubmission?.({ status: 'ok', data: { issueId: 'QA-5' } })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

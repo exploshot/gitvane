@@ -13,6 +13,7 @@ import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.
 import { workingListScope } from '@/composables/useDiffTarget'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { STAGING_COPY, hunkControlLabel } from '@/constants/staging'
+import { getOwnershipGaps } from '@/api/ownershipGaps'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import type { DiffTarget } from '@/types/generated/bindings'
@@ -22,9 +23,12 @@ const { commands } = vi.hoisted(() => ({ commands: {
   unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
   getDiffFileStats: vi.fn(),
 } }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
+vi.mock('@/api/ownershipGaps', () => ({ getOwnershipGaps: vi.fn() }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.resetAllMocks()
+  vi.mocked(getOwnershipGaps).mockResolvedValue({ state: 'available', since: 0,
+    codeownersPath: 'CODEOWNERS', files: [], directories: [] })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile) })
 
 function setup(owned = false) {
@@ -159,6 +163,9 @@ describe('NGG-80 staging surfaces', () => {
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
     expect(commands.stageFile).toHaveBeenCalledWith('/repo', 'new.ts')
     expect(useMessagesStore().items.at(-1)?.text).toBe('Locked')
+    expect(useMessagesStore().items.filter(item => item.text === 'Locked')).toMatchObject([
+      { failure: { code: 'staging' }, count: 1 },
+    ])
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.unavailable)
     expect(wrapper.text()).not.toContain('Locked')
     expect(store.status?.entries.length).toBeGreaterThan(0)
@@ -171,11 +178,11 @@ describe('NGG-80 staging surfaces', () => {
     const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
     await wrapper.get('[data-stage-all]').trigger('click')
     await flushPromises()
-    expect(mutate).toHaveBeenCalledWith('unstaged.ts', 'stage', 'owner')
-    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage', 'owner')
+    expect(mutate).toHaveBeenCalledWith('unstaged.ts', 'stage', 'owner', false)
+    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage', 'owner', false)
     await wrapper.get('[data-unstage-all]').trigger('click')
     await flushPromises()
-    expect(mutate).toHaveBeenCalledWith('staged.ts', 'unstage', 'owner')
+    expect(mutate).toHaveBeenCalledWith('staged.ts', 'unstage', 'owner', false)
     expect(mutate).toHaveBeenCalledTimes(3)
     expect(wrapper.findAll('[data-staging-verb="stage"]').length).toBeGreaterThan(0)
   })

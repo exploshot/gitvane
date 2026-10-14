@@ -6,8 +6,6 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
-import type { IpcError } from '@/types/generated/bindings'
 
 const FIRST_REPO = '/repos/staging-owner'
 const SECOND_REPO = '/repos/staging-other'
@@ -152,10 +150,9 @@ describe('repository staging batches', () => {
     expect(store.stagingBatch).toEqual({ pending: false, progress: null, failures: [{ path: PATHS[0], message: 'Transport unavailable' }] })
   })
 
-  it('publishes and records one failed batch when its worktree is missing', async () => {
+  it('publishes a missing worktree failure once and fails the batch task', async () => {
     const { store, first } = tabs()
-    const error: IpcError = { code: 'repository_not_found', message: 'Worktree is missing' }
-    expect(WORKTREE_MISSING_ERROR_CODES.has(error.code)).toBe(true)
+    const error = { code: 'worktree_not_a_working_tree' as const, message: 'Worktree is unavailable' }
     const mutate = vi.spyOn(store, 'mutateFile').mockImplementation(async () => {
       const owner = store.resolveTab(first)
       if (owner === null) throw new Error('Owner missing')
@@ -164,15 +161,18 @@ describe('repository staging batches', () => {
     })
     const reload = vi.spyOn(store, 'loadWorktrees').mockResolvedValue(undefined)
 
-    await store.mutateFiles(PATHS, 'stage', first)
+    await store.mutateFiles(PATHS, 'stage')
 
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
     expect(mutate).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledWith(first)
     expect(store.resolveTab(first)?.state.stagingBatch).toEqual({ pending: false, progress: null,
       failures: [{ path: PATHS[0], message: error.message }] })
-    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(tasks.tasks.filter(task => task.kind === 'component-progress')).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === 'component-progress' && failure.message === error.message)).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(messages.items[0]?.failure?.code).toBe(error.code)
   })
 })

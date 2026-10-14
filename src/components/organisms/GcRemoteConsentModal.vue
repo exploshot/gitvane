@@ -7,7 +7,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
-import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteConsentPrepareErrorMessage, remoteContainedTaskAvailability, remoteDeploymentConsentKey, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteContainedTaskAvailability, remoteDeploymentConsentKey, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
 import { UI_LOCALE } from '@/constants/locale'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { useMessagesStore } from '@/stores/messages'
@@ -17,17 +17,12 @@ import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
 const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean; contained?: boolean }>()
 const emit = defineEmits<{ approve: []; decline: [] }>()
 
-const { preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest, granting, grantError, grant } = useRemoteDeploymentConsent()
+const { preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest, granting, grant } = useRemoteDeploymentConsent()
 const messages = useMessagesStore()
 watch(request, preview => {
   if (preview?.resourceBundleStatus !== 'failedVerification') return
   messages.add({ key: `remote-consent:bundle:${props.target === null ? '' : remoteDeploymentConsentKey(props.target)}`,
     severity: 'error', source: copy.title, text: copy.containedFailedVerification })
-})
-watch(prepareError, error => {
-  if (error !== null) useBackgroundTasksStore().recordFailure({ kind: 'component-progress',
-    subject: copy.title, identityKey: props.target === null ? null : remoteDeploymentConsentKey(props.target),
-    detail: error.message }, `${copy.prepareFailedPrefix}${remoteConsentPrepareErrorMessage(error)}`, null)
 })
 const digestFeedback = ref<Record<string, 'idle' | 'copied'>>({})
 let approvalGeneration = 0
@@ -39,11 +34,6 @@ const cleanupText = computed(() => request.value === null
     : remoteConsentCleanupCopy(request.value.stagingRemovedAfterLaunch, request.value.stagingMayRemainAfterInterruptedUpload))
 const proxyCommand = computed(() => (request.value as (typeof request.value & { proxyCommand?: string | null }))?.proxyCommand ?? null)
 const proxyJump = computed(() => (request.value as (typeof request.value & { proxyJump?: string | null }))?.proxyJump ?? null)
-watch(grantError, error => {
-  if (error !== null) messages.add({ key: `remote-consent:grant:${props.target === null ? '' : remoteDeploymentConsentKey(props.target)}`,
-    severity: 'error', source: copy.title, text: `${copy.grantFailedPrefix}${error.message}` })
-})
-
 watch(() => props.open && props.target !== null
   ? JSON.stringify([props.target.schemaVersion, remoteDeploymentConsentKey(props.target)])
   : null, (key) => {
@@ -90,9 +80,7 @@ async function onApprove(): Promise<void> {
     <div class="flex w-gc-392 max-w-full min-w-0 flex-col gap-gc-16" data-ui="remote-consent.body">
       <p data-ui="remote-consent.intro" class="text-gc-12_5 text-tx2">{{ contained ? copy.containedIntro : reapproval ? copy.reapprovalIntro : copy.firstApprovalIntro }}</p>
 
-      <p v-if="preparing" role="status" data-ui="remote-consent.preparing" class="text-gc-12 text-tx2">{{ copy.preparing }}</p>
-
-      <div v-else-if="prepareError !== null"><GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton></div>
+      <div v-if="prepareError !== null"><GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton></div>
 
       <template v-else-if="request !== null">
         <p data-ui="remote-consent.contained-availability" role="status" class="text-gc-12 text-tx2">{{ remoteContainedTaskAvailability(request.resourceBundleStatus) }}</p>
@@ -164,10 +152,9 @@ async function onApprove(): Promise<void> {
       <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :disabled="granting" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>
       <GcButton
         data-ui="remote-consent.approve" variant="primary" :disabled="request === null || preparing || granting || !matchesRequest(target) || contained && (request.resourceBundleStatus !== 'available' || request.resources.length === 0)"
-        :aria-busy="granting" :aria-label="copy.approve" @click="onApprove"
+        :aria-label="copy.approve" @click="onApprove"
       >
-        <GcIcon v-if="granting" name="spinner" size="control" class="animate-spin" />
-        {{ granting ? copy.approving : copy.approve }}
+        {{ copy.approve }}
       </GcButton>
     </template>
   </GcModal>

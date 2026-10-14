@@ -268,6 +268,26 @@ describe('GcPrDiffViewer', () => {
     }
   })
 
+  it('focuses an earlier line composer when a later line has a published thread', async () => {
+    seedDraftRecord('tab-1')
+    const comments: ProviderReviewComment[] = [{
+      id: 'later-comment', author: 'octocat', body: 'already reviewed', createdAt: '2024-01-01T00:00:00Z',
+      path: 'src/b.ts', line: 2, headOid: anchorHeadOid, threadId: 'later-thread', resolved: false,
+    }]
+    const wrapper = mount(GcPrDiffViewer, {
+      attachTo: document.body,
+      props: {
+        files, selectedPath: 'src/b.ts', reviewTabId: 'tab-1', baseOid: anchorBaseOid,
+        headOid: anchorHeadOid, comments,
+      },
+    })
+
+    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 1, 'src/b.ts')}"]`).trigger('click')
+
+    expect(document.activeElement).toBe(wrapper.get('textarea').element)
+    wrapper.unmount()
+  })
+
   it('matches macOS Option bracket hunk shortcuts by physical key code', async () => {
     const wrapper = mount(GcPrDiffViewer, {
       attachTo: document.body,

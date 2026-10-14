@@ -461,6 +461,29 @@ pub enum GitVaneTool {
     ConflictProposal,
 }
 
+impl GitVaneTool {
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::RepositoryStatus => "repository_status",
+            Self::CommitDiff => "commit_diff",
+            Self::ReviewSuggestionDraft => "review_suggestion_draft",
+            Self::CommitProposal => "commit_proposal",
+            Self::ConflictProposal => "conflict_proposal",
+        }
+    }
+
+    pub fn from_wire_name(value: &str) -> Option<Self> {
+        match value {
+            "repository_status" => Some(Self::RepositoryStatus),
+            "commit_diff" => Some(Self::CommitDiff),
+            "review_suggestion_draft" => Some(Self::ReviewSuggestionDraft),
+            "commit_proposal" => Some(Self::CommitProposal),
+            "conflict_proposal" => Some(Self::ConflictProposal),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolApprovalScope {
@@ -990,6 +1013,18 @@ pub enum ToolCallInput {
     ReviewSuggestionDraft(ReviewSuggestionDraftRequest),
     CommitProposal(CommitProposalRequest),
     ConflictProposal(ConflictProposalRequest),
+}
+
+impl ToolCallInput {
+    pub const fn tool(&self) -> GitVaneTool {
+        match self {
+            Self::RepositoryStatus(_) => GitVaneTool::RepositoryStatus,
+            Self::CommitDiff(_) => GitVaneTool::CommitDiff,
+            Self::ReviewSuggestionDraft(_) => GitVaneTool::ReviewSuggestionDraft,
+            Self::CommitProposal(_) => GitVaneTool::CommitProposal,
+            Self::ConflictProposal(_) => GitVaneTool::ConflictProposal,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

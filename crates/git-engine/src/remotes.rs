@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::os::unix::process::CommandExt;
 use std::{
     cell::{Cell, RefCell},
-    io::{self, Read},
     path::PathBuf,
     process::{Command, Stdio},
     thread,
@@ -129,7 +128,6 @@ const FETCH_URL_LABEL: &str = "Fetch URL";
 const PUSH_URL_LABEL: &str = "Push  URL";
 const REMOTE_SHOW_FIELD_SEPARATOR: &str = ": ";
 const MAX_REMOTE_SHOW_OUTPUT_BYTES: usize = 256 * 1024;
-const REMOTE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
 const REMOTE_SHOW_TIMEOUT: Duration = Duration::from_secs(30);
 const REMOTE_SHOW_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -255,8 +253,12 @@ pub fn show_remote(
         operation: REMOTE_SHOW_OPERATION,
         detail: REMOTE_SHOW_STDERR_PIPE_UNAVAILABLE.to_owned(),
     })?;
-    let stdout_reader = thread::spawn(move || read_capped_output(stdout));
-    let stderr_reader = thread::spawn(move || read_capped_output(stderr));
+    let stdout_reader = thread::spawn(move || {
+        crate::capped_output::read_capped_output(stdout, MAX_REMOTE_SHOW_OUTPUT_BYTES)
+    });
+    let stderr_reader = thread::spawn(move || {
+        crate::capped_output::read_capped_output(stderr, MAX_REMOTE_SHOW_OUTPUT_BYTES)
+    });
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|error| Error::Git {
@@ -353,22 +355,6 @@ fn terminate_remote_show(child: &mut std::process::Child) -> Result<(), Error> {
         detail: error.to_string(),
     })?;
     signal
-}
-
-fn read_capped_output(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {
-    let mut bytes = Vec::with_capacity(MAX_REMOTE_SHOW_OUTPUT_BYTES);
-    let mut buffer = [0; REMOTE_OUTPUT_READ_BUFFER_BYTES];
-    let mut exceeded = false;
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            return Ok((bytes, exceeded));
-        }
-        let remaining = MAX_REMOTE_SHOW_OUTPUT_BYTES.saturating_sub(bytes.len());
-        let retained = read.min(remaining);
-        bytes.extend_from_slice(&buffer[..retained]);
-        exceeded |= retained < read;
-    }
 }
 
 fn render_remote_show_output(output: &str) -> String {

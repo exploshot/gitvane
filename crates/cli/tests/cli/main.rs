@@ -20,6 +20,8 @@ mod agent_runs;
 mod agent_settings;
 #[path = "../agent_tool_interaction.rs"]
 mod agent_tool_interaction;
+#[path = "../agent_tooling_error_redaction.rs"]
+mod agent_tooling_error_redaction;
 #[path = "../branch.rs"]
 mod branch;
 #[path = "../branch_integration.rs"]
@@ -78,6 +80,8 @@ mod jira_commands;
 mod job;
 #[path = "../job_remote.rs"]
 mod job_remote;
+#[path = "../json_payload.rs"]
+mod json_payload;
 #[path = "../lease.rs"]
 mod lease;
 #[path = "../live_client.rs"]
@@ -92,6 +96,8 @@ mod log;
 mod mcp;
 #[path = "../merge.rs"]
 mod merge;
+#[path = "../parity_1859.rs"]
+mod parity_1859;
 #[path = "../pr_inbox.rs"]
 mod pr_inbox;
 #[path = "../pr_parity.rs"]

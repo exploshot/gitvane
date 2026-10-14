@@ -10,6 +10,7 @@ import type {
   LocalPullRequestState,
   LocalReviewThreadRefusal,
 } from '@/types/generated/bindings'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 
 export const LOCAL_PULL_REQUEST_SESSION_PREFIX = 'localReview:'
 export const LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX = 'local-pull-request-open:'
@@ -18,7 +19,6 @@ export const LOCAL_PULL_REQUEST_ID_MAX_LENGTH = 64
 export const LOCAL_PULL_REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
 export const LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH = 1024
 export const LOCAL_PULL_REQUEST_MIN_BRANCHES = 2
-export const LOCAL_PULL_REQUEST_BRANCH_PREFIX = 'refs/heads/'
 export const LOCAL_REVIEW_REPLY_ID_PREFIX = 'reply-'
 export const LOCAL_PULL_REQUEST_LOAD_TOAST_KEY = 'local-pull-requests-load'
 
@@ -36,7 +36,7 @@ export const LOCAL_PULL_REQUEST_COPY = {
   noBranches: 'Load at least two local branches before creating a local pull request.',
   sameBranch: 'Choose different base and head branches.',
   operationFailed: 'The local pull request operation failed.',
-  loadFailed: 'Could not load local pull requests. Please try again.',
+  loadFailed: (reason: string) => `Could not load local pull requests: ${reason}`,
   invalidRepository: 'Could not read local pull requests for this repository. Reopen it and try again.',
   refreshFailed: 'Could not refresh this pull request.',
   retryReview: 'Retry review',
@@ -88,7 +88,7 @@ export const LOCAL_PULL_REQUEST_COPY = {
 export function localPullRequestLoadError(error: IpcError): string {
   return error.code === 'validation'
     ? LOCAL_PULL_REQUEST_COPY.invalidRepository
-    : LOCAL_PULL_REQUEST_COPY.loadFailed
+    : LOCAL_PULL_REQUEST_COPY.loadFailed(error.message)
 }
 
 export function localPullRequestReadRefusal(reason: LocalPullRequestReadRefusal): string {
@@ -162,7 +162,7 @@ export function localCheckReason(status: LocalCheckStatus): string | null {
 }
 
 export function localMergeTargetBranch(value: string): string {
-  return value.startsWith(LOCAL_PULL_REQUEST_BRANCH_PREFIX)
+  return value.startsWith(LOCAL_BRANCH_REF_PREFIX)
     ? value
-    : `${LOCAL_PULL_REQUEST_BRANCH_PREFIX}${value}`
+    : `${LOCAL_BRANCH_REF_PREFIX}${value}`
 }

@@ -9,7 +9,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'

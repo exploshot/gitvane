@@ -2,7 +2,7 @@
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { useGraphHover } from '@/composables/useGraphHover'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -20,7 +20,8 @@ import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRe
 import type { CommitActionRequest } from '@/constants/commitActions'
 import type { HistoryReorderDrop } from '@/composables/historyReorder'
 import { useHistoryReorderModifier } from '@/composables/useHistoryReorderModifier'
-import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
+import { useHistoryReorderDrag } from '@/composables/useHistoryReorderDrag'
+import { HISTORY_REORDER_COPY } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { interfaceCoordinateScale } from '@/composables/interfaceScale'
@@ -131,61 +132,26 @@ const visibleRange = computed(() => ({
 const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.first, visibleRange.value.last))
 const renderedCommitShas = computed(() => visibleRows.value.flatMap(row => row.kind === 'commit' ? [row.commit.sha] : []))
 const commitHoverIdentity = computed(() => JSON.stringify([props.repositoryKey, props.contextKey, props.query]))
-const dragSource = ref<string | null>(null)
-const dragTarget = ref<{ sha: string; index: number; before: boolean } | null>(null)
-const dragControlHeld = ref(false)
-const reorderModifierHeld = useHistoryReorderModifier()
-const dragReason = computed(() => {
-  const source = dragSource.value
-  if (source === null) return null
-  if (!dragControlHeld.value) return HISTORY_REORDER_COPY.holdControl
-  if (props.reorderReason !== null) return props.reorderReason
-  const target = dragTarget.value
-  return !props.reorderableShas.has(source) || target !== null && !props.reorderableShas.has(target.sha)
-    ? HISTORY_REORDER_COPY.boundary : null
+const reorderDrag = useHistoryReorderDrag({
+  getContainer: () => containerRef.value,
+  getContentY: (event, container) => (event.clientY - container.getBoundingClientRect().top) / interfaceCoordinateScale() + scrollTop.value,
+  getRow: index => {
+    const row = displayRows.value[index]
+    return row?.kind === 'commit' ? { sha: row.commit.sha, position: index } : null
+  },
+  rowHeight: COMMIT_ROW_HEIGHT_PX,
+  getReorderReason: () => props.reorderReason ?? null,
+  isReorderable: sha => props.reorderableShas.has(sha),
+  emit: drop => emit('reorder', drop),
 })
-function onDragStart(event: DragEvent): void {
-  const target = event.target
-  const row = target instanceof Element ? target.closest<HTMLElement>('[data-commit-row]') : null
-  const sha = row?.dataset.commitSha
-  if (!event.ctrlKey || sha === undefined || target instanceof Element && target.closest('[data-ref-column]') !== null) {
-    onDragEnd()
-    event.preventDefault()
-    return
-  }
-  dragSource.value = sha
-  dragControlHeld.value = true
-  event.dataTransfer?.setData(HISTORY_REORDER_DRAG_DATA, sha)
-  if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = 'move'
-  window.addEventListener('dragend', onDragEnd)
-  window.addEventListener('drop', onDragEnd)
-}
-function onDragOver(event: DragEvent): void {
-  if (dragSource.value === null || containerRef.value === null) return
-  event.preventDefault()
-  dragControlHeld.value = event.ctrlKey
-  const y = (event.clientY - containerRef.value.getBoundingClientRect().top) / interfaceCoordinateScale() + scrollTop.value
-  const index = Math.floor(y / COMMIT_ROW_HEIGHT_PX)
-  const row = displayRows.value[index]
-  dragTarget.value = row?.kind === 'commit' ? { sha: row.commit.sha, index, before: y / COMMIT_ROW_HEIGHT_PX - index < HISTORY_REORDER_TOP_HALF } : null
-  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = dragReason.value === null && dragTarget.value !== null ? 'move' : 'none'
-}
-function onDrop(event: DragEvent): void {
-  if (dragSource.value === null) return
-  onDragOver(event)
-  event.preventDefault()
-  const target = dragTarget.value
-  if (target !== null && dragReason.value === null && target.sha !== dragSource.value) emit('reorder', { sourceSha: dragSource.value, targetSha: target.sha, before: target.before })
-  onDragEnd()
-}
-function onDragEnd(): void {
-  dragSource.value = null
-  dragTarget.value = null
-  dragControlHeld.value = false
-  window.removeEventListener('dragend', onDragEnd)
-  window.removeEventListener('drop', onDragEnd)
-}
-onBeforeUnmount(onDragEnd)
+const dragSource = reorderDrag.source
+const dragTarget = reorderDrag.target
+const dragReason = reorderDrag.reason
+const onDragStart = reorderDrag.onDragStart
+const onDragOver = reorderDrag.onDragOver
+const onDrop = reorderDrag.onDrop
+const onDragEnd = reorderDrag.onDragEnd
+const reorderModifierHeld = useHistoryReorderModifier()
 watch(() => props.commits, (commits, previous) => {
   if (commits.length !== previous.length || commits.some((commit, index) => commit.sha !== previous[index]?.sha)) commitHover.value?.dismiss()
 })
@@ -301,7 +267,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
     <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
     <GcEmptyState v-if="query.trim() && searchComplete && displayRows.length === 0" role="status" icon="search" :line="GRAPH_WORKSPACE_COPY.noMatches" />
     <div data-ui="history-content" class="relative" :style="{ height: `${totalHeightPx}px` }">
-      <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${(dragTarget.index + (dragTarget.before ? 0 : 1)) * COMMIT_ROW_HEIGHT_PX}px` }" />
+      <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${(dragTarget.position + (dragTarget.before ? 0 : 1)) * COMMIT_ROW_HEIGHT_PX}px` }" />
       <GcCommitGraphCanvas aria-hidden="true" :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"
         class="absolute z-[1]" :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs}px` }" />
       <template v-for="row in visibleRows" :key="row.key">

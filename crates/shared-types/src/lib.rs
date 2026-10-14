@@ -239,8 +239,8 @@ pub use review_analysis::{
     ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId,
     ReviewPriority, ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackSummary,
     ReviewStackTree, ReviewTree, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
-    SetReviewNodesExpandedRequest, validate_id, validate_oid, validate_repository_path,
-    validate_text,
+    SetReviewNodesExpandedRequest, compare_ranked_inbox_rows, validate_id, validate_oid,
+    validate_repository_path, validate_text,
 };
 pub use review_anchor::{
     ANCHOR_CONTEXT_LINES, AnchorConfidence, AnchorOrphanReason, AnchorPathMapping,
@@ -1572,7 +1572,7 @@ pub use issue_tracker::{
     TrackerConnection, TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome,
     TrackerIssueOutcome, TrackerIssuePreview, TrackerLatestComment, TrackerLinkedIssue,
     TrackerProject, TrackerProjectLookupFailure, TrackerSource, TrackerStateCategory,
-    TrackerSubtaskProgress, TrackerUnavailableReason,
+    TrackerSubtaskProgress, TrackerUnavailableReason, validate_tracker_connection,
 };
 
 mod repository_provider_link;

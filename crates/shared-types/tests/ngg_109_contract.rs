@@ -1082,6 +1082,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         "JobCancelRequest",
         "GraphCursor",
         "GraphPageRequest",
+        "GraphRefsPageRequest",
+        "GraphRefsPage",
         "GraphTruncation",
         "GraphPage",
         "HunkLineSelection",

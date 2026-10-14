@@ -20,6 +20,8 @@ import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { DiffHunk, DiffLine, DiffSide } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { commands as ipcCommands } from '@/api/ipcCommands'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => setActivePinia(createPinia()))
@@ -111,6 +113,28 @@ describe('GcVirtualDiff', () => {
     const sizes: string[] = []
     tokens.walkDecls('--gc-size-24', declaration => { sizes.push(declaration.value) })
     expect(sizes).toEqual(['24px'])
+  })
+
+  it('waits for the context submission signal before polling an observed gap job', async () => {
+    vi.useFakeTimers()
+    const job = { queryKey: 'context-gap', sequence: 1 }
+    const getJobProgress = vi.spyOn(ipcCommands, 'getJobProgress').mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+    } })
+    const tasks = useBackgroundTasksStore()
+    const submitted = vi.spyOn(tasks, 'submitted')
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 7, head: [], tail: [],
+      loading: true, job, submitted: false, error: null, allowUp: true, allowDown: false }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], contextKey: 'context-submission', gaps: [gap] } })
+    expect(tasks.tasks.filter(task => task.subject === DIFF_CONTEXT_COPY.loading)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(submitted).not.toHaveBeenCalled()
+    expect(getJobProgress).not.toHaveBeenCalled()
+    await wrapper.setProps({ gaps: [{ ...gap, submitted: true }] })
+    expect(submitted).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledWith(job)
+    await wrapper.setProps({ gaps: [{ ...gap, loading: false, submitted: true }] })
   })
 
   it('tracks concurrent context gaps separately and fails only the rejected read', async () => {

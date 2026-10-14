@@ -17,7 +17,7 @@ describe('GcPopover', () => {
     const panel = wrapper.get('section[role="dialog"]').element
     expect(wrapper.element).toBe(panel)
     expect(panel.classList.contains('consumer-panel')).toBe(true)
-    expect(panel.classList.contains('gc-island')).toBe(true)
+    expect(panel.classList.contains('gc-surface--island')).toBe(true)
   })
 
   it('renders an island dialog and exposes its DOM element', async () => {
@@ -29,7 +29,7 @@ describe('GcPopover', () => {
     await nextTick()
     const panel = document.querySelector<HTMLElement>('section[role="dialog"]')
     expect(panel).not.toBeNull()
-    expect(panel?.classList.contains('gc-island')).toBe(true)
+    expect(panel?.classList.contains('gc-surface--island')).toBe(true)
     expect(wrapper.emitted('element')?.[0]?.[0]).toBe(panel)
     expect(document.activeElement).toBe(panel)
   })

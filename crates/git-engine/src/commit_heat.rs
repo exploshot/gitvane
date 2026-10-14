@@ -1,7 +1,7 @@
 use git2::Oid;
 use shared_errors::{Error, Result};
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 
 const OPERATION: &str = "commit_heat";
 const MAX_COMMITS: usize = 256;
@@ -27,17 +27,11 @@ pub fn commit_heat_batch(
         let oid = Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
-        let parent_tree = if commit.parent_count() == 0 {
-            None
-        } else {
-            Some(
-                commit
-                    .parent(0)
-                    .map_err(|error| git_err(OPERATION, error))?
-                    .tree()
-                    .map_err(|error| git_err(OPERATION, error))?,
-            )
-        };
+        let parent_tree = first_parent_tree(&commit).map_err(|error| match error {
+            FirstParentTreeError::Parent(error) | FirstParentTreeError::Tree(error) => {
+                git_err(OPERATION, error)
+            }
+        })?;
         let diff = repo
             .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(OPERATION, error))?;

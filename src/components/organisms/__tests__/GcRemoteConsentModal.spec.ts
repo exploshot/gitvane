@@ -8,6 +8,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { RemoteDeploymentConsentRequest, RemoteDeploymentTarget } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -65,6 +66,21 @@ function mountModalTeleported(props: { open: boolean; target: RemoteDeploymentTa
 }
 
 describe('GcRemoteConsentModal', () => {
+  it('keeps approval disabled during preparation and tracks it in Background jobs', async () => {
+    let finishPrepare!: (value: unknown) => void
+    commands.prepareRemoteDeploymentConsent.mockReturnValueOnce(new Promise(resolve => { finishPrepare = resolve }))
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    const tasks = useBackgroundTasksStore()
+    expect(wrapper.find('[data-ui="remote-consent.preparing"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeDefined()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.detail).toBe(REMOTE_CONSENT_COPY.preparingJob)
+    finishPrepare({ status: 'ok', data: REQUEST })
+    await flushPromises()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeUndefined()
+  })
+
   it('previews guest resources only after a contained task asks for fresh approval', async () => {
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: true, contained: true })
     await flushPromises()
@@ -256,12 +272,17 @@ describe('GcRemoteConsentModal', () => {
     await flushPromises()
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     expect(wrapper.get('[data-ui="remote-consent.decline"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').text()).toBe(REMOTE_CONSENT_COPY.approve)
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('aria-busy')).toBeUndefined()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+    expect(useBackgroundTasksStore().tasks[0]?.subject).toBe(REMOTE_CONSENT_COPY.grantingJob)
     await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
     await wrapper.get('[data-modal-close]').trigger('click')
     await wrapper.get('[role="alertdialog"]').trigger('keydown', { key: 'Escape' })
     expect(wrapper.emitted('decline')).toBeUndefined()
     finishGrant({ status: 'ok', data: { ...REQUEST, grantedAtUnixSeconds: 1_700_000_000 } })
     await flushPromises()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
     expect(wrapper.emitted('approve')).toHaveLength(1)
     expect(wrapper.emitted('decline')).toBeUndefined()
   })

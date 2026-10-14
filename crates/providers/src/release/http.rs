@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::{ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
+use crate::retry_after::{ParsedRetryAfter, parse_retry_after};
 
 pub const RELEASE_ORIGIN_ALLOWLIST: [&str; 2] = ["https://crates.io", "https://registry.npmjs.org"];
 pub const RELEASE_USER_AGENT: &str =
@@ -18,7 +19,6 @@ pub const MAX_RELEASE_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 pub const RELEASE_REQUEST_INTERVAL_SECONDS: u64 = 1;
 const REQUEST_TIMEOUT_SECONDS: u64 = 60;
 const CONNECT_TIMEOUT_SECONDS: u64 = 10;
-const MAX_RETRY_AFTER_BYTES: usize = 128;
 const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
 const FALLBACK_RETRY_DELAY_SECONDS: u64 = 60;
 const JSON_ACCEPT: &str = "application/json";
@@ -28,6 +28,11 @@ static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 
 pub type ReleaseHttpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
+
+enum RetryAfterParseError {
+    Invalid,
+    Overflow,
+}
 
 pub trait ReleaseBody: Send {
     fn next_chunk(&mut self) -> ReleaseHttpFuture<'_, Option<Vec<u8>>>;
@@ -249,30 +254,20 @@ fn check_size(bytes: u64) -> Result<()> {
     Ok(())
 }
 
-enum RetryAfterParseError {
-    Invalid,
-    Overflow,
-}
-
 fn retry_after_seconds(header: &HeaderValue) -> std::result::Result<u64, RetryAfterParseError> {
-    let value = header.to_str().map_err(|_| RetryAfterParseError::Invalid)?;
-    if value.len() > MAX_RETRY_AFTER_BYTES {
-        return Err(RetryAfterParseError::Invalid);
-    }
-    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return value.parse().map_err(|error: std::num::ParseIntError| match error.kind() {
-            std::num::IntErrorKind::PosOverflow => RetryAfterParseError::Overflow,
-            _ => RetryAfterParseError::Invalid,
-        });
-    }
-    let deadline = httpdate::parse_http_date(value).map_err(|_| RetryAfterParseError::Invalid)?;
-    let deadline =
-        deadline.duration_since(UNIX_EPOCH).map_err(|_| RetryAfterParseError::Invalid)?.as_secs();
-    let now = SystemTime::now()
+    let reference_seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| RetryAfterParseError::Invalid)?
         .as_secs();
-    Ok(deadline.saturating_sub(now))
+    let reference_time = UNIX_EPOCH
+        .checked_add(Duration::from_secs(reference_seconds))
+        .ok_or(RetryAfterParseError::Invalid)?;
+    match parse_retry_after(header.as_bytes(), reference_time)
+        .map_err(|_| RetryAfterParseError::Invalid)?
+    {
+        ParsedRetryAfter::Seconds(seconds) => Ok(seconds),
+        ParsedRetryAfter::Overflow => Err(RetryAfterParseError::Overflow),
+    }
 }
 
 pub fn release_retry_delay_seconds(headers: &HeaderMap) -> (Option<u64>, u64) {

@@ -11,6 +11,8 @@ use gitvane_cli::{Failure, GlobalArgs, Target, commands::log};
 #[cfg(unix)]
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 #[cfg(unix)]
+use shared_types::GraphCursor;
+#[cfg(unix)]
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
 use shared_types::{GraphPageRequest, GraphSeedFilter};
 use std::collections::{BTreeSet, HashSet};
@@ -64,7 +66,9 @@ const LARGE_SELECTION_REFS: usize = 9_000;
 #[cfg(unix)]
 const REMOTE_LOG_SECRET: [u8; 32] = [83; 32];
 #[cfg(unix)]
-const REMOTE_LOG_GRANT: &str = "log fixture";
+const REMOTE_LOG_GRANT: &str = "log-fixture-grant";
+#[cfg(unix)]
+const REMOTE_LOG_INCARNATION: &str = "log-fixture-instance";
 #[cfg(unix)]
 const REMOTE_LOG_PRIVATE_MODE: u32 = 0o700;
 #[cfg(unix)]
@@ -76,7 +80,7 @@ const REDUCED_REMOTE_GRAPH_PARENTS: usize = 96;
 #[cfg(unix)]
 const MINIMUM_REMOTE_REQUEST_BYTES: usize = shared_types::remote_protocol::MIN_FRAME_BYTES;
 #[cfg(unix)]
-const MINIMUM_LIMIT_REFS: usize = 8;
+const MINIMUM_LIMIT_REFS: usize = 32;
 const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
 const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
 const LARGE_PAGE_HISTORY_COMMITS: usize = 5_001;
@@ -98,6 +102,8 @@ const PATH_LOG_CURSOR_PAGE_POPULATION: usize = 1;
 const PATH_LOG_CURSOR_HISTORY_FLOOR: usize = 3;
 const PATH_LOG_CURSOR_REJECTED_EXIT: i32 = 2;
 const PATH_LOG_CURSOR_FIELD: &str = "nextCursor";
+#[cfg(unix)]
+const PATH_LOG_CURSOR_KIND: &str = "path-history";
 const PATH_LOG_TIME_STEP: i64 = 10;
 #[cfg(unix)]
 const BASE64_INPUT_BLOCK_BYTES: usize = 3;
@@ -899,8 +905,22 @@ fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
 #[tokio::test(flavor = "multi_thread")]
 async fn long_ref_selection_emits_a_resumable_remote_cursor() {
     let fixture = common::repository();
-    let first = append_commit(&fixture.repo, &fixture.path, "two\n", "first visible");
-    let second = append_commit(&fixture.repo, &fixture.path, "three\n", "second visible");
+    let first = append_dated_commit(
+        &fixture.repo,
+        &fixture.path,
+        "two\n",
+        "first visible",
+        AUTHOR,
+        LANE_EPOCH,
+    );
+    let second = append_dated_commit(
+        &fixture.repo,
+        &fixture.path,
+        "three\n",
+        "second visible",
+        AUTHOR,
+        LANE_EPOCH + LANE_DAY,
+    );
     let name = format!(
         "refs/heads/{}",
         std::iter::repeat_n("x".repeat(LONG_REF_SEGMENT_BYTES), LONG_REF_SEGMENTS)
@@ -1025,7 +1045,7 @@ async fn long_ref_selection_emits_a_resumable_remote_cursor() {
     assert_eq!(page["commits"][0]["sha"], second.to_string());
     let cursor = next_cursor(page).unwrap();
     let parsed = log::parse_cursor(&cursor).unwrap();
-    assert!(parsed.position.len() <= bound);
+    assert!(cursor.len() <= bound);
     assert!(parsed.position.len() >= bound - NEAR_BOUND_PATH_CURSOR_WINDOW_BYTES);
     let resumed = log::run(
         &target,
@@ -1036,7 +1056,7 @@ async fn long_ref_selection_emits_a_resumable_remote_cursor() {
             filter: git_engine::LogFilter::default(),
             oneline: true,
             refs: Vec::new(),
-            paths: vec![near_path],
+            paths: vec![near_path.clone()],
         },
     )
     .await
@@ -1065,7 +1085,47 @@ async fn long_ref_selection_emits_a_resumable_remote_cursor() {
     assert!(matches!(
         result,
         Err(Failure::Local(shared_errors::Error::Validation { reason }))
-            if reason == "path history cursor is malformed"
+            if reason == "path history cursor exceeds the input bound"
+    ));
+    let oversized_cursor =
+        GraphCursor { snapshot_id: PATH_LOG_CURSOR_KIND.to_owned(), position: "x".repeat(bound) };
+    let result = log::run(
+        &target,
+        log::LogRequest {
+            limit: Some(1),
+            cursor: Some(oversized_cursor),
+            graph: false,
+            filter: git_engine::LogFilter::default(),
+            oneline: true,
+            refs: Vec::new(),
+            paths: vec![near_path.clone()],
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Failure::Local(shared_errors::Error::Validation { reason }))
+            if reason == "path history cursor exceeds the input bound"
+    ));
+    let malformed_cursor =
+        GraphCursor { snapshot_id: PATH_LOG_CURSOR_KIND.to_owned(), position: "1~!".to_owned() };
+    let result = log::run(
+        &target,
+        log::LogRequest {
+            limit: Some(1),
+            cursor: Some(malformed_cursor),
+            graph: false,
+            filter: git_engine::LogFilter::default(),
+            oneline: true,
+            refs: Vec::new(),
+            paths: vec![near_path],
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Failure::Local(shared_errors::Error::GraphCursorRejected { detail, .. }))
+            if detail == "path history cursor is malformed"
     ));
     target.close().await.unwrap();
     serving.abort();
@@ -1156,6 +1216,15 @@ async fn remote_log_pages_with_reduced_limit_and_rejects_unresumable_minimum_lim
     let (runtime, client_data, serving) = remote_log_server(&fixture.path, minimum);
     let mut args = vec!["log", "--oneline", "--limit", "1"];
     args.extend(std::iter::repeat_n("HEAD", MINIMUM_LIMIT_REFS));
+    let operation = RepositoryOperation::Read(ReadOperation::LogPage {
+        request: GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit: 1 },
+        positive_refs: std::iter::repeat_n(fixture.head.to_string(), MINIMUM_LIMIT_REFS).collect(),
+        filter: git_engine::LogFilter::default(),
+        graph: false,
+        oneline: true,
+        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+    });
+    assert!(serde_json::to_vec(&operation).unwrap().len() > MINIMUM_REMOTE_REQUEST_BYTES);
     let (exit, reply) = json_remote_log(runtime.path(), client_data.path(), args).await;
     assert_ne!(exit, 0, "{reply}");
     assert_failure(&reply, "validation", "invalid_input");
@@ -1207,7 +1276,7 @@ fn remote_log_server(
         RemoteServer::new(
             binding,
             AuthSecret::from_bytes(REMOTE_LOG_SECRET),
-            RemoteIncarnationId::try_from("log-fixture".to_owned()).unwrap(),
+            RemoteIncarnationId::try_from(REMOTE_LOG_INCARNATION.to_owned()).unwrap(),
             ProtocolText::try_from("fixture".to_owned()).unwrap(),
             limits,
         )

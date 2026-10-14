@@ -1,11 +1,9 @@
 use shared_errors::Error;
 use shared_types::{
-    JobId, ListLocalReviewThreadsRequest, LocalCommitOid, LocalPullRequestId,
-    LocalPullRequestProjection, LocalPullRequestRecord, LocalPullRequestRevisionOid,
-    LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
-    LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
+    JobId, ListLocalReviewThreadsRequest, LocalPullRequestProjection, LocalPullRequestRevisionOid,
+    LocalRepositoryIdentity, LocalReviewAuthor, LocalReviewProjectionFailure,
     LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
-    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
+    LocalReviewThreadMutationOutcome, ReplyLocalReviewThreadRequest,
     ResolveLocalReviewThreadRequest,
 };
 use tauri::Window;
@@ -29,106 +27,12 @@ fn author(value: LocalReviewAuthor) -> git_engine::LocalReviewAuthor {
     }
 }
 
-fn dto_author(value: git_engine::LocalReviewAuthor) -> LocalReviewAuthor {
-    match value {
-        git_engine::LocalReviewAuthor::Human => LocalReviewAuthor::Human,
-        git_engine::LocalReviewAuthor::Agent { name } => LocalReviewAuthor::Agent { name },
-    }
-}
-
-fn dto_thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
-    let anchor_outcome = match value.anchor_outcome {
-        git_engine::LocalReviewAnchorOutcome::Kept => LocalReviewAnchorOutcome::Kept,
-        git_engine::LocalReviewAnchorOutcome::Moved { previous } => {
-            LocalReviewAnchorOutcome::Moved { previous }
-        }
-        git_engine::LocalReviewAnchorOutcome::Orphaned { reason } => {
-            LocalReviewAnchorOutcome::Orphaned { reason }
-        }
-    };
-    LocalReviewThread {
-        id: value.id,
-        anchor: value.anchor,
-        anchor_outcome,
-        comments: value
-            .comments
-            .into_iter()
-            .map(|comment| LocalReviewComment {
-                id: comment.id,
-                author: dto_author(comment.author),
-                body: comment.body,
-                created_at: comment.created_at,
-            })
-            .collect(),
-        resolved: value.resolved,
-    }
-}
-
-fn review_thread_refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalReviewThreadRefusal {
-    match value {
-        git_engine::LocalReviewThreadRefusal::Changed {
-            expected_revision_oid,
-            observed_revision_oid,
-        } => LocalReviewThreadRefusal::Changed {
-            expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
-            observed_revision_oid: observed_revision_oid.map(LocalPullRequestRevisionOid::new),
-        },
-        git_engine::LocalReviewThreadRefusal::PullRequestMissing => {
-            LocalReviewThreadRefusal::PullRequestMissing
-        }
-        git_engine::LocalReviewThreadRefusal::PullRequestNotOpen => {
-            LocalReviewThreadRefusal::PullRequestNotOpen
-        }
-        git_engine::LocalReviewThreadRefusal::ThreadMissing => {
-            LocalReviewThreadRefusal::ThreadMissing
-        }
-        git_engine::LocalReviewThreadRefusal::DuplicateThread => {
-            LocalReviewThreadRefusal::DuplicateThread
-        }
-        git_engine::LocalReviewThreadRefusal::DuplicateComment => {
-            LocalReviewThreadRefusal::DuplicateComment
-        }
-        git_engine::LocalReviewThreadRefusal::ThreadLimit { max } => {
-            LocalReviewThreadRefusal::ThreadLimit { max: max as u64 }
-        }
-        git_engine::LocalReviewThreadRefusal::CommentLimit { max } => {
-            LocalReviewThreadRefusal::CommentLimit { max: max as u64 }
-        }
-        git_engine::LocalReviewThreadRefusal::BodyTooLarge { max_bytes } => {
-            LocalReviewThreadRefusal::BodyTooLarge { max_bytes: max_bytes as u64 }
-        }
-        git_engine::LocalReviewThreadRefusal::AnchorOutsideDiff => {
-            LocalReviewThreadRefusal::AnchorOutsideDiff
-        }
-        git_engine::LocalReviewThreadRefusal::Busy => LocalReviewThreadRefusal::Busy,
-        git_engine::LocalReviewThreadRefusal::Corrupt(cause) => {
-            LocalReviewThreadRefusal::Corrupt { cause: format!("{cause:?}") }
-        }
-    }
-}
-
-fn projection_record(
-    identity: LocalRepositoryIdentity,
-    value: &git_engine::LocalPullRequest,
-) -> LocalPullRequestRecord {
-    LocalPullRequestRecord {
-        repository_identity: identity,
-        id: LocalPullRequestId::new(value.id.as_str()),
-        title: value.title.clone(),
-        state: LocalPullRequestState::Open,
-        base_oid: LocalCommitOid::new(value.base_oid.clone()),
-        head_oid: LocalCommitOid::new(value.head_oid.clone()),
-        revision: value.revision,
-        revision_oid: LocalPullRequestRevisionOid::new(value.revision_oid.clone()),
-    }
-}
-
 fn publish(
     projection_store: &store::SqlStore,
     identity: LocalRepositoryIdentity,
     value: &git_engine::LocalPullRequest,
 ) -> Result<(), Error> {
-    let record = projection_record(identity, value);
+    let record = workspace_runtime::local_review_quality::record(identity, value);
     let projection = store::LocalPullRequestProjectionRecord {
         record,
         projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
@@ -174,14 +78,16 @@ pub fn mutation_outcome(
             LocalReviewThreadMutationOutcome::Updated {
                 result: Box::new(LocalReviewThreadMutation {
                     revision_oid: LocalPullRequestRevisionOid::new(pull_request.revision_oid),
-                    thread: dto_thread(*thread),
+                    thread: workspace_runtime::local_review_quality::thread(*thread),
                     projection,
                     projection_failure,
                 }),
             }
         }
         git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
-            LocalReviewThreadMutationOutcome::Refused { reason: review_thread_refusal(reason) }
+            LocalReviewThreadMutationOutcome::Refused {
+                reason: workspace_runtime::local_review_quality::thread_refusal(reason),
+            }
         }
     }
 }
@@ -237,12 +143,17 @@ fn list_local_review_threads_impl(
             Ok(LocalReviewThreadListOutcome::Listed {
                 result: LocalReviewThreadListing {
                     revision_oid: LocalPullRequestRevisionOid::new(revision_oid),
-                    threads: threads.into_iter().map(dto_thread).collect(),
+                    threads: threads
+                        .into_iter()
+                        .map(workspace_runtime::local_review_quality::thread)
+                        .collect(),
                 },
             })
         }
         git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
-            Ok(LocalReviewThreadListOutcome::Refused { reason: review_thread_refusal(reason) })
+            Ok(LocalReviewThreadListOutcome::Refused {
+                reason: workspace_runtime::local_review_quality::thread_refusal(reason),
+            })
         }
     }
 }

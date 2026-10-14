@@ -7,7 +7,7 @@ use shared_types::{
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, HistorySearchRequest,
 };
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 use crate::validation::validated_diff_path;
 
 const OPERATION: &str = "history_search";
@@ -68,17 +68,11 @@ pub fn search_history(
             continue;
         }
         let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
-        let parent_tree = if commit.parent_count() == 0 {
-            None
-        } else {
-            Some(
-                commit
-                    .parent(0)
-                    .map_err(|error| git_err(OPERATION, error))?
-                    .tree()
-                    .map_err(|error| git_err(OPERATION, error))?,
-            )
-        };
+        let parent_tree = first_parent_tree(&commit).map_err(|error| match error {
+            FirstParentTreeError::Parent(error) | FirstParentTreeError::Tree(error) => {
+                git_err(OPERATION, error)
+            }
+        })?;
         let mut options = DiffOptions::new();
         if let Some(path) = path.as_ref() {
             options.pathspec(path.as_path());

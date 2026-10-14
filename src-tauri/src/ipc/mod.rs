@@ -2210,6 +2210,7 @@ pub struct RepositoryGrantView {
     pub canonical_path: String,
     pub granted_at_unix_seconds: i64,
     pub active: bool,
+    pub identity_changed: bool,
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -2222,6 +2223,7 @@ pub struct RepositoryGrantList {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryScopeSeed {
     pub restored: usize,
+    pub rekeyed: usize,
     pub unavailable: usize,
     pub mismatched: usize,
     pub unreadable: usize,
@@ -2280,11 +2282,14 @@ pub async fn recover_stack_operations(
                 Ok(admission) => admission,
                 Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
                     match dispatch::restore_recorded_repository_grant(
+                        sql_store,
                         &grant.identity,
                         std::path::Path::new(&grant.canonical_path),
                     )? {
-                        dispatch::RestoredGrant::Granted => dispatch::repository_scope()
-                            .admit(std::path::Path::new(&grant.canonical_path))?,
+                        dispatch::RestoredGrant::Granted | dispatch::RestoredGrant::Rekeyed => {
+                            dispatch::repository_scope()
+                                .admit(std::path::Path::new(&grant.canonical_path))?
+                        }
                         dispatch::RestoredGrant::Unavailable(reason) => {
                             seed.repositories_unavailable += 1;
                             seed.unavailable_reasons.push(reason);
@@ -2372,6 +2377,7 @@ pub fn seed_repository_scope(
     let load = store::load_authorized_repositories(sql_store, store::DurableGrantee::Gui)?;
     let mut seed = RepositoryScopeSeed {
         restored: 0,
+        rekeyed: 0,
         unavailable: 0,
         mismatched: 0,
         unreadable: load.recoveries.len(),
@@ -2382,19 +2388,18 @@ pub fn seed_repository_scope(
     }
     for grant in load.grants {
         let canonical = std::path::PathBuf::from(&grant.canonical_path);
-        match dispatch::restore_recorded_repository_grant(&grant.identity, &canonical)? {
+        match dispatch::restore_recorded_repository_grant(sql_store, &grant.identity, &canonical)? {
             dispatch::RestoredGrant::Granted => seed.restored += 1,
+            dispatch::RestoredGrant::Rekeyed => {
+                seed.restored += 1;
+                seed.rekeyed += 1;
+            }
             dispatch::RestoredGrant::Unavailable(reason) => {
                 eprintln!("repository grant unavailable: {}: {reason:?}", grant.canonical_path);
                 seed.unavailable += 1;
                 seed.unavailable_reasons.push(reason);
             }
             dispatch::RestoredGrant::IdentityMismatch => {
-                store::remove_authorized_repository(
-                    sql_store,
-                    store::DurableGrantee::Gui,
-                    &grant.identity,
-                )?;
                 seed.mismatched += 1;
             }
         }
@@ -2506,6 +2511,7 @@ pub fn repository_grant_list(
         .into_iter()
         .map(|grant| RepositoryGrantView {
             active: grant.active,
+            identity_changed: grant.identity_changed,
             identity: grant.identity,
             canonical_path: grant.canonical_path,
             granted_at_unix_seconds: grant.granted_at_unix_seconds,

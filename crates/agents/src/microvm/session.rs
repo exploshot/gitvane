@@ -3448,12 +3448,8 @@ impl SessionBackend for NativeSessionBackend {
     }
 
     fn verify_host(&self, spec: &SessionSpec) -> Result<()> {
-        #[cfg(target_arch = "aarch64")]
-        let host = shared_types::microvm::GuestArchitecture::Aarch64;
-        #[cfg(target_arch = "x86_64")]
-        let host = shared_types::microvm::GuestArchitecture::X86_64;
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
+        let host = shared_types::microvm::host_guest_architecture()
+            .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture))?;
         if spec.description.architecture != host {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }

@@ -606,18 +606,8 @@ fn open_regular(
 }
 
 fn host_architecture() -> Result<GuestArchitecture> {
-    #[cfg(target_arch = "aarch64")]
-    {
-        Ok(GuestArchitecture::Aarch64)
-    }
-    #[cfg(target_arch = "x86_64")]
-    {
-        Ok(GuestArchitecture::X86_64)
-    }
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    {
-        Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture))
-    }
+    shared_types::microvm::host_guest_architecture()
+        .ok_or_else(|| refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture))
 }
 
 fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {

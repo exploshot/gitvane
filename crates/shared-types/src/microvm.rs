@@ -17,6 +17,21 @@ pub enum GuestArchitecture {
     X86_64,
 }
 
+pub fn host_guest_architecture() -> Option<GuestArchitecture> {
+    #[cfg(target_arch = "aarch64")]
+    {
+        Some(GuestArchitecture::Aarch64)
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        Some(GuestArchitecture::X86_64)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        None
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MicroVmState {

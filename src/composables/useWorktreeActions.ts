@@ -4,6 +4,7 @@ import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirma
 import { worktreeError } from '@/composables/useWorktrees'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
+import { isLiveTabOwner } from '@/stores/tabScope'
 import { commands } from '@/api/ipcCommands'
 import type { DestructiveOperation, IpcError, IpcErrorCode } from '@/types/generated/bindings'
 
@@ -57,9 +58,7 @@ export function useWorktreeActions() {
   }
 
   function removalOwnerTabIsLive(owner: NonNullable<typeof removalOwner>): boolean {
-    const tab = repository.resolveTab(owner.tabId)
-    return tab !== null && tab.state.repoPath === owner.path
-      && tab.handles.loadGeneration === owner.loadGeneration
+    return isLiveTabOwner(owner, tabId => repository.resolveTab(tabId))
   }
 
   function dismissOutcome(): void {

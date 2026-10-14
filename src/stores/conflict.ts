@@ -7,6 +7,7 @@ import type { ConflictLoadState, ConflictRow } from '@/composables/useConflicts'
 import { CONFLICT_COPY, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_STEP } from '@/constants/conflict'
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import type { TabId } from '@/stores/workspace'
+import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 import { commands } from '@/api/ipcCommands'
 import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict, RebasePause } from '@/types/generated/bindings'
 
@@ -187,31 +188,13 @@ export const useConflictStore = defineStore('conflict', {
       return scope === null || scope === this.activeTabId
     },
     registerTab(tabId: TabId): boolean {
-      if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
-      if (this.activeTabId === null) {
-        this.activeTabId = tabId
-        return true
-      }
-      this.tabStates[tabId] = initialTabState()
-      this.tabHandles[tabId] = initialTabHandles()
-      return true
+      return registerTabSlice(tabId, this.activeTabId, this.tabStates, this.tabHandles,
+        initialTabState, initialTabHandles, id => { this.activeTabId = id })
     },
     activateTab(tabId: TabId): boolean {
-      if (this.activeTabId === tabId) return true
-      const incomingState = this.tabStates[tabId]
-      const incomingHandles = this.tabHandles[tabId]
-      if (incomingState === undefined || incomingHandles === undefined) return false
-      const previous = this.activeTabId
-      if (previous !== null) {
-        this.tabStates[previous] = snapshotTabState(this)
-        this.tabHandles[previous] = snapshotTabHandles(this)
-      }
-      this.activeTabId = tabId
-      applyTabState(this, incomingState)
-      applyTabHandles(this, incomingHandles)
-      delete this.tabStates[tabId]
-      delete this.tabHandles[tabId]
-      return true
+      return activateTabSlice(tabId, this.activeTabId, this.tabStates, this.tabHandles,
+        { state: this, handles: this }, snapshotTabState, snapshotTabHandles,
+        applyTabState, applyTabHandles, id => { this.activeTabId = id })
     },
     discardTab(tabId: TabId): void {
       delete this.tabStates[tabId]

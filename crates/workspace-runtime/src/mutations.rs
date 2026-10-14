@@ -1,5 +1,7 @@
-use crate::jobs::{GitOperationKind, GitScheduler, MutationInterruption};
-use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use crate::jobs::{GitScheduler, MutationInterruption};
+use crate::repository_scope::{
+    RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
+};
 pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
@@ -717,15 +719,8 @@ pub async fn execute_guarded_mutation(
     gate: Arc<dyn MutationAdmission>,
     environment: GitEnvironmentPolicy,
 ) -> Result<MutationResult, Error> {
-    let admission = Arc::new(scope.admit(&path)?);
-    let admission_scope = Arc::clone(&scope);
-    let admitted = Arc::clone(&admission);
-    scheduler
-        .run(GitOperationKind::Read, None, None, move |_| {
-            admission_scope.validate_repository_admission(&admitted)?;
-            Ok(())
-        })
-        .await?;
+    let admission =
+        admit_and_validate_scheduled_repository(Arc::clone(&scope), scheduler, &path).await?;
     execute_admitted_guarded_mutation(
         scope,
         scheduler,

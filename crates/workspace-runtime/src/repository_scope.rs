@@ -1,3 +1,4 @@
+use crate::jobs::{GitOperationKind, GitScheduler};
 use shared_types::endpoint::parse_repository_endpoint;
 use shared_types::{
     RebaseRecoveryEntry, RepositoryEndpoint, RepositoryIdentity, RepositoryIdentityError,
@@ -6,10 +7,10 @@ use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::RwLock;
 #[cfg(unix)]
 use std::sync::RwLockReadGuard;
 use std::sync::RwLockWriteGuard;
+use std::sync::{Arc, RwLock};
 
 #[cfg(unix)]
 use std::os::fd::{AsFd, OwnedFd};
@@ -1039,6 +1040,23 @@ pub struct RepositoryAdmission {
     #[cfg(unix)]
     gitdir_pin: std::sync::Arc<std::fs::File>,
     authority: std::sync::Arc<()>,
+}
+
+pub async fn admit_and_validate_scheduled_repository(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    path: &Path,
+) -> shared_errors::Result<Arc<RepositoryAdmission>> {
+    let admission = Arc::new(scope.admit(path)?);
+    let admission_scope = Arc::clone(&scope);
+    let admitted = Arc::clone(&admission);
+    scheduler
+        .run(GitOperationKind::Read, None, None, move |_| {
+            admission_scope.validate_repository_admission(&admitted)?;
+            Ok(())
+        })
+        .await?;
+    Ok(admission)
 }
 
 impl RepositoryAdmission {

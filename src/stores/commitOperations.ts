@@ -65,13 +65,13 @@ export const useCommitOperationsStore = defineStore('commitOperations', {
       validOid: (value: unknown) => value is string) {
       try {
         const result = await (amend ? commands.amendCommit(repo, request) : commands.createCommit(repo, request))
-        if (!current()) return result
         if (result.status === 'error') {
-          this.publishFailure(repo, result.error.message)
+          if (current()) this.publishFailure(repo, result.error.message)
           return result
         }
         if (!isRecord(result.data) || !validOid(result.data.commitOid)) return result
         onCommitted?.(result.data.commitOid)
+        if (!current()) return result
         for (const output of [result.data.stdout, result.data.stderr]) {
           if (typeof output !== 'string') continue
           const text = output.trim()

@@ -63,7 +63,7 @@ function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: s
   const subject = JSON.stringify([repoPath, target, path, error.code])
   useMessagesStore().add({ key: `diff-file:${subject}`, identity: { kind: 'diff', subject },
     severity: 'error', source: DIFF_COPY.heading, text: error.message,
-    failure: { kind: 'diff', code: error.code, repository: repoPath } })
+    failure: { kind: 'diff', code: error.code, repository: repoPath } }, { toast: !isSchedulerSaturated(error) })
 }
 
 function publishRemoteEntriesFailure(repoPath: string, failure: IpcError): void {
@@ -784,8 +784,9 @@ export const useRepositoryStore = defineStore('repository', {
     async actOnGraphRef(request: GraphRefRequest, action: 'switch' | 'openWorktree', contextKey: string,
       openWorktree: (parentRepoPath: string, worktreePath: string) => Promise<IpcError | null>,
       isCurrent: () => boolean): Promise<{ failure: string | null; selectedSha: string | null }> {
+      const messages = useMessagesStore()
       const reject = (failure: string): { failure: string; selectedSha: null } => {
-        if (isCurrent()) useMessagesStore().add({ key: `graph-ref:${failure}`, severity: 'error',
+        if (isCurrent()) messages.add({ key: `graph-ref:${failure}`, severity: 'error',
           source: GRAPH_REF_MENU_COPY.heading, text: failure })
         return { failure, selectedSha: null }
       }
@@ -808,8 +809,11 @@ export const useRepositoryStore = defineStore('repository', {
           return { failure: null, selectedSha: currentBranch.targetSha }
         }
         if (!isCurrent()) return { failure: null, selectedSha: null }
-        const failure = this.branchCheckoutError?.message
-        return { failure: failure ?? null, selectedSha: null }
+        const issue = this.branchCheckoutError
+        if (issue === null || messages.items.some(item => item.key === JSON.stringify(['branch-checkout', this.repoPath, issue.code]))) {
+          return { failure: issue?.message ?? null, selectedSha: null }
+        }
+        return reject(issue.message)
       } catch (reason: unknown) {
         if (!isCurrent()) return { failure: null, selectedSha: null }
         return reject(errorMessage(reason, GRAPH_REF_MENU_COPY.failed))
@@ -2185,10 +2189,10 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.commitDiffLoadState = 'loading'
       const tasks = useBackgroundTasksStore()
-      const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, commitDiffTarget(commit)])
-      if (current() === null) return
-      const task = tasks.begin({ kind: 'diff', repoPath, detail: commit.sha, job })
+      const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'diff', repoPath, detail: commit.sha })
       try {
+        const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, commitDiffTarget(commit)])
+        if (current() === null) return
         const pending = fetchDiffFiles(repoPath, commitDiffTarget(commit), job, toRaw(this))
         tasks.submitted(task, job)
         const result = await pending
@@ -2249,6 +2253,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.diffTarget = { ...target }
     },
     async loadDiff(preserve = false, tabId: TabId | null = null, preferredPath: string | null = null): Promise<void> {
+      const tasks = useBackgroundTasksStore()
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
@@ -2322,7 +2327,6 @@ export const useRepositoryStore = defineStore('repository', {
           publishDiffFailure(repoPath, target, null, error)
         }
       }
-      const tasks = useBackgroundTasksStore()
       const task = tasks.begin({ kind: 'diff', repoPath, detail: previousPath, job })
       try {
         await read()

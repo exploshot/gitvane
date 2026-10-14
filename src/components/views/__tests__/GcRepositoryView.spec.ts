@@ -43,6 +43,7 @@ import { useStashStore } from '@/stores/stash'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
+import { workingListScope } from '@/composables/useDiffTarget'
 import { FILE_INSPECTION_COPY } from '@/constants/fileInspection'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
@@ -65,7 +66,7 @@ const commands = vi.hoisted(() => ({
   resolveRepositoryProviderLink: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
-  loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(),
+  loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
   getFileHistory: vi.fn(),
   getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
@@ -96,6 +97,7 @@ beforeEach(() => {
   commands.canonicalizeRepositoryPath.mockImplementation(async (path: string) => ({ status: 'ok', data: path }))
   commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [] })
   commands.replaceRecentRepositories.mockResolvedValue({ status: 'ok', data: null })
+  commands.listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
@@ -943,7 +945,7 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo' })
     await flushPromises()
-    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, null]])
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, expect.objectContaining({ queryKey: expect.any(String) })]])
     commands.listDiffFiles.mockClear()
     commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'tracked tree missing' } })
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', 'a'.repeat(40), 'f'.repeat(40), 'c'.repeat(40))
@@ -964,7 +966,7 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo' })
     await flushPromises()
-    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, null]])
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, expect.objectContaining({ queryKey: expect.any(String) })]])
     commands.listDiffFiles.mockClear()
     commands.listDiffFiles.mockImplementationOnce(() => new Promise(done => { resolve = done }))
       .mockResolvedValue({ status: 'ok', data: [diffFile] })
@@ -1057,7 +1059,7 @@ describe('GcRepositoryView', () => {
   it('fuzzy-filters changed files without unloading the selected diff and clears on Escape', async () => {
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', diffFileSummaries: [
+    store.$patch({ repoPath: '/repo', diffLoadedFor: workingListScope('/repo', { kind: 'workdirToIndex' }), diffFileSummaries: [
       { oldPath: 'src/OldCard.vue', newPath: 'src/GcCard.vue', status: 'renamed' },
       { oldPath: 'Cargo.lock', newPath: 'Cargo.lock', status: 'modified' },
     ], diffFiles: [diffFile], workingDiffPath: 'after.ts', diffLoadState: 'ready' })
@@ -2320,7 +2322,8 @@ it('tracks direct diff file reads through supersession, failure and retry succes
   thirdRead.resolve({ status: 'error', error: { code: 'git', message: 'third unavailable' } })
   await Promise.all([secondRequest, thirdRequest])
   await flushPromises()
-  expect(fail).toHaveBeenCalledWith(thirdId, expect.stringContaining('third unavailable'), null, true, undefined)
+  expect(fail).toHaveBeenCalledWith(thirdId, expect.stringContaining('third unavailable'), null, false, undefined)
+  expect(useMessagesStore(pinia).items.filter(item => item.text.includes('third unavailable'))).toHaveLength(1)
   expect(directTasks()).toHaveLength(0)
   const retryRead = pendingFile()
   commands.getDiffFile.mockReturnValue(retryRead.promise)

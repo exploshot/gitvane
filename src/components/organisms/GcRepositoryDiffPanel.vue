@@ -68,7 +68,8 @@ useBackgroundStatusTask({ kind: 'component-progress', publishMessage: false,
   repoPath: () => props.repoPath ?? null, subject: () => SOURCE_EDIT_COPY.loading,
   identityKey: () => props.path })
 useBackgroundStatusTask({ kind: 'component-progress', publishMessage: false,
-  status: () => props.hydrationStatus ?? { state: false, error: null },
+  status: () => props.hydrationStatus === undefined ? { state: false, error: null }
+    : { state: props.hydrationStatus.state, error: null, cancelled: props.hydrationStatus.error !== null },
   repoPath: () => props.repoPath ?? null, subject: () => DIFF_COPY.loadingFile,
   identityKey: () => diffContextKey.value })
 const textareaContent = computed(() => editorContent.value.replace(/\r\n?/g, '\n'))

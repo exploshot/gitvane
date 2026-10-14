@@ -49,13 +49,14 @@ export const useModelProvidersStore = defineStore('modelProviders', {
     },
     async load(): Promise<boolean> {
       if (this.pending) return false
+      const tasks = useBackgroundTasksStore()
       this.loading = true
       try {
         const result = await commands.getModelProviderSnapshot()
         if (result.status === 'error') {
           this.snapshot = null
           this.error = MODEL_PROVIDER_COPY.loadFailed
-          useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
+          tasks.recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
             MODEL_PROVIDER_COPY.loadFailed, null, true, result.error.code)
           return false
         }
@@ -65,7 +66,7 @@ export const useModelProvidersStore = defineStore('modelProviders', {
       } catch {
         this.snapshot = null
         this.error = MODEL_PROVIDER_COPY.loadFailed
-        useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
+        tasks.recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
           MODEL_PROVIDER_COPY.loadFailed, null, true)
         return false
       } finally {

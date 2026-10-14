@@ -85,7 +85,7 @@ export const HISTORY_PURGE_MESSAGE_KIND = {
   purge: 'purge',
   refresh: 'refresh',
   undo: 'undo',
-  finalize: 'finalize',
+  finalize: 'finalize-failure',
   list: 'list',
 } as const
 export const HISTORY_SIZE_JOB_PREFIX = 'history-size:'

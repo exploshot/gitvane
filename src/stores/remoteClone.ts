@@ -1,10 +1,9 @@
 import { defineStore } from 'pinia'
 
-import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
+import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, cloneBackgroundTasksFor, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
 import { toIpcError } from '@/utils/ipcError'
 import { CLONE_MODAL_COPY, CLONE_REMOTE_CONNECT_RETURN_INTENT } from '@/constants/clone'
 import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_LISTENER_TASK_KEY, remoteCloneErrorMessage } from '@/constants/remoteClone'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError } from '@/types/generated/bindings'
@@ -63,7 +62,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
     },
     reportListenerFailure(): void {
-      const tasks = useBackgroundTasksStore()
+      const tasks = cloneBackgroundTasksFor(this)
       const taskId = tasks.begin({ kind: 'component-progress', phase: 'running',
         subject: REMOTE_CLONE_COPY.progressListener, identityKey: REMOTE_CLONE_LISTENER_TASK_KEY })
       tasks.finishClone(taskId, 'failed', REMOTE_CLONE_COPY.notificationsUnavailable)
@@ -78,6 +77,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     },
     async startClone(sessionId: string, incarnation: string, draft: CloneDraft): Promise<string | null> {
       if (this.starting) return null
+      const tasks = cloneBackgroundTasksFor(this)
       this.pendingSessionId = sessionId
       this.pendingIncarnation = incarnation
       this.starting = true
@@ -95,10 +95,10 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         }
         const insertedJob = this.jobs[jobId]
         if (insertedJob === undefined) throw new Error(REMOTE_CLONE_COPY.jobInsertMissing)
-        const taskId = registerCloneBackgroundTask(insertedJob, `remote:${sessionId}:${incarnation}`, () => {
+        const taskId = registerCloneBackgroundTask(tasks, insertedJob, `remote:${sessionId}:${incarnation}`, () => {
           void this.cancelClone(jobId).then(accepted => {
             const activeTaskId = this.backgroundTaskIds[jobId]
-            if (activeTaskId !== undefined) useBackgroundTasksStore().setCancelling(activeTaskId, accepted)
+            if (activeTaskId !== undefined) tasks.setCancelling(activeTaskId, accepted)
           })
         })
         this.backgroundTaskIds[jobId] = taskId
@@ -154,7 +154,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       applyCloneUpdate(job, frame.update)
       const taskId = this.backgroundTaskIds[frame.jobId]
       if (taskId !== undefined) {
-        updateCloneBackgroundTask(taskId, job, REMOTE_CLONE_FAILURE_COPY)
+        updateCloneBackgroundTask(cloneBackgroundTasksFor(this), taskId, job, REMOTE_CLONE_FAILURE_COPY)
         if (TERMINAL_STATUSES.includes(job.status)) delete this.backgroundTaskIds[frame.jobId]
       }
       if (TERMINAL_STATUSES.includes(job.status)) {

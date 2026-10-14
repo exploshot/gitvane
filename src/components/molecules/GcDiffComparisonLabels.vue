@@ -14,7 +14,7 @@ const labels = computed(() => diffComparisonLabels(props.target))
   <div class="diff-comparison-labels" data-diff-comparison-labels>
     <div v-for="side in ['before', 'after'] as const" :key="side" :data-diff-side="side">
       <span>{{ DIFF_COMPARISON_COPY[side] }}</span>
-      <GcTooltip v-if="labels !== null" :text="labels[side].title"><code :aria-label="labels[side].title"><GcOidToken v-if="labels[side].oid !== null" :oid="labels[side].oid!" mode="short" :tooltip="false" /><template v-else>{{ labels[side].text }}</template></code></GcTooltip>
+      <GcTooltip v-if="labels !== null" :text="labels[side].title"><code :data-diff-side="side" :aria-label="labels[side].title"><GcOidToken v-if="labels[side].oid !== null" :oid="labels[side].oid!" mode="short" :tooltip="false" /><template v-else>{{ labels[side].text }}</template></code></GcTooltip>
     </div>
   </div>
 </template>

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
+import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import { discardDraft, draftKey, readDraft, resetWorkingFileDrafts, useWorkingFileDraftsStore, writeDraft } from '@/stores/workingFileDrafts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -35,6 +36,7 @@ const CANCEL = '[data-ui="repo.diff.editor-cancel"]'
 const RELOAD = '[data-ui="repo.diff.editor-reload"]'
 const ERROR = '[data-ui="repo.diff.editor-error"]'
 const READ_ONLY = '[data-ui="repo.diff.read-only"]'
+const EXPECTED_CONTEXT_WARNING_COUNT = 1
 
 const base = {
   file: diffFile, path: 'after.ts', repoPath: '/repo',
@@ -78,6 +80,16 @@ async function openEditor(wrapper: ReturnType<typeof panel>['wrapper']) {
   await flushPromises()
 }
 
+function expectEditorMessages(errorCount: number): void {
+  const items = useMessagesStore().items
+  expect(items).toHaveLength(errorCount + EXPECTED_CONTEXT_WARNING_COUNT)
+  expect(items.filter(item => item.severity === 'warning')).toMatchObject([{
+    text: DIFF_CONTEXT_COPY.unavailable,
+    source: DIFF_CONTEXT_COPY.unavailable,
+  }])
+  expect(items.filter(item => item.severity === 'error')).toHaveLength(errorCount)
+}
+
 describe('working file editing in the diff panel', () => {
   it('registers and settles one editor opening task without inline loading text', async () => {
     let finish!: (value: ReturnType<typeof reply>) => void
@@ -117,7 +129,7 @@ describe('working file editing in the diff panel', () => {
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'File unavailable')).toBe(true)
     expect(wrapper.find(ERROR).exists()).toBe(false)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expectEditorMessages(1)
     expect(useMessagesStore().items[0]?.text).toBe('File unavailable')
     expect(useMessagesStore().items[0]?.count).toBe(1)
   })
@@ -130,7 +142,7 @@ describe('working file editing in the diff panel', () => {
     await openEditor(wrapper)
 
     expect(readWorkingFile).toHaveBeenCalledTimes(2)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expectEditorMessages(1)
     expect(useMessagesStore().items[0]?.count).toBe(2)
   })
 
@@ -176,7 +188,7 @@ describe('working file editing in the diff panel', () => {
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
     expect(useMessagesStore().items.filter(item => item.text === SOURCE_EDIT_COPY.tooLarge)).toHaveLength(1)
     expect(useMessagesStore().items.find(item => item.text === SOURCE_EDIT_COPY.tooLarge)?.count).toBe(2)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expectEditorMessages(1)
     expect(readDraft(draftKey('/repo', 'after.ts'))?.content).toBe(EDITED)
 
     await wrapper.setProps({ path: 'another.ts' })
@@ -194,7 +206,7 @@ describe('working file editing in the diff panel', () => {
 
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
     expect(useMessagesStore().items.filter(item => item.text === STALE.message && item.count === 1)).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expectEditorMessages(1)
     expect(wrapper.get(SAVE).attributes('disabled')).toBeUndefined()
     expect(wrapper.get(RELOAD).text()).toBe(SOURCE_EDIT_COPY.reload)
     expect(wrapper.get(RELOAD).attributes('title')).toBe(SOURCE_EDIT_COPY.reloadReason)
@@ -209,7 +221,7 @@ describe('working file editing in the diff panel', () => {
     await flushPromises()
 
     expect(useMessagesStore().items.filter(item => item.text === 'save failed' && item.count === 1)).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expectEditorMessages(1)
   })
 
   it('publishes each repeated returned save failure once', async () => {
@@ -223,7 +235,7 @@ describe('working file editing in the diff panel', () => {
     await flushPromises()
 
     expect(saveWorkingFile).toHaveBeenCalledTimes(2)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expectEditorMessages(1)
     expect(useMessagesStore().items[0]?.count).toBe(2)
   })
 
@@ -241,7 +253,7 @@ describe('working file editing in the diff panel', () => {
     await wrapper.get(SAVE).trigger('click')
     await flushPromises()
 
-    expect(useMessagesStore().items).toHaveLength(1)
+    expectEditorMessages(1)
     expect(useMessagesStore().items[0]?.text).toBe(STALE.message)
     expect(useMessagesStore().items[0]?.count).toBe(1)
   })
@@ -257,7 +269,7 @@ describe('working file editing in the diff panel', () => {
 
     expect(useMessagesStore().items.filter(item => item.text === 'save failed')).toHaveLength(1)
     expect(useMessagesStore().items.filter(item => item.text === SOURCE_EDIT_COPY.tooLarge)).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(2)
+    expectEditorMessages(2)
   })
 
   it.each([

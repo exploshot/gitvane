@@ -678,7 +678,7 @@ describe('GcStackPanel', () => {
         refusal: { kind: 'stack', reason: 'foreignSchemaUnsupported' } } }
       : ok(null))
     const { wrapper, store, messages, toasts } = panel()
-    await vi.waitFor(() => expect(store.stateFor(repoPath).importDetection.kind).toBe('unsupportedVersion'))
+    await vi.waitFor(() => expect(store.stateFor(repoPath).importDetection.kind).toBe('none'))
     await flushPromises()
 
     const failures = messages.items.filter(item => item.text === STACK_COPY.importUnsupportedVersion(FOREIGN_STACK_TOOL_LABELS[GRAPHITE_TOOL]))
@@ -1482,7 +1482,8 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
-    expect(toasts.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.message).toBe('path vanished')
 
     await store.reload(repoPath)
     await flushPromises()
@@ -1789,7 +1790,8 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
     expect(wrapper.find('.sp-list-head').exists()).toBe(false)
-    expect(toasts.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.message).toBe('path vanished')
 
     expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
     expect(mockCommands.createStack).not.toHaveBeenCalled()
@@ -3099,7 +3101,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(true)
     const failures = useMessagesStore().items.slice(messageCount)
     const loadFailure = failures.find(item => item.key === JSON.stringify(['component-progress', repoPath, STACK_COPY.loading, null]))
     const restoreOutcome = failures.find(item => item.key === `stack-restore:${repoPath}:${operation.id}`)

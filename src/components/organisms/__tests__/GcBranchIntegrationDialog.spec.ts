@@ -406,6 +406,7 @@ describe('branch integration copy', () => {
       kind: 'conflicted', operation: 'rebase', worktreePath: path,
       sourceWorktreePath: '/repo', paths: ['file.txt'], pause: null,
     })
+    await flushPromises()
     expect(dialog.text()).not.toContain(path)
     expect(dialog.get('[data-integration-inspect-conflicts]').text()).toBe(BRANCH_INTEGRATION_COPY.inspectConflicts)
     const published = useMessagesStore().items.filter(item => item.text === BRANCH_INTEGRATION_COPY.conflicted)

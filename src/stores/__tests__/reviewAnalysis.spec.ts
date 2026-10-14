@@ -1,5 +1,5 @@
 import { defineComponent, h, watch } from 'vue'
-import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -56,7 +56,7 @@ const mockCommands = vi.hoisted(() => ({
   getReviewFileDiff: vi.fn(),
   getJobProgress: vi.fn(),
   issueJobSequence: vi.fn(),
-  listProviderAccounts: vi.fn(),
+  resolveReviewTabRepository: vi.fn(),
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
@@ -182,6 +182,10 @@ beforeEach(() => {
   mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
   mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok(null))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(null))
+  mockCommands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: {
+    code: 'not_found', message: REVIEW_REPOSITORY_UNAVAILABLE,
+  } })
   pages = []
   mockCommands.getReviewAnalysisManifest.mockImplementation(async (...args) => {
     const result = await mockCommands.fixtureAnalysis(...args)
@@ -190,6 +194,7 @@ beforeEach(() => {
   mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
 })
 
+enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
 
 it('publishes a missing review account explanation to the message centre', async () => {
@@ -1263,7 +1268,7 @@ describe('review analysis store', () => {
     })
     const messages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-file-diff')
     expect(messages.length).toBe(1)
-    expect(messages[0]?.source).toContain('runtime')
+    expect(messages[0]?.text).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
   })
 

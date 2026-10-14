@@ -83,7 +83,7 @@ function onKeydown(event: KeyboardEvent): void {
         <span class="min-w-0" :class="textWrap === 'wrap' ? 'whitespace-normal break-words' : 'truncate'"><slot name="title" /></span>
         <span v-if="$slots.subtitle" class="min-w-0 text-gc-11 text-tx3" :class="textWrap === 'wrap' ? 'whitespace-normal break-words' : 'truncate'"><slot name="subtitle" /></span>
       </span>
-      <span v-if="$slots.meta" class="flex min-w-0 max-w-full shrink items-center gap-gc-6 text-gc-11 text-tx3"><slot name="meta" /></span>
+      <span v-if="$slots.meta" class="flex min-w-0 max-w-full shrink-0 items-center gap-gc-6 text-gc-11 text-tx3"><slot name="meta" /></span>
       <span v-if="$slots.actions" class="flex shrink-0 items-center gap-gc-6"><slot name="actions" /></span>
     </template>
   </component>

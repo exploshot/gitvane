@@ -18,19 +18,21 @@ export const useOpenRepositoryStore = defineStore('openRepository', {
   actions: {
     createSession() {
       const { openPath } = useRepositoryNavigation()
-      const opening = toRef(useShellStore(), 'repositoryPickerOpen')
+      const shell = useShellStore()
+      const workspace = useWorkspaceStore()
+      const repository = useRepositoryStore()
+      const messages = useMessagesStore()
+      const opening = toRef(shell, 'repositoryPickerOpen')
       const openResult = ref<'idle' | 'pending' | 'opened' | 'cancelled' | 'failed'>('idle')
 
       function fail(message: string, subject: string): void {
         openResult.value = 'failed'
-        useMessagesStore().add({ key: `repository-open:${subject}`,
+        messages.add({ key: `repository-open:${subject}`,
           identity: { kind: 'repository-open', subject }, severity: 'error',
           source: REPOSITORY_COPY.unavailableHeading, text: message })
       }
 
       async function waitForRepository(path: string): Promise<OpenRepositoryPathResult> {
-        const workspace = useWorkspaceStore()
-        const repository = useRepositoryStore()
         const repoPath = canonicalRepositoryPath(path)
         const tabId = workspace.repositoryTabFor(repoPath)?.id
         if (tabId === undefined) return { status: 'unavailable', error: null }
@@ -130,8 +132,8 @@ export const useOpenRepositoryStore = defineStore('openRepository', {
           if (loaded.status === 'unavailable') {
             if (loaded.error === null) {
               const repoPath = canonicalRepositoryPath(path)
-              const tabId = useWorkspaceStore().repositoryTabFor(repoPath)?.id
-              const tab = tabId === undefined ? null : useRepositoryStore().resolveTab(tabId)
+              const tabId = workspace.repositoryTabFor(repoPath)?.id
+              const tab = tabId === undefined ? null : repository.resolveTab(tabId)
               if (tab?.state.repoPath === repoPath && tab.state.loadState !== 'ready') {
                 tab.state.error = { code: REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE, message: REPOSITORY_COPY.unavailableDetail }
                 tab.state.unavailableScope = 'repository'

@@ -66,7 +66,7 @@ it('keeps full layout empty states for available but empty details', () => {
 
 it('scopes intake paragraph and list colours to the full variant', () => {
   const compact = mount(GcIssueDetailSections, { props: { ...props, variant: 'compact' } })
-  const compactLabels = compact.findAll('.issue-detail-sections > div > p')
+  const compactLabels = compact.findAll('[data-issue-compact-label]')
   expect(compactLabels).toHaveLength(3)
   for (const label of compactLabels) expect(label.classes()).toContain('text-tx3')
   expect(compact.find('.issue-detail-sections-full').exists()).toBe(false)

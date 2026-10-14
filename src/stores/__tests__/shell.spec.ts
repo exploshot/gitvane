@@ -4,15 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
 import { openRepositorySurface, registerRepositoryCommandAvailability, registerRepositorySurface, RepositorySurfaceFailure, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
-const { loadRecentRepositories, replaceRecentRepositories, issueJobSequence } = vi.hoisted(() => ({
+const { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants, issueJobSequence } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
+  listRepositoryGrants: vi.fn(),
   issueJobSequence: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
-  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories, issueJobSequence } }
+  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants, issueJobSequence } }
 })
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
@@ -56,6 +57,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn() })
   loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
   jobSequence = 0
   issueJobSequence.mockReset().mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
 })

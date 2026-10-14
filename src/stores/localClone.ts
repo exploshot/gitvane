@@ -1,14 +1,13 @@
 import { defineStore } from 'pinia'
 
 import { errorMessage, toIpcError } from '@/utils/ipcError'
-import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
+import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, cloneBackgroundTasksFor, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_LISTENER_TASK_KEY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { CLONE_MODAL_COPY } from '@/constants/clone'
 import { REMOTE_CLONE_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import { useRecentRepositories } from '@/stores/recentRepositories'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { CloneProgressJob } from '@/stores/remoteClone'
 import type { IpcError, LocalCloneProgressEvent } from '@/types/generated/bindings'
 
@@ -60,7 +59,7 @@ export const useLocalCloneStore = defineStore('localClone', {
       }
     },
     reportListenerFailure(): void {
-      const tasks = useBackgroundTasksStore()
+      const tasks = cloneBackgroundTasksFor(this)
       const taskId = tasks.begin({ kind: 'component-progress', phase: 'running',
         subject: LOCAL_CLONE_COPY.progressListener, identityKey: LOCAL_CLONE_LISTENER_TASK_KEY })
       tasks.finishClone(taskId, 'failed', LOCAL_CLONE_COPY.notificationsUnavailable)
@@ -71,6 +70,7 @@ export const useLocalCloneStore = defineStore('localClone', {
     },
     async startClone(draft: LocalCloneDraft): Promise<string | null> {
       if (this.starting) return null
+      const tasks = cloneBackgroundTasksFor(this)
       this.starting = true
       try {
         const result = await commands.startLocalClone(buildCloneRequest(draft))
@@ -87,10 +87,10 @@ export const useLocalCloneStore = defineStore('localClone', {
         this.jobs[jobId] = job
         const insertedJob = this.jobs[jobId]
         if (insertedJob === undefined) throw new Error(LOCAL_CLONE_COPY.jobInsertMissing)
-        const taskId = registerCloneBackgroundTask(insertedJob, LOCAL_CLONE_TASK_SCOPE, () => {
+        const taskId = registerCloneBackgroundTask(tasks, insertedJob, LOCAL_CLONE_TASK_SCOPE, () => {
           void this.cancelClone(jobId).then(accepted => {
             const activeTaskId = this.backgroundTaskIds[jobId]
-            if (activeTaskId !== undefined) useBackgroundTasksStore().setCancelling(activeTaskId, accepted)
+            if (activeTaskId !== undefined) tasks.setCancelling(activeTaskId, accepted)
           })
         })
         this.backgroundTaskIds[jobId] = taskId
@@ -103,7 +103,7 @@ export const useLocalCloneStore = defineStore('localClone', {
             if (TERMINAL_STATUSES.includes(insertedJob.status)) break
             applyCloneUpdate(insertedJob, bufferedEvent.update)
           }
-          updateCloneBackgroundTask(activeTaskId, insertedJob, LOCAL_CLONE_FAILURE_COPY)
+          updateCloneBackgroundTask(tasks, activeTaskId, insertedJob, LOCAL_CLONE_FAILURE_COPY)
           if (TERMINAL_STATUSES.includes(insertedJob.status)) delete this.backgroundTaskIds[jobId]
           if (TERMINAL_STATUSES.includes(insertedJob.status)) {
             if (insertedJob.status === 'succeeded') useRecentRepositories().recordRepository(insertedJob.destination)
@@ -144,7 +144,7 @@ export const useLocalCloneStore = defineStore('localClone', {
       applyCloneUpdate(job, event.update)
       const taskId = this.backgroundTaskIds[event.jobId]
       if (taskId !== undefined) {
-        updateCloneBackgroundTask(taskId, job, LOCAL_CLONE_FAILURE_COPY)
+        updateCloneBackgroundTask(cloneBackgroundTasksFor(this), taskId, job, LOCAL_CLONE_FAILURE_COPY)
         if (TERMINAL_STATUSES.includes(job.status)) delete this.backgroundTaskIds[event.jobId]
       }
       if (TERMINAL_STATUSES.includes(job.status)) {

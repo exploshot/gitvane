@@ -40,22 +40,22 @@ const sourceName = (source: IssueSource): string => props.sourceLabel(source)
   <template v-if="variant === 'compact'">
     <div class="issue-detail-sections">
       <div v-if="description(issue)" class="space-y-gc-4">
-        <p class="text-gc-10 text-tx3">{{ labels.description }}</p>
+        <p data-issue-compact-label class="text-gc-10 text-tx3">{{ labels.description }}</p>
         <div data-issue-description class="text-gc-11 text-tx2" v-html="renderSafeMarkdown(description(issue) ?? '')" />
       </div>
       <div v-else-if="!tracker(issue)" class="space-y-gc-4">
-        <p class="text-gc-10 text-tx3">{{ labels.description }}</p>
+        <p data-issue-compact-label class="text-gc-10 text-tx3">{{ labels.description }}</p>
         <GcEmptyState icon="file" :line="labels.noDescription" />
       </div>
       <slot />
       <div v-if="!tracker(issue) || issue.details?.comments">
-        <p class="text-gc-10 text-tx3">{{ labels.comments }}</p>
+        <p data-issue-compact-label class="text-gc-10 text-tx3">{{ labels.comments }}</p>
         <GcEmptyState v-if="issue.details?.comments?.length === 0" icon="messageSquare" :line="labels.noComments" />
         <ul v-else-if="issue.details?.comments"><li v-for="(comment, index) in issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? labels.unknownAuthor }}</strong> · {{ ageLabel(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul>
       </div>
       <slot name="before-linked-pull-requests" />
       <div v-if="issue.details?.linkedPullRequests?.length">
-        <p class="text-gc-10 text-tx3">{{ labels.linkedPullRequests }}</p>
+        <p data-issue-compact-label class="text-gc-10 text-tx3">{{ labels.linkedPullRequests }}</p>
         <ul><li v-for="link in issue.details?.linkedPullRequests ?? []" :key="link.id">{{ sourceName(link.source) }} · {{ link.title }}</li></ul>
       </div>
     </div>

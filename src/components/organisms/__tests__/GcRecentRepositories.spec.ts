@@ -1,5 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
@@ -39,6 +39,7 @@ afterEach(() => vi.restoreAllMocks())
 
 function mountRecent() {
   const pinia = createPinia()
+  setActivePinia(pinia)
   const recent = useRecentRepositories(pinia)
   const repository = useRepositoryStore(pinia)
   const wrapper = mount(GcRecentRepositories, { global: { plugins: [pinia] } })

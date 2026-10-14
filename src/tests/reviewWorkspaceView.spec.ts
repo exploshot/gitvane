@@ -957,7 +957,7 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.analysis).toBeNull()
-    expect(useMessagesStore().items.some(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toHaveLength(1)
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length
     const loads = fixtureAnalysis.mock.calls.length
@@ -1054,9 +1054,9 @@ describe('GcReviewWorkspaceView', () => {
     await wrapper.get('.review-draft-warning button').trigger('click')
     await flushPromises()
 
-    expect(useToastStore().items[0]?.message).toBe(expected)
+    expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).toBe(expected)
     expect(wrapper.text()).not.toContain(rawMessage)
-    expect(useToastStore().items[0]?.message).not.toContain(rawMessage)
+    expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).not.toContain(rawMessage)
     wrapper.unmount()
   })
 
@@ -1073,7 +1073,7 @@ describe('GcReviewWorkspaceView', () => {
 
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/other', account.connectionId, repository.remoteId)
     expect(commands.resolveRepositoryProviderLink).not.toHaveBeenCalled()
-    expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
+    expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
     wrapper.unmount()
   })
 

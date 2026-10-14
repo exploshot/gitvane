@@ -76,6 +76,14 @@ function showAllRepositories(): void {
   query.value = ''
 }
 
+function openRecentRepository(path: string, unavailable: boolean): void {
+  if (unavailable && !(path === repoPath.value && loadState.value === 'ready')) {
+    void openRepository(path)
+    return
+  }
+  void openPath(path)
+}
+
 async function removeRepository(path: string): Promise<void> {
   const removed = recentStore.removeRepository(path)
   if (removed === null) return
@@ -144,7 +152,7 @@ defineExpose({ showAllRepositories })
         :regrant="recent.phase === 'unavailable'"
         removable
         :status-tone="recent.phase !== 'ready' || recent.summary === null ? 'unknown' : recent.summary.conflicts > 0 ? 'conflicted' : recent.summary.dirty > 0 ? 'changed' : 'clean'"
-        @open="recent.phase === 'unavailable' ? openRepository(recent.path) : openPath(recent.path)"
+        @open="openRecentRepository(recent.path, recent.phase === 'unavailable')"
         @remove="removeRepository(recent.path)"
       >
         <template #status>

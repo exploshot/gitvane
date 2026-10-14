@@ -2,10 +2,11 @@ import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { type Ref } from 'vue';
 import { commands } from '@/api/ipcCommands';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
-import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
+import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { useProvidersStore } from '@/stores/providers';
+import { useMessagesStore } from '@/stores/messages';
 import { useIssueTrackerStore } from '@/stores/issueTracker';
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents';
 import { parseBranchIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences';
@@ -53,6 +54,7 @@ interface IssueIntakeRequestsContext {
   detailState: Ref<IssueDetailState>
   menuKey: Ref<string | null>
   background: ReturnType<typeof useBackgroundTasksStore>
+  messages: ReturnType<typeof useMessagesStore>
   generation: Ref<number>
   detailRequest: Ref<number>
   trackerRequest: Ref<number>
@@ -70,7 +72,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
     trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
     issueState, providerLogin, branchLinks, lastSyncedAt, history, cursor,
-    nextCursor, loading, loadError, selectedKey, detailState, menuKey, background,
+    nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages,
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
     providerRequest, nextSyncAt, clearSyncTimer, scheduleSync } = context
   function providerIssueFailure(reason: unknown): ProviderIssueFailure {
@@ -87,12 +89,14 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     if (automatic) {
       loadError.value = copy.loadFailed
       background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.branches, identityKey: path }, copy.loadFailed, null, true, ipcErrorCode(reason))
-    } else useProvidersStore().reportIssueLoadFailure(path, ipcErrorCode(reason), providerFailureDetail(reason))
+    } else messages.add({ key: `repository-issues:${path}`, failure: { kind: 'issues', repository: path, code: ipcErrorCode(reason) },
+      severity: 'error', source: copy.title, text: copy.loadFailed, detail: providerFailureDetail(reason) })
   }
 
   function credentialStoreUnavailable(account: string): void {
     state.value = { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
-    useProvidersStore().reportIssueCredentialUnavailable(account)
+    messages.add({ key: `credential-store:${account}`, failure: { kind: 'issues', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
+      severity: 'error', source: copy.title, text: CREDENTIAL_STORE_COPY.unavailable })
   }
 
   function unavailableRepository(error?: unknown): void {
@@ -146,8 +150,8 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     } else nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
     scheduleSync()
     if (automatic) background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues, identityKey: path }, copy.trackerFailed, null)
-    if (!automatic) useProvidersStore().reportTrackerIssueFailure(path, connectionId,
-      reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason))
+    if (!automatic) messages.add({ key: trackerIssueToastKey(path, connectionId), severity: 'error', source: copy.title,
+      text: copy.trackerFailed, detail: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
   }
 
   type MentionLookup = { kind: 'provider'; number: number; key: string }
@@ -179,7 +183,8 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     }
     if (pending.length > ISSUE_MENTION_LOOKUP_LIMIT) {
       if (automatic) failure(path, true)
-      else useProvidersStore().reportIssueMentionLimit(path)
+      else messages.add({ key: `repository-issues:mentions:${path}`, severity: 'error', source: copy.title,
+        text: copy.loadFailed, detail: copy.mentionLimit })
     }
     const selected = pending.slice(0, ISSUE_MENTION_LOOKUP_LIMIT)
     const results = await Promise.allSettled(selected.map(async lookup => {
@@ -234,7 +239,8 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
           trackerError.value = detail
           background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues, identityKey: path }, copy.trackerFailed, null)
         }
-        else useProvidersStore().reportTrackerIssueFailure(path, lookup.connectionId, detail)
+        else messages.add({ key: trackerIssueToastKey(path, lookup.connectionId), severity: 'error', source: copy.title,
+          text: copy.trackerFailed, detail })
       }
     }
     mentionedProviderIssues.value = providerFound

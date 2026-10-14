@@ -11,6 +11,7 @@ import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } fro
 import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useCommitOperationsStore } from '@/stores/commitOperations'
+import { useMessagesStore } from '@/stores/messages'
 import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/api/ipcCommands'
@@ -30,6 +31,7 @@ const isPushOutcome = (value: unknown, remoteName: string, branchName: string): 
   && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
 
 export function useRepositoryCommands() {
+  const messages = useMessagesStore()
   const repository = useRepositoryStore()
   const commitOperations = useCommitOperationsStore()
   const tasks = useBackgroundTasksStore()
@@ -266,7 +268,14 @@ export function useRepositoryCommands() {
       })
       const outcome = unref(pullOutcome)
       if (requestEpoch !== epoch || outcome === null) return false
-      if (completed) notice.value = outcome.refusalReason === null ? PULL_STATUS_COPY[outcome.status] : PULL_REFUSAL_COPY[outcome.refusalReason]
+      if (completed) {
+        const message = outcome.refusalReason === null ? PULL_STATUS_COPY[outcome.status] : PULL_REFUSAL_COPY[outcome.refusalReason]
+        notice.value = message
+        if (repository.repoPath !== null) messages.add({
+          key: `repository-command:${repository.repoPath}:pull:${outcome.status}`,
+          severity: 'info', source: copy.pull, text: message,
+        })
+      }
       return completed && outcome.status !== 'refused' && outcome.status !== 'cancelled'
     } finally { if (requestEpoch === epoch) pullJob.value = null }
   }

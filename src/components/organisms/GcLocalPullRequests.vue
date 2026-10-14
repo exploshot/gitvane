@@ -31,7 +31,7 @@ watch(() => props.open, (open) => {
   baseRef.value = branches.value.find((branch) => branch.isHead)?.name ?? branches.value[0]?.name ?? ''
   headRef.value = branches.value.find((branch) => branch.name !== baseRef.value)?.name ?? ''
   localPullRequests.createError = null
-})
+}, { immediate: true })
 
 function close(): void {
   emit('close')

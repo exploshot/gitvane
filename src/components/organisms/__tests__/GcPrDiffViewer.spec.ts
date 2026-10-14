@@ -213,9 +213,10 @@ describe('GcPrDiffViewer', () => {
     finish({ status: 'error', error: { code: 'store', message: 'Draft storage is full' } })
     await saving
     await flushPromises()
-    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null, true, undefined)
+    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null, false, undefined)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'Draft storage is full')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === 'Draft storage is full')).toHaveLength(1)
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: drafts.records['tab-1']!.draft })
     expect(await drafts.saveDraftNow('tab-1')).toBe(true)
     expect(settle).toHaveBeenCalledTimes(1)
@@ -886,7 +887,7 @@ describe('GcPrDiffViewer', () => {
     useReviewDraftsStore().records['tab-1'] = {
       context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 },
       localRepositoryId: 'ngg-341-pending-local-repo-id',
-      repoPath: null,
+      repoPath: '/path',
       pullRequestId: 'pr-1',
       draft: null,
       syncState: 'unsynced',
@@ -899,7 +900,8 @@ describe('GcPrDiffViewer', () => {
       draftGeneration: 0,
       sessionDraft: null,
     } satisfies ReviewDraftTabState
-    vi.spyOn(useReviewDraftsStore(), 'resolveAnchorContextHash').mockRejectedValue(new Error('backend unreachable'))
+    const failure = 'backend unreachable'
+    commands.computeAnchorContextHash.mockRejectedValue(new Error(failure))
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
@@ -911,8 +913,9 @@ describe('GcPrDiffViewer', () => {
     await flushPromises()
 
     expect(useReviewDraftsStore().records['tab-1']?.draft?.comments ?? []).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(failure)
     expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorCheckFailed)
-    const published = useMessagesStore().items.filter(item => item.text === REVIEW_DRAFT_COPY.anchorCheckFailed)
+    const published = useMessagesStore().items.filter(item => item.text === failure)
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
     expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorUnavailable)

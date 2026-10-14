@@ -251,7 +251,6 @@ async function chooseContextAction(action: string): Promise<void> {
       :class="[worktrees.length === 1 ? 'single-worktree' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
       <GcListRow :full-title="trackingDescription"
-        :native-title="false"
         v-bind="treeItemAttrs"
         density="compact"
         class="h-full min-w-0 flex-1 rounded-gc-4 border-0"

@@ -577,11 +577,6 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (selectionRevision === this.selectionRevision && saveRevision === this.saveRevision) {
           this.error = PR_INBOX_COPY.operationFailed
         }
-        useToastStore().show({
-          key: PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
-          kind: 'error',
-          message: PR_INBOX_COPY.saveFilterFailed,
-        })
         useMessagesStore().add({ key: PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
           severity: 'error', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.saveFilterFailed })
       } finally {
@@ -598,11 +593,6 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         }
       } catch {
         this.error = PR_INBOX_COPY.operationFailed
-        useToastStore().show({
-          key: PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY,
-          kind: 'error',
-          message: PR_INBOX_COPY.deleteFilterFailed,
-        })
         useMessagesStore().add({ key: PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY,
           severity: 'error', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.deleteFilterFailed })
       }
@@ -617,11 +607,6 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           await setPrInboxLastUsedFilter(lastUsed)
         } catch {
           this.error = PR_INBOX_COPY.operationFailed
-          useToastStore().show({
-            key: PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY,
-            kind: 'error',
-            message: PR_INBOX_COPY.lastUsedFilterFailed,
-          })
           useMessagesStore().add({ key: PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY,
             severity: 'error', source: PR_INBOX_COPY.tabs, text: PR_INBOX_COPY.lastUsedFilterFailed })
         }

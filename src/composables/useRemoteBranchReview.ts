@@ -37,6 +37,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
   const review = ref<WorkspaceReview | null>(null)
   let token = 0
   let scope: RemoteBranchReviewScope | null = null
+  let disposed = false
 
   function snapshot(): RemoteBranchReviewScope | null {
     if (branch.value.kind !== 'remoteBranch' || repository.repoPath === null) return null
@@ -127,9 +128,8 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     const target = currentReview()
     if (target === null) return
     const captured = scope
-    const owned = token
     await providers.openRemoteBranchReviewInBrowser(target,
-      () => captured !== null && owned === token && current(captured))
+      () => !disposed && captured !== null && current(captured))
   }
 
   watch([
@@ -139,7 +139,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     () => branch.value.targetSha,
     () => accountPopulation(),
   ], () => clear())
-  onScopeDispose(close)
+  onScopeDispose(() => { disposed = true; close() })
 
   return {
     state: computed(() => state.value),

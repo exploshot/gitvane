@@ -1,5 +1,5 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
@@ -15,13 +15,20 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { commands } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
-beforeEach(() => { localStorage.removeItem(currentRecentRepositoriesKey()!) })
+beforeEach(() => {
+  localStorage.removeItem(currentRecentRepositoriesKey()!)
+  vi.spyOn(commands, 'loadRecentRepositories').mockResolvedValue({ status: 'ok', data: [] })
+  vi.spyOn(commands, 'replaceRecentRepositories').mockResolvedValue({ status: 'ok', data: null })
+  vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+})
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 function mountDashboard() {
   const pinia = createPinia()
+  setActivePinia(pinia)
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)
   const recent = useRecentRepositories(pinia)

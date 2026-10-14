@@ -64,9 +64,12 @@ function publishReviewFailure(tabId: string, action: 'advance' | 'merge' | 'repl
     severity: 'error', source: LOCAL_PULL_REQUEST_COPY.title, text: message })
 }
 
-function publishCreateFailure(repoPath: string, message: string): void {
-  useMessagesStore().add({ key: `${PULL_REQUEST_ERROR_TOAST_KEYS.localCreate}:${repoPath}`,
-    severity: 'error', source: PULL_REQUEST_ERROR_COPY.localCreate, text: message })
+function publishCreateFailure(messages: ReturnType<typeof useMessagesStore>, toasts: ReturnType<typeof useToastStore>,
+  repoPath: string, message: string): void {
+  messages.add({ key: `${PULL_REQUEST_ERROR_TOAST_KEYS.localCreate}:${repoPath}`,
+    severity: 'error', source: PULL_REQUEST_ERROR_COPY.localCreate, text: message }, { toast: false })
+  toasts.show({ key: PULL_REQUEST_ERROR_TOAST_KEYS.localCreate, kind: 'error',
+    message: PULL_REQUEST_ERROR_COPY.localCreate, details: message, journaled: true })
 }
 
 function publishCheckRunFailures(review: LocalReviewState, run: LocalCheckRun): void {
@@ -248,6 +251,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     },
     async create(repoPath: string, input: LocalPullRequestCreateInput): Promise<LocalPullRequestRecord | null> {
       if (this.creatingGeneration === this.generation) return null
+      const messages = useMessagesStore()
+      const toasts = useToastStore()
       const generation = this.generation
       this.creating = true
       this.creatingGeneration = generation
@@ -262,24 +267,22 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (generation !== this.generation || this.repoPath !== repoPath) return null
         if (result.status === 'error') {
-          this.createError = result.error.message
-          publishCreateFailure(repoPath, result.error.message)
+          publishCreateFailure(messages, toasts, repoPath, result.error.message)
           return null
         }
         if (result.data.kind === 'Refused') {
           const message = localPullRequestCreateRefusal(result.data.data.reason)
           this.createError = message
-          publishCreateFailure(repoPath, message)
+          publishCreateFailure(messages, toasts, repoPath, message)
           return null
         }
-        const record = markRaw(result.data.data.record)
+        const record = result.data.data.record
         if (this.repoPath === repoPath) this.records = markRaw([record, ...this.records])
         return record
       } catch (reason: unknown) {
         if (generation === this.generation && this.repoPath === repoPath) {
           const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
-          this.createError = message
-          publishCreateFailure(repoPath, message)
+          publishCreateFailure(messages, toasts, repoPath, message)
         }
         return null
       } finally {

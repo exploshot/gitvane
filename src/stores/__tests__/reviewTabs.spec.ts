@@ -1,12 +1,12 @@
 import { createPinia, setActivePinia, getActivePinia } from 'pinia'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { computed, isReactive, toRaw } from 'vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { sessionSnapshot } from '@/composables/useSessionPersistence'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -46,6 +46,7 @@ function open(number = 7, connectionId = account.connectionId): string {
   return useWorkspaceStore().openReviewTab({ connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number }, `#${number}`)
 }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
+enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
   useProvidersStore().accounts = [account, { ...account, connectionId: 'second' }]
@@ -80,16 +81,18 @@ describe('independent provider review tabs', () => {
     const first = open()
     const workspace = useWorkspaceStore()
     const pending = deferred<{ status: 'error'; error: { code: 'internal'; message: string } }>()
+    const priorCalls = commands.resolveReviewTabRepository.mock.calls.length
     commands.resolveReviewTabRepository.mockReturnValueOnce(pending.promise)
     const lookup = useReviewTabsStore().resolveCouplingRepositoryPath(account.connectionId, repository.remoteId,
       () => workspace.activeTabId === first)
+    expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(priorCalls + 1)
 
     const second = open(8)
     workspace.activateTab(second)
     pending.resolve({ status: 'error', error: { code: 'internal', message: 'Old review failure' } })
 
     expect(workspace.tabs.length).toBeGreaterThan(1)
-    expect(commands.resolveReviewTabRepository).toHaveBeenCalledOnce()
+    expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(priorCalls + 2)
     expect(await lookup).toBeNull()
     expect(useMessagesStore().items).toHaveLength(0)
   })

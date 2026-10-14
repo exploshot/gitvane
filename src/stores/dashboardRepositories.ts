@@ -54,8 +54,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   const recent = useRecentRepositories()
   const connections = useRemoteConnectionsStore()
   const toasts = useToastStore()
+  const messages = useMessagesStore()
   function reportAttentionOpenFailure(path: string, message: string): void {
-    useMessagesStore().add({ key: `${path}:${message}`, severity: 'error',
+    messages.add({ key: `${path}:${message}`, severity: 'error',
       source: WORKSPACE_COPY.attention, text: message })
   }
   const snapshots = ref<Record<string, DashboardRepositorySnapshot>>({})
@@ -123,7 +124,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     snapshots.value[path] = previous?.status === undefined || previous.status === null
       ? unavailable(message, detail)
       : { ...previous, phase: 'stale', message: WORKSPACE_COPY.stale, detail }
-    useMessagesStore().add({ key: `repository-status:${path}`, severity: 'error',
+    if (messages.items.some(item => (item.failure?.repository === path || item.key.includes(path))
+      && (item.text === message || detail !== null && item.text === detail))) return
+    messages.add({ key: `repository-status:${path}`, severity: 'error',
       source: WORKSPACE_COPY.identityChangedSource, text: message, detail: detail ?? path })
   }
 
@@ -161,11 +164,11 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         if (branches === null) return
         if (branches.status === 'error') {
           snapshots.value[path] = { ...snapshot, detail: branches.error.message }
-          useMessagesStore().add({ key: `repository-branches:${path}`, severity: 'error',
+          messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: branches.error.message })
         } else if (!isDashboardBranches(branches.data)) {
           snapshots.value[path] = { ...snapshot, detail: WORKSPACE_COPY.invalidBranchesResponse }
-          useMessagesStore().add({ key: `repository-branches:${path}`, severity: 'error',
+          messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: WORKSPACE_COPY.invalidBranchesResponse })
         } else {
           snapshots.value[path] = { ...snapshot, branches: branches.data, message: null }
@@ -174,7 +177,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         if (current()) {
           const detail = errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidBranchesResponse)
           snapshots.value[path] = { ...snapshot, detail }
-          useMessagesStore().add({ key: `repository-branches:${path}`, severity: 'error',
+          messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: detail })
         }
       }

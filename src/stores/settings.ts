@@ -201,14 +201,15 @@ export const useSettingsStore = defineStore('settings', {
     load(): Promise<boolean> {
       const inFlight = settingsLoads.get(this)
       if (inFlight !== undefined) return inFlight
+      const messages = useMessagesStore()
+      const toasts = useToastStore()
       this.loading = true
       const request = Promise.resolve().then(async () => {
-        const toasts = useToastStore()
         try {
           const result = await commands.getAppSettings()
           if (result.status === 'error') {
             this.error = SETTINGS_COPY.loadFailed
-            useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.load, severity: 'error',
+            messages.add({ key: SETTINGS_TOAST_KEYS.load, severity: 'error',
               source: SETTINGS_COPY.title, text: SETTINGS_COPY.loadFailed })
             return false
           }
@@ -224,7 +225,7 @@ export const useSettingsStore = defineStore('settings', {
           return true
         } catch {
           this.error = SETTINGS_COPY.loadFailed
-          useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.load, severity: 'error',
+          messages.add({ key: SETTINGS_TOAST_KEYS.load, severity: 'error',
             source: SETTINGS_COPY.title, text: SETTINGS_COPY.loadFailed })
           return false
         }

@@ -58,8 +58,8 @@ export function useWorktreeInspection() {
   const fileLoading = ref(false)
   const loading = computed(() => listLoading.value || fileLoading.value)
   const error = ref<IpcError | null>(null)
-  backgroundTasks.observeNotices(() => error.value, failure => {
-    if (failure === null || path.value === null || loading.value || WORKTREE_MISSING_ERROR_CODES.has(failure.code)) return []
+  backgroundTasks.observeNotices(() => [error.value, loading.value] as const, ([failure, pending]) => {
+    if (failure === null || path.value === null || pending) return []
     return [{ kind: 'message', input: { key: `worktree-inspection:${store.repoPath}:${path.value}:${failure.code}`,
       identity: { kind: 'worktree-inspection', subject: JSON.stringify([store.repoPath, path.value, failure.code]) },
       severity: 'error', source: WORKTREE_COPY.heading, text: failure.message } }]

@@ -11,6 +11,16 @@ import type { CloneFailure, CloneJobUpdate, IpcError, RemoteCloneRequest } from 
 import { toIpcError } from '@/utils/ipcError'
 
 export const TERMINAL_STATUSES: readonly CloneJobStatus[] = ['succeeded', 'cancelled', 'failed']
+type CloneBackgroundTasks = ReturnType<typeof useBackgroundTasksStore>
+const backgroundTasksByOwner = new WeakMap<object, CloneBackgroundTasks>()
+
+export function cloneBackgroundTasksFor(owner: object): CloneBackgroundTasks {
+  const existing = backgroundTasksByOwner.get(owner)
+  if (existing !== undefined) return existing
+  const tasks = useBackgroundTasksStore()
+  backgroundTasksByOwner.set(owner, tasks)
+  return tasks
+}
 
 export function buildCloneRequest(draft: { url: string; destination: string }): RemoteCloneRequest {
   return {
@@ -47,15 +57,16 @@ export function applyCloneUpdate(job: CloneProgressJob & { headOid: string | nul
   }
 }
 
-export function registerCloneBackgroundTask(job: CloneProgressJob, scope: string, cancel: () => void): BackgroundTaskId {
-  return useBackgroundTasksStore().begin({
+export function registerCloneBackgroundTask(tasks: CloneBackgroundTasks, job: CloneProgressJob, scope: string, cancel: () => void): BackgroundTaskId {
+  return tasks.begin({
     phase: 'running', kind: 'clone', subject: job.destination,
     identityKey: `${scope}:${job.jobId}`, cancel,
   })
 }
 
-export function publishCloneCancellationError(scope: CloneCancellationScope, jobId: string, message: string): void {
-  useMessagesStore().add({ key: JSON.stringify(['clone-cancel', scope, jobId]),
+function publishCloneCancellationError(messages: ReturnType<typeof useMessagesStore>, scope: CloneCancellationScope,
+  jobId: string, message: string): void {
+  messages.add({ key: JSON.stringify(['clone-cancel', scope, jobId]),
     severity: 'error', source: CLONE_MODAL_COPY.title, text: message })
 }
 
@@ -79,6 +90,7 @@ export async function cancelCloneJob<TJob extends CloneProgressJob>(
   options: CloneCancellationOptions<TJob>,
 ): Promise<boolean> {
   const { jobId, job, cancelling, scope, failureLabel, call, isCurrent } = options
+  const messages = useMessagesStore()
   if (job === undefined || TERMINAL_STATUSES.includes(job.status) || job.status === 'cancelling'
     || cancelling[jobId] === true
     || !isCurrent(job)) return false
@@ -87,18 +99,18 @@ export async function cancelCloneJob<TJob extends CloneProgressJob>(
     const result = await call(job)
     if (!isCurrent(job)) return false
     if (result.status === 'error') {
-      publishCloneCancellationError(scope, jobId, result.error.message)
+      publishCloneCancellationError(messages, scope, jobId, result.error.message)
       return false
     }
     if (!result.data.accepted) {
-      publishCloneCancellationError(scope, jobId, failureLabel)
+      publishCloneCancellationError(messages, scope, jobId, failureLabel)
       return false
     }
     if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
     return true
   } catch (reason: unknown) {
     if (isCurrent(job)) {
-      publishCloneCancellationError(scope, jobId, toIpcError(reason, failureLabel).message)
+      publishCloneCancellationError(messages, scope, jobId, toIpcError(reason, failureLabel).message)
     }
     return false
   } finally {
@@ -106,9 +118,8 @@ export async function cancelCloneJob<TJob extends CloneProgressJob>(
   }
 }
 
-export function updateCloneBackgroundTask(id: BackgroundTaskId, job: CloneProgressJob,
+export function updateCloneBackgroundTask(tasks: CloneBackgroundTasks, id: BackgroundTaskId, job: CloneProgressJob,
   failureCopy: Record<CloneFailure, string>): void {
-  const tasks = useBackgroundTasksStore()
   tasks.report(id, job.completedUnits, job.totalUnits)
   if (job.status === 'failed') {
     tasks.describe(id, job.failureDetail)

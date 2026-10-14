@@ -50,7 +50,7 @@ function publishJobLogFailure(id: string, checkId: string, message: string, code
   useMessagesStore().add({ key: `provider-job-log:${id}:${checkId}:${code}`,
     identity: { kind: 'component-progress', subject: JSON.stringify([id, checkId, code]) },
     severity: 'error', source: PROVIDER_COPY.jobLogLoading, text: message,
-    failure: { kind: 'provider-job-log', code } })
+    failure: { kind: 'provider-job-log', code } }, { toast: false })
 }
 
 function publishLinkedFilesFailure(id: string, operation: string, message: string): void {

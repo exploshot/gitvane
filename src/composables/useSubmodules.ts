@@ -3,6 +3,7 @@ import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules, fetchSub
 import { SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_INSPECT_JOB_PREFIX, SUBMODULE_ISSUE_LABELS, SUBMODULE_LIST_JOB_PREFIX, SUBMODULE_OPEN_FAILURE_LABELS, SUBMODULE_REFUSAL_LABELS, SUBMODULE_TRUNCATION_LABELS, SUBTREE_ADD_ACTION_KEY, SUBTREE_LIST_JOB_PREFIX, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules';
 import { useRepositoryStore } from '@/stores/repository';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { useMessagesStore } from '@/stores/messages';
 import { commands } from '@/api/ipcCommands';
 import { isSuperseded } from '@/utils/superseded';
 import { issueJobId } from '@/utils/jobId';

@@ -17,6 +17,7 @@ import { classifyProviderRepositoryError } from '@/composables/providerRepositor
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink';
 import { ISSUE_FILTER_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { useMessagesStore } from '@/stores/messages';
 import { useShellStore } from '@/stores/shell';
 import { useProvidersStore } from '@/stores/providers';
 import { useRepositoryStore } from '@/stores/repository';
@@ -224,7 +225,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
     trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
     issueState, providerLogin, providerSource, branchLinks, lastSyncedAt, history, cursor,
-    nextCursor, loading, loadError, selectedKey, detailState, menuKey, background,
+    nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages: useMessagesStore(),
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
     providerRequest, nextSyncAt, getRepository: () => repository,
     setRepository: value => { repository = value }, clearSyncTimer, scheduleSync,

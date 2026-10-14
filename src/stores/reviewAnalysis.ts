@@ -802,7 +802,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         try {
           if (!current()) return state
           const job = await ephemeralJobId(REVIEW_DIFF_QUERY_PREFIX, [
-            scope.providerAccountId, scope.providerRepositoryId, scopeKey, fileDiffStoreId(toRaw(this)),
+            scope.providerAccountId, scope.providerRepositoryId, scopeKey, fileId, fileDiffStoreId(toRaw(this)),
           ])
           if (!current()) return state
           entry.job = job

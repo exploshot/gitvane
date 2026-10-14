@@ -7,6 +7,7 @@ import { canonicalRepositoryPath, repositoryDisplay } from '@/composables/useRep
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { commands } from '@/api/ipcCommands'
 import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { isRecord } from '@/composables/validation'
@@ -75,6 +76,8 @@ function applyMutation(entries: RecentRepository[], mutation: Mutation): RecentR
 }
 
 export const useRecentRepositories = defineStore('recentRepositories', () => {
+  const messages = useMessagesStore()
+  const toasts = useToastStore()
   const repositories = ref<RecentRepository[]>([])
   const storageUnavailable = ref(false)
   const displayRepositories = computed<DisplayRecentRepository[]>(() => repositories.value.map((entry) => {
@@ -89,9 +92,15 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
 
   function reportFailure(kind: string, reason: unknown): void {
     const code = ipcErrorCode(reason) ?? 'ipc'
-    useMessagesStore().add({ key: `recent-repository-${kind}`, severity: 'error',
+    const message = errorMessage(reason, WORKSPACE_COPY.accessUnavailable)
+    if (kind === 'persist') {
+      toasts.show({ key: 'recent-repository-persist', kind: 'error', message,
+        source: WORKSPACE_COPY.identityChangedSource, failure: { kind, code } })
+      return
+    }
+    messages.add({ key: `recent-repository-${kind}`, severity: 'error',
       source: WORKSPACE_COPY.identityChangedSource,
-      text: errorMessage(reason, WORKSPACE_COPY.accessUnavailable),
+      text: message,
       failure: { kind, code } })
   }
 
@@ -133,7 +142,6 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
         const reportMismatch = (path: string) => {
           if (reported.has(path)) return
           reported.add(path)
-          const messages = useMessagesStore()
           if (messages.items.some((item) => item.key === `repository-identity-changed:${path}`)) return
           messages.add({ key: `repository-identity-changed:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged,

@@ -370,6 +370,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     async loadHostSpecs(endpoint: string): Promise<void> {
       const record = this.connections[endpoint]
       if (record === undefined) return
+      const messages = useMessagesStore()
       const key = hostSpecsKey(record.host, record.user, record.port)
       if (this.hostSpecs[key]?.status === 'loading') return
       this.hostSpecs[key] = { status: 'loading' }
@@ -383,7 +384,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         this.hostSpecs[key] = result.status === 'error'
           ? { status: 'failed', message: result.error.message }
           : { status: 'loaded', specs: result.data }
-        if (result.status === 'error') useMessagesStore().add({ key: `remote-host-specs:${key}`,
+        if (result.status === 'error') messages.add({ key: `remote-host-specs:${key}`,
           severity: 'error', source: REMOTE_CONNECT_COPY.connectFailed, text: result.error.message })
       } catch (reason: unknown) {
         const message = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
@@ -391,7 +392,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           status: 'failed',
           message,
         }
-        useMessagesStore().add({ key: `remote-host-specs:${key}`, severity: 'error',
+        messages.add({ key: `remote-host-specs:${key}`, severity: 'error',
           source: REMOTE_CONNECT_COPY.connectFailed, text: message })
       }
     },

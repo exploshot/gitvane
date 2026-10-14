@@ -271,6 +271,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     else clearRetired()
     progressPath = path.value
     progressFilter = filterKey
+    if (progressPath !== null) progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+      kind: 'indexing', repoPath: progressPath })
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null
     if (timer !== null) clearTimeout(timer)

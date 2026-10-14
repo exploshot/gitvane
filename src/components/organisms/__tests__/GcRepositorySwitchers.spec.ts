@@ -104,7 +104,7 @@ describe('GcRepositorySwitchers', () => {
       .find(button => button.dataset.repositoryPath === path)
     if (option === undefined) throw new Error('Expected bidi repository option')
     expect(option.querySelector('b')?.textContent).toBe(`${escaped}evil`)
-    expect(option.querySelector('.truncate')?.textContent).toBe(`/qa/${escaped}evil`)
+    expect(option.querySelector('[data-ui="repo.switch.option.path"]')?.textContent).toBe(`/qa/${escaped}evil`)
     const tooltip = option.getAttribute('title')
     expect(tooltip).toContain(`/qa/${escaped}evil`)
     for (const control of controls) {

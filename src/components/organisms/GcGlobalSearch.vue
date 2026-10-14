@@ -104,13 +104,13 @@ defineExpose({ show, close })
             <GcSectionHeader aria-hidden="true" variant="eyebrow" as="h3" :title="section.label" class="px-gc-4 py-gc-4" />
             <GcListRow :full-title="result.label"
               v-for="result in section.results" :id="optionId(indexOf(result.id))" :key="result.id" role="option" data-ui="global-search.result"
-              as="div" density="compact" tabindex="-1" :selected="activeResult?.id === result.id" :disabled="result.disabled"
+              as="div" density="compact" text-wrap="wrap" tabindex="-1" :selected="activeResult?.id === result.id" :disabled="result.disabled"
               :data-active="activeResult?.id === result.id" class="rounded-gc-6"
               @mousedown.prevent @click="activate(result.id)"
               @mouseenter="activeIndex = indexOf(result.id)"
             >
-              <template #title>{{ result.label }}</template>
-              <template #subtitle>{{ result.detail }}</template>
+              <template #title><span class="block overflow-hidden text-ellipsis whitespace-nowrap">{{ result.label }}</span></template>
+              <template #subtitle><span class="block truncate">{{ result.detail }}</span></template>
               <template v-if="result.shortcut" #meta><kbd class="font-mono">{{ keyboardShortcutChord(result.shortcut, isMacOsPlatform()).join('') }}</kbd></template>
             </GcListRow>
           </div>

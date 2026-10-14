@@ -315,7 +315,12 @@ describe('repository worktree slice', () => {
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1)
     expect(store.worktreeRows[0]?.error).toBeNull()
     expect(store.worktreeRows[0]?.worktree.unavailableReason).toBe('missing')
-    expect(useMessagesStore().items).toHaveLength(0)
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(2)
+    expect(messages.map(({ source, text, severity }) => ({ source, text, severity }))).toEqual([
+      { source: WORKTREE_COPY.heading, text: WORKTREE_COPY.invalid, severity: 'error' },
+      { source: WORKTREE_COPY.heading, text: WORKTREE_COPY.unavailable, severity: 'error' },
+    ])
     expect(store.worktreeRows[1]?.error?.code).toBe('validation')
     expect(store.worktreeRows[2]?.error).toEqual({ code: 'worktree', message: WORKTREE_COPY.unavailable })
     expect(store.worktreeRows.slice(3).every(row => row.state !== null)).toBe(true)

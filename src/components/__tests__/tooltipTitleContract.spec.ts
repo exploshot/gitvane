@@ -146,7 +146,7 @@ const fixtures: Record<string, Fixture> = {
   GcIssueIntakeToolbar: { props: { repoPath: '/repo', search: '', source: ISSUE_SOURCE_IDS.all,
     filter: ISSUE_FILTER_IDS.open, sort: ISSUE_SORT_IDS.updated, issueState: ISSUE_STATE_IDS.open,
     syncTooltip: 'Sync issues', syncIndicator: 'idle', loading: false, trackerLoading: false }, trigger: '[data-ui="issues.refresh"]' },
-  GcDiffComparisonLabels: { props: { target: { kind: 'treeToTree', oldSha: oid, newSha: 'b'.repeat(40) } }, trigger: 'code[aria-label]' },
+  GcDiffComparisonLabels: { props: { target: { kind: 'treeToTree', oldSha: oid, newSha: 'b'.repeat(40) } }, trigger: 'code[data-diff-side="before"][aria-label]' },
   GcVirtualDiff: { props: { hunks: [mixedHunk], gaps: [gap] }, cases: [
     { declaration: 0, trigger: '[data-context-up]' },
     { declaration: 1, trigger: '[data-context-down]' },

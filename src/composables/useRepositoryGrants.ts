@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { getActivePinia } from 'pinia'
 
 import { worktreeError } from '@/composables/useWorktrees'
 import { commands } from '@/api/ipcCommands'
@@ -6,7 +7,9 @@ import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
 export function useRepositoryGrants() {
+  const pinia = getActivePinia()
   const grants = ref<RepositoryGrantView[]>([])
+  const unreadableCount = ref(0)
   const authorizing = ref(false)
   const loading = ref(false)
   const error = ref<IpcError | null>(null)
@@ -27,7 +30,8 @@ export function useRepositoryGrants() {
         return
       }
       grants.value = result.data.grants
-      if (result.data.unreadableCount > 0) useRepositoryStore().reportUnreadableRepositoryGrants(result.data.unreadableCount)
+      unreadableCount.value = result.data.unreadableCount
+      if (pinia !== undefined && result.data.unreadableCount > 0) useRepositoryStore(pinia).reportUnreadableRepositoryGrants(result.data.unreadableCount)
     } catch (reason: unknown) {
       if (request !== generation) return
       error.value = worktreeError(reason)
@@ -61,7 +65,7 @@ export function useRepositoryGrants() {
       const result = await commands.revokeRepositoryGrant(identity)
       if (result.status === 'error') {
         error.value = result.error
-        useRepositoryStore().reportRepositoryGrantRevocationFailure(identity, result.error.message)
+        if (pinia !== undefined) useRepositoryStore(pinia).reportRepositoryGrantRevocationFailure(identity, result.error.message)
         return false
       }
       if (!result.data) staleIdentity.value = identity
@@ -69,12 +73,12 @@ export function useRepositoryGrants() {
       return result.data
     } catch (reason: unknown) {
       error.value = worktreeError(reason)
-      useRepositoryStore().reportRepositoryGrantRevocationFailure(identity, error.value.message)
+      if (pinia !== undefined) useRepositoryStore(pinia).reportRepositoryGrantRevocationFailure(identity, error.value.message)
       return false
     } finally {
       if (request === revocationSequence) revokingIdentity.value = null
     }
   }
 
-  return { grants, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize }
+  return { grants, unreadableCount, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize }
 }

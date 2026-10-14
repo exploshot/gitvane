@@ -1,5 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -21,13 +21,24 @@ import { useMessagesStore } from '@/stores/messages'
 import type { StatusEntry } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
-beforeEach(() => localStorage.removeItem(currentRecentRepositoriesKey()!))
+beforeEach(() => {
+  localStorage.removeItem(currentRecentRepositoriesKey()!)
+  vi.spyOn(commands, 'loadRecentRepositories').mockResolvedValue({ status: 'ok', data: [] })
+  vi.spyOn(commands, 'replaceRecentRepositories').mockResolvedValue({ status: 'ok', data: null })
+  vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+})
 afterEach(() => vi.restoreAllMocks())
 
 const DASHBOARD_ATTENTION_JOB = { queryKey: 'dashboard-attention', sequence: 1 }
 
-function attention(entries: StatusEntry[] = [], path = '/repo') {
+function createActivePinia() {
   const pinia = createPinia()
+  setActivePinia(pinia)
+  return pinia
+}
+
+function attention(entries: StatusEntry[] = [], path = '/repo') {
+  const pinia = createActivePinia()
   const repository = useRepositoryStore(pinia)
   useWorkspaceStore(pinia).openRepositoryTab(path)
   useRecentRepositories(pinia).recordRepository(path, 1)
@@ -57,7 +68,7 @@ const conflict: StatusEntry = { path: 'conflict.rs', origPath: null, indexStatus
 
 describe('Dashboard attention', () => {
   it('caps each group and shows the total count before expanding it', async () => {
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     const dashboard = useDashboardRepositoriesStore(pinia)
     const paths = Array.from({ length: DASHBOARD_CARD_ROW_LIMIT + 2 }, (_, index) => `/attention-${index}`)
     expect(paths.length).toBeGreaterThan(DASHBOARD_CARD_ROW_LIMIT)
@@ -79,7 +90,7 @@ describe('Dashboard attention', () => {
   })
 
   it('separates the repository status link from the incomplete count', () => {
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     for (const path of ['/first', '/second']) {
       useRecentRepositories(pinia).recordRepository(path, 1)
       useDashboardRepositoriesStore(pinia).snapshots[path] = { phase: 'unavailable', status: null,
@@ -140,7 +151,7 @@ describe('Dashboard attention', () => {
 
   it('flags a deleted recent path even when it has no active repository grant', async () => {
     const path = '/deleted/repository'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
     vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: {
@@ -159,7 +170,7 @@ describe('Dashboard attention', () => {
 
   it('keeps a changed repository identity distinct after refresh', async () => {
     const path = '/replaced/repository'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     const recent = useRecentRepositories(pinia)
     recent.recordRepository(path, 1)
     const entry = recent.repositories[0]
@@ -180,7 +191,7 @@ describe('Dashboard attention', () => {
 
   it('labels an existing path without a grant as access needed', async () => {
     const path = '/existing/ungranted'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
     vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: {
@@ -197,7 +208,7 @@ describe('Dashboard attention', () => {
 
   it('does not restore a snapshot when the recent repository is removed during its probe', async () => {
     const path = '/removed/during-probe'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     const recent = useRecentRepositories(pinia)
     recent.recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
@@ -326,7 +337,7 @@ describe('Dashboard attention', () => {
 
   it('shows the branch error and stays on Dashboard when View branches has no branches', async () => {
     const path = '/unopened-branches'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     useDashboardRepositoriesStore(pinia).snapshots[path] = { phase: 'ready',
       status: { head: null, headSha: commitSha, detached: true, entries: [] },
@@ -394,7 +405,7 @@ describe('Dashboard attention', () => {
 
   it('stays on the dashboard when opening fails', async () => {
     const path = '/unopened'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
     dashboard.snapshots[path] = { phase: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [changed] },
@@ -426,7 +437,7 @@ describe('Dashboard attention', () => {
 
   it('shows the load status error even when repository loading reports ready', async () => {
     const path = '/unopened-status'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
     dashboard.snapshots[path] = { phase: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [changed] },

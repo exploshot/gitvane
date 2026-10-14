@@ -208,7 +208,6 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
     if (connectionId === undefined) continue
     if (result.status === 'rejected') {
       failed = true
-      reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
       continue
     }
     const outcome = result.value.data
@@ -342,7 +341,7 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
   schedulePrefetch()
 }
 onMounted(() => {
-  if (content.value === null) return
+  if (content.value === null || typeof IntersectionObserver !== 'function') return
   visibilityObserver = new IntersectionObserver(entries => {
     let changed = false
     for (const entry of entries) {

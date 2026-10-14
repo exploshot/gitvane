@@ -40,7 +40,7 @@ export const REMOTE_CONSENT_COPY = {
   // see NGG-277: consentArtifactUnapproved means an EARLIER approval exists
   // for a different build - say so explicitly, this is not a first ask.
   reapprovalIntro: 'You previously approved a different GitVane daemon build for this host. That approval does not cover this build, so this is a new approval, not a repeat of your last one.',
-  preparing: 'Preparing what this approval covers…',
+  preparingJob: 'Preparing remote approval details',
   prepareFailedPrefix: 'Could not prepare the approval details: ',
   sshDiscoveryFailed: 'SSH could not verify or reach this host, or authentication failed. Check the host and port, run ssh once to accept its host key, and check that your key is loaded in the SSH agent.',
   stagingPolicyRefused: 'SSH connected, but this host did not pass GitVane’s deployment safety checks. Check that its OS and architecture are supported, a SHA-256 tool is available, and your home and temporary directories have safe permissions.',
@@ -79,7 +79,7 @@ export const REMOTE_CONSENT_COPY = {
   digestCopyFailed: 'Could not copy the digest',
   cleanupHeading: 'Staging cleanup',
   approve: 'Approve and connect',
-  approving: 'Approving…',
+  grantingJob: 'Recording remote approval',
   decline: 'Decline',
   declineLabel: 'Decline and close without approving',
   grantFailedPrefix: 'Could not record your approval: ',

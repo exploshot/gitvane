@@ -1,8 +1,12 @@
 import { ref } from 'vue'
 
 import { worktreeError } from '@/composables/useWorktrees'
-import { remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY as copy, remoteConsentPrepareErrorMessage, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 } from '@/types/generated/bindings'
@@ -10,12 +14,12 @@ import type {
 export function useRemoteDeploymentConsent() {
   let prepareGeneration = 0
   let activeTargetKey: string | null = null
+  let activePrepareTask: BackgroundTaskId | null = null
   const preparing = ref(false)
   const request = ref<RemoteDeploymentConsentRequest | null>(null)
   const prepareError = ref<IpcError | null>(null)
 
   const granting = ref(false)
-  const grantError = ref<IpcError | null>(null)
 
   const grants = ref<RemoteDeploymentConsentGrant[]>([])
   const unreadableCount = ref(0)
@@ -35,6 +39,8 @@ export function useRemoteDeploymentConsent() {
     preparing.value = false
     prepareError.value = null
     request.value = null
+    if (activePrepareTask !== null) useBackgroundTasksStore().abandon(activePrepareTask)
+    activePrepareTask = null
   }
 
   function matchesRequest(target: RemoteDeploymentTarget | null): boolean {
@@ -42,42 +48,82 @@ export function useRemoteDeploymentConsent() {
   }
 
   async function prepare(target: RemoteDeploymentTarget, contained = false): Promise<RemoteDeploymentConsentRequest | null> {
+    if (activePrepareTask !== null) useBackgroundTasksStore().abandon(activePrepareTask)
     const generation = ++prepareGeneration
     const key = targetKey(target)
     activeTargetKey = key
     preparing.value = true
     prepareError.value = null
     request.value = null
+    const taskId = useBackgroundTasksStore().begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+      kind: 'component-progress', subject: copy.title, detail: copy.preparingJob,
+      identityKey: remoteDeploymentConsentKey(target) })
+    activePrepareTask = taskId
     try {
       const result = contained
         ? await commands.prepareRemoteWorkerConsent(target)
         : await commands.prepareRemoteDeploymentConsent(target)
       if (generation !== prepareGeneration || activeTargetKey !== key) return null
-      if (result.status === 'error') { prepareError.value = result.error; return null }
+      if (result.status === 'error') {
+        prepareError.value = result.error
+        fail(taskId, 'prepare', remoteDeploymentConsentKey(target), result.error,
+          `${copy.prepareFailedPrefix}${remoteConsentPrepareErrorMessage(result.error)}`)
+        return null
+      }
       request.value = result.data
+      useBackgroundTasksStore().settle(taskId)
       return result.data
     } catch (reason: unknown) {
       if (generation !== prepareGeneration || activeTargetKey !== key) return null
-      prepareError.value = worktreeError(reason)
+      const error = worktreeError(reason)
+      prepareError.value = error
+      fail(taskId, 'prepare', remoteDeploymentConsentKey(target), error,
+        `${copy.prepareFailedPrefix}${remoteConsentPrepareErrorMessage(error)}`)
       return null
     } finally {
-      if (generation === prepareGeneration && activeTargetKey === key) preparing.value = false
+      if (generation === prepareGeneration && activeTargetKey === key) {
+        preparing.value = false
+        activePrepareTask = null
+      }
     }
   }
 
   async function grant(approvedRequest: RemoteDeploymentConsentRequest): Promise<RemoteDeploymentConsentGrant | null> {
+    if (granting.value) return null
     granting.value = true
-    grantError.value = null
+    const identityKey = remoteDeploymentConsentKey(approvedRequest)
+    const taskId = useBackgroundTasksStore().begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+      kind: 'component-progress', subject: copy.grantingJob, identityKey })
     try {
       const result = await commands.grantRemoteDeploymentConsent(approvedRequest)
-      if (result.status === 'error') { grantError.value = result.error; return null }
+      if (result.status === 'error') {
+        fail(taskId, 'grant', identityKey, result.error, `${copy.grantFailedPrefix}${result.error.message}`)
+        return null
+      }
+      useBackgroundTasksStore().settle(taskId)
       return result.data
     } catch (reason: unknown) {
-      grantError.value = worktreeError(reason)
+      const error = worktreeError(reason)
+      fail(taskId, 'grant', identityKey, error, `${copy.grantFailedPrefix}${error.message}`)
       return null
     } finally {
       granting.value = false
     }
+  }
+
+  function fail(taskId: BackgroundTaskId, phase: 'prepare' | 'grant', identityKey: string,
+    error: IpcError, message: string): void {
+    const tasks = useBackgroundTasksStore()
+    if (phase === 'prepare') {
+      tasks.abandon(taskId)
+      tasks.recordFailure({ kind: 'component-progress', subject: copy.title,
+        identityKey, detail: error.message }, message, null)
+      return
+    }
+    tasks.describe(taskId, error.message)
+    tasks.fail(taskId, message, null, false)
+    useMessagesStore().add({ key: `remote-consent:grant:${identityKey}`,
+      severity: 'error', source: copy.title, text: message })
   }
 
   async function list(): Promise<void> {
@@ -115,7 +161,7 @@ export function useRemoteDeploymentConsent() {
 
   return {
     preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest,
-    granting, grantError, grant,
+    granting, grant,
     grants, unreadableCount, listing, listError, list,
     revokingKey, staleKey, revoke,
   }

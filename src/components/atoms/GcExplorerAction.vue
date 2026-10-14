@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { useAttrs } from 'vue'
-
-import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
+import GcIconAction from '@/components/atoms/GcIconAction.vue'
 import type { IconName } from '@/constants/shell'
 
 defineOptions({ inheritAttrs: false })
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   label: string
   icon: IconName
   iconOnly?: boolean
@@ -15,25 +12,19 @@ withDefaults(defineProps<{
   disabled?: boolean
   fill?: boolean
 }>(), { iconOnly: false, active: false, disabled: false, fill: false })
-const attrs = useAttrs()
-function buttonAttrs(): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(attrs).filter(([name]) => name !== 'title'))
-}
 </script>
 
 <template>
-  <GcTooltip :text="label" :trigger-class="iconOnly ? (fill ? 'h-full' : '') : (fill ? 'h-full w-full' : 'w-full')">
-    <button
-      v-bind="buttonAttrs()"
-      type="button"
-      :aria-label="label"
-      :disabled="disabled"
-      :class="[iconOnly ? 'w-gc-34 justify-center px-gc-4' : 'w-full px-gc-8 text-left', active ? 'bg-branch-current text-tx' : 'text-tx2', fill ? 'h-full' : 'h-gc-29']"
-      class="flex shrink-0 items-center gap-gc-6 rounded-gc-4 text-gc-12 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
-    >
-      <GcIcon :name="icon" size="nav" />
-      <span v-if="!iconOnly" class="min-w-0 truncate">{{ label }}</span>
-      <span v-if="!iconOnly && $slots.default" class="ml-auto flex shrink-0 items-center gap-gc-4 text-gc-10"><slot /></span>
-    </button>
-  </GcTooltip>
+  <GcIconAction
+    v-bind="$attrs"
+    variant="explorer"
+    :label="props.label"
+    :icon="props.icon"
+    :disabled="props.disabled"
+    :icon-only="props.iconOnly"
+    :active="props.active"
+    :fill="props.fill"
+  >
+    <template v-if="$slots.default" #default><slot /></template>
+  </GcIconAction>
 </template>

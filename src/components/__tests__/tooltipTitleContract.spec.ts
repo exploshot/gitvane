@@ -288,6 +288,14 @@ describe('tooltip title contract', () => {
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Worktrees')
   })
 
+  it('omits the trailing slot span for a labelled action without slot content', () => {
+    const wrapper = mount(GcExplorerAction, {
+      props: { label: 'Refresh', icon: 'refresh' },
+    })
+    expect(wrapper.get('button').text()).toContain('Refresh')
+    expect(wrapper.find('button > span.ml-auto').exists()).toBe(false)
+  })
+
   it('updates the explorer collapse button aria state and rotation class', async () => {
     const collapsed = ref(false)
     const host = defineComponent({ setup: () => () => h(GcWorkspaceSidebarHeader, {

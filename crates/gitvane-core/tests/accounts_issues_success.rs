@@ -2,13 +2,16 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gitvane_core::issue_trackers::{
-    TrackerPersistence, TrackerService, asset_admitted, connect_impl, disconnect_impl,
-    list_assigned_admitted, list_connections_impl, list_open_admitted, preview_admitted,
+    PREVIEW_REQUEST_CAPACITY, TrackerPersistence, TrackerService, asset_admitted, connect_impl,
+    disconnect_impl, list_assigned_admitted, list_connections_impl, list_open_admitted,
+    preview_admitted, preview_request_admitted, put_binding_admitted, put_binding_impl,
+    warm_previews_admitted,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::{
@@ -30,6 +33,7 @@ use providers::issue_tracker::{
     TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerTrustRoots,
     ValidatedTrackerConnection,
 };
+use providers::jira::{JiraClient, JiraCredential};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
@@ -44,6 +48,9 @@ const PROVIDER_TOKEN: &str = "core-provider-secret-never-print";
 const TRACKER_TOKEN: &str = "core-tracker-secret-never-print";
 const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
 const TRACKER_LOCK_WAIT: Duration = Duration::from_millis(100);
+const JIRA_PREVIEW_TEST_TIMEOUT: Duration = Duration::from_millis(100);
+const JIRA_PREVIEW_TEST_HOST: &str = "fixture.atlassian.net";
+const JIRA_PREVIEW_TEST_ENDPOINT: &str = "127.0.0.1:9";
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
 const CERTIFICATE_SERIAL: u32 = 1538;
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
@@ -505,20 +512,346 @@ impl From<&Error> for PreviewTestError {
     }
 }
 
+impl std::fmt::Display for PreviewTestError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self._error)
+    }
+}
+
+impl std::error::Error for PreviewTestError {}
+
+async fn preview_test(
+    service: &TrackerService,
+    path: &str,
+    connection_id: &str,
+    issue_id: &str,
+) -> std::result::Result<TrackerIssueOutcome, PreviewTestError> {
+    preview_admitted(
+        service,
+        path.to_owned(),
+        connection_id.to_owned(),
+        issue_id.to_owned(),
+        |store, path| async move {
+            admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+        },
+    )
+    .await
+}
+
 #[tokio::test]
-async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
+async fn jira_preview_client_construction_is_reused_across_hovers()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let connection = TrackerConnection {
+        connection_id: "jira-preview".to_owned(),
+        base_url: format!("https://{JIRA_PREVIEW_TEST_HOST}/"),
+        label: "Jira".to_owned(),
+        source: shared_types::TrackerSource::Jira,
+    };
+    store::put_tracker_connection(&sql, &connection)?;
+    store::put_repository_tracker_binding(
+        &sql,
+        &RepositoryTrackerBinding {
+            repository_path: path.clone(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: vec!["PC".to_owned()],
+        },
+    )?;
+    let transport = reqwest::Client::builder()
+        .no_proxy()
+        .resolve(JIRA_PREVIEW_TEST_HOST, JIRA_PREVIEW_TEST_ENDPOINT.parse()?)
+        .timeout(JIRA_PREVIEW_TEST_TIMEOUT)
+        .build()?;
+    let constructions = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&constructions);
+    let service = TrackerService::with_jira_preview_factory(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+        Arc::new(move |connection| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let validated = ValidatedTrackerConnection::new(connection)?;
+            let credential =
+                JiraCredential::new("fixture@example.com", ApiToken::new(TRACKER_TOKEN)?)?;
+            JiraClient::with_client(validated, credential, transport.clone()).map(Some)
+        }),
+    );
+    let requested = ["PC-2243", "PC-2244"];
+    let mut hover_count = 0;
+    for issue_id in requested {
+        assert!(matches!(
+            preview_test(&service, &path, &connection.connection_id, issue_id).await?,
+            TrackerIssueOutcome::Unavailable { .. }
+        ));
+        hover_count += 1;
+    }
+    let bindings = admitted_bindings(Arc::clone(&sql), path).await?;
+    assert!(!bindings.is_empty());
+    assert!(hover_count > 1);
+    assert_eq!(constructions.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn binding_change_invalidates_memo_after_store_commit()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .workdir()
+        .ok_or("repository has no workdir")?
+        .to_str()
+        .ok_or("invalid repository path")?
+        .to_owned();
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let connection = TrackerConnection {
+        connection_id: "binding-change".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Tracker".to_owned(),
+        source: Default::default(),
+    };
+    store::put_tracker_connection(&sql, &connection)?;
+    let old = RepositoryTrackerBinding {
+        repository_path: path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    store::put_repository_tracker_binding(&sql, &old)?;
+    let service = Arc::new(TrackerService::with_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+    ));
+    assert!(matches!(
+        preview_test(&service, &path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::SignInRequired { .. }
+    ));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let editing = Arc::clone(&service);
+    let next = RepositoryTrackerBinding {
+        repository_path: path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["PC".to_owned()],
+    };
+    let edit = tokio::spawn(async move {
+        put_binding_admitted(&editing, next, |store, binding| async move {
+            assert!(entered_tx.send(()).is_ok());
+            assert!(release_rx.await.is_ok());
+            put_binding_impl(&store, &binding).map_err(PreviewTestError::from)
+        })
+        .await
+    });
+    entered_rx.await?;
+    assert!(matches!(
+        preview_test(&service, &path, &connection.connection_id, "NGG-7").await?,
+        TrackerIssueOutcome::SignInRequired { .. }
+    ));
+    release_tx.send(()).map_err(|_| "binding edit receiver closed")?;
+    edit.await??;
+    let stored = admitted_bindings(Arc::clone(&sql), path.clone()).await?;
+    assert!(!stored.is_empty());
+    assert!(preview_test(&service, &path, &connection.connection_id, "NGG-7").await.is_err());
+    assert!(matches!(
+        preview_test(&service, &path, &connection.connection_id, "PC-7").await?,
+        TrackerIssueOutcome::SignInRequired { .. }
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn warm_request_cancellation_drops_in_flight_admission()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let service = Arc::new(TrackerService::with_dependencies(
+        sql,
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+    ));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (_release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let running = Arc::clone(&service);
+    let warm = tokio::spawn(async move {
+        warm_previews_admitted(
+            &running,
+            "/repo".to_owned(),
+            "tracker".to_owned(),
+            vec!["NGG-1".to_owned()],
+            "warm-cancel-test".to_owned(),
+            |_store, _path| async move {
+                assert!(entered_tx.send(()).is_ok());
+                assert!(release_rx.await.is_ok());
+                Ok::<Vec<RepositoryTrackerBinding>, PreviewTestError>(Vec::new())
+            },
+        )
+        .await
+    });
+    entered_rx.await?;
+    service.cancel_preview_request("warm-cancel-test")?;
+    assert_eq!(warm.await??, 0);
+    service.cancel_preview_request("warm-cancel-before-start")?;
+    let admissions = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&admissions);
+    assert!(
+        warm_previews_admitted(
+            &service,
+            "/repo".to_owned(),
+            "tracker".to_owned(),
+            vec!["NGG-1".to_owned()],
+            "warm-cancel-before-start".to_owned(),
+            move |_store, _path| async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok::<Vec<RepositoryTrackerBinding>, PreviewTestError>(Vec::new())
+            },
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(admissions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn preview_request_cancellation_drops_in_flight_admission()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let service = Arc::new(TrackerService::with_dependencies(
+        sql,
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+    ));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (_release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let running = Arc::clone(&service);
+    let lookup = tokio::spawn(async move {
+        preview_request_admitted(
+            &running,
+            "/repo".to_owned(),
+            "tracker".to_owned(),
+            "NGG-1".to_owned(),
+            "preview-cancel-test".to_owned(),
+            |_store, _path| async move {
+                assert!(entered_tx.send(()).is_ok());
+                assert!(release_rx.await.is_ok());
+                Ok::<Vec<RepositoryTrackerBinding>, PreviewTestError>(Vec::new())
+            },
+        )
+        .await
+    });
+    entered_rx.await?;
+    service.cancel_preview_request("preview-cancel-test")?;
+    assert!(lookup.await?.is_err());
+    let admissions = AtomicUsize::new(0);
+    let next = preview_request_admitted(
+        &service,
+        "/repo".to_owned(),
+        "tracker".to_owned(),
+        "NGG-1".to_owned(),
+        "preview-cancel-test".to_owned(),
+        |_store, _path| async {
+            admissions.fetch_add(1, Ordering::SeqCst);
+            Ok::<Vec<RepositoryTrackerBinding>, PreviewTestError>(Vec::new())
+        },
+    )
+    .await;
+    assert!(next.is_err());
+    assert_eq!(admissions.load(Ordering::SeqCst), 1);
+    service.cancel_preview_request("preview-early-cancel")?;
+    let early = preview_request_admitted(
+        &service,
+        "/repo".to_owned(),
+        "tracker".to_owned(),
+        "NGG-1".to_owned(),
+        "preview-early-cancel".to_owned(),
+        |_store, _path| async {
+            admissions.fetch_add(1, Ordering::SeqCst);
+            Ok::<Vec<RepositoryTrackerBinding>, PreviewTestError>(Vec::new())
+        },
+    )
+    .await;
+    assert!(early.is_err());
+    assert_eq!(admissions.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_warm_cancellation_does_not_exhaust_request_capacity()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const LATE_CANCEL_COUNT: usize = PREVIEW_REQUEST_CAPACITY + 1;
+    let root = tempfile::tempdir()?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let service = TrackerService::with_dependencies(
+        sql,
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+    );
+    let completed = warm_previews_admitted(
+        &service,
+        "/repo".to_owned(),
+        "tracker".to_owned(),
+        vec!["NGG-1".to_owned()],
+        "finished".to_owned(),
+        |_store, _path| async { Ok::<Vec<RepositoryTrackerBinding>, PreviewTestError>(Vec::new()) },
+    )
+    .await;
+    assert!(completed.is_err());
+    let ids: Vec<String> = (0..LATE_CANCEL_COUNT).map(|index| format!("late-{index}")).collect();
+    assert!(ids.len() > 1);
+    for id in &ids {
+        service.cancel_preview_request(id)?;
+    }
+    service.cancel_preview_request("finished")?;
+    let admissions = AtomicUsize::new(0);
+    assert!(
+        warm_previews_admitted(
+            &service,
+            "/repo".to_owned(),
+            "tracker".to_owned(),
+            vec!["NGG-1".to_owned()],
+            "after-late-cancel".to_owned(),
+            |_store, _path| async {
+                admissions.fetch_add(1, Ordering::SeqCst);
+                Ok::<Vec<RepositoryTrackerBinding>, PreviewTestError>(Vec::new())
+            },
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(admissions.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
     unsafe { std::env::set_var("NO_PROXY", LOOPBACK_NO_PROXY) };
     let fixture = TlsFixture::start(TRACKER_TOKEN, tracker_reply);
-    let root = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(root.path().join("repo")).unwrap();
-    let path = repo.path().parent().unwrap().to_str().unwrap().to_owned();
-    let sql = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path().join("repo"))?;
+    let path = repo
+        .path()
+        .parent()
+        .ok_or("repository parent missing")?
+        .to_str()
+        .ok_or("repository path invalid")?
+        .to_owned();
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
     let credentials = Arc::new(TrackerCredentials::default());
-    let service = TrackerService::with_dependencies(
+    let service = Arc::new(TrackerService::with_dependencies(
         Arc::clone(&sql),
         Arc::clone(&credentials) as Arc<dyn TrackerCredentialStore>,
         Arc::new(TrackerHttp(fixture.root.clone())),
-    );
+    ));
     let connection = TrackerConnection {
         connection_id: "fixture".to_owned(),
         base_url: fixture.origin.clone(),
@@ -526,10 +859,11 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
         source: Default::default(),
     };
     assert!(matches!(
-        connect_impl(&service, connection.clone(), TRACKER_TOKEN.to_owned()).await.unwrap(),
+        connect_impl(&service, connection.clone(), TRACKER_TOKEN.to_owned()).await?,
         TrackerPersistence::Connected(_)
     ));
-    assert_eq!(list_connections_impl(&service).await.unwrap().len(), 1);
+    assert_eq!(list_connections_impl(&service).await?.len(), 1);
+    assert!(!credentials.0.lock().map_err(|_| "credentials lock unavailable")?.is_empty());
     store::put_repository_tracker_binding(
         &sql,
         &RepositoryTrackerBinding {
@@ -537,8 +871,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
             connection_id: connection.connection_id.clone(),
             prefixes: vec!["NGG".to_owned()],
         },
-    )
-    .unwrap();
+    )?;
     let preview = preview_admitted(
         &service,
         path.clone(),
@@ -548,14 +881,47 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
             admitted_bindings(store, path).await.map_err(PreviewTestError::from)
         },
     )
-    .await
-    .unwrap();
+    .await?;
+    assert!(!admitted_bindings(Arc::clone(&sql), path.clone()).await?.is_empty());
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let edit_service = Arc::clone(&service);
+    let edit_binding = RepositoryTrackerBinding {
+        repository_path: path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let edit = tokio::spawn(async move {
+        put_binding_admitted(&edit_service, edit_binding, |_store, _binding| async move {
+            assert!(entered_tx.send(()).is_ok());
+            assert!(release_rx.await.is_ok());
+            Ok::<(), PreviewTestError>(())
+        })
+        .await
+    });
+    entered_rx.await?;
+    let unlocked_preview = tokio::time::timeout(
+        Duration::from_secs(3),
+        preview_admitted(
+            &service,
+            path.clone(),
+            connection.connection_id.clone(),
+            "NGG-7".to_owned(),
+            |store, path| async move {
+                admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+            },
+        ),
+    )
+    .await;
+    release_tx.send(()).map_err(|_| "edit release receiver closed")?;
+    edit.await??;
+    assert!(matches!(unlocked_preview??, TrackerIssueOutcome::Found { .. }));
     let asset_id = match preview {
         TrackerIssueOutcome::Found { issue } => {
             assert_eq!(issue.summary, "Tracker issue");
-            issue.project.icon.unwrap().asset_id
+            issue.project.icon.ok_or("issue project icon missing")?.asset_id
         }
-        other => panic!("unexpected preview: {other:?}"),
+        other => return Err(format!("unexpected preview: {other:?}").into()),
     };
     let assigned = list_assigned_admitted(
         &service,
@@ -565,9 +931,10 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
         0,
         admitted_bindings,
     )
-    .await
-    .unwrap();
-    assert!(matches!(assigned, TrackerIssueListOutcome::Fresh { issues, .. } if issues.len() == 1));
+    .await?;
+    assert!(
+        matches!(assigned, TrackerIssueListOutcome::Fresh { issues, .. } if !issues.is_empty() && issues.len() == 1)
+    );
     let open = list_open_admitted(
         &service,
         path.clone(),
@@ -576,9 +943,10 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
         0,
         admitted_bindings,
     )
-    .await
-    .unwrap();
-    assert!(matches!(open, TrackerIssueListOutcome::Fresh { issues, .. } if issues.len() == 1));
+    .await?;
+    assert!(
+        matches!(open, TrackerIssueListOutcome::Fresh { issues, .. } if !issues.is_empty() && issues.len() == 1)
+    );
     let asset = asset_admitted(
         &service,
         path,
@@ -587,13 +955,14 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust() {
         asset_id,
         admitted_bindings,
     )
-    .await
-    .unwrap();
+    .await?;
     assert!(asset.starts_with(&PNG[..8]));
-    disconnect_impl(&service, connection).await.unwrap();
-    assert!(list_connections_impl(&service).await.unwrap().is_empty());
-    assert!(credentials.0.lock().unwrap().is_empty());
+    disconnect_impl(&service, connection).await?;
+    assert!(list_connections_impl(&service).await?.is_empty());
+    assert!(credentials.0.lock().map_err(|_| "credentials lock unavailable")?.is_empty());
     let paths = fixture.finish();
+    assert!(!paths.is_empty());
     assert!(paths.iter().any(|path| path.starts_with("/api/issues/NGG-7")));
     assert!(paths.iter().any(|path| path.starts_with("/asset.png")));
+    Ok(())
 }

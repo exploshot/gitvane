@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { effectScope, h, nextTick, ref, vShow, withDirectives } from 'vue'
 import { mount } from '@vue/test-utils'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
+import type { IssueHoverOutcome, IssueHoverReference } from '@/composables/useIssueHovercard'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
@@ -11,7 +12,8 @@ const missing: TrackerIssueOutcome = { kind: 'notFound', ...reference }
 const cardEnterAfterMs = COMMIT_HOVER.pinAfterMs / 3
 const cleanups: Array<() => void> = []
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); vi.useRealTimers(); document.body.innerHTML = '' })
-function fixture(fetchIssue = vi.fn(async (): Promise<TrackerIssueOutcome> => missing)) {
+function fixture(fetchIssue: (reference: IssueHoverReference, signal: AbortSignal) => Promise<IssueHoverOutcome>
+  = vi.fn(async (): Promise<TrackerIssueOutcome> => missing)) {
   vi.useFakeTimers()
   const context = ref('repo|connection-generation-1')
   const scope = effectScope()
@@ -21,19 +23,69 @@ function fixture(fetchIssue = vi.fn(async (): Promise<TrackerIssueOutcome> => mi
   document.body.append(anchor)
   return { hover, context, anchor, fetchIssue }
 }
-it('delays requests and cancels before opening on leave or Escape', async () => {
+it('starts requests on pointer entry while delaying the card', async () => {
   const { hover, anchor, fetchIssue } = fixture()
   hover.enter(reference, anchor)
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs - 1)
-  expect(fetchIssue).not.toHaveBeenCalled()
+  expect(hover.visible.value).toBe(false)
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-  expect(fetchIssue).not.toHaveBeenCalled()
+  expect(hover.visible.value).toBe(false)
   hover.enter(reference, anchor)
   hover.leave(new MouseEvent('mouseleave'))
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   expect(hover.visible.value).toBe(false)
-  expect(fetchIssue).not.toHaveBeenCalled()
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+})
+it('opens a prefetched card without a loading state', async () => {
+  const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
+  const fetchIssue = vi.fn(async () => result)
+  const { hover, anchor } = fixture(fetchIssue)
+  await hover.prefetch([reference], new AbortController().signal)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(true)
+  expect(hover.loading.value).toBe(false)
+  expect(hover.outcome.value).toEqual(result)
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+})
+it('keeps an expired card visible while its refresh is pending', async () => {
+  const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
+  let finish!: (value: IssueHoverOutcome) => void
+  const fetchIssue = vi.fn()
+    .mockResolvedValueOnce(result)
+    .mockImplementationOnce(() => new Promise<IssueHoverOutcome>(resolve => { finish = resolve }))
+  const { hover, anchor } = fixture(fetchIssue)
+  await hover.prefetch([reference], new AbortController().signal)
+  vi.setSystemTime(Date.now() + ISSUE_HOVER.cacheTtlMs + 1)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.outcome.value).toEqual(result)
+  expect(hover.loading.value).toBe(false)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  finish(result)
+  await Promise.resolve()
+})
+it('aborts thirty two completed stale requests when the context changes', async () => {
+  const staleRefreshCount = 32
+  const signals: AbortSignal[] = []
+  const fetchIssue = vi.fn(async (target: IssueHoverReference, signal: AbortSignal): Promise<IssueHoverOutcome> => {
+    signals.push(signal)
+    return { kind: 'sourcePicker', ...target, sources: [] }
+  })
+  const { hover, context } = fixture(fetchIssue)
+  const references = Array.from({ length: staleRefreshCount }, (_, index) => ({
+    connectionId: 'tracker', issueId: `NGG-${index + 1}`, 
+  }))
+  expect(references.length).toBeGreaterThan(1)
+  for (let offset = 0; offset < references.length; offset += ISSUE_HOVER.prefetchCapacity) {
+    await hover.prefetch(references.slice(offset, offset + ISSUE_HOVER.prefetchCapacity), new AbortController().signal)
+  }
+  expect(signals.length).toBeGreaterThan(1)
+  expect(signals).toHaveLength(references.length)
+  context.value = 'repo|connection-generation-2'
+  expect(signals.every(signal => signal.aborted)).toBe(true)
 })
 it('keeps the combined trigger/card hover region and supports keyboard card focus', async () => {
   const { hover, anchor } = fixture()
@@ -108,7 +160,7 @@ it('opens linked issues from inside the card without removing their anchor', asy
   expect(hover.loading.value).toBe(false)
   expect(linked.isConnected).toBe(true)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-  expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined })
+  expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined }, expect.any(AbortSignal))
   expect(hover.outcome.value).toEqual({ kind: 'notFound', connectionId: 'tracker', issueId: 'NGG-22' })
   expect(hover.target.value?.anchor).toBe(anchor)
   expect(document.activeElement).toBe(card)

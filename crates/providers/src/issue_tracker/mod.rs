@@ -7,9 +7,9 @@ mod parser;
 pub use assets::TrackerAssets;
 
 pub use cache::{
-    PREVIEW_CACHE_CAPACITY, PREVIEW_CACHE_TTL, PREVIEW_CONNECTION_CAPACITY,
-    PREVIEW_PENDING_CAPACITY, PreviewCache, PreviewClock, PreviewFetch, PreviewFetcher,
-    PreviewGeneration, PreviewResult,
+    PREVIEW_BATCH_CAPACITY, PREVIEW_CACHE_CAPACITY, PREVIEW_CACHE_TTL, PREVIEW_CONNECTION_CAPACITY,
+    PREVIEW_PENDING_CAPACITY, PreviewBatchFetch, PreviewCache, PreviewClock, PreviewFetch,
+    PreviewFetcher, PreviewGeneration, PreviewResult,
 };
 
 pub use config::{
@@ -392,6 +392,52 @@ impl TrackerClient {
             }
             Err(error) => Ok(self.unavailable(issue_id, issue_unavailable_reason(&error))),
         }
+    }
+
+    pub async fn issue_previews(&self, issue_ids: &[String]) -> Result<Vec<TrackerIssuePreview>> {
+        if issue_ids.is_empty() || issue_ids.len() > PREVIEW_BATCH_CAPACITY {
+            return Err(failure("invalid issue preview batch size"));
+        }
+        for issue_id in issue_ids {
+            validate_issue_id(issue_id)?;
+        }
+        let _permit = REQUEST_LIMIT
+            .acquire()
+            .await
+            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let url = self.connection.endpoint("api/issues")?;
+        let query = format!("issue ID: {}", issue_ids.join(", "));
+        let top = issue_ids.len().to_string();
+        let response = self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, self.token.bearer_header_value()?)
+            .query(&[
+                ("fields", ISSUE_PREVIEW_FIELDS),
+                ("query", query.as_str()),
+                ("$top", top.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|_| failure("issue preview batch request failed"))?;
+        if response.status() != StatusCode::OK {
+            return Err(failure("issue preview batch request failed"));
+        }
+        let value = read_body(response)
+            .await
+            .map_err(|_| failure("issue preview batch response invalid"))?;
+        let rows = wire::root_list(&value, "issues")?;
+        if rows.len() > issue_ids.len() {
+            return Err(failure("issue preview batch response exceeded request"));
+        }
+        rows.iter()
+            .map(|row| {
+                let issue_id = wire::text(row, "idReadable")?;
+                let mut issue = parser::parse_issue_preview(&self.connection, &issue_id, row)?;
+                self.assets.attach(&self.connection, &self.asset_generation, &mut issue, row)?;
+                Ok(issue)
+            })
+            .collect()
     }
 
     async fn complete_comments(

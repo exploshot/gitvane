@@ -183,6 +183,37 @@ pub struct JiraClient {
     client: Client,
 }
 
+impl crate::issue_tracker::PreviewFetcher for JiraClient {
+    fn connection(&self) -> &ValidatedTrackerConnection {
+        &self.connection
+    }
+
+    fn fetch<'a>(&'a self, issue_id: &'a str) -> crate::issue_tracker::PreviewFetch<'a> {
+        Box::pin(self.issue_preview(issue_id))
+    }
+
+    fn fetch_batch<'a>(
+        &'a self,
+        issue_ids: &'a [String],
+    ) -> crate::issue_tracker::PreviewBatchFetch<'a> {
+        Box::pin(async move {
+            if issue_ids.is_empty()
+                || issue_ids.len() > crate::issue_tracker::PREVIEW_BATCH_CAPACITY
+            {
+                return Err(wire::invalid("invalid Jira preview batch size"));
+            }
+            for issue_id in issue_ids {
+                validate_issue_id(issue_id)?;
+            }
+            self.search_issues(
+                &format!("key in ({})", issue_ids.join(", ")),
+                issue_ids.len() as u32,
+            )
+            .await
+        })
+    }
+}
+
 impl JiraClient {
     pub fn new(connection: ValidatedTrackerConnection, credential: JiraCredential) -> Result<Self> {
         if connection.connection().source != TrackerSource::Jira {

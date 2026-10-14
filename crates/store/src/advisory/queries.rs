@@ -17,10 +17,13 @@ use super::schema::{
 use super::{ADVISORY_MIGRATIONS, INVALID_STATE, database_error, invalid};
 
 const REVALIDATED_ECOSYSTEM_ROWS: usize = 1;
+// see NGG-1951
 const BYTES_SQL: &str =
     "SELECT page_count * page_size AS value FROM pragma_page_count(), pragma_page_size()";
+// see NGG-1951
 const TABLES_SQL: &str =
     "SELECT count(*) AS value FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'";
+// see NGG-1951
 const MIGRATION_TABLE_SQL: &str = "SELECT count(*) AS value FROM sqlite_master WHERE type = 'table' AND name = '__diesel_schema_migrations'";
 const SCHEMA_INVALID: &str = "advisory migration history is unknown or inconsistent";
 const METADATA_MISMATCH: &str = "advisory metadata differs between affected packages";

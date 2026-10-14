@@ -21,18 +21,28 @@ const PAGE_SIZE_PRAGMA: &str = "page_size";
 const MAX_PAGE_COUNT_PRAGMA: &str = "max_page_count";
 #[cfg(feature = "test-fixtures")]
 const PAGE_COUNT_PRAGMA: &str = "page_count";
+// see NGG-1951
 const CREATE_TABLE: &str =
     "CREATE TABLE job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL)";
+// see NGG-1951
 const CREATE_HISTORY_TABLE: &str = "CREATE TABLE history.job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL)";
+// see NGG-1951
 const ATTACH_HISTORY: &str = "ATTACH DATABASE ?1 AS history";
+// see NGG-1951
 const TEMPORARY_LEDGER_PRAGMAS: &str = "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA cache_size=-1024; PRAGMA mmap_size=0";
+// see NGG-1951
 const READ_SEQUENCE: &str = "SELECT sequence FROM job_sequences WHERE query_key = ?1";
+// see NGG-1951
 const READ_HISTORY_SEQUENCE: &str =
     "SELECT sequence FROM history.job_sequences WHERE query_key = ?1";
+// see NGG-1951
 const READ_OLDEST_MARK: &str =
     "SELECT query_key, sequence FROM job_sequences ORDER BY rowid LIMIT 1";
+// see NGG-1951
 const DELETE_OLDEST_MARK: &str = "DELETE FROM job_sequences WHERE rowid = (SELECT rowid FROM job_sequences ORDER BY rowid LIMIT 1)";
+// see NGG-1951
 const WRITE_SEQUENCE: &str = "INSERT INTO job_sequences (query_key, sequence) VALUES (?1, ?2) ON CONFLICT(query_key) DO UPDATE SET sequence = excluded.sequence";
+// see NGG-1951
 const WRITE_HISTORY_SEQUENCE: &str = "INSERT INTO history.job_sequences (query_key, sequence) VALUES (?1, ?2) ON CONFLICT(query_key) DO UPDATE SET sequence = MAX(sequence, excluded.sequence)";
 
 pub struct JobSequenceLedger {

@@ -378,7 +378,13 @@ impl PullRequestRepository {
             .otherwise(exists(parent_match).nullable());
         diesel::update(
             pull_request::table
-                .filter(pull_request::provider_repository_id.eq(provider_repository_id)),
+                .filter(pull_request::provider_repository_id.eq(provider_repository_id))
+                .filter(
+                    pull_request::provider_is_stacked
+                        .is_not_null()
+                        .or(pull_request::base_ref_name.is_not_null())
+                        .or(pull_request::is_stacked.is_not_null()),
+                ),
         )
         .set(pull_request::is_stacked.eq(stacked))
         .execute(conn)

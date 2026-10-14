@@ -1761,6 +1761,7 @@ pub fn backfill_review_analysis_sections(connection: &mut SqliteConnection) -> R
             backfill_sections_for_analysis(connection, &pending)
         })?;
     }
+    // see NGG-1951
     connection
         .batch_execute(&format!("PRAGMA user_version = {SECTION_BACKFILL_USER_VERSION}"))
         .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE))

@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use diesel::Connection as DieselConnection;
 use rusqlite::{Connection, OpenFlags};
 #[cfg(unix)]
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -22,9 +23,12 @@ const SQLITE_ROLLBACK_JOURNAL_VERSION: u8 = 1;
 const SQLITE_WAL_VERSION: u8 = 2;
 const SQLITE_HEADER_BYTES: usize = 100;
 const BUSY_SIDECAR_SUFFIXES: [&str; 2] = ["-journal", "-wal"];
+// see NGG-1951
 const TABLE_PRESENT_QUERY: &str =
     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1";
+// see NGG-1951
 const TABLE_COLUMNS_QUERY: &str = "SELECT name FROM pragma_table_info(?1) ORDER BY cid";
+// see NGG-1951
 const TABLE_SHAPE_QUERY: &str =
     "SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1) ORDER BY cid";
 const NOT_REGULAR_FILE_REASON: &str = "foreign stack metadata is not a regular file";
@@ -46,6 +50,17 @@ pub(crate) struct TableColumn {
 pub(crate) struct DatabaseCopy {
     pub(crate) connection: Connection,
     _file: NamedTempFile,
+}
+
+impl DatabaseCopy {
+    pub(crate) fn diesel_connection(&self) -> Result<diesel::SqliteConnection, Error> {
+        let path = self
+            ._file
+            .path()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: DATABASE_REASON.to_string() })?;
+        diesel::SqliteConnection::establish(path).map_err(diesel_err)
+    }
 }
 
 pub(crate) fn entry_present(path: &Path) -> Result<bool, Error> {
@@ -232,6 +247,10 @@ pub(crate) fn table_shape(connection: &Connection, table: &str) -> Result<Vec<Ta
 }
 
 pub(crate) fn sqlite_err(err: rusqlite::Error) -> Error {
+    Error::Validation { reason: format!("{DATABASE_REASON}: {err}") }
+}
+
+pub(crate) fn diesel_err(err: impl std::fmt::Display) -> Error {
     Error::Validation { reason: format!("{DATABASE_REASON}: {err}") }
 }
 

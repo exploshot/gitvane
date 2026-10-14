@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use diesel::prelude::*;
 use git2::{ObjectType, Repository};
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -12,8 +13,8 @@ use crate::repository::git_err;
 use crate::validation::{is_canonical_oid_hex, local_branch_name_is_valid};
 
 use super::source::{
-    bounded_row_count, bounded_text, database_sidecar_busy, entry_present, open_database_copy,
-    read_bounded, sqlite_err, table_columns, table_present,
+    bounded_row_count, bounded_text, database_sidecar_busy, diesel_err, entry_present,
+    open_database_copy, read_bounded, table_columns, table_present,
 };
 use super::{
     FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_JSON_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
@@ -39,6 +40,34 @@ const DUPLICATE_REF_REASON: &str = "Graphite branch metadata lists the same bran
 const MIGRATION_TABLE: &str = "kysely_migration";
 const MIGRATION_LOCK_TABLE: &str = "kysely_migration_lock";
 const BRANCH_METADATA_TABLE: &str = "branch_metadata";
+mod foreign_schema {
+    diesel::table! {
+        kysely_migration (name) {
+            name -> Text,
+        }
+    }
+
+    diesel::table! {
+        kysely_migration_lock (id) {
+            id -> Text,
+            is_locked -> BigInt,
+        }
+    }
+
+    diesel::table! {
+        branch_metadata (branch_name) {
+            branch_name -> Text,
+            parent_branch_name -> Nullable<Text>,
+            parent_branch_revision -> Nullable<Text>,
+            children -> Nullable<Text>,
+            state -> Nullable<Text>,
+            validation_result -> Nullable<Text>,
+            last_submitted_version -> Nullable<Text>,
+        }
+    }
+}
+
+use foreign_schema::{branch_metadata, kysely_migration, kysely_migration_lock};
 const SUPPORTED_MIGRATIONS: [&str; 3] = [
     "20260211_initial_schema",
     "20260212_add_validation_columns",
@@ -65,12 +94,6 @@ const SUBMITTED_VERSION_FOUND: &str = "branch_metadata.last_submitted_version";
 const PULL_REQUEST_INFO_FOUND: &str = ".graphite_pr_info";
 const MIGRATION_ROW_LIMIT: usize = 64;
 const MISSING_MIGRATION_FOUND: &str = "none";
-const MIGRATIONS_QUERY: &str = "SELECT name FROM kysely_migration ORDER BY name LIMIT ?1";
-const MIGRATION_LOCKED_QUERY: &str =
-    "SELECT COUNT(*) FROM kysely_migration_lock WHERE is_locked <> 0";
-const BRANCHES_QUERY: &str = "SELECT branch_name, parent_branch_name, parent_branch_revision, \
-     children, state, validation_result, last_submitted_version FROM branch_metadata \
-     ORDER BY branch_name LIMIT ?1";
 const CONFIG_MISSING_REASON: &str = "Graphite repository config is missing";
 const MALFORMED_CONFIG_REASON: &str = "Graphite repository config is malformed";
 const MALFORMED_CHILDREN_REASON: &str = "Graphite branch children list is malformed";
@@ -285,12 +308,13 @@ fn read_database(common_dir: &Path) -> Result<Option<ForeignRead>, Error> {
     let database_bytes = read_bounded(&database_path, FOREIGN_STACK_DATABASE_MAX_BYTES)?;
     ensure_idle(&database_path)?;
     let copy = open_database_copy(database_bytes)?;
-    let version = detected_version(&copy.connection)?;
-    if migration_locked(&copy.connection)? {
+    let mut typed = copy.diesel_connection()?;
+    let version = detected_version(&copy.connection, &mut typed)?;
+    if migration_locked(&copy.connection, &mut typed)? {
         return Err(tool_busy(TOOL));
     }
     let config = repo_config(common_dir)?;
-    let rows = branch_rows(&copy.connection)?;
+    let rows = branch_rows(&mut typed)?;
     let trunks = trunk_names(config)?;
     validate_children(&rows, &trunks)?;
     let numbers_by_branch = pull_request_numbers(common_dir)?;
@@ -324,18 +348,22 @@ fn repo_config(common_dir: &Path) -> Result<RepoConfig, Error> {
         .map_err(|err| Error::Validation { reason: format!("{MALFORMED_CONFIG_REASON}: {err}") })
 }
 
-fn detected_version(connection: &Connection) -> Result<String, Error> {
+fn detected_version(
+    connection: &Connection,
+    typed: &mut SqliteConnection,
+) -> Result<String, Error> {
     if !table_present(connection, MIGRATION_TABLE)? {
         return Err(schema_unsupported(TOOL, MISSING_MIGRATION_FOUND));
     }
     let limit = i64::try_from(MIGRATION_ROW_LIMIT.saturating_add(1))
         .map_err(|_| Error::Validation { reason: TOO_MANY_MIGRATIONS_REASON.to_string() })?;
-    let mut statement = connection.prepare(MIGRATIONS_QUERY).map_err(sqlite_err)?;
-    let rows = statement.query_map([limit], |row| row.get::<_, String>(0)).map_err(sqlite_err)?;
-    let mut migrations = Vec::new();
-    for row in rows {
-        migrations.push(bounded_text(row.map_err(sqlite_err)?)?);
-    }
+    let rows: Vec<String> = kysely_migration::table
+        .order(kysely_migration::name.asc())
+        .limit(limit)
+        .select(kysely_migration::name)
+        .load(typed)
+        .map_err(diesel_err)?;
+    let migrations = rows.into_iter().map(bounded_text).collect::<Result<Vec<_>, _>>()?;
     bounded_row_count(migrations.len(), MIGRATION_ROW_LIMIT, TOO_MANY_MIGRATIONS_REASON)?;
     let Some(last_migration) = migrations.last().cloned() else {
         return Err(schema_unsupported(TOOL, MISSING_MIGRATION_FOUND));
@@ -354,36 +382,37 @@ fn detected_version(connection: &Connection) -> Result<String, Error> {
     Ok(last_migration)
 }
 
-fn migration_locked(connection: &Connection) -> Result<bool, Error> {
+fn migration_locked(connection: &Connection, typed: &mut SqliteConnection) -> Result<bool, Error> {
     if !table_present(connection, MIGRATION_LOCK_TABLE)? {
         return Ok(false);
     }
-    let locked: i64 =
-        connection.query_row(MIGRATION_LOCKED_QUERY, [], |row| row.get(0)).map_err(sqlite_err)?;
+    let locked: i64 = kysely_migration_lock::table
+        .filter(kysely_migration_lock::is_locked.ne(0))
+        .count()
+        .get_result(typed)
+        .map_err(diesel_err)?;
     Ok(locked > 0)
 }
 
-fn branch_rows(connection: &Connection) -> Result<BTreeMap<String, BranchRow>, Error> {
+fn branch_rows(connection: &mut SqliteConnection) -> Result<BTreeMap<String, BranchRow>, Error> {
     let limit = i64::try_from(FOREIGN_STACK_MAX_BRANCHES.saturating_add(1))
         .map_err(|_| Error::Validation { reason: TOO_MANY_BRANCHES_REASON.to_string() })?;
-    let mut statement = connection.prepare(BRANCHES_QUERY).map_err(sqlite_err)?;
-    let rows = statement
-        .query_map([limit], |row| -> rusqlite::Result<BranchRowColumns> {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-            ))
-        })
-        .map_err(sqlite_err)?;
+    let rows: Vec<BranchRowColumns> = branch_metadata::table
+        .order(branch_metadata::branch_name.asc())
+        .limit(limit)
+        .select((
+            branch_metadata::branch_name,
+            branch_metadata::parent_branch_name,
+            branch_metadata::parent_branch_revision,
+            branch_metadata::children,
+            branch_metadata::state,
+            branch_metadata::validation_result,
+            branch_metadata::last_submitted_version,
+        ))
+        .load(connection)
+        .map_err(diesel_err)?;
     let mut branches = BTreeMap::new();
-    for row in rows {
-        let (name, parent, fork, children, state, validation_result, submitted_version) =
-            row.map_err(sqlite_err)?;
+    for (name, parent, fork, children, state, validation_result, submitted_version) in rows {
         checked_submitted_version(submitted_version)?;
         branches.insert(
             bounded_text(name)?,

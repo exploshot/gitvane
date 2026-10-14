@@ -18,6 +18,7 @@ withDefaults(defineProps<{
   toggleClass?: string
   countUi?: string
   treeFocus?: boolean
+  wrapTitle?: boolean
   toggleAttrs?: Readonly<Record<string, string | number | boolean>> | null
 }>(), { as: 'h2', count: null, toggleAttrs: null })
 defineEmits<{ toggle: [] }>()
@@ -28,7 +29,7 @@ defineEmits<{ toggle: [] }>()
     <component :is="as" v-if="!collapsible" class="flex min-w-0 items-center gap-gc-8" :class="variant === 'panel' ? SECTION_PANEL_CLASSES : SECTION_LABEL_CLASSES">
       <GcIcon v-if="icon" :name="icon" size="branch" class="shrink-0 text-tx2" />
       <slot v-else name="leading" />
-      <span class="min-w-0 truncate">{{ title }}</span>
+      <span class="min-w-0" :class="wrapTitle ? 'whitespace-normal break-words' : 'truncate'">{{ title }}</span>
     </component>
     <GcButton v-else unstyled type="button" v-bind="toggleAttrs ?? {}" :aria-expanded="expanded" :data-ui="toggleUi" :data-tree-focus="treeFocus ? '' : undefined"
       class="flex h-full min-w-0 flex-1 items-center gap-gc-6 rounded-gc-4 text-left focus-visible:outline focus-visible:outline-ac"
@@ -36,7 +37,7 @@ defineEmits<{ toggle: [] }>()
       <GcIcon name="chevron" size="branch" :class="expanded ? '' : '-rotate-90'" class="shrink-0" />
       <GcIcon v-if="icon" :name="icon" size="branch" class="shrink-0 text-tx2" />
       <slot v-else name="leading" />
-      <span class="min-w-0 truncate">{{ title }}</span>
+      <span class="min-w-0" :class="wrapTitle ? 'whitespace-normal break-words' : 'truncate'">{{ title }}</span>
       <GcCountBadge v-if="count !== null && count !== undefined" data-section-count :data-ui="countUi" class="ml-auto" :count="count" />
     </GcButton>
     <GcCountBadge v-if="!collapsible && count !== null && count !== undefined" data-section-count :data-ui="countUi" class="ml-auto" :count="count" />

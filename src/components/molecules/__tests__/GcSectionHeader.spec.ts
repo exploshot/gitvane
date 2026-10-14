@@ -10,6 +10,16 @@ describe('GcSectionHeader', () => {
     expect(wrapper.text()).toBe('Recent repositories')
   })
 
+  it('allows long panel titles to wrap', () => {
+    const wrapper = mount(GcSectionHeader, { props: { title: 'Review the pull request in dependency order', variant: 'panel', wrapTitle: true } })
+    const titles = wrapper.findAll('h2 span')
+    expect(titles.length).toBeGreaterThan(0)
+    expect(titles).toHaveLength(1)
+    expect(titles[0]!.classes()).toContain('whitespace-normal')
+    expect(titles[0]!.classes()).toContain('break-words')
+    expect(titles[0]!.classes()).not.toContain('truncate')
+  })
+
   it('uses the eyebrow token and shared count chip', () => {
     const wrapper = mount(GcSectionHeader, { props: { title: 'Stacks', variant: 'eyebrow', count: 0 } })
     expect(wrapper.get('h2').classes()).toEqual(expect.arrayContaining(SECTION_LABEL_CLASSES.split(' ')))

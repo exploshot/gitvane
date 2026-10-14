@@ -168,13 +168,7 @@ pub fn output_admitted<T: Serialize>(
 }
 
 fn parse<T: DeserializeOwned>(value: &str) -> Result<T, Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(value);
-    let request = serde_path_to_error::deserialize(&mut deserializer)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REQUEST}: {error}") })?;
-    deserializer
-        .end()
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REQUEST}: {error}") })?;
-    Ok(request)
+    crate::commands::json_payload::parse(value, INVALID_REQUEST, None)
 }
 
 fn repository(local: &Local) -> Result<&str, Error> {

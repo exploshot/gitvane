@@ -175,13 +175,7 @@ fn detail_text(detail: &LocalReviewDetail) -> String {
 }
 
 pub(super) fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(payload);
-    let request = serde_path_to_error::deserialize(&mut deserializer)
-        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
-    deserializer
-        .end()
-        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
-    Ok(request)
+    crate::commands::json_payload::parse(payload, label, None)
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]

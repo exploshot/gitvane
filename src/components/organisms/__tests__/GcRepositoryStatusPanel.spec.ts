@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
@@ -15,6 +16,7 @@ import { REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
+import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed,
@@ -64,7 +66,8 @@ const SCROLL_HOST_WIDTH_PX = 400
 const SCROLLBAR_WIDTH_PX = 15
 
 beforeEach(() => {
-  vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'unavailable', reason: 'unavailable' })
+  vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'available', since: 0,
+    codeownersPath: 'CODEOWNERS', files: [], directories: [] })
   fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: graphData([]) })
   fetchBranches.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchRepositoryStatus.mockReset().mockResolvedValue({ status: 'ok', data: emptyStatus })
@@ -86,7 +89,7 @@ function mountPanel() {
   const messages = useMessagesStore(pinia)
   store.registerTab('status-panel-test-tab')
   const wrapper = mount(GcRepositoryStatusPanel, { global: { plugins: [pinia] } })
-  return { store, messages, wrapper }
+  return { pinia, store, messages, wrapper }
 }
 
 function expectStatusRead() {
@@ -196,7 +199,7 @@ describe('GcRepositoryStatusPanel', () => {
   })
 
   it('never announces clean while status is loading, unknown or failed', async () => {
-    const { store, messages, wrapper } = mountPanel()
+    const { store, wrapper } = mountPanel()
     store.$patch({ repoPath: REPO_PATH, loadState: 'loading', status: emptyStatus })
     await nextTick()
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
@@ -206,7 +209,37 @@ describe('GcRepositoryStatusPanel', () => {
     store.$patch({ status: emptyStatus, stagingError: { code: 'git', message: 'Status read failed' } })
     await nextTick()
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
-    expect(messages.items.at(-1)?.text).toContain('Status read failed')
+  })
+
+  it('renders repository loss with its typed recovery state', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, loadState: 'error', status: null,
+      error: { code: 'repository_path_unavailable', message: 'repository folder disappeared' } })
+    await nextTick()
+
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
+  })
+
+  it('renders the shared repository unavailable state when the repository leaves the session', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, loadState: 'error', status: null, unavailableScope: 'repository',
+      error: { code: 'repository_not_in_session', message: 'Repository session ended' } })
+    await nextTick()
+
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository.title)
+    expect(wrapper.find('[data-status-retry]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.idle)
+  })
+
+  it('keeps generic repository load failures neutral and retryable', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, loadState: 'error', status: null,
+      error: { code: 'scheduler_saturated', message: 'scheduler saturated' } })
+    await nextTick()
+
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
+    expect(wrapper.find('[data-status-retry]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('scheduler saturated')
   })
 
   it('expresses group membership per row at the History row height', async () => {
@@ -293,12 +326,95 @@ describe('GcRepositoryStatusPanel', () => {
     fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
     const { store, messages, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
+    await flushPromises()
+    expect(store.loadState).toBe('error')
+    expect(store.status).toBeNull()
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
     expect(wrapper.findAll('[data-ui="working-tree-scroll"]')).toHaveLength(0)
     const notices = wrapper.findAll('[data-ui="working-tree-notice"]')
     expect(notices).toHaveLength(1)
     expect(notices[0].classes()).toContain('overflow-y-auto')
     expect(notices[0].text()).not.toContain(error.message)
-    expect(messages.items.some(item => item.text.includes(error.message))).toBe(true)
+    expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(messages.items.filter(item => item.text.includes(error.message))).toHaveLength(1)
+  })
+
+  it('publishes one failed status load with the sidebar and panel mounted', async () => {
+    const error = { code: 'status', message: 'Status read refused' }
+    fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
+    const { pinia, store, messages, wrapper } = mountPanel()
+    const sidebar = mount(GcWorkspaceSidebar, { props: { now: Date.now() }, global: { plugins: [pinia] } })
+
+    await store.loadRepository(REPO_PATH)
+    await flushPromises()
+
+    const published = messages.items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(wrapper.get('[data-repository-unavailable]').exists()).toBe(true)
+    expect(sidebar.exists()).toBe(true)
+  })
+
+  it('publishes one scheduler-saturated status load with the sidebar and panel mounted', async () => {
+    const error = { code: 'scheduler_saturated', message: 'Status scheduler is full' }
+    fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
+    const { pinia, store, messages, wrapper } = mountPanel()
+    const sidebar = mount(GcWorkspaceSidebar, { props: { now: Date.now() }, global: { plugins: [pinia] } })
+
+    await store.loadRepository(REPO_PATH)
+    await flushPromises()
+
+    const published = messages.items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.failure?.code).toBe(error.code)
+    expect(wrapper.get('[data-repository-unavailable]').exists()).toBe(true)
+    expect(sidebar.exists()).toBe(true)
+  })
+
+  it('publishes one message for a failed repository graph load', async () => {
+    const error = { code: 'git', message: 'Graph load failed' }
+    fetchCommitGraph.mockResolvedValue({ status: 'error', error })
+    const { pinia, store, messages, wrapper } = mountPanel()
+    const sidebar = mount(GcWorkspaceSidebar, { props: { now: Date.now() }, global: { plugins: [pinia] } })
+
+    await store.loadRepository(REPO_PATH)
+    await flushPromises()
+
+    expect(fetchCommitGraph).toHaveBeenCalledTimes(1)
+    expect(store.graphLoadError).toEqual(error)
+    const graphMessages = messages.items.filter(item => item.text === error.message)
+    expect(graphMessages).toHaveLength(1)
+    expect(graphMessages[0]?.count).toBe(1)
+    expect(graphMessages[0]?.failure?.code).toBe(error.code)
+    expect(wrapper.exists()).toBe(true)
+    expect(sidebar.exists()).toBe(true)
+  })
+
+  it('keeps a status failure after a delayed graph load and publishes one message', async () => {
+    let finishGraph: ((result: { status: 'ok'; data: ReturnType<typeof graphData> }) => void) | undefined
+    fetchCommitGraph.mockReturnValue(new Promise(resolve => { finishGraph = resolve }))
+    const error = { code: 'status', message: 'Status scan failed' }
+    fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
+    const { store, messages, wrapper } = mountPanel()
+
+    const load = store.loadRepository(REPO_PATH)
+    await flushPromises()
+    expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
+    expect(fetchCommitGraph).toHaveBeenCalledTimes(1)
+    expect(store.loadState).toBe('error')
+    expect(finishGraph).toBeTypeOf('function')
+    finishGraph?.({ status: 'ok', data: graphData([]) })
+    await load
+    await flushPromises()
+
+    expect(store.loadState).toBe('error')
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(messages.items.filter(item => item.text === error.message)).toHaveLength(1)
   })
 
   it('surfaces a typed status IPC error after clearing previously rendered changes', async () => {
@@ -325,7 +441,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(wrapper.text()).not.toContain('Connection lost')
   })
 
-  it('shows staging failures on their own and prefixes failed status loads', async () => {
+  it('does not publish manually patched staging failures', async () => {
     const { store, messages, wrapper } = mountPanel()
     store.$patch({
       loadState: 'ready',
@@ -333,7 +449,7 @@ describe('GcRepositoryStatusPanel', () => {
       stagingError: { code: 'staging', message: 'Locked' },
     })
     await nextTick()
-    expect(messages.items.at(-1)?.text).toBe('Locked')
+    expect(messages.items).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.unavailable)
 
     store.$patch(state => {
@@ -343,10 +459,10 @@ describe('GcRepositoryStatusPanel', () => {
     await nextTick()
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('Status scan failed')
-    expect(messages.items.at(-1)?.text).toContain('Status scan failed')
+    expect(messages.items).toHaveLength(0)
   })
 
-  it('reports malformed entries already present when the panel mounts', () => {
+  it('does not publish malformed entries patched into the panel', () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)
     store.registerTab('status-panel-test-tab')
@@ -355,7 +471,7 @@ describe('GcRepositoryStatusPanel', () => {
       status: { ...emptyStatus, entries: [{ path: '<script>bad</script>', indexStatus: 'unknown' }] } as never,
     })
     const wrapper = mount(GcRepositoryStatusPanel, { global: { plugins: [pinia] } })
-    expect(useMessagesStore(pinia).items.at(-1)?.text).toContain(SHELL_COPY.invalidDto)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
@@ -371,6 +487,8 @@ describe('GcRepositoryStatusPanel', () => {
     await store.loadRepository(REPO_PATH)
     await flushPromises()
     expectStatusRead()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
     expect(messages.items.at(-1)?.text).toContain(SHELL_COPY.invalidDto)
     expect(wrapper.findAll('li')).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)

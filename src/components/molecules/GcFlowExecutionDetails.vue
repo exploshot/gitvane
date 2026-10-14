@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { FLOW_CHECKPOINT_STATES, FLOW_COPY, FLOW_FAILURE_STATES, FLOW_MILLIS_PER_SECOND, FLOW_TERMINAL_STATES } from '@/constants/flows'
+import { FLOW_CHECKPOINT_STATES, FLOW_COPY, FLOW_FAILURE_STATES, FLOW_TERMINAL_STATES } from '@/constants/flows'
 import type { StatusTone } from '@/constants/shell'
 import type { AgentRunId, FlowExecution } from '@/types/generated/bindings'
 
@@ -16,7 +17,7 @@ const entries = computed(() => [
   { id: 'package', label: FLOW_COPY.packageTitle, value: props.execution.package.title },
   { id: 'started', label: FLOW_COPY.startedAt, value: new Date(props.execution.createdAtMs).toLocaleString() },
   { id: 'duration', label: FLOW_COPY.duration, value: FLOW_COPY.durationSeconds(Math.floor(Math.max(0,
-    props.execution.updatedAtMs - props.execution.createdAtMs) / FLOW_MILLIS_PER_SECOND)) },
+    props.execution.updatedAtMs - props.execution.createdAtMs) / MILLISECONDS_PER_SECOND)) },
 ])
 const selectedNode = computed(() => props.execution.nodes.find(node => node.nodeId === props.selectedNodeId) ?? null)
 </script>

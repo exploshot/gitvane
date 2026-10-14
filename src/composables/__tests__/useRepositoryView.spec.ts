@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { describe, expect, it } from 'vitest'
 
 import { makeBranch, makeSignature } from '@/components/molecules/__tests__/repositoryFixtures'
@@ -7,11 +8,7 @@ import { refLabel, refTone, remoteNameOf } from '@/composables/useRefTone'
 import { relativeLong, relativeShort } from '@/composables/useRelativeTime'
 import { signatureInitials, signatureLabel } from '@/composables/useSignature'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
-import {
-  DIFF_STAT_BAR_SEGMENTS,
-  MILLISECONDS_PER_SECOND,
-  RELATIVE_TIME_NOW_SECONDS,
-} from '@/constants/repositoryView'
+import { DIFF_STAT_BAR_SEGMENTS, RELATIVE_TIME_NOW_SECONDS } from '@/constants/repositoryView'
 import type { RefTone } from '@/constants/repositoryView'
 import type { DiffFile, DiffLineOrigin } from '@/types/generated/bindings'
 

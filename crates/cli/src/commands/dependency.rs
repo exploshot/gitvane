@@ -121,13 +121,7 @@ fn scheduled_status() -> ScheduledStatus {
 }
 
 fn parse<T: DeserializeOwned>(value: &str, label: &str) -> Result<T, Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(value);
-    let parsed = serde_path_to_error::deserialize(&mut deserializer)
-        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
-    deserializer
-        .end()
-        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
-    Ok(parsed)
+    crate::commands::json_payload::parse(value, label, None)
 }
 
 fn configured() -> Result<(std::path::PathBuf, DependencyInsightSettings), Error> {

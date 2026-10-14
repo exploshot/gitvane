@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { REVIEW_REPOSITORY_AUTHORIZATION, REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 
@@ -406,7 +407,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         state: 'drafting',
         verdict: 'pending',
         body: '',
-        updatedAt: Math.floor(Date.now() / 1000),
+        updatedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND),
         comments: [],
       }
       record.draftGeneration += 1
@@ -465,7 +466,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         lineEnd: input.lineEnd,
         anchorHeadOid: input.anchorHeadOid,
         body: input.body,
-        updatedAt: Math.floor(Date.now() / 1000),
+        updatedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND),
       }
       record.sessionDraft.comments = [...record.sessionDraft.comments, comment]
       const inserted = record.sessionDraft.comments.find((entry) => entry.id === comment.id)
@@ -496,7 +497,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         body: input.body,
         anchorHeadOid: input.anchorHeadOid,
         anchorState: 'fresh',
-        updatedAt: Math.floor(Date.now() / 1000),
+        updatedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND),
       }]
       this.scheduleSave(id)
       const inserted = draft.comments.find((entry) => entry.id === commentId)
@@ -524,7 +525,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const sessionComment = this.records[id]?.sessionDraft?.comments.find((entry) => entry.id === commentId)
       if (sessionComment !== undefined) {
         sessionComment.body = body
-        sessionComment.updatedAt = Math.floor(Date.now() / 1000)
+        sessionComment.updatedAt = Math.floor(Date.now() / MILLISECONDS_PER_SECOND)
         return
       }
       const draft = this.records[id]?.draft
@@ -532,7 +533,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const comment = draft.comments.find((entry) => entry.id === commentId)
       if (comment === undefined) return
       comment.body = body
-      comment.updatedAt = Math.floor(Date.now() / 1000)
+      comment.updatedAt = Math.floor(Date.now() / MILLISECONDS_PER_SECOND)
       this.scheduleSave(id)
     },
     async removeComment(id: string, commentId: string): Promise<boolean> {

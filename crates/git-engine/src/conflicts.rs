@@ -11,7 +11,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{DiffOptions, ErrorCode, IndexConflict, IndexEntry, ObjectType, Patch, Repository};
+use git2::{DiffOptions, IndexConflict, IndexEntry, ObjectType, Patch, Repository};
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, renameat, statat, symlinkat,
     unlinkat,
@@ -25,7 +25,10 @@ use shared_types::{
 };
 
 use crate::{
-    repository::{LinkedWorktreeWriteGuard, git_err, open_repository, with_admitted_worktree},
+    repository::{
+        LinkedWorktreeWriteGuard, core_symlinks_enabled, git_err, open_repository,
+        with_admitted_worktree,
+    },
     validation::{validated_index_entry_path, validated_path},
 };
 
@@ -41,10 +44,11 @@ const REGULAR_MODE: u32 = 0o100644;
 const EXECUTABLE_MODE: u32 = 0o100755;
 const REGULAR_PERMISSIONS: RawMode = 0o644;
 const EXECUTABLE_PERMISSIONS: RawMode = 0o755;
-const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 const MAX_CONFLICT_WORKDIR_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CONFLICT_CONTENT_BYTES: usize = 64 * 1024 * 1024;
 const LIST_CONFLICTS: &str = "get_merge_conflicts";
+const OP_CONFLICT_REPO_CONFIG: &str = "repo_config";
+const OP_CONFLICT_SYMLINKS: &str = "core_symlinks";
 pub const MAX_CONFLICT_RESOLUTIONS: usize = 256;
 pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
@@ -729,7 +733,9 @@ fn stage_conflict_path(
     let (parent, name) = anchored_conflict_parent_fd(checkout_root, &relative, path, true)?
         .ok_or_else(|| conflict_error(path, "conflict path has no parent directory"))?;
     let (bytes, permissions) = match entry.mode {
-        SYMLINK_MODE if core_symlinks_enabled(repo)? => {
+        SYMLINK_MODE
+            if core_symlinks_enabled(repo, OP_CONFLICT_REPO_CONFIG, OP_CONFLICT_SYMLINKS)? =>
+        {
             return symlinkat(OsStr::from_bytes(content), &parent, &name)
                 .map_err(|err| conflict_io_err(path, "create_conflict_symlink", err.into()));
         }
@@ -759,15 +765,6 @@ fn stage_conflict_path(
     .map_err(|err| conflict_io_err(path, "create_conflict_file", err.into()))?;
     let mut file = std::fs::File::from(descriptor);
     file.write_all(&bytes).map_err(|err| conflict_io_err(path, "write_conflict_file", err))
-}
-
-fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
-    let config = repo.config().map_err(|err| git_err("repo_config", err))?;
-    match config.get_bool(CORE_SYMLINKS_KEY) {
-        Ok(enabled) => Ok(enabled),
-        Err(err) if err.code() == ErrorCode::NotFound => Ok(true),
-        Err(err) => Err(git_err("core_symlinks", err)),
-    }
 }
 
 fn conflict_parent(

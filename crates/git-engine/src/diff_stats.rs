@@ -14,7 +14,7 @@ use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
 use crate::diff::{live_diff, live_diff_with_untracked, tree_diff, workdir_diff};
-use crate::repository::{git_err, open_repository};
+use crate::repository::{core_symlinks_enabled, git_err, open_repository};
 use crate::review_diff::MAX_REVIEW_DIFF_PATCH_BYTES;
 use crate::validation::validated_diff_path;
 
@@ -33,7 +33,6 @@ const INVALID_STATS_ANCESTOR: &str =
     "Diff path has a symlinked or non-directory working directory ancestor";
 const WORKDIR_SIZE_OVERFLOW: &str = "Diff working directory size exceeds the supported range";
 const OP_DIFF_CONFIG: &str = "diff_count_config";
-const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 const DIFF_ATTRIBUTE: &str = "diff";
 
 fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Error> {
@@ -78,15 +77,6 @@ fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Er
         AttrValue::Unspecified | AttrValue::Bytes(_) => {}
     }
     Ok(options)
-}
-
-fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
-    let config = repo.config().map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
-    match config.get_bool(CORE_SYMLINKS_KEY) {
-        Ok(enabled) => Ok(enabled),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
-        Err(error) => Err(git_err(OP_DIFF_CONFIG, error)),
-    }
 }
 
 struct DeltaStatsOptions<'a> {
@@ -273,7 +263,7 @@ pub fn get_diff_file_stats_with_checkpoint(
         validated_diff_path(path)?;
     }
     let repo = open_repository(repo_path)?;
-    let core_symlinks = core_symlinks_enabled(&repo)?;
+    let core_symlinks = core_symlinks_enabled(&repo, OP_DIFF_CONFIG, OP_DIFF_CONFIG)?;
     let workdir_new =
         matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. });
     if paths.is_empty() {

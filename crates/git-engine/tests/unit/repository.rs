@@ -3,8 +3,9 @@
 #[cfg(target_os = "macos")]
 use super::pinned_repository_config_after_pin;
 use super::{
-    MetadataCause, across_filesystem_enabled, metadata_changed, observed_ref_target,
-    open_repository, open_repository_directory, open_repository_worktree, repository_directories,
+    CORE_SYMLINKS_KEY, MetadataCause, across_filesystem_enabled, core_symlinks_enabled,
+    core_symlinks_enabled_from_config, metadata_changed, observed_ref_target, open_repository,
+    open_repository_directory, open_repository_worktree, repository_directories,
     subprocess_git_directory, with_repository_binding,
 };
 #[cfg(unix)]
@@ -39,6 +40,9 @@ const GIT_DIR_SELECTION_TEST_NAME: &str =
 const ISOLATED_TEST_MARKER: &str = "1";
 const SELECTED_REMOTE_NAME: &str = "origin";
 const SELECTED_REMOTE_URL: &str = "https://example.test/selected.git";
+const CONFLICT_CONFIG_OPERATION: &str = "repo_config";
+const CONFLICT_SYMLINK_OPERATION: &str = "core_symlinks";
+const DIFF_CONFIG_OPERATION: &str = "diff_count_config";
 #[cfg(unix)]
 const EXPECTED_METADATA_MISMATCH_CONTEXTS: usize = 3;
 #[cfg(unix)]
@@ -1267,4 +1271,67 @@ fn pinned_config_keeps_admitted_git_directory_after_path_swap() {
     })
     .expect("pinned configuration");
     assert_eq!(observed, PINNED_REMOTE_URL);
+}
+
+#[test]
+fn core_symlinks_configuration_is_shared_across_operations() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let mut config = repository.config().expect("repository config");
+
+    config.set_bool(CORE_SYMLINKS_KEY, true).expect("enable symlinks");
+    assert!(
+        core_symlinks_enabled(&repository, CONFLICT_CONFIG_OPERATION, CONFLICT_SYMLINK_OPERATION,)
+            .expect("enabled symlinks")
+    );
+    assert!(
+        core_symlinks_enabled(&repository, DIFF_CONFIG_OPERATION, DIFF_CONFIG_OPERATION)
+            .expect("enabled symlinks for diff")
+    );
+
+    config.set_bool(CORE_SYMLINKS_KEY, false).expect("disable symlinks");
+    assert!(
+        !core_symlinks_enabled(&repository, CONFLICT_CONFIG_OPERATION, CONFLICT_SYMLINK_OPERATION,)
+            .expect("disabled symlinks for conflict")
+    );
+    assert!(
+        !core_symlinks_enabled(&repository, DIFF_CONFIG_OPERATION, DIFF_CONFIG_OPERATION)
+            .expect("disabled symlinks")
+    );
+
+    config.remove(CORE_SYMLINKS_KEY).expect("remove symlink setting");
+    let local_config =
+        git2::Config::open(repository.path().join("config")).expect("local repository config");
+    assert!(matches!(
+        local_config.get_entry(CORE_SYMLINKS_KEY),
+        Err(error) if error.code() == git2::ErrorCode::NotFound
+    ));
+    assert!(
+        core_symlinks_enabled_from_config(&local_config, DIFF_CONFIG_OPERATION)
+            .expect("default symlink setting")
+    );
+    assert!(
+        core_symlinks_enabled_from_config(&local_config, CONFLICT_SYMLINK_OPERATION)
+            .expect("default symlink setting for conflict")
+    );
+
+    config.set_str(CORE_SYMLINKS_KEY, "invalid").expect("set malformed symlink setting");
+    let conflict =
+        core_symlinks_enabled(&repository, CONFLICT_CONFIG_OPERATION, CONFLICT_SYMLINK_OPERATION);
+    let diff = core_symlinks_enabled(&repository, DIFF_CONFIG_OPERATION, DIFF_CONFIG_OPERATION);
+    let conflict_detail = match conflict {
+        Err(Error::Git { operation, detail }) => {
+            assert_eq!(operation, CONFLICT_SYMLINK_OPERATION);
+            detail
+        }
+        result => panic!("expected conflict symlink configuration error, got {result:?}"),
+    };
+    match diff {
+        Err(Error::Git { operation, detail }) => {
+            assert_eq!(operation, DIFF_CONFIG_OPERATION);
+            assert_eq!(detail, conflict_detail);
+        }
+        result => panic!("expected diff symlink configuration error, got {result:?}"),
+    }
 }

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import type { BranchRef, CommitNode, Signature } from '@/types/generated/bindings'
-import { hovercardPosition } from '@/composables/hovercardPosition'
+import { useHovercardPlacement } from '@/composables/useHovercardPlacement'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { signatureInitials, signatureLabel } from '@/composables/useSignature'
 import { refLabel, refTone } from '@/composables/useRefTone'
@@ -18,12 +18,7 @@ import { UI_LOCALE } from '@/constants/locale'
 
 const props = defineProps<{ commit: CommitNode; refs: readonly BranchRef[]; now: number; anchor: HTMLElement; issueId: string | null; focusOnOpen: boolean }>()
 const emit = defineEmits<{ dismiss: []; enter: []; leave: [event: MouseEvent | FocusEvent]; openIssue: [] }>()
-const panel = ref<HTMLElement | null>(null)
-const left = ref(ISSUE_HOVER.margin as number)
-const top = ref(ISSUE_HOVER.margin as number)
-const ready = ref(false)
-const width = ref(ISSUE_HOVER.width as number)
-const maximumHeight = ref(0)
+const { panel, left, top, width, maximumHeight, ready, update } = useHovercardPlacement(() => props.anchor, () => emit('dismiss'))
 const body = computed(() => props.commit.body ?? '')
 function absoluteDate(signature: Signature): string {
   const milliseconds = signature.timestamp * MILLISECONDS_PER_SECOND
@@ -32,28 +27,8 @@ function absoluteDate(signature: Signature): string {
   if (!Number.isFinite(date.getTime())) return copy.invalidDate
   return new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
 }
-let positioning = 0
-async function position(): Promise<void> {
-  const run = ++positioning
-  width.value = Math.max(0, Math.min(ISSUE_HOVER.width, window.innerWidth - ISSUE_HOVER.margin * 2))
-  maximumHeight.value = Math.max(0, window.innerHeight - ISSUE_HOVER.margin * 2)
-  await nextTick()
-  if (run !== positioning || panel.value === null) return
-  if (!props.anchor.isConnected) { emit('dismiss'); return }
-  const coordinates = hovercardPosition(props.anchor.getBoundingClientRect(), panel.value.getBoundingClientRect(), window.innerWidth, window.innerHeight)
-  left.value = coordinates.left
-  top.value = coordinates.top
-  ready.value = true
-}
 watch([ready, () => props.focusOnOpen], ([visible, focus]) => { if (visible && focus) panel.value?.focus() })
-let resize: ResizeObserver | null = null
-watch(panel, element => {
-  resize?.disconnect()
-  if (element !== null) { resize = new ResizeObserver(() => { void position() }); resize.observe(element); void position() }
-}, { flush: 'post' })
-watch(() => [props.anchor, props.commit, props.refs, props.issueId], () => { void position() }, { flush: 'post' })
-window.addEventListener('resize', position)
-onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEventListener('resize', position) })
+watch(() => [props.anchor, props.commit, props.refs, props.issueId], () => { void update() }, { flush: 'post' })
 </script>
 
 <template>

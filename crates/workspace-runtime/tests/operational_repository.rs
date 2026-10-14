@@ -1,10 +1,7 @@
 use workspace_runtime::operational_repository::{
     list_repository_grants, open_repository, record_repository_grant,
-    restore_repository_grant_with_store,
 };
-use workspace_runtime::repository_scope::{
-    RepositoryScope, RestoredGrant, repository_identity_from_directory,
-};
+use workspace_runtime::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
 #[test]
 fn failed_open_does_not_persist_a_grant_for_a_directory_that_later_becomes_a_repository() {
@@ -156,8 +153,11 @@ fn legacy_grant_with_different_inode_requires_explicit_regrant() {
     let scope = RepositoryScope::default();
 
     assert_eq!(
-        restore_repository_grant_with_store(&store, &scope, &legacy, &canonical).expect("restore"),
-        RestoredGrant::IdentityMismatch
+        workspace_runtime::operational_repository::restore_repository_grant_with_store(
+            &store, &scope, &legacy, &canonical
+        )
+        .expect("restore"),
+        workspace_runtime::repository_scope::RestoredGrant::IdentityMismatch
     );
     assert!(scope.granted_repository_identities().expect("scope").is_empty());
     let grants = store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
@@ -191,8 +191,11 @@ fn legacy_grant_at_a_noncanonical_path_requires_explicit_regrant() {
     let scope = RepositoryScope::default();
 
     assert_eq!(
-        restore_repository_grant_with_store(&store, &scope, &legacy, &alias).expect("restore"),
-        RestoredGrant::IdentityMismatch
+        workspace_runtime::operational_repository::restore_repository_grant_with_store(
+            &store, &scope, &legacy, &alias
+        )
+        .expect("restore"),
+        workspace_runtime::repository_scope::RestoredGrant::IdentityMismatch
     );
     assert!(scope.granted_repository_identities().expect("scope").is_empty());
     let grants = store::load_authorized_repositories(&store, store::DurableGrantee::Gui)

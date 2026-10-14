@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { graphData } from '@/tests/support/graphData'
 import App from '@/App.vue'
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
@@ -57,7 +59,7 @@ import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DependencyAnalysisScope, DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
-import tokensCss from '@/styles/tokens.css?raw'
+const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
 
 const commands = vi.hoisted(() => ({
   getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),

@@ -577,13 +577,16 @@ where
     Ok(emitted)
 }
 
+type MetadataByOid = HashMap<Oid, Metadata>;
+type NodesByOid = HashMap<Oid, CommitNode>;
+
 fn cached_metadata<C>(
     repository: &Repository,
     tips: &[Oid],
     shallow: &HashSet<Oid>,
     cached_nodes: &[CommitNode],
     checkpoint: &mut C,
-) -> Result<(HashMap<Oid, Metadata>, HashMap<Oid, CommitNode>), Error>
+) -> Result<(MetadataByOid, NodesByOid), Error>
 where
     C: FnMut() -> Result<(), Error>,
 {

@@ -1362,6 +1362,7 @@ describe('GcRepositoryView', () => {
 
   it('uses the inspector owner for file history diffs and permits nested wheel chaining', async () => {
     const { store, wrapper } = mountView()
+    await flushPromises()
     store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
       selectedSha: childCommit.sha, selectedPath: diffFile.newPath,
       commitDiffFileSummaries: summaries([diffFile]) })

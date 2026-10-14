@@ -1,4 +1,4 @@
-import { defineStore, type Pinia } from 'pinia'
+import { defineStore } from 'pinia'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
@@ -451,7 +451,6 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 }
 
 const reloadFlights = new WeakMap<object, Map<string, Promise<void>>>()
-const importMessageStores = new WeakMap<object, ReturnType<typeof useMessagesStore>>()
 const overlapListeners = new WeakMap<object, { active: boolean; unlisten?: UnlistenFn }>()
 const overlapDisposeWrapped = new WeakSet<object>()
 const OVERLAP_GENERATION_CHANGED_EVENT = 'worktree-overlap-generation-changed'
@@ -497,7 +496,7 @@ function isStackBranchSummaryList(value: unknown, stack: Stack): value is StackB
     value.every((row) => stack.edges.some((edge) => edge.primary && edge.childBranch === row.branchName && edge.parentBranch === row.parentBranch))
 }
 
-const createStacksStore = defineStore('stacks', {
+export const useStacksStore = defineStore('stacks', {
   state: (): StackStoreState => ({
     overlapGenerations: {},
     repos: {}, revisions: {}, reloading: {}, generations: {}, reconciliationGenerations: {}, branchSummaryGenerations: {}, previewGenerations: {}, joinGenerations: {},
@@ -1624,8 +1623,7 @@ const createStacksStore = defineStore('stacks', {
     },
     async detectImportable(repoPath: string, source: StackForeignStackSource = ipcForeignStackSource): Promise<void> {
       const state = this.repoState(repoPath)
-      const messages = importMessageStores.get(this)
-      if (messages === undefined) throw new Error('Stack store has no message owner')
+      const messages = useMessagesStore()
       const generation = (this.importDetectionGenerations[repoPath] ?? 0) + 1
       this.importDetectionGenerations[repoPath] = generation
       state.importDetectionBusy = true
@@ -1754,9 +1752,3 @@ const createStacksStore = defineStore('stacks', {
     },
   },
 })
-
-export function useStacksStore(pinia?: Pinia) {
-  const store = createStacksStore(pinia)
-  importMessageStores.set(store, useMessagesStore(pinia))
-  return store
-}

@@ -771,6 +771,10 @@ function unavailableQaCommand(): never {
 }
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  get_guest_layer_status: unavailableQaCommand,
+  fetch_guest_layer: unavailableQaCommand,
+  remove_guest_layer: unavailableQaCommand,
+  prune_guest_layers: unavailableQaCommand,
   list_flows: unavailableQaCommand,
   list_flow_executions: (): unknown[] => [],
   get_flow_execution: unavailableQaCommand,
@@ -826,6 +830,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   poll_model_provider_login: (): ModelProviderLoginStatus => MODEL_PROVIDER_LOGIN_UNAVAILABLE,
   cancel_model_provider_login: (): ModelProviderLoginStatus => MODEL_PROVIDER_LOGIN_UNAVAILABLE,
   get_agent_settings_status: (): AgentSettingsStatus => AGENT_SETTINGS_STATUS,
+  get_user_layer_status: unavailableQaCommand,
+  build_user_layer: unavailableQaCommand,
+  activate_user_layer: unavailableQaCommand,
+  remove_user_layer: unavailableQaCommand,
   retry_credential_store: (): null => null,
   get_signing_settings: (): SigningSettings => SIGNING_SETTINGS,
   set_global_signing_value: (): null => null,

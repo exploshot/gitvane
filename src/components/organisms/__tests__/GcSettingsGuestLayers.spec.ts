@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
 import { GUEST_LAYER_JOB_KEYS, GUEST_LAYER_ROWS } from '@/constants/settings'
@@ -54,7 +54,7 @@ beforeEach(() => {
 
 function render() {
   const pinia = createPinia()
-  return { wrapper: mount(GcSettingsSandboxing, { global: { plugins: [pinia] } }), pinia }
+  return { wrapper: mount(GcSettingsSandboxing, { global: { plugins: [pinia], stubs: { GcSettingsUserLayers: true } } }), pinia }
 }
 
 describe('guest image settings', () => {
@@ -194,15 +194,17 @@ describe('guest image settings', () => {
     { action: 'remove all', run: (layers: ReturnType<typeof useGuestLayersStore>) => layers.removeAll(), command: commands.removeGuestLayer },
     { action: 'prune', run: (layers: ReturnType<typeof useGuestLayersStore>) => layers.prune(), command: commands.pruneGuestLayers },
   ])('reports $action job ID failures in the message centre and toast', async ({ run, command }) => {
-    const { pinia } = render()
-    await flushPromises()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const layers = useGuestLayersStore(pinia)
+    await layers.load()
     const before = command.mock.calls.length
     commands.issueJobSequence.mockRejectedValueOnce(new Error(JOB_ISSUANCE_FAILURE))
-    await run(useGuestLayersStore(pinia))
+    await run(layers)
     await flushPromises()
     expect(command).toHaveBeenCalledTimes(before)
-    expect(useMessagesStore(pinia).items.some(item => item.severity === 'error' && item.text.includes(JOB_ISSUANCE_FAILURE))).toBe(true)
-    expect(useToastStore(pinia).items.some(item => item.kind === 'error' && item.message.includes(JOB_ISSUANCE_FAILURE))).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.severity === 'error' && item.text.includes(JOB_ISSUANCE_FAILURE))).toHaveLength(1)
+    expect(useToastStore(pinia).items.filter(item => item.kind === 'error' && item.message.includes(JOB_ISSUANCE_FAILURE))).toHaveLength(1)
   })
 
   it('shows an unavailable state and sends failures to the message centre', async () => {

@@ -23,6 +23,10 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  getGuestLayerStatus: notFixtured('getGuestLayerStatus'),
+  fetchGuestLayer: notFixtured('fetchGuestLayer'),
+  removeGuestLayer: notFixtured('removeGuestLayer'),
+  pruneGuestLayers: notFixtured('pruneGuestLayers'),
   listFlows: notFixtured('listFlows'),
   listFlowExecutions: notFixtured('listFlowExecutions'),
   getFlowExecution: notFixtured('getFlowExecution'),
@@ -65,6 +69,10 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   unsubscribeBusChanges: notFixtured('unsubscribeBusChanges'),
   getModelProviderSnapshot: notFixtured('getModelProviderSnapshot'),
   getAgentSettingsStatus: notFixtured('getAgentSettingsStatus'),
+  getUserLayerStatus: notFixtured('getUserLayerStatus'),
+  buildUserLayer: notFixtured('buildUserLayer'),
+  activateUserLayer: notFixtured('activateUserLayer'),
+  removeUserLayer: notFixtured('removeUserLayer'),
   beginModelProviderLogin: notFixtured('beginModelProviderLogin'),
   pollModelProviderLogin: notFixtured('pollModelProviderLogin'),
   cancelModelProviderLogin: notFixtured('cancelModelProviderLogin'),

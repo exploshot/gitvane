@@ -1270,6 +1270,7 @@ describe('review analysis store', () => {
     expect(messages).toHaveLength(1)
     expect(messages[0]?.failure?.kind).toBe('review-analysis')
     expect(messages[0]?.text).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
+    expect(useToastStore().items.filter(item => item.message === REVIEW_ANALYSIS_COPY.anchorDiffMissing)).toHaveLength(1)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
   })
 

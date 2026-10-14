@@ -6,7 +6,8 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { computed, ref, watch } from 'vue'
 
-import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -57,7 +58,7 @@ function canDelete(entry: BranchHygieneEntry, baseRefName = report.value?.baseRe
       && entry.verdict.uniqueContent === null)
   return entry.tipOid !== null && !entry.isHead && entry.worktrees.length === 0
     && entry.worktree === null && entry.worktreePaths.length === 0
-    && `${BRANCH_HEALTH_LOCAL_REF_PREFIX}${entry.branchName}` !== baseRefName
+    && `${LOCAL_BRANCH_REF_PREFIX}${entry.branchName}` !== baseRefName
     && safeVerdict
 }
 

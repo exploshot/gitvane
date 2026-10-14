@@ -1,15 +1,15 @@
 import type { BranchRef, GraphPageRef } from '@/types/generated/bindings'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 
-const LOCAL_REF_PREFIX = 'refs/heads/'
 const REMOTE_REF_PREFIX = 'refs/remotes/'
 const TAG_REF_PREFIX = 'refs/tags/'
 
 export function isGraphPageRef(value: unknown): value is GraphPageRef {
   if (typeof value !== 'object' || value === null) return false
   const { fullName, targetSha, isHead } = value as Record<string, unknown>
-  return typeof fullName === 'string' && [LOCAL_REF_PREFIX, REMOTE_REF_PREFIX, TAG_REF_PREFIX].some(prefix => fullName.startsWith(prefix) && fullName.length > prefix.length)
+  return typeof fullName === 'string' && [LOCAL_BRANCH_REF_PREFIX, REMOTE_REF_PREFIX, TAG_REF_PREFIX].some(prefix => fullName.startsWith(prefix) && fullName.length > prefix.length)
     && typeof targetSha === 'string' && /^[a-f0-9]{40}$/i.test(targetSha) && typeof isHead === 'boolean'
-    && (!isHead || fullName.startsWith(LOCAL_REF_PREFIX))
+    && (!isHead || fullName.startsWith(LOCAL_BRANCH_REF_PREFIX))
 }
 
 export function graphPageRefsBySha(refs: readonly GraphPageRef[], metadata: readonly BranchRef[]): Map<string, BranchRef[]> {
@@ -17,9 +17,9 @@ export function graphPageRefsBySha(refs: readonly GraphPageRef[], metadata: read
   const grouped = new Map<string, BranchRef[]>()
   for (const ref of refs) {
     const fullName = ref.fullName
-    const local = fullName.startsWith(LOCAL_REF_PREFIX)
+    const local = fullName.startsWith(LOCAL_BRANCH_REF_PREFIX)
     const remote = fullName.startsWith(REMOTE_REF_PREFIX)
-    const name = fullName.slice((local ? LOCAL_REF_PREFIX : remote ? REMOTE_REF_PREFIX : TAG_REF_PREFIX).length)
+    const name = fullName.slice((local ? LOCAL_BRANCH_REF_PREFIX : remote ? REMOTE_REF_PREFIX : TAG_REF_PREFIX).length)
     const remoteName = remote ? name.split('/')[0] ?? null : null
     const previous = known.get(fullName)
     const branch: BranchRef = {

@@ -27,6 +27,7 @@ use shared_types::{
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
 use crate::remotes::{RemoteEndpoint, RemoteSession, classify_remote_url, filesystem_remote_path};
 use crate::repository::{git_err, open_repository, repository_directory_error};
+use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, with_deadline};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
 use crate::submodules::limits::{
@@ -46,7 +47,6 @@ const INDEX_STAGE_MASK: u16 = 0x3000;
 const INDEX_STAGE_SHIFT: u16 = 12;
 const NO_WORKDIR_REASON: &str = "repository has no working directory";
 const UNKNOWN_PATH_REASON: &str = "submodule path is not present in this repository";
-const OPERATION_TIME_BUDGET: Duration = Duration::from_secs(10);
 const SCAN_TIMEOUT_REASON: &str = "submodule scan exceeded its time budget";
 const GITDIR_PREFIX: &str = "gitdir:";
 const COMMONDIR_FILE: &str = "commondir";
@@ -125,15 +125,7 @@ pub fn list_submodules<F>(repo_path: &str, checkpoint: F) -> Result<SubmoduleLis
 where
     F: Fn() -> Result<(), Error>,
 {
-    let supplied = checkpoint;
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    let bounded = || {
-        supplied()?;
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    };
+    let bounded = with_deadline(&checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repository = open_repository(repo_path)?;
@@ -178,15 +170,7 @@ pub fn inspect_submodule<F>(
 where
     F: Fn() -> Result<(), Error>,
 {
-    let supplied = checkpoint;
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    let bounded = || {
-        supplied()?;
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    };
+    let bounded = with_deadline(&checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repository = open_repository(repo_path)?;
@@ -230,17 +214,6 @@ where
     Ok(SubmoduleInspection { entry, checkout })
 }
 
-// see NGG-193: bounds discover() to OPERATION_TIME_BUDGET.
-fn deadline_checkpoint() -> impl Fn() -> Result<(), Error> {
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    move || {
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    }
-}
-
 // see NGG-193: local metadata only; child clone/checkout is a later slice.
 pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
@@ -248,7 +221,7 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
@@ -286,7 +259,7 @@ fn configured_name(
     path: &str,
     operation: &'static str,
 ) -> Result<String, Error> {
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(repository, workdir, checkpoint)?;
     let configured = configured_entry(&discovery, path)?;
@@ -498,7 +471,7 @@ fn require_owned_child_gitdir(
     let child_workdir = child_workdir
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
     let mut resolver = Resolver::new(workdir);
-    let checkpoint = deadline_checkpoint();
+    let checkpoint = deadline_only(SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     validated_gitdir(repository, &child_workdir, path, &mut resolver, &checkpoint)?
         .map_err(|_| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
     Ok(())
@@ -1000,7 +973,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;

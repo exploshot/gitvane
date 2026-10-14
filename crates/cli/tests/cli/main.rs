@@ -20,6 +20,8 @@ mod agent_runs;
 mod agent_settings;
 #[path = "../agent_tool_interaction.rs"]
 mod agent_tool_interaction;
+#[path = "../agent_tooling_error_redaction.rs"]
+mod agent_tooling_error_redaction;
 #[path = "../branch.rs"]
 mod branch;
 #[path = "../branch_integration.rs"]

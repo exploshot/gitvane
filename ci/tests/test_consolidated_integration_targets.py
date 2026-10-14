@@ -14,11 +14,11 @@ EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 156),
     'crates/store': ('store', 116),
-    'src-tauri': ('ngg', 85),
+    'src-tauri': ('ngg', 86),
     'crates/providers': ('providers', 55),
     'crates/shared-types': ('shared-types', 62),
     'crates/workspace-runtime': ('workspace-runtime', 82),
-    'crates/cli': ('cli', 77),
+    'crates/cli': ('cli', 78),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500

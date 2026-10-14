@@ -649,7 +649,7 @@ async fn run_repository_tracker(
         TrackerCommand::Bindings { refresh } => {
             let candidates = bindings(service.store(), repo_path.clone()).await?;
             if refresh {
-                service.refresh_project_lists(&candidates).await;
+                service.refresh_project_lists(&candidates).await?;
             }
             let result = service.verify_detected_bindings(&repo_path, candidates, !refresh).await?;
             let text = result

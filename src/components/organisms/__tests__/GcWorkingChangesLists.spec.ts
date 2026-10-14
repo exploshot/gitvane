@@ -384,10 +384,12 @@ const loadedFor = (repoPath: string, comparison: WorkingComparison = 'workdirToI
 
 describe('background refresh', () => {
   it('keeps loading groups empty until the owning store records a load', async () => {
+    const pinia = createPinia()
+    vi.spyOn(useRepositoryStore(pinia), 'listDiffFiles').mockImplementation(listDiffFiles)
     const wrapper = mount(GcWorkingChangesLists, { props: {
       repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
       selectedPath: null, loadedFor: null, target: { kind: 'workdirToIndex' }, query: '', revision: 1,
-    }, global: { plugins: [createPinia()] } })
+    }, global: { plugins: [pinia] } })
     wrappers.push(wrapper)
     const unstaged = () => wrapper.get(groupSelector('workdirToIndex'))
     const staged = () => wrapper.get(groupSelector('indexToHead'))

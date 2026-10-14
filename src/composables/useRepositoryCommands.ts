@@ -152,7 +152,12 @@ export function useRepositoryCommands() {
         () => epoch === requestEpoch && current() !== null, pullOutcome.value === null)
       releaseLock()
       if (epoch !== requestEpoch || current() === null) return false
-      if (!refreshed) { error.value = copy.refreshFailed; return true }
+      if (!refreshed) {
+        error.value = copy.refreshFailed
+        messages.add({ key: `${repository.repoPath}:${copy.refreshFailed}`,
+          severity: 'error', source: copy.error, text: copy.refreshFailed })
+        return true
+      }
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {

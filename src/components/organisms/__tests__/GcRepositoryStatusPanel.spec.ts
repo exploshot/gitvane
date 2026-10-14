@@ -18,6 +18,7 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
+import { commands } from '@/types/generated/bindings'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed,
@@ -67,6 +68,7 @@ const SCROLL_HOST_WIDTH_PX = 400
 const SCROLLBAR_WIDTH_PX = 15
 
 beforeEach(() => {
+  vi.spyOn(commands, 'listRemotes').mockResolvedValue({ status: 'ok', data: [] })
   vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'available', since: 0,
     codeownersPath: 'CODEOWNERS', files: [], directories: [] })
   fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: graphData([]) })

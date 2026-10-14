@@ -89,7 +89,9 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY[saved.availability])
     }
     const snapshot = snapshots.value[path]
-    if (!isRemoteRepository(path) && snapshot !== undefined) {
+    if (!isRemoteRepository(path) && snapshot !== undefined
+      && !(snapshot.status === null && snapshot.message === WORKSPACE_COPY.notChecked
+        && state !== null && isDashboardRepositoryStatus(state.status))) {
       if (snapshot.phase === 'loading' && !refreshing.value) return snapshot.status === null ? unavailable(WORKSPACE_COPY.notChecked)
         : { ...snapshot, phase: 'stale', message: WORKSPACE_COPY.snapshot }
       return snapshot

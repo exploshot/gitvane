@@ -3103,7 +3103,7 @@ describe('GcStackPanel', () => {
 
     expect(wrapper.find('[data-stack-load-error]').exists()).toBe(true)
     const failures = useMessagesStore().items.slice(messageCount)
-    const loadFailure = failures.find(item => item.key === JSON.stringify(['component-progress', repoPath, STACK_COPY.loading, null]))
+    const loadFailure = failures.find(item => item.key === `stack:${repoPath}:load:${ipcFailure().error.code}`)
     const restoreOutcome = failures.find(item => item.key === `stack-restore:${repoPath}:${operation.id}`)
     expect(failures).toHaveLength(2)
     expect(loadFailure?.severity).toBe('error')

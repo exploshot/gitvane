@@ -143,7 +143,7 @@ describe('working file editing in the diff panel', () => {
 
     expect(readWorkingFile).toHaveBeenCalledTimes(2)
     expectEditorMessages(1)
-    expect(useMessagesStore().items[0]?.count).toBe(2)
+    expect(useMessagesStore().items.find(item => item.text === 'File unavailable')?.count).toBe(2)
   })
 
   it('marks a non-editable comparison read-only and offers no edit action', () => {
@@ -236,7 +236,7 @@ describe('working file editing in the diff panel', () => {
 
     expect(saveWorkingFile).toHaveBeenCalledTimes(2)
     expectEditorMessages(1)
-    expect(useMessagesStore().items[0]?.count).toBe(2)
+    expect(useMessagesStore().items.find(item => item.text === STALE.message)?.count).toBe(2)
   })
 
   it('publishes only the save failure when retaining its draft also fails', async () => {
@@ -254,8 +254,8 @@ describe('working file editing in the diff panel', () => {
     await flushPromises()
 
     expectEditorMessages(1)
-    expect(useMessagesStore().items[0]?.text).toBe(STALE.message)
-    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items.filter(item => item.text === STALE.message)).toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === STALE.message)?.count).toBe(1)
   })
 
   it('publishes an editor error after a failed save when editing resumes', async () => {

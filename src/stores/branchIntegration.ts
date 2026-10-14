@@ -353,6 +353,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
             return { ids: null, message: `${BRANCH_INTEGRATION_COPY.commitListFailed} ${errorMessage(reason, String(reason))}` }
           }
         }, {
+          retainCompleted: true,
           outcome: result => {
             if (!this.isCurrentMovedCommitPage(repoPath, request, offset)) return { kind: 'abandoned' }
             return result.message === null ? { kind: 'settled' } : { kind: 'failed', message: result.message }

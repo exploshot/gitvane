@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
-import { REVIEW_REPOSITORY_AUTHORIZATION, REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_AUTHORIZATION, REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 
 import { errorMessage } from '@/utils/ipcError'
@@ -63,7 +63,12 @@ function publishSubmitFailure(id: string, record: ReviewDraftTabState): void {
 }
 
 function publishDraftFailure(id: string, operation: string, message: string): void {
-  useMessagesStore().add({ key: `review-draft:${operation}:${id}`,
+  const messages = useMessagesStore()
+  const key = message === REVIEW_REPOSITORY_UNAVAILABLE
+    ? reviewRepositoryUnavailableMessageKey(id) : `review-draft:${operation}:${id}`
+  if (message === REVIEW_REPOSITORY_UNAVAILABLE
+    && messages.items.some(item => item.key === key && item.text === message)) return
+  messages.add({ key,
     severity: 'error', source: PROVIDER_COPY.title, text: message })
 }
 

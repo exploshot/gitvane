@@ -59,7 +59,7 @@ export function useWorktreeInspection() {
   const loading = computed(() => listLoading.value || fileLoading.value)
   const error = ref<IpcError | null>(null)
   backgroundTasks.observeNotices(() => [error.value, loading.value] as const, ([failure, pending]) => {
-    if (failure === null || path.value === null || pending) return []
+    if (failure === null || path.value === null || pending || WORKTREE_MISSING_ERROR_CODES.has(failure.code)) return []
     return [{ kind: 'message', input: { key: `worktree-inspection:${store.repoPath}:${path.value}:${failure.code}`,
       identity: { kind: 'worktree-inspection', subject: JSON.stringify([store.repoPath, path.value, failure.code]) },
       severity: 'error', source: WORKTREE_COPY.heading, text: failure.message } }]
@@ -262,7 +262,14 @@ export function useWorktreeInspection() {
         if (request !== generation || repository !== store.repoPath || tabEpoch !== store.activeTabEpoch
           || worktreeGeneration !== store.worktreeGeneration || row.value?.worktree.path !== nextPath
           || operationPath.value !== capturedOperation || operationScope.value !== capturedScope) return
-        if (result.status === 'error') { error.value = result.error; return }
+        if (result.status === 'error') {
+          if (WORKTREE_MISSING_ERROR_CODES.has(result.error.code)) backgroundTasks.recordFailure({
+            kind: 'component-progress', repoPath: repository, subject: nextPath,
+            identityKey: JSON.stringify([repository, nextPath]),
+          }, result.error.message, null, true, result.error.code)
+          error.value = result.error
+          return
+        }
         if (!isWorktreeState(result.data) || result.data.worktree.path !== nextPath) {
           error.value = { code: 'worktree_not_a_working_tree', message: WORKBENCH_COPY.worktreeMissing }
           return

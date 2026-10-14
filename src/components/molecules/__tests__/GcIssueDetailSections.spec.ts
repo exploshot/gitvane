@@ -1,6 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.vue'
 import { REPOSITORY_ISSUES_COPY as labels } from '@/constants/repositoryIssues'
 import type { ProviderIssue } from '@/types/generated/bindings'
@@ -73,7 +74,7 @@ it('scopes intake paragraph and list colours to the full variant', () => {
 
   const full = mount(GcIssueDetailSections, { props: { ...props, variant: 'full' } })
   expect(full.find('.issue-detail-sections-full').exists()).toBe(true)
-  const source = readFileSync(new URL('../GcIssueDetailSections.vue', import.meta.url), 'utf8')
+  const source = readFileSync(resolve(process.cwd(), 'src/components/molecules/GcIssueDetailSections.vue'), 'utf8')
   expect(source).toContain('.issue-detail-sections-full p, .issue-detail-sections-full li { color: var(--gc-tx2); }')
   expect(source).not.toContain('.issue-detail-sections p, .issue-detail-sections li { color: var(--gc-tx2); }')
 })

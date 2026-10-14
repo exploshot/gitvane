@@ -465,6 +465,7 @@ export const STACK_COPY = {
   importOfferAction: 'Review import',
   importOfferDismiss: 'Not now',
   importBusy: (tool: string) => `${tool} is mid-operation. Try again once it finishes.`,
+  importUnsupportedVersion: (tool: string) => `This ${tool} version cannot be imported.`,
   importNothingImportable: (tool: string) => `A ${tool} stack was found, but nothing in it can be imported.`,
   importPreviewHeading: 'Import preview',
   importPreviewStacks: (count: number) => `${pluralize(count, 'stack')} to import`,

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { isStackListingPayload, isStackNavigationView } from '@/composables/useStackPlan'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
@@ -31,7 +31,11 @@ function publishAssociationFailure(id: string, state: Association, error: IpcErr
   state.repositoryUnavailable ||= error.code === REVIEW_REPOSITORY_NOT_FOUND
     || error.code === REVIEW_REPOSITORY_NOT_IN_SESSION || error.code === REVIEW_REPOSITORY_PATH_UNAVAILABLE
   state.error = state.repositoryUnavailable ? REVIEW_REPOSITORY_UNAVAILABLE : error.message
-  useMessagesStore().add({ key: `stack-review:${id}`, severity: 'error', source: copy.title, text: state.error })
+  const messages = useMessagesStore()
+  const key = state.repositoryUnavailable ? reviewRepositoryUnavailableMessageKey(id) : `stack-review:${id}`
+  if (!state.repositoryUnavailable || !messages.items.some(item => item.key === key && item.text === state.error)) {
+    messages.add({ key, severity: 'error', source: copy.title, text: state.error })
+  }
 }
 function publishUnexpectedAssociationFailure(id: string, state: Association, reason: unknown): void {
   if (reason instanceof IpcApiError) {

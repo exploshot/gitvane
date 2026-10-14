@@ -19,7 +19,7 @@ const emit = defineEmits<{ adopt: [id: string, savedStackId: string | null] }>()
 <template>
   <GcListRow :full-title="STACK_COPY.discoveryCandidateTitle([trunkBranch, ...branches])" as="div" role="group" tabindex="-1" density="compact" :data-stack-candidate="id">
     <template #title>
-      <span class="flex min-w-0 items-center gap-gc-6 overflow-x-auto whitespace-nowrap">
+      <span class="flex min-w-0 items-center gap-gc-6 overflow-hidden truncate whitespace-nowrap">
         <GcBranchChip :name="trunkBranch" class="min-w-0 max-w-full" />
         <template v-for="branch in branches" :key="branch">
           <GcIcon name="chevronRight" size="tiny" class="shrink-0 text-tx3" aria-hidden="true" />

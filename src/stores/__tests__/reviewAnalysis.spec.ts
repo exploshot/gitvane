@@ -1266,8 +1266,9 @@ describe('review analysis store', () => {
       identityKey: JSON.stringify([reviewAnalysisScopeKey(analysis().scope), 'runtime']),
       message: REVIEW_ANALYSIS_COPY.anchorDiffMissing,
     })
-    const messages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-file-diff')
-    expect(messages.length).toBe(1)
+    const messages = useMessagesStore().items.filter(item => item.text === REVIEW_ANALYSIS_COPY.anchorDiffMissing)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.failure?.kind).toBe('review-analysis')
     expect(messages[0]?.text).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
   })

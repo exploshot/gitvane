@@ -200,6 +200,7 @@ it('publishes one store failure when removing an unavailable repository cannot p
   if (entry === undefined) throw new Error('Recent repository fixture missing')
   entry.availability = 'missing'
   await nextTick()
+  await flushPromises()
   messages.clear()
   commands.replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
 
@@ -1374,7 +1375,7 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     await fileInspection.get(`[title="${FILE_INSPECTION_COPY.openDiff}"]`).trigger('click')
     await flushPromises()
-    const preview = wrapper.getComponent(GcCommitDiffPreview)
+    const preview = fileInspection.getComponent(GcCommitDiffPreview)
     const diffs = preview.findAllComponents(GcVirtualDiff)
     expect(diffs.length).toBeGreaterThan(0)
     expect(diffs).toHaveLength(1)

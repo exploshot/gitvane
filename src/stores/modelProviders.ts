@@ -56,6 +56,7 @@ export const useModelProvidersStore = defineStore('modelProviders', {
         if (result.status === 'error') {
           this.snapshot = null
           this.error = MODEL_PROVIDER_COPY.loadFailed
+          this.loading = false
           tasks.recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
             MODEL_PROVIDER_COPY.loadFailed, null, true, result.error.code)
           return false
@@ -66,6 +67,7 @@ export const useModelProvidersStore = defineStore('modelProviders', {
       } catch {
         this.snapshot = null
         this.error = MODEL_PROVIDER_COPY.loadFailed
+        this.loading = false
         tasks.recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
           MODEL_PROVIDER_COPY.loadFailed, null, true)
         return false

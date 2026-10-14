@@ -83,6 +83,7 @@ export interface BackgroundTaskTracking<T> {
   outcome?: (value: T) => BackgroundTaskOutcome
   retry?: BackgroundTaskRetry | null
   publishMessage?: boolean
+  retainCompleted?: boolean
 }
 
 interface BackgroundStatusDetails {
@@ -338,38 +339,40 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function observeStatus(source: BackgroundStatusSource): () => void {
+    const store = useBackgroundTasksStore()
     let active: { id: BackgroundTaskId; key: string } | null = null
     const stop = watch(() => [source.status?.() ?? { state: source.active?.() === true, error: source.failure?.() ?? null,
       code: source.failureCode?.() ?? null, cancelled: source.cancelled?.() }, source.repoPath?.() ?? null,
     source.subject?.() ?? null, source.identityKey?.() ?? null] as const, ([status, repoPath, subject, identityKey]) => {
       const key = JSON.stringify([repoPath, subject, identityKey])
       if (active !== null && active.key !== key) {
-        abandon(active.id)
+        store.abandon(active.id)
         active = null
       }
       if (status.state) {
-        if (active === null) active = { id: begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+        if (active === null) active = { id: store.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
           kind: source.kind, repoPath, subject, identityKey }), key }
       } else if (active !== null) {
-        if (status.cancelled === true) abandon(active.id)
-        else if (status.error === null) settle(active.id)
-        else fail(active.id, status.error, source.retry?.() ?? null,
+        if (status.cancelled === true) store.abandon(active.id)
+        else if (status.error === null) store.settle(active.id)
+        else store.fail(active.id, status.error, source.retry?.() ?? null,
           source.publishMessage !== false, status.code ?? undefined)
         active = null
       }
     }, { immediate: true, flush: 'sync' })
     return () => {
       stop()
-      if (active !== null) abandon(active.id)
+      if (active !== null) store.abandon(active.id)
     }
   }
 
   function observeNotices<T>(source: () => T, select: (value: T) => readonly BackgroundTaskNotice[],
     options?: { immediate?: boolean; flush?: 'pre' | 'post' | 'sync' }): void {
+    const store = useBackgroundTasksStore()
     const stop = watch(source, value => {
       for (const notice of select(value)) {
-        if (notice.kind === 'warning') warn(notice.start, notice.message)
-        else if (notice.kind === 'failure') publishFailure(notice.start, notice.message,
+        if (notice.kind === 'warning') store.warn(notice.start, notice.message)
+        else if (notice.kind === 'failure') store.recordFailure(notice.start, notice.message,
           notice.retry ?? null, notice.publishMessage !== false, notice.code)
         else messages.add(notice.input)
       }
@@ -378,33 +381,34 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function observeGaps(source: () => readonly BackgroundGapTask[]): () => void {
+    const store = useBackgroundTasksStore()
     const gapTasks = new Map<string, BackgroundTaskId>()
     const stop = watch(source, gaps => {
       const current = new Map(gaps.map(gap => [gap.key, gap]))
       for (const [key, id] of gapTasks) {
         const gap = current.get(key)
         if (gap?.loading === true) continue
-        if (gap === undefined) abandon(id)
-        else if (gap.error !== null) fail(id, gap.error, null)
-        else settle(id)
+        if (gap === undefined) store.abandon(id)
+        else if (gap.error !== null) store.fail(id, gap.error, null)
+        else store.settle(id)
         gapTasks.delete(key)
       }
       for (const gap of gaps) {
         if (gap.loading && !gapTasks.has(gap.key)) {
-          const task = begin({ phase: gap.job === null ? BACKGROUND_TASK_UNSCHEDULED_PHASE : 'queued',
+          const task = store.begin({ phase: gap.job === null ? BACKGROUND_TASK_UNSCHEDULED_PHASE : 'queued',
             job: gap.job ?? undefined, kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading, identityKey: gap.key })
           gapTasks.set(gap.key, task)
         }
         const task = gapTasks.get(gap.key)
         if (gap.loading && gap.job !== null && task !== undefined) {
-          setJob(task, gap.job)
-          if (gap.submitted) submitted(task, gap.job)
+          store.setJob(task, gap.job)
+          if (gap.submitted) store.submitted(task, gap.job)
         }
       }
     }, { immediate: true, flush: 'sync' })
     return () => {
       stop()
-      for (const id of gapTasks.values()) abandon(id)
+      for (const id of gapTasks.values()) store.abandon(id)
       gapTasks.clear()
     }
   }
@@ -479,6 +483,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined) return
     if (outcome === 'failed' && message !== undefined) publishFailure(task, message, null)
+    if (outcome === 'finished') clearFailures(task)
     const owner = owners.get(id)
     if (owner !== undefined) {
       for (const [ownerId, value] of owners) {
@@ -602,19 +607,21 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   async function track<T>(start: BackgroundTaskStart, run: () => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
-    const id = begin(start)
+    const store = useBackgroundTasksStore()
+    const id = store.begin(start)
     try {
       const value = await run()
       const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
-      if (outcome.kind === 'settled' && start.job !== undefined) submitted(id, start.job)
-      if (outcome.kind === 'settled') settle(id)
-      else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null, tracking.publishMessage !== false, outcome.code)
-      else abandon(id)
+      if (outcome.kind === 'settled' && start.job !== undefined) store.submitted(id, start.job)
+      if (outcome.kind === 'settled' && tracking.retainCompleted === true) store.finishClone(id, 'finished')
+      else if (outcome.kind === 'settled') store.settle(id)
+      else if (outcome.kind === 'failed') store.fail(id, outcome.message, tracking.retry ?? null, tracking.publishMessage !== false, outcome.code)
+      else store.abandon(id)
       return value
     } catch (reason: unknown) {
       const code = typeof reason === 'object' && reason !== null && 'code' in reason && typeof reason.code === 'string'
         ? reason.code : undefined
-      fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null, tracking.publishMessage !== false, code)
+      store.fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null, tracking.publishMessage !== false, code)
       throw reason
     }
   }

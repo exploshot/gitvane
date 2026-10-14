@@ -226,6 +226,17 @@ pub struct ReviewStack {
     pub cohesion: ReviewStackCohesion,
 }
 
+impl ReviewStack {
+    pub fn summary(&self) -> Result<ReviewStackSummary> {
+        Ok(ReviewStackSummary {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            file_count: u32::try_from(self.file_ids.len())
+                .map_err(|_| invalid("review stack file count is unrepresentable"))?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewStackTree {
@@ -1017,14 +1028,7 @@ impl ReviewAnalysis {
             stack_summaries: self
                 .stacks
                 .iter()
-                .map(|stack| {
-                    Ok(ReviewStackSummary {
-                        id: stack.id.clone(),
-                        title: stack.title.clone(),
-                        file_count: u32::try_from(stack.file_ids.len())
-                            .map_err(|_| invalid("review stack file count is unrepresentable"))?,
-                    })
-                })
+                .map(ReviewStack::summary)
                 .collect::<Result<Vec<_>>>()?,
             file_ids: self.files.iter().map(|file| file.id.clone()).collect(),
             file_tree_stack_ids: self.file_tree.iter().map(|tree| tree.stack_id.clone()).collect(),

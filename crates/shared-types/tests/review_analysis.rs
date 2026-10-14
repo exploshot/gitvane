@@ -15,8 +15,9 @@ use shared_types::{
     ReviewNodeId, ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleOverride,
     ReviewOrderRuleTable, ReviewOrderRules, ReviewPriority, ReviewRelation, ReviewRelationEvidence,
     ReviewRelationKind, ReviewRole, ReviewScoreComponent, ReviewSection, ReviewSectionTree,
-    ReviewSignal, ReviewSignalValue, ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree,
-    SetReviewNodeExpandedRequest, UNRELATED_STACK_ID, compare_ranked_inbox_rows,
+    ReviewSignal, ReviewSignalValue, ReviewStack, ReviewStackCohesion, ReviewStackSummary,
+    ReviewStackTree, ReviewTree, SetReviewNodeExpandedRequest, UNRELATED_STACK_ID,
+    compare_ranked_inbox_rows,
 };
 
 const BASE_OID: &str = "1111111111111111111111111111111111111111";
@@ -497,6 +498,24 @@ fn validation_rejects_incomplete_inventory_and_duplicate_file_membership() {
         tree: ReviewTree { branches: vec![] },
     });
     assert!(duplicate.validated_against(&inventory()).is_err());
+}
+
+#[test]
+fn review_stack_summary_uses_checked_file_count() {
+    let stack = ReviewStack {
+        id: "stack-1".to_owned(),
+        title: "Runtime".to_owned(),
+        explanation: "Runtime changes".to_owned(),
+        file_ids: vec!["file-1".to_owned(), "file-2".to_owned()],
+        cohesion: ReviewStackCohesion::PathAffinity { shared_prefix: "src".to_owned() },
+    };
+
+    let summary = stack.summary().expect("valid stack summary");
+
+    assert_eq!(
+        summary,
+        ReviewStackSummary { id: "stack-1".to_owned(), title: "Runtime".to_owned(), file_count: 2 }
+    );
 }
 
 #[test]

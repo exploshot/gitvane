@@ -1,9 +1,10 @@
-import { onScopeDispose, watch } from 'vue'
+import { onScopeDispose, shallowRef, watch } from 'vue'
 
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId, BackgroundTaskRetry } from '@/stores/backgroundTasks'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 interface StatusTaskDetails {
   kind: BackgroundTaskKind
@@ -51,4 +52,94 @@ export function useBackgroundStatusTask(source: StatusTaskSource): void {
   onScopeDispose(() => {
     if (active !== null) tasks.abandon(active.id)
   })
+}
+
+interface StatusRequestSource<T> {
+  kind: BackgroundTaskKind
+  subject: () => string
+  identityKey: () => string
+  request: () => Promise<T>
+  unavailable: T
+  failureMessage: string
+}
+
+export function useBackgroundStatusRequest<T>(source: StatusRequestSource<T>) {
+  const value = shallowRef<T | null>(null)
+  const phase = shallowRef<'loading' | 'ready' | 'unavailable'>('loading')
+  const failure = shallowRef<string | null>(null)
+  const failureCode = shallowRef<string | null>(null)
+  const active = shallowRef(false)
+  const cancelled = shallowRef(false)
+  let pending = false
+  let queued = false
+  let disposed = false
+  let requestSequence = 0
+
+  function reload(reset = true): void {
+    if (disposed) return
+    if (pending) {
+      if (reset) {
+        queued = true
+        value.value = null
+        phase.value = 'loading'
+      }
+      return
+    }
+    void execute(reset)
+  }
+
+  function retry(): void {
+    if (disposed) return
+    if (pending) {
+      queued = false
+      cancelled.value = true
+      active.value = false
+      cancelled.value = false
+    }
+    void execute(true)
+  }
+
+  async function execute(reset: boolean): Promise<void> {
+    const sequence = ++requestSequence
+    const identityKey = source.identityKey()
+    pending = true
+    failure.value = null
+    failureCode.value = null
+    if (reset) {
+      value.value = null
+      phase.value = 'loading'
+    }
+    active.value = true
+    try {
+      const result = await source.request()
+      if (disposed || sequence !== requestSequence || queued || identityKey !== source.identityKey()) return
+      value.value = result
+      phase.value = result === source.unavailable ? 'unavailable' : 'ready'
+    } catch (reason) {
+      if (disposed || sequence !== requestSequence || queued || identityKey !== source.identityKey()) return
+      value.value = null
+      failure.value = errorMessage(reason, source.failureMessage)
+      failureCode.value = ipcErrorCode(reason) ?? null
+      phase.value = 'unavailable'
+    } finally {
+      if (sequence !== requestSequence) return
+      pending = false
+      if (queued && !disposed) {
+        queued = false
+        reload()
+      } else if (!disposed && identityKey === source.identityKey()) active.value = false
+    }
+  }
+
+  useBackgroundStatusTask({ kind: source.kind, active: () => active.value,
+    subject: source.subject, identityKey: source.identityKey,
+    failure: () => failure.value, failureCode: () => failureCode.value,
+    cancelled: () => cancelled.value,
+    retry: () => {
+      const identityKey = source.identityKey()
+      return { available: () => !disposed && identityKey === source.identityKey(),
+        run: () => { if (!disposed && identityKey === source.identityKey()) retry() } }
+    } })
+  onScopeDispose(() => { disposed = true })
+  return { value, phase, reload, retry }
 }

@@ -1408,6 +1408,7 @@ pub struct MicroVmSession {
     inner: Arc<SessionInner>,
 }
 
+#[derive(Debug)]
 pub struct GuestTaskResult {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,

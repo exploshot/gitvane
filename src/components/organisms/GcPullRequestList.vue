@@ -150,7 +150,7 @@ function onKeydown(event: KeyboardEvent): void {
         @keydown="onKeydown"
       >
         <div role="presentation" class="relative" :style="{ height: `${totalHeightPx}px` }">
-          <GcListRow
+          <GcListRow :full-title="pr.title"
             v-for="(pr, index) in visibleItems"
             :key="pr.id"
             role="option"
@@ -166,7 +166,7 @@ function onKeydown(event: KeyboardEvent): void {
           >
             <span class="flex min-w-0 items-center gap-gc-8">
               <span class="shrink-0 font-mono text-gc-11_5 text-tx3">#{{ pr.number }}</span>
-              <span class="min-w-0 flex-1 truncate text-gc-12 font-semibold" :title="pr.title">{{ pr.title }}</span>
+              <span class="min-w-0 flex-1 truncate text-gc-12 font-semibold">{{ pr.title }}</span>
               <GcStatusPill v-if="pr.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]" />
               <GcStatusPill :tone="PR_STATE_TONE[pr.state]" :label="PR_STATE_COPY[pr.state]" />
             </span>

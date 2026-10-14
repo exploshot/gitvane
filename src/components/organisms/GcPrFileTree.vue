@@ -186,7 +186,7 @@ function onFileListKeydown(event: KeyboardEvent): void {
             class="diff-file-track"
             :style="{ height: `${fileListHeightPx}px` }"
           >
-            <GcListRow
+            <GcListRow :full-title="rowTitle(row)"
               v-for="(row, visibleIndex) in visibleRows"
               :key="row.id"
               :data-file-index="row.fileIndex"
@@ -201,7 +201,6 @@ function onFileListKeydown(event: KeyboardEvent): void {
               class="diff-file-row rounded-gc-6"
               density="compact"
               :style="{ top: `${(rowRange.first + visibleIndex) * REVIEW_FILE_ROW_HEIGHT_PX}px`, height: `${REVIEW_FILE_ROW_HEIGHT_PX}px`, '--diff-file-indent': rowIndent(row) }"
-              :title="rowTitle(row)"
               @click="activateRow(row)"
             >
               <template #leading>

@@ -216,7 +216,7 @@ defineExpose({ focus })
           class="flex max-h-gc-150 flex-col gap-gc-2 overflow-y-auto"
         >
           <li v-for="(entry, index) in visibleEntries" :key="entry.name" role="presentation">
-            <GcListRow as="div" :id="optionId(index)" role="option" tabindex="-1"
+            <GcListRow :full-title="entry.name" as="div" :id="optionId(index)" role="option" tabindex="-1"
               :selected="index === highlightedIndex" data-ui="remote-connect.directory-entry"
               :data-repository="entry.isGitRepository" :data-highlighted="index === highlightedIndex"
               density="compact" class="cursor-pointer rounded-gc-4"

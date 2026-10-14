@@ -63,7 +63,7 @@ const emit = defineEmits<{
 
               <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
                 <GcSectionHeader variant="eyebrow" as="h3" :title="group.heading" />
-                <GcListRow
+                <GcListRow :full-title="entry.stackId"
                   v-for="entry in group.operations" :key="entry.id"
                   :data-stack-recovery-operation="entry.id" density="compact"
                   :disabled="mutationBusy || !state.stacks.some((candidate) => candidate.id === entry.stackId)"

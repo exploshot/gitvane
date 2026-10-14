@@ -238,7 +238,7 @@ function addSelectedAuditPaths(): void {
         <label class="text-gc-12"><GcCheckbox v-model="keepEmpty" :label="copy.keepEmpty" /> {{ copy.keepEmpty }}</label>
         <label class="text-gc-12"><GcCheckbox v-model="addToGitignore" :label="copy.addToGitignore" /> {{ copy.addToGitignore }}</label>
         <section v-if="purges.length > 0" class="flex flex-col gap-gc-4"><GcSectionHeader variant="eyebrow" as="h3" :title="copy.previous" />
-          <GcListRow v-for="entry in purges" :key="entry.purgeId" density="compact" @click="purge.openExisting(entry.purgeId)"><template #title><span class="font-mono">{{ entry.purgeId }}</span></template></GcListRow>
+          <GcListRow :full-title="entry.purgeId" v-for="entry in purges" :key="entry.purgeId" density="compact" @click="purge.openExisting(entry.purgeId)"><template #title><span class="font-mono">{{ entry.purgeId }}</span></template></GcListRow>
         </section>
       </template>
       <template v-else-if="step === 'preview' || step === 'confirm'">

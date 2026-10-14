@@ -28,18 +28,17 @@ const age = computed(() => props.entry.createdAt === null ? null : relativeShort
       <GcButton size="row" variant="ghost" :data-ui="`${NAMESPACE}.drop-confirm-cancel`" @click="emit('cancelDrop')">{{ STASH_COPY.dropConfirmCancel }}</GcButton>
     </template>
     <template #default>
-      <GcListRow
+      <GcListRow :full-title="`${message} · ${branch}`"
         v-bind="treeItem ?? {}"
         :data-ui="`${NAMESPACE}.select`"
-        :title="`${message} · ${branch}`"
         class="h-full flex-1 rounded-gc-4"
         density="compact"
         data-tree-focus
         @click="emit('select')"
       >
         <template #leading><GcIcon name="stash" size="nav" /></template>
-        <template #title><span :data-ui="`${NAMESPACE}.message`" class="block truncate">{{ message }}</span></template>
-        <template #meta><span :data-ui="`${NAMESPACE}.detail`">{{ age ?? branch }}</span></template>
+        <template #title><span :data-ui="`${NAMESPACE}.message`">{{ message }}</span></template>
+        <template #meta><span :data-ui="`${NAMESPACE}.detail`" class="block min-w-0 truncate">{{ age ?? branch }}</span></template>
       </GcListRow>
     </template>
     <template #actions>

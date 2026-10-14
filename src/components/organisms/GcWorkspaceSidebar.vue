@@ -141,7 +141,7 @@ const {
             :data-tree-kind="row.kind"
             role="none"
             tabindex="-1"
-            class="absolute inset-x-0"
+            class="absolute inset-x-0 overflow-hidden"
             :style="{ top: `${(range.first + offset) * EXPLORER_REF_ROW_HEIGHT_PX}px`, height: `${EXPLORER_REF_ROW_HEIGHT_PX}px`, paddingLeft: rowIndent(row) }"
           >
             <GcSectionHeader variant="eyebrow" collapsible data-ui="explorer-section" class="h-full bg-panel pr-gc-4 pl-gc-8" v-if="row.kind === 'section'" :title="SECTION_LABELS[row.section]" :count="row.count ?? EXPLORER_COPY.countUnknown" :expanded="row.expanded"
@@ -156,7 +156,7 @@ const {
             </GcSectionHeader>
 
             <div v-else-if="row.kind === 'folder'" class="h-full px-gc-4">
-              <GcListRow v-bind="treeItem(row) ?? {}" data-ui="explorer-folder" :data-folder="row.path" :aria-expanded="row.expanded" :title="row.path" data-tree-focus
+              <GcListRow :full-title="row.path" v-bind="treeItem(row) ?? {}" data-ui="explorer-folder" :data-folder="row.path" :aria-expanded="row.expanded" data-tree-focus
                 density="compact" class="h-full flex-1 rounded-gc-4 border-0" @click="toggleRow(row.key)">
                 <template #leading><GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" /><GcIcon name="folder" size="nav" /></template>
                 <template #title>{{ row.label }}</template>
@@ -171,7 +171,7 @@ const {
               @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
 
             <div v-else-if="row.kind === 'remote'" data-ui="explorer-remote-group" :data-remote="row.name" class="flex h-full min-w-0 items-center gap-gc-4 px-gc-4">
-              <GcListRow v-bind="treeItem(row) ?? {}" data-ui="explorer-remote-toggle" :aria-expanded="row.expanded" :title="remoteDetail(row.name, row.url)" data-tree-focus
+              <GcListRow :full-title="remoteDetail(row.name, row.url)" v-bind="treeItem(row) ?? {}" data-ui="explorer-remote-toggle" :aria-expanded="row.expanded" data-tree-focus
                 density="compact" class="h-full flex-1 rounded-gc-4 border-0" @click="toggleRow(row.key)">
                 <template #leading><GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" /><GcIcon name="remote" size="nav" /></template>
                 <template #title>{{ row.name }}</template>
@@ -196,9 +196,8 @@ const {
                 :class="worktreeValid(row.tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"
                 @dragstart="startWorktreeDrag($event, row.tree.row.worktree.branchName)" @dragend="integration.end()"
                 @dragover="overWorktree($event, row.tree.row.worktree.branchName)" @drop="dropWorktree($event, row.tree.row.worktree.branchName)">
-                <GcListRow v-if="row.tree.row.worktree.unavailableReason == null"
+                <GcListRow :full-title="row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached" v-if="row.tree.row.worktree.unavailableReason == null"
                   v-bind="treeItem(row) ?? {}"
-                  :title="row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
                   :selected="row.tree.row.state?.isCurrent === true"
                   :aria-current="row.tree.row.state?.isCurrent ? 'true' : undefined"
                   density="compact"
@@ -206,7 +205,7 @@ const {
                   data-ui="explorer-inspect-worktree"
                   data-tree-focus
                   @click="emit('inspectWorktree', row.tree.row.worktree.path)"
-                ><template #leading><GcIcon name="worktree" size="nav" /></template><template #title><span class="block truncate">{{ row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached }}</span></template></GcListRow>
+                ><template #leading><GcIcon name="worktree" size="nav" /></template><template #title>{{ row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached }}</template></GcListRow>
                 <span v-else class="min-w-0 truncate" />
                 <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path min-w-0 flex-1 truncate text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
                 <GcExplorerWorktreeControl v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
@@ -218,9 +217,8 @@ const {
             </GcContextMenu>
 
             <div v-else-if="row.kind === 'submodule'" data-ui="explorer-submodule" class="h-full px-gc-4">
-              <GcListRow
+              <GcListRow :full-title="row.entry.path"
                 v-bind="treeItem(row) ?? {}"
-                :title="SUBMODULE_COPY.select(row.entry.path)"
                 :aria-label="row.entry.path"
                 :selected="row.entry.path === selectedSubmodule"
                 :aria-current="row.entry.path === selectedSubmodule ? 'true' : undefined"
@@ -246,7 +244,7 @@ const {
             </div>
 
             <div v-else-if="row.kind === 'host-sibling'" class="h-full px-gc-4">
-              <GcListRow v-bind="treeItem(row) ?? {}" :aria-label="EXPLORER_COPY.switchToRepository(row.label)" density="compact" class="h-full rounded-gc-4 border-0" data-ui="explorer-remote-switch" data-tree-focus
+              <GcListRow :full-title="row.label" v-bind="treeItem(row) ?? {}" :aria-label="EXPLORER_COPY.switchToRepository(row.label)" density="compact" class="h-full rounded-gc-4 border-0" data-ui="explorer-remote-switch" data-tree-focus
                 @click="void openWorktreeInNewTab(row.endpoint)"><template #leading><GcIcon name="repository" size="nav" /></template><template #title>{{ row.label }}</template></GcListRow>
             </div>
 

@@ -226,7 +226,7 @@ function toggleRestorePoint(operationId: string) {
                   <GcButton :data-stack-toggle-commits="row.branchName" size="row" variant="ghost" :aria-expanded="expandedCommits.includes(row.branchName)" :disabled="!rowSummary(row.branchName) || rowSummary(row.branchName)?.unavailable !== null" @click.stop="toggleCommits(row.branchName)">{{ expandedCommits.includes(row.branchName) ? STACK_ROW_COPY.hideCommits : STACK_ROW_COPY.showCommits }}<template v-if="rowSummary(row.branchName)?.unavailable === null"> · {{ STACK_ROW_COPY.commits(rowSummary(row.branchName)!.ahead) }}</template></GcButton>
                 </div>
                 <div v-if="expandedCommits.includes(row.branchName)" class="sp-row-commits" :data-stack-commits="row.branchName">
-                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><GcListRow density="compact" @click.stop="emit('openHistory', commit.oid)"><template #leading><GcOidToken :oid="commit.oid" mode="compact" /></template><template #title>{{ commit.subject }}</template></GcListRow></li></ol>
+                  <ol><li v-for="commit in rowSummary(row.branchName)?.commits ?? []" :key="commit.oid"><GcListRow :full-title="commit.subject" density="compact" @click.stop="emit('openHistory', commit.oid)"><template #leading><GcOidToken :oid="commit.oid" mode="compact" /></template><template #title>{{ commit.subject }}</template></GcListRow></li></ol>
                   <p v-if="rowSummary(row.branchName)?.commitsTruncated">{{ STACK_ROW_COPY.moreCommits }}</p>
                 </div>
 
@@ -375,7 +375,7 @@ function toggleRestorePoint(operationId: string) {
           <GcSectionHeader variant="eyebrow" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.timeline" />
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
-              <GcListRow as="div" role="group" tabindex="-1" density="compact" class="sp-timeline-entry" @click="toggleOperation(entry.id)">
+              <GcListRow :full-title="timelineLabel(entry)" as="div" role="group" tabindex="-1" density="compact" class="sp-timeline-entry" @click="toggleOperation(entry.id)">
                 <template #title><GcButton unstyled type="button" :aria-expanded="expandedOperations.has(entry.id)" @click.stop="toggleOperation(entry.id)"><span class="sp-chevron">{{ expandedOperations.has(entry.id) ? STACK_VIEW_COPY.expandedGlyph : STACK_VIEW_COPY.collapsedGlyph }}</span><strong>{{ timelineLabel(entry) }}</strong></GcButton></template>
                 <template #meta><time :datetime="dateTime(entry.updatedAtUnixMs)">{{ relativeTimestamp(entry.updatedAtUnixMs) }}</time></template>
                 <template #actions><GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" data-stack-timeline-undo class="sp-timeline-undo" size="row" variant="ghost" :class="{ 'is-latest': entry.id === latestUndoableRestackId }" :disabled="mutationBusy" @click.stop="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton></template>

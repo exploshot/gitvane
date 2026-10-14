@@ -22,7 +22,6 @@ import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcExplorerWorktreeControl from '@/components/molecules/GcExplorerWorktreeControl.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
@@ -267,11 +266,10 @@ async function chooseContextAction(action: string): Promise<void> {
 <template>
   <GcContextMenu :actions="contextActions()" :label="branch.name" @open="remoteReview.open(); startPullRequest.check(); targetState.inspect()" @close="remoteReview.close(); startPullRequest.close(); targetState.clear()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" :data-valid-drop="integration.validTarget(branch.fullName)"
-      :draggable="branch.kind === 'localBranch'" class="explorer-ref-row flex h-full min-w-0 items-center px-gc-4"
+      :draggable="branch.kind === 'localBranch'" class="explorer-ref-row flex h-full min-w-0 items-center overflow-hidden px-gc-4"
       :class="[worktrees.length === 1 ? 'single-worktree' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
-      <GcTooltip v-slot="{ describedBy }" :text="trackingDescription" trigger-class="h-full min-w-0 flex-1">
-      <GcListRow
+      <GcListRow :full-title="trackingDescription"
         v-bind="treeItemAttrs"
         density="compact"
         class="h-full min-w-0 flex-1 rounded-gc-4 border-0"
@@ -279,7 +277,6 @@ async function chooseContextAction(action: string): Promise<void> {
         :selected="branch.isHead"
         :aria-current="branch.isHead ? 'true' : undefined"
         :aria-label="trackingDescription"
-        :aria-describedby="describedBy"
         data-ui="explorer-select-ref"
         data-tree-focus
         @click="emit('select', branch.targetSha)"
@@ -288,7 +285,6 @@ async function chooseContextAction(action: string): Promise<void> {
         <template #title>{{ label ?? branch.name }}</template>
         <template v-if="shownDivergence !== null" #meta><GcAheadBehind :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" /></template>
       </GcListRow>
-      </GcTooltip>
       <GcIssueText v-for="reference in linkedIssues" :key="`${reference.start}:${reference.end}`" :text="branch.name.slice(reference.start, reference.end)" :reference="reference" class="shrink-0" />
       <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
         <GcExplorerWorktreeControl

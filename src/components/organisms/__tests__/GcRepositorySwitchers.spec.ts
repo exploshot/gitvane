@@ -51,6 +51,8 @@ describe('GcRepositorySwitchers', () => {
     trigger.element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
     await flushPromises()
     expect(document.getElementById(trigger.attributes('aria-describedby') ?? '')?.textContent).toContain(longName)
+    await trigger.trigger('click')
+    expect(popup().querySelector('[data-branch-target]')?.getAttribute('title')).toContain(longName)
   })
 
   it('distinguishes a pending branch read and lost session from detached HEAD', async () => {
@@ -103,10 +105,8 @@ describe('GcRepositorySwitchers', () => {
     if (option === undefined) throw new Error('Expected bidi repository option')
     expect(option.querySelector('b')?.textContent).toBe(`${escaped}evil`)
     expect(option.querySelector('.truncate')?.textContent).toBe(`/qa/${escaped}evil`)
-    option.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-    await flushPromises()
-    const tooltip = document.getElementById(option.getAttribute('aria-describedby') ?? '')
-    expect(tooltip?.textContent).toBe(`/qa/${escaped}evil`)
+    const tooltip = option.getAttribute('title')
+    expect(tooltip).toContain(`/qa/${escaped}evil`)
     for (const control of controls) {
       expect(option.textContent).not.toContain(control)
       expect(tooltip?.textContent).not.toContain(control)

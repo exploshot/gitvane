@@ -202,6 +202,47 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
+  it('truncates long local names and exposes the full name in the tooltip', async () => {
+    const branch = makeBranch('pki-16-spec-and-combination-tests-with-additional-coverage-for-branch-discovery', FEATURE_SHA)
+    const { store, wrapper } = mountSidebar(true)
+    store.branches = [head, branch]
+    await flushPromises()
+    const selector = `[data-ref="${branch.fullName}"] ${ui('explorer-select-ref')}`
+    const rows = wrapper.findAll(selector)
+    expect(rows.length).toBeGreaterThan(0)
+    const row = wrapper.get(selector)
+    expect(row.get('span.truncate').text()).toBe(branch.name)
+    expect(row.attributes('title')).toContain(branch.fullName)
+  })
+
+  it('truncates long remote names and exposes the full name in the tooltip', async () => {
+    const leaf = '01-19-fix_docs_adapt_to_new_provider_api_and_preserve_remote_lookup'
+    const branch = makeBranch(`origin/${leaf}`, FEATURE_SHA, 'remoteBranch')
+    const { store, wrapper } = mountSidebar(true)
+    store.branches = [head, branch]
+    await flushPromises()
+    const selector = `[data-ref="${branch.fullName}"] ${ui('explorer-select-ref')}`
+    const rows = wrapper.findAll(selector)
+    expect(rows.length).toBeGreaterThan(0)
+    const row = wrapper.get(selector)
+    expect(row.get('span.truncate').text()).toBe(leaf)
+    expect(row.attributes('title')).toContain(branch.fullName)
+  })
+
+  it('truncates long folder names and keeps the full path in the title', async () => {
+    const folder = 'feature-with-a-very-long-folder-name-for-branch-discovery'
+    const branch = makeBranch(`${folder}/child`, FEATURE_SHA)
+    const { store, wrapper } = mountSidebar(true)
+    store.branches = [head, branch]
+    await flushPromises()
+    const selector = `${ui('explorer-folder')}[data-folder="${folder}/"]`
+    const rows = wrapper.findAll(selector)
+    expect(rows.length).toBeGreaterThan(0)
+    const row = wrapper.get(selector)
+    expect(row.get('span.truncate').text()).toBe(`${folder}/`)
+    expect(row.attributes('title')).toBe(`${folder}/`)
+  })
+
   it('uses eyebrow headers with shared count chips for reference groups', async () => {
     const { wrapper } = mountSidebar(true)
     await flushPromises()

@@ -20,7 +20,7 @@ const binary = computed(() => 'hunks' in props.file ? props.file.binary : props.
 </script>
 
 <template>
-  <GcListRow
+  <GcListRow :full-title="path"
     data-commit-file-row
     :data-commit-file-path="path"
     :data-selected="selected"

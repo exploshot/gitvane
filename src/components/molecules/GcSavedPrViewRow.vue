@@ -65,7 +65,7 @@ function cancelRemoval(): void {
   >
     <GcExplorerOverlayRow :confirming="confirmingRemoval" :selected="selected" :data-ui="`${namespace}.row.frame`">
       <template #default>
-        <GcListRow
+        <GcListRow :full-title="entry.name"
           role="option"
           :data-saved-pr-view-id="entry.id"
           :data-ui="`${namespace}.row.select`"
@@ -79,7 +79,7 @@ function cancelRemoval(): void {
           @click="emit('focus'); emit('select')"
         >
           <template #leading><GcIcon :name="entry.kind === 'rejected' ? 'warning' : 'pullRequests'" size="nav" :class="entry.kind === 'rejected' ? 'saved-view-warning' : ''" /></template>
-          <template #title><span class="block truncate">{{ entry.name }}</span></template>
+          <template #title>{{ entry.name }}</template>
           <template v-if="matchLabel !== null" #meta><GcCountBadge :data-ui="`${namespace}.row.count`" :count="matchLabel" /></template>
         </GcListRow>
       </template>

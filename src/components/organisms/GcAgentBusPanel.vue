@@ -61,7 +61,7 @@ function releaseHeld(entry: BusConversationEntry): void {
           <GcEmptyState v-if="bus.threads.length === 0" icon="agents" :line="AGENT_BUS_COPY.empty" />
           <ul v-else>
             <li v-for="thread in bus.threads" :key="thread.id">
-              <GcListRow density="compact" :selected="bus.selectedThreadId === thread.id" :data-ui="`agent-bus.thread.${thread.id}`" @click="bus.selectThread(thread.id)">
+              <GcListRow :full-title="thread.id" density="compact" :selected="bus.selectedThreadId === thread.id" :data-ui="`agent-bus.thread.${thread.id}`" @click="bus.selectThread(thread.id)">
                 <template #title>{{ thread.id }}</template>
                 <template #meta>{{ thread.messages.length }}</template>
               </GcListRow>

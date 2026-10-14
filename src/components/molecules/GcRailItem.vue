@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import type { IconName } from '@/constants/shell'
@@ -15,21 +14,18 @@ defineEmits<{ select: [] }>()
 </script>
 
 <template>
-  <GcTooltip :text="label" v-slot="{ describedBy }">
-    <GcListRow
-      :disabled="dimmed"
-      :selected="active"
-      :aria-label="label"
-      :aria-describedby="describedBy"
-      :aria-current="active ? 'page' : undefined"
-      :class="{ 'opacity-dimmed': dimmed }"
-      class="rail-item rounded-gc-11"
-      @click="$emit('select')"
-    >
-      <template #leading><span v-if="active" class="absolute bottom-gc-10 left-0 top-gc-10 w-gc-2_5 rounded-gc-3 bg-ac" /><GcIcon :name="icon" size="rail" /></template>
-      <template #title><span class="sr-only">{{ label }}</span></template>
-    </GcListRow>
-  </GcTooltip>
+  <GcListRow :full-title="label"
+    :disabled="dimmed"
+    :selected="active"
+    :aria-label="label"
+    :aria-current="active ? 'page' : undefined"
+    :class="{ 'opacity-dimmed': dimmed }"
+    class="rail-item rounded-gc-11"
+    @click="$emit('select')"
+  >
+    <template #leading><span v-if="active" class="absolute bottom-gc-10 left-0 top-gc-10 w-gc-2_5 rounded-gc-3 bg-ac" /><GcIcon :name="icon" size="rail" /></template>
+    <template #title><span class="sr-only">{{ label }}</span></template>
+  </GcListRow>
 </template>
 
 <style scoped>

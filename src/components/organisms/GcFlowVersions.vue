@@ -22,7 +22,7 @@ const selectedVersion = computed(() => record.value?.versions.find(version => ve
     </template>
     <template #main>
       <div v-if="record?.versions.length" class="flow-version-list">
-        <GcListRow v-for="version in record.versions" :key="version.number"
+        <GcListRow :full-title="`${FLOW_COPY.version} ${version.number}`" v-for="version in record.versions" :key="version.number"
           :selected="selectedVersionNumber === version.number"
           @click="selectedVersionNumber = version.number">
           <template #title><strong>{{ FLOW_COPY.version }} {{ version.number }}</strong></template>

@@ -152,25 +152,21 @@ onBeforeUnmount(removeListeners)
       <header><GcSectionHeader variant="panel" :title="copy[active]" /><GcToolbar :label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" density="compact"><template #start><GcSearchInput ref="search" v-model="query" variant="switcher" :label="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" :placeholder="active === 'repositories' ? copy.repositorySearch : copy.branchSearch" /></template></GcToolbar></header>
       <div class="switch-options">
         <template v-if="active === 'repositories'">
-          <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.displayPath">
-          <GcListRow :aria-describedby="describedBy" data-switch-option :data-repository-path="entry.path" :disabled="repositoryBusy" :selected="entry.path === repository.repoPath" density="compact" class="rounded-gc-4" @click="openPath(entry.path)">
+          <GcListRow v-for="entry in entries" :key="entry.path" :full-title="[entry.displayName, entry.displayPath].join('\n')" data-switch-option :data-repository-path="entry.path" :disabled="repositoryBusy" :selected="entry.path === repository.repoPath" density="compact" class="rounded-gc-4" @click="openPath(entry.path)">
             <template #leading><GcIcon name="folder" size="control" /></template>
             <template #title><b>{{ entry.displayName }}</b></template>
             <template #subtitle>{{ entry.displayPath }}</template>
             <template v-if="entry.path === repository.repoPath" #meta><em>{{ copy.current }}</em></template>
           </GcListRow>
-          </GcTooltip>
           <GcEmptyState v-if="!entries.length" icon="repository" :line="copy.noRepositories" />
         </template>
         <template v-else>
-          <GcTooltip v-for="branch in branches" :key="branch.fullName" v-slot="{ describedBy }" :text="[branch.name, occupiedPath(branch)].filter(Boolean).join('\n')">
-          <GcListRow :aria-describedby="describedBy" data-switch-option :data-branch-target="branch.fullName" :disabled="branchBusy" :selected="branch.isHead" density="compact" class="rounded-gc-4" @click="chooseBranch(branch)">
+          <GcListRow v-for="branch in branches" :key="branch.fullName" :full-title="[branch.name, occupiedPath(branch)].filter(Boolean).join('\n')" data-switch-option :data-branch-target="branch.fullName" :disabled="branchBusy" :selected="branch.isHead" density="compact" class="rounded-gc-4" @click="chooseBranch(branch)">
             <template #leading><GcIcon :name="occupiedPath(branch) ? 'worktree' : 'branch'" size="control" /></template>
             <template #title><b>{{ branch.name }}</b></template>
             <template v-if="occupiedPath(branch)" #subtitle>{{ occupiedPath(branch) }}</template>
             <template #meta><em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em></template>
           </GcListRow>
-          </GcTooltip>
           <GcEmptyState v-if="repository.branchLoadError === null && repository.branchesLoaded && !branches.length" icon="branch" :line="copy.noBranches" />
         </template>
       </div>

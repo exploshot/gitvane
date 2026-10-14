@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 
-import { applyCloneUpdate, buildCloneRequest, publishCloneCancellationError, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
+import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
 import { toIpcError } from '@/utils/ipcError'
 import { CLONE_REMOTE_CONNECT_RETURN_INTENT } from '@/constants/clone'
 import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY } from '@/constants/remoteClone'
@@ -118,37 +118,15 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
     },
     async cancelClone(jobId: string): Promise<boolean> {
       const job = this.jobs[jobId]
-      if (job === undefined || TERMINAL_STATUSES.includes(job.status) || this.cancelling[jobId] === true) return false
-      delete this.cancelErrors[jobId]
-      this.cancelling[jobId] = true
-      try {
-        const result = await commands.cancelRemoteClone(job.sessionId, job.incarnation, jobId)
-        if (result.status === 'error') {
-          if (this.jobs[jobId] === job) {
-            this.cancelErrors[jobId] = result.error
-            publishCloneCancellationError('remote', jobId, result.error.message)
-          }
-          return false
-        }
-        if (!result.data.accepted) {
-          if (this.jobs[jobId] === job) {
-            this.cancelErrors[jobId] = { code: 'ipc', message: REMOTE_CLONE_COPY.cancelFailed }
-            publishCloneCancellationError('remote', jobId, REMOTE_CLONE_COPY.cancelFailed)
-          }
-          return false
-        }
-        if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
-        return true
-      } catch (reason: unknown) {
-        if (this.jobs[jobId] === job) {
-          const error = toIpcError(reason, REMOTE_CLONE_COPY.cancelFailed)
-          this.cancelErrors[jobId] = error
-          publishCloneCancellationError('remote', jobId, error.message)
-        }
-        return false
-      } finally {
-        delete this.cancelling[jobId]
-      }
+      const identity = job === undefined ? null : { sessionId: job.sessionId, incarnation: job.incarnation }
+      return cancelCloneJob({
+        jobId, job, cancelling: this.cancelling, cancelErrors: this.cancelErrors,
+        scope: 'remote', failureLabel: REMOTE_CLONE_COPY.cancelFailed,
+        call: candidate => commands.cancelRemoteClone(candidate.sessionId, candidate.incarnation, jobId),
+        isCurrent: candidate => this.jobs[jobId] === candidate
+          && candidate.sessionId === identity?.sessionId
+          && candidate.incarnation === identity?.incarnation,
+      })
     },
     applyProgressFrame(frame: CloneProgressFrame): void {
       const job = this.jobs[frame.jobId]

@@ -1,6 +1,9 @@
 import importlib.util
+import hashlib
+import os
 from pathlib import Path
 import re
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,12 +14,34 @@ SESSION = ROOT / 'crates/agents/tests/agents/session.rs'
 SPEC = importlib.util.spec_from_file_location('run_live_tests', RUNNER)
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
+EXECUTABLE_MODE = 0o755
+STAGED_DIRECTORY_MODE = 0o555
+WRITABLE_FILE_MODE = 0o644
 IGNORED_LIVE_TEST = re.compile(
     r'(?m)^#\[tokio::test(?:\([^\n]*\))?\]\n#\[ignore\]\nasync fn (live_[a-z_]+)\('
 )
 
 
 class MicroVmLiveRunner(unittest.TestCase):
+    def staged_environment(self, root):
+        binary = root / 'agents_integration'
+        binary.write_bytes(b'fixture')
+        binary.chmod(EXECUTABLE_MODE)
+        stage = root / 'stage'
+        stage.mkdir()
+        environment = {
+            'MICROVM_TEST_BIN': str(binary),
+            'NGG_MICROVM_BENCH_RUN': 'macos-arm64-01',
+        }
+        for path_name, digest_name in runner.ARTIFACTS:
+            path = stage / path_name.removeprefix('NGG_MICROVM_BENCH_').lower()
+            path.write_bytes(path_name.encode())
+            path.chmod(runner.READ_ONLY_FILE_MODE)
+            environment[path_name] = str(path)
+            environment[digest_name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        stage.chmod(STAGED_DIRECTORY_MODE)
+        return environment, stage
+
     def test_runner_covers_every_ignored_live_session_test(self):
         names = IGNORED_LIVE_TEST.findall(SESSION.read_text())
         self.assertGreaterEqual(len(names), 2)
@@ -37,3 +62,79 @@ class MicroVmLiveRunner(unittest.TestCase):
             ],
         )
         self.assertTrue(all(call.kwargs == {'check': True} for call in run.call_args_list))
+
+    def test_preflight_accepts_staged_artifacts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, stage = self.staged_environment(Path(directory))
+            try:
+                with patch.object(runner.sys, 'platform', 'darwin'):
+                    self.assertEqual(
+                        runner.validate_environment(environment),
+                        Path(environment['MICROVM_TEST_BIN']),
+                    )
+            finally:
+                stage.chmod(EXECUTABLE_MODE)
+
+    def test_preflight_rejects_writable_file_and_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, stage = self.staged_environment(Path(directory))
+            try:
+                rootfs = Path(environment['NGG_MICROVM_BENCH_ROOTFS'])
+                rootfs.chmod(WRITABLE_FILE_MODE)
+                with patch.object(runner.sys, 'platform', 'darwin'):
+                    with self.assertRaisesRegex(ValueError, 'mode 0444'):
+                        runner.validate_environment(environment)
+                rootfs.chmod(runner.READ_ONLY_FILE_MODE)
+                stage.chmod(EXECUTABLE_MODE)
+                with patch.object(runner.sys, 'platform', 'darwin'):
+                    with self.assertRaisesRegex(ValueError, 'non-writable'):
+                        runner.validate_environment(environment)
+            finally:
+                stage.chmod(EXECUTABLE_MODE)
+
+    def test_preflight_rejects_digest_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, stage = self.staged_environment(Path(directory))
+            try:
+                environment['NGG_MICROVM_BENCH_ROOTFS_SHA256'] = '0' * 64
+                with patch.object(runner.sys, 'platform', 'darwin'):
+                    with self.assertRaisesRegex(ValueError, 'does not match'):
+                        runner.validate_environment(environment)
+            finally:
+                stage.chmod(EXECUTABLE_MODE)
+
+    def test_preflight_rejects_empty_and_oversized_artifacts(self):
+        sizes = (0, runner.MAX_BASE_IMAGE_BYTES + 1)
+        self.assertEqual(len(sizes), 2)
+        self.assertEqual(len(runner.ARTIFACTS), 3)
+        for path_name, _ in runner.ARTIFACTS:
+            for size in sizes:
+                with self.subTest(path_name=path_name, size=size):
+                    with tempfile.TemporaryDirectory() as directory:
+                        environment, stage = self.staged_environment(Path(directory))
+                        try:
+                            artifact = Path(environment[path_name])
+                            artifact.chmod(WRITABLE_FILE_MODE)
+                            with artifact.open('r+b') as output:
+                                output.truncate(size)
+                            artifact.chmod(runner.READ_ONLY_FILE_MODE)
+                            with patch.object(runner.sys, 'platform', 'darwin'):
+                                with self.assertRaisesRegex(ValueError, 'nonempty and at most'):
+                                    runner.validate_environment(environment)
+                        finally:
+                            stage.chmod(EXECUTABLE_MODE)
+
+    def test_preflight_rejects_hard_linked_artifacts(self):
+        self.assertEqual(len(runner.ARTIFACTS), 3)
+        for path_name, _ in runner.ARTIFACTS:
+            with self.subTest(path_name=path_name):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    environment, stage = self.staged_environment(root)
+                    try:
+                        os.link(environment[path_name], root / 'extra-link')
+                        with patch.object(runner.sys, 'platform', 'darwin'):
+                            with self.assertRaisesRegex(ValueError, 'must have one link'):
+                                runner.validate_environment(environment)
+                    finally:
+                        stage.chmod(EXECUTABLE_MODE)

@@ -104,7 +104,8 @@ struct profile_state {
 #define SESSION_CHALLENGE_HEX_BYTES (SESSION_NONCE_BYTES * 2)
 #define SESSION_OUTPUT_REGISTRATION "output"
 #define SESSION_READY_MESSAGE "gitvane-service: session ready\n"
-#define report_step(step) fprintf(stderr, "gitvane-service: task %s\n", (step))
+#define report_step_to(channel, step) dprintf((channel), "gitvane-service: task %s\n", (step))
+#define report_step(step) report_step_to(STDERR_FILENO, (step))
 #define report_exit(code) fprintf(stderr, "gitvane-service: task exit status %d\n", (code))
 
 #define TASK_MEMORY_MIN_RESERVE_BYTES (128ULL * 1024ULL * 1024ULL)
@@ -966,6 +967,8 @@ static int execute(int channel, const struct task *task, int input_channel)
     }
     pid_t child = fork();
     if (child == 0) {
+        int diagnostic = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        if (diagnostic < 0) { _exit(126); }
         close(channel);
         close(input_channel);
         close(input[1]); close(standard[0]); close(error[0]);
@@ -990,8 +993,11 @@ static int execute(int channel, const struct task *task, int input_channel)
                 || setresgid(PREVIEW_GID, PREVIEW_GID, PREVIEW_GID) != 0
                 || setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID) != 0
                 || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0))
-            || chdir(task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0
-            || dup2(input[0], STDIN_FILENO) < 0
+            || chdir(task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0) {
+            _exit(126);
+        }
+        report_step("exec");
+        if (dup2(input[0], STDIN_FILENO) < 0
             || dup2(standard[1], STDOUT_FILENO) < 0
             || dup2(error[1], STDERR_FILENO) < 0) {
             _exit(126);
@@ -1012,9 +1018,8 @@ static int execute(int channel, const struct task *task, int input_channel)
             }
         }
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
-        report_step("exec");
         execv(task->program, task->arguments);
-        report_step("exec failed");
+        if (report_step_to(diagnostic, "exec failed") < 0) { _exit(126); }
         _exit(127);
     }
     close(input[0]); close(standard[1]); close(error[1]);

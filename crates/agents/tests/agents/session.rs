@@ -1741,6 +1741,7 @@ struct FakeBackend {
     log: Log,
     failure: Option<Failure>,
     stop_fails: Arc<AtomicBool>,
+    console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
@@ -1834,6 +1835,7 @@ impl SessionBackend for FakeBackend {
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
+            console_fails: Arc::clone(&self.console_fails),
             in_process_vm_active: Arc::clone(&self.in_process_vm_active),
             early_exit: Arc::clone(&self.early_exit),
             exit_notify: Arc::clone(&self.exit_notify),
@@ -1890,6 +1892,7 @@ impl FakeBackend {
 struct FakeDriver {
     log: Log,
     stop_fails: Arc<AtomicBool>,
+    console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
@@ -1905,6 +1908,12 @@ struct FakeDriver {
 
 impl BackendDriver for FakeDriver {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        if self.console_fails.load(Ordering::Acquire) {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: session_id(),
+            });
+        }
         Ok(Some(b"guest startup console".to_vec()))
     }
 
@@ -2836,6 +2845,7 @@ struct Fixture {
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
     stop_fails: Arc<AtomicBool>,
+    console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
@@ -3005,6 +3015,7 @@ impl Fixture {
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
         let resume_record = Arc::new(Notify::new());
         let stop_fails = Arc::new(AtomicBool::new(false));
+        let console_fails = Arc::new(AtomicBool::new(false));
         let in_process_vm_active = Arc::new(AtomicBool::new(false));
         let early_exit = Arc::new(AtomicBool::new(false));
         let exit_notify = Arc::new(Notify::new());
@@ -3015,6 +3026,7 @@ impl Fixture {
             log: Arc::clone(&log),
             failure,
             stop_fails: Arc::clone(&stop_fails),
+            console_fails: Arc::clone(&console_fails),
             in_process_vm_active: Arc::clone(&in_process_vm_active),
             early_exit: Arc::clone(&early_exit),
             exit_notify: Arc::clone(&exit_notify),
@@ -3083,6 +3095,7 @@ impl Fixture {
             launch_gate,
             resume_record,
             stop_fails,
+            console_fails,
             in_process_vm_active,
             early_exit,
             exit_notify,
@@ -6166,6 +6179,67 @@ async fn measured_cycle_cleans_payload_after_malformed_guest_timing() {
 }
 
 #[tokio::test]
+async fn measured_cycle_preserves_guest_failure_when_stop_fails() {
+    use measurement_harness::{
+        MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
+    };
+
+    let fixture = Fixture::new_with_stream(Some(Failure::MalformedGuestTiming), 0);
+    fixture.stop_fails.store(true, Ordering::Release);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    let error = cycle.run().await.expect_err("guest and stop failures");
+    assert!(matches!(
+        error,
+        MeasurementError::WithSecondary { primary, secondary }
+            if matches!(*primary, MeasurementError::Invalid(_))
+                && matches!(*secondary, MeasurementError::Residue(_))
+    ));
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
+}
+
+#[tokio::test]
+async fn measured_cycle_preserves_guest_failure_when_console_capture_fails() {
+    use measurement_harness::{
+        MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
+    };
+
+    let fixture = Fixture::new_with_stream(Some(Failure::MalformedGuestTiming), 0);
+    fixture.console_fails.store(true, Ordering::Release);
+    let capture = Arc::new(Mutex::new(None));
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    )
+    .with_console_capture(capture);
+    let error = cycle.run().await.expect_err("guest and console failures");
+    assert!(matches!(
+        error,
+        MeasurementError::WithSecondary { primary, secondary }
+            if matches!(*primary, MeasurementError::Invalid(_))
+                && matches!(*secondary, MeasurementError::Session(Error::MicroVmFailed {
+                    stage: MicroVmStage::Stream,
+                    ..
+                }))
+    ));
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
+}
+
+#[tokio::test]
 async fn measured_cycle_cleans_payload_after_host_file_mismatch() {
     use measurement_harness::{
         MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
@@ -6364,8 +6438,6 @@ async fn live_microvm_subscription_reaches_ready() {
     let kernel_digest = digest("NGG_MICROVM_BENCH_KERNEL_SHA256");
     let rootfs_digest = digest("NGG_MICROVM_BENCH_ROOTFS_SHA256");
     let manifest_digest = required("NGG_MICROVM_BENCH_MANIFEST_SHA256");
-    let credential =
-        fs::read(required("NGG_MICROVM_BENCH_PROFILE")).expect("live selected profile credential");
     let sidecar = if cfg!(target_os = "linux") {
         Some((
             PathBuf::from(required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
@@ -6437,11 +6509,7 @@ async fn live_microvm_subscription_reaches_ready() {
             artifacts,
             SessionCapacity::new(fixture.scratch_root, limits),
             REVISION,
-        )?
-        .with_selected_cli_profile(SelectedCliProfile::new(
-            "codex".to_owned(),
-            credential.clone(),
-        )?);
+        )?;
         let sql = Arc::new(store::open_app_sql_store(&root_path)?);
         let run_record = AgentRunRecord {
             run: AgentRun {
@@ -6530,7 +6598,10 @@ async fn live_microvm_subscription_reaches_ready() {
             }
         }
     }
-    let record = measurement.expect("live measurement");
+    let record = match measurement {
+        Ok(record) => record,
+        Err(error) => panic!("live measurement: {error}"),
+    };
     fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
     let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.json"));
     let json = serde_json::to_vec_pretty(&record).expect("serialize record");

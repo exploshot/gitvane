@@ -485,7 +485,12 @@ fn read_exact_retry(
             return Err(timeout());
         }
         match read {
-            Ok(0) => return Err(eof_error(deadline)),
+            Ok(0) => {
+                return Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Stream,
+                    reason: MicroVmRefusal::GuestStreamClosed,
+                });
+            }
             Ok(count) => bytes = &mut bytes[count..],
             Err(error)
                 if matches!(
@@ -501,16 +506,6 @@ fn read_exact_retry(
         }
     }
     Ok(())
-}
-
-fn eof_error(deadline: Option<Instant>) -> Error {
-    if deadline
-        .is_some_and(|end| end.saturating_duration_since(Instant::now()) <= TERMINAL_FRAME_DRAIN)
-    {
-        timeout()
-    } else {
-        invalid(MicroVmStage::Stream)
-    }
 }
 
 fn timeout() -> Error {

@@ -125,19 +125,58 @@ binary. On x86_64 Linux, the orchestrator exports it with
 Apple Silicon, `make microvm-measurement-macos-testbin` exports
 `dist/microvm/agents_integration-macos-arm64`; sign it with
 `tools/macos-dev-codesign-runner.sh --sign-only` before running it. Set
-`MICROVM_TEST_BIN` to the appropriate binary and
-run it manually on that host:
+`MICROVM_TEST_BIN` to the appropriate binary and run it manually on that host.
+Stage the manifest, kernel, and base rootfs together in a fresh directory. Set each
+file to mode `0444` and the staging directory to a non-writable mode such as `0555`.
+The original `dist/` files have mode `0644` and cannot be used directly: the
+scratch overlay rejects a base image with any write bit. Do not change `dist/`.
 
 ```sh
-NGG_MICROVM_BENCH_RUN=host-run-01 \
-NGG_MICROVM_BENCH_MANIFEST=/absolute/path/to/manifest.json \
-NGG_MICROVM_BENCH_MANIFEST_SHA256=<64-lowercase-hex> \
-NGG_MICROVM_BENCH_KERNEL=/absolute/path/to/kernel \
-NGG_MICROVM_BENCH_KERNEL_SHA256=<64-lowercase-hex> \
-NGG_MICROVM_BENCH_ROOTFS=/absolute/path/to/rootfs \
-NGG_MICROVM_BENCH_ROOTFS_SHA256=<64-lowercase-hex> \
-MICROVM_TEST_BIN=/absolute/path/to/agents_integration python3 tools/benchmarks/microvm/run_live_tests.py
+SOURCE=/absolute/path/to/dist/guest-images/native/base
+STAGE=$(mktemp -d /absolute/path/to/staging-parent/ngg-microvm.XXXXXX)
+for file in manifest.json kernel rootfs.squashfs; do
+  cp "$SOURCE/$file" "$STAGE/$file"
+  chmod 0444 "$STAGE/$file"
+done
+chmod 0555 "$STAGE"
 ```
+
+The runner checks paths, file and directory modes, and all three SHA-256 values
+before launching the test binary. The lifecycle sample runs `/bin/sh` from the base
+image to produce its first byte; it does not require a CLI profile or optional
+agent layer. The other probes use `/bin/python3` from the base image. An absent
+Codex layer is therefore unrelated to this acceptance run.
+
+```sh
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+export NGG_MICROVM_BENCH_RUN=host-run-01
+export NGG_MICROVM_BENCH_MANIFEST="$STAGE/manifest.json"
+export NGG_MICROVM_BENCH_MANIFEST_SHA256="$(sha "$STAGE/manifest.json")"
+export NGG_MICROVM_BENCH_KERNEL="$STAGE/kernel"
+export NGG_MICROVM_BENCH_KERNEL_SHA256="$(sha "$STAGE/kernel")"
+export NGG_MICROVM_BENCH_ROOTFS="$STAGE/rootfs.squashfs"
+export NGG_MICROVM_BENCH_ROOTFS_SHA256="$(sha "$STAGE/rootfs.squashfs")"
+export MICROVM_TEST_BIN=/absolute/path/to/agents_integration
+export NGG_MICROVM_BENCH_KEEP_DIR=/absolute/path/to/console-and-fixture-output
+python3 tools/benchmarks/microvm/run_live_tests.py
+```
+
+| Variable | Value |
+|---|---|
+| `MICROVM_TEST_BIN` | Absolute executable path to the signed native integration binary. |
+| `NGG_MICROVM_BENCH_RUN` | Unique nonempty record label containing letters, digits, and hyphens. |
+| `NGG_MICROVM_BENCH_MANIFEST` | Absolute path to the staged `0444` manifest. |
+| `NGG_MICROVM_BENCH_MANIFEST_SHA256` | Lowercase SHA-256 of the raw staged manifest bytes. |
+| `NGG_MICROVM_BENCH_KERNEL` | Absolute path to the staged `0444` kernel. |
+| `NGG_MICROVM_BENCH_KERNEL_SHA256` | Lowercase SHA-256 of the staged kernel. |
+| `NGG_MICROVM_BENCH_ROOTFS` | Absolute path to the staged `0444` rootfs SquashFS. |
+| `NGG_MICROVM_BENCH_ROOTFS_SHA256` | Lowercase SHA-256 of the staged rootfs. |
+| `NGG_MICROVM_BENCH_SIDECAR_DIR` | Linux only: absolute sidecar bundle directory. |
+| `NGG_MICROVM_BENCH_SIDECAR_SHA256` | Linux only: lowercase sidecar manifest digest. |
+| `NGG_MICROVM_BENCH_KEEP_DIR` | Optional absolute directory for cycle fixtures and guest console tails, including on failure. |
+
+`NGG_MICROVM_BENCH_PROFILE` is no longer read by the lifecycle test. Remove it
+from older run scripts; the test no longer installs a credential payload.
 
 On Linux, also set `NGG_MICROVM_BENCH_SIDECAR_DIR` and
 `NGG_MICROVM_BENCH_SIDECAR_SHA256` to the absolute bundle directory and its

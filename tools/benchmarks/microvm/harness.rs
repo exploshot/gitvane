@@ -20,6 +20,7 @@ use agents::microvm::session::{
     SessionServices, SessionSpec,
 };
 use agents::microvm::share::WorktreeShare;
+use agents::microvm::task_protocol;
 use agents::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch, WorkerProcessLimits,
     WorkerProcessProfile,
@@ -38,14 +39,18 @@ const P50: usize = 50;
 const P95: usize = 95;
 const P99: usize = 99;
 const MAX_HOST_FIELD_LENGTH: usize = 128;
-const FIRST_OUTPUT_DEADLINE: Duration = Duration::from_secs(30);
 const GUEST_TASK_DEADLINE: Duration = Duration::from_secs(30);
+const FIRST_OUTPUT_HOST_GRACE: Duration = Duration::from_secs(10);
+const FIRST_OUTPUT_DEADLINE: Duration = GUEST_TASK_DEADLINE
+    .saturating_add(task_protocol::FRAME_DRAIN)
+    .saturating_add(FIRST_OUTPUT_HOST_GRACE);
 const GUEST_IO_BYTES: usize = 1024 * 1024;
 const GUEST_IO_MODE: u32 = 0o644;
 const GUEST_IO_CONTENT_BYTE: u8 = b'Z';
 const GUEST_TRUE_PROGRAM: &str = "/bin/true";
 const GUEST_PYTHON_PROGRAM: &str = "/bin/python3";
-const GUEST_FIRST_OUTPUT_SCRIPT: &str = "import sys; sys.stdout.write('x')";
+const GUEST_SHELL_PROGRAM: &str = "/bin/sh";
+const GUEST_FIRST_OUTPUT_SCRIPT: &str = "printf x";
 const GUEST_FIRST_OUTPUT_BYTES: &[u8] = b"x";
 const GUEST_WORKTREE_PATH: &str = "/worktree";
 const GUEST_IO_DIRECTORY_PREFIX: &str = "ngg-microvm-bench-";
@@ -57,7 +62,8 @@ const GUEST_PHASE_FAILED: &str = "guest command phase failed";
 const GUEST_IO_INVALID: &str = "guest VirtioFS sample is incomplete or invalid";
 const HOST_IO_INVALID: &str = "host worktree file differs from guest sample";
 const STOP_GRACE: Duration = Duration::from_secs(5);
-const OUTPUT_WAIT_FAILED: &str = "first guest task output deadline or stream closed";
+const OUTPUT_INVALID: &str = "first guest task output invalid";
+const OUTPUT_EVENT_UNEXPECTED: &str = "unexpected first guest task session event";
 const INVALID_CLOCK: &str = "measurement clock went backwards or overflowed";
 const INVALID_DIGEST: &str = "invalid artifact digest";
 const INVALID_HOST_FACTS: &str = "invalid host facts";
@@ -84,8 +90,33 @@ pub enum MeasurementError {
     Refused(MicroVmRefusal),
     Session(Error),
     GuestExit { command: &'static str, code: i32 },
+    FirstOutput { cause: FirstOutputFailure, console_tail: Option<Vec<u8>> },
     Invalid(&'static str),
     Residue(Vec<TeardownResidue>),
+    WithSecondary { primary: Box<Self>, secondary: Box<Self> },
+}
+
+#[derive(Debug)]
+pub enum FirstOutputFailure {
+    Deadline,
+    Stream(Error),
+}
+
+impl MeasurementError {
+    fn with_console_tail(self, console_tail: Option<Vec<u8>>) -> Self {
+        match self {
+            Self::FirstOutput { cause, .. } => Self::FirstOutput { cause, console_tail },
+            Self::WithSecondary { primary, secondary } => Self::WithSecondary {
+                primary: Box::new((*primary).with_console_tail(console_tail)),
+                secondary,
+            },
+            other => other,
+        }
+    }
+
+    fn with_secondary(self, secondary: Self) -> Self {
+        Self::WithSecondary { primary: Box::new(self), secondary: Box::new(secondary) }
+    }
 }
 
 impl fmt::Display for MeasurementError {
@@ -98,8 +129,25 @@ impl fmt::Display for MeasurementError {
             Self::GuestExit { command, code } => {
                 write!(formatter, "microVM guest command {command} exited with code {code}")
             }
+            Self::FirstOutput { cause, console_tail } => {
+                match cause {
+                    FirstOutputFailure::Deadline => {
+                        formatter.write_str("first guest task output deadline expired")?
+                    }
+                    FirstOutputFailure::Stream(error) => {
+                        write!(formatter, "first guest task stream failed: {error}")?
+                    }
+                }
+                if let Some(bytes) = console_tail {
+                    write!(formatter, "; guest console tail: {}", String::from_utf8_lossy(bytes))?;
+                }
+                Ok(())
+            }
             Self::Invalid(reason) => write!(formatter, "invalid microVM measurement: {reason}"),
             Self::Residue(items) => write!(formatter, "microVM teardown left residue: {items:?}"),
+            Self::WithSecondary { primary, secondary } => {
+                write!(formatter, "{primary}; secondary failure: {secondary}")
+            }
         }
     }
 }
@@ -850,18 +898,32 @@ impl SessionCycle for MicroVmCycle {
                     let first = tokio::time::timeout(
                         FIRST_OUTPUT_DEADLINE,
                         session.run_guest_task(&guest_task(
-                            GUEST_PYTHON_PROGRAM,
+                            GUEST_SHELL_PROGRAM,
                             &["-c", GUEST_FIRST_OUTPUT_SCRIPT],
                         )?),
                     )
-                    .await
-                    .map_err(|_| MeasurementError::Invalid(OUTPUT_WAIT_FAILED))??;
+                    .await;
+                    let first = match first {
+                        Ok(Ok(result)) => result,
+                        Ok(Err(error)) => {
+                            return Err(MeasurementError::FirstOutput {
+                                cause: FirstOutputFailure::Stream(error),
+                                console_tail: None,
+                            });
+                        }
+                        Err(_) => {
+                            return Err(MeasurementError::FirstOutput {
+                                cause: FirstOutputFailure::Deadline,
+                                console_tail: None,
+                            });
+                        }
+                    };
                     let first_output = self.clock.now();
                     if first.exit_code != 0
                         || first.stdout.as_slice() != GUEST_FIRST_OUTPUT_BYTES
                         || !first.stderr.is_empty()
                     {
-                        return Err(MeasurementError::Invalid(OUTPUT_WAIT_FAILED));
+                        return Err(MeasurementError::Invalid(OUTPUT_INVALID));
                     }
                     while let Ok(event) = events.try_recv() {
                         if matches!(
@@ -872,7 +934,7 @@ impl SessionCycle for MicroVmCycle {
                                 | SessionEvent::OutputFrameLimitExceeded { .. }
                                 | SessionEvent::Exited { .. }
                         ) {
-                            return Err(MeasurementError::Invalid(OUTPUT_WAIT_FAILED));
+                            return Err(MeasurementError::Invalid(OUTPUT_EVENT_UNEXPECTED));
                         }
                     }
                     let true_result =
@@ -935,16 +997,20 @@ impl SessionCycle for MicroVmCycle {
                     match guest_phase {
                         Ok(sample) => sample,
                         Err(error) => {
-                            let report = session.stop(STOP_GRACE).await?;
-                            if !report.residue.is_empty()
-                                || !report.guest_stopped
-                                || !report.sidecars_reaped
-                                || !report.mounts_released
-                                || !report.overlay_removed
-                            {
-                                return Err(MeasurementError::Residue(report.residue));
-                            }
-                            return Err(error);
+                            let cleanup = session.stop(STOP_GRACE).await;
+                            return Err(match cleanup {
+                                Ok(report)
+                                    if !report.residue.is_empty()
+                                        || !report.guest_stopped
+                                        || !report.sidecars_reaped
+                                        || !report.mounts_released
+                                        || !report.overlay_removed =>
+                                {
+                                    error.with_secondary(MeasurementError::Residue(report.residue))
+                                }
+                                Ok(_) => error,
+                                Err(secondary) => error.with_secondary(secondary.into()),
+                            });
                         }
                     };
                 let stop_started = self.clock.now();
@@ -985,19 +1051,42 @@ impl SessionCycle for MicroVmCycle {
                 })
             }
             .await;
-            if let Some(capture) = &self.console_capture {
+            let capture_result = (|| -> MeasurementResult<Option<Vec<u8>>> {
+                let Some(capture) = &self.console_capture else {
+                    return Ok(None);
+                };
                 let launched = self
                     .launched
                     .lock()
                     .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
                     .clone();
-                if let Some(backend) = launched {
-                    *capture.lock().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))? =
-                        backend.console_tail()?;
+                let Some(backend) = launched else {
+                    return Ok(None);
+                };
+                let console_tail = backend.console_tail().map_err(MeasurementError::from)?;
+                *capture.lock().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))? =
+                    console_tail.clone();
+                Ok(console_tail)
+            })();
+            let close_result =
+                payload_dir.close().map_err(|_| MeasurementError::Invalid(HOST_IO_INVALID));
+            match outcome {
+                Ok(sample) => {
+                    capture_result?;
+                    close_result?;
+                    Ok(sample)
+                }
+                Err(error) => {
+                    let mut primary = match capture_result {
+                        Ok(console_tail) => error.with_console_tail(console_tail),
+                        Err(secondary) => error.with_secondary(secondary),
+                    };
+                    if let Err(secondary) = close_result {
+                        primary = primary.with_secondary(secondary);
+                    }
+                    Err(primary)
                 }
             }
-            payload_dir.close().map_err(|_| MeasurementError::Invalid(HOST_IO_INVALID))?;
-            outcome
         })
     }
 }

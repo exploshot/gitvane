@@ -97,6 +97,21 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeDefined()
     expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
   })
+  it('reports an absent resource bundle status and requires a fresh preview', async () => {
+    const incomplete = { ...REQUEST }
+    delete incomplete.resourceBundleStatus
+    commands.prepareRemoteDeploymentConsent.mockResolvedValueOnce({ status: 'ok', data: incomplete })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    expect(useMessagesStore().items.map(item => item.text)).toContain(REMOTE_CONSENT_COPY.missingResourceBundleStatus)
+    expect(wrapper.find('[data-ui="remote-consent.contained-availability"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="remote-consent.retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.contained-availability"]').text()).toBe(REMOTE_CONSENT_COPY.containedAvailable)
+    expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeUndefined()
+    expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
+  })
   it('labels contained tasks unavailable when a host has no guest bundle while allowing daemon approval', async () => {
     commands.prepareRemoteDeploymentConsent.mockResolvedValue({
       status: 'ok', data: { ...REQUEST, resources: [], resourceBundleStatus: 'missing' },

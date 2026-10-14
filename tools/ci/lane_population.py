@@ -30,14 +30,14 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 333),
     'gitvane-core': ('issue_tracker_origin', 30),
     'store': ('store_integration', 1011),
-    'ngg': ('ngg_integration', 625),
+    'ngg': ('ngg_integration', 627),
     'providers': ('providers_integration', 937),
     'shared-errors': ('shared_errors_integration', 30),
     'shared-types': ('shared_types_integration', 443),
     'workspace-runtime': ('workspace_runtime_integration', 1123),
     'gitvane-cli': ('gitvane_cli_integration', 1319),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 317, 'git-engine': 2218, 'ngg': 624, 'shared-types': 444, 'workspace-runtime': 1130, 'gitvane-cli': 1321}
+MACOS_CONSOLIDATED_TESTS = {'agents': 317, 'git-engine': 2218, 'ngg': 626, 'shared-types': 444, 'workspace-runtime': 1130, 'gitvane-cli': 1321}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1151}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -78,7 +78,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': '80d99306222a63b68d46b0ea7ac21aa81f925bf650e0554f3cad015583775572',
     'agents': '6bff52933f3060c0c0b12808ffc7e8cc0aa8a3783bb9c7ea357e1036f5c34b30',
-    'ngg': '0e1f6088de92261f5034cff02c683f7425c6679b792c56f9151cb1a40e34b7f7',
+    'ngg': 'bef747fa1710b5961340a19d9827cd3853a75f090390a40ee5341b53fafa3f92',
     'gitvane-core': '899848e23208343b8cb3057f7d21f5467a55e551ff03ca8b314286c684e81329',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
@@ -104,7 +104,7 @@ EXPECTED_NAME_DIGESTS = {
 MACOS_NAME_DIGESTS = {
     'agents': 'ec2efc1d3ee5f94e9b3574ae17ba64057b5054cf8bd39083de0ddc30ead5b83e',
     'git-engine': '70126905f75eb870b5a380e82e3eee7c7377a5e304de3bbd110323971d26ba71',
-    'ngg': 'cceb0363ff6e1c4aae385b173d967ab655d22ceaba46207ca5663e5b068d0d6c',
+    'ngg': '31497a5cce771cac61bead12489d1a4602256a99501586981aadad87d64241b6',
     'shared-types': '59bebe6d7ae9cd6b28edc97afe1ddcf98cc426270e70a60384730a21c9bbcee9',
     'workspace-runtime': '3f57671d678747060a4a5834a0954712d1a45a55a5c32d63466884469c978c16',
     'workspace-runtime+lease-test-support': '0def273d8979aa1a62a892cd9b6661908e5ea4d2dcb6760ded80b593644c127c',

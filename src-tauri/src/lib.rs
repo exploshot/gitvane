@@ -32,6 +32,7 @@ pub mod remote_consent;
 pub mod repository_insights_commands;
 pub mod repository_provider_link_commands;
 pub mod repository_watch;
+pub mod retention_task;
 pub mod review_analysis_commands;
 pub mod review_draft_commands;
 pub mod review_mark_commands;

@@ -11,7 +11,7 @@ use shared_types::{
     MAX_REVIEW_NODE_EXPANSION_BATCH, REVIEW_ANALYSIS_SCHEMA_VERSION, ReviewAnalysis,
     ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
     ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewDensity, ReviewFile, ReviewNodeId,
-    ReviewStackSummary, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    ReviewStack, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
     SetReviewNodesExpandedRequest,
 };
 
@@ -1270,18 +1270,8 @@ fn partition_manifest(
         return Err(invalid("review analysis stacks do not partition the file inventory"));
     }
     let stack_ids = analysis.stacks.iter().map(|stack| stack.id.clone()).collect::<Vec<_>>();
-    let stack_summaries = analysis
-        .stacks
-        .iter()
-        .map(|stack| {
-            Ok(ReviewStackSummary {
-                id: stack.id.clone(),
-                title: stack.title.clone(),
-                file_count: u32::try_from(stack.file_ids.len())
-                    .map_err(|_| invalid("review stack file count is unrepresentable"))?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let stack_summaries =
+        analysis.stacks.iter().map(ReviewStack::summary).collect::<Result<Vec<_>>>()?;
     let manifest = ReviewAnalysisManifest {
         schema_version: analysis.schema_version.clone(),
         generation: generation.to_owned(),

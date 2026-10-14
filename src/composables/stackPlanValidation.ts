@@ -3,8 +3,6 @@ import type { ForeignStackTool, Stack, StackBackupRestore, StackCheckoutRefresh,
 import { STACK_RESTORE_POINT_REFUSAL_COPY } from '@/constants/stacks';
 
 
-export const REF_HEADS_PREFIX = 'refs/heads/'
-
 export function isOidString(value: unknown): value is string {
   return typeof value === 'string'
 }
@@ -297,4 +295,3 @@ export function isStackImportPreview(value: unknown): value is StackImportPrevie
     Array.isArray(value.unimportable) && Array.isArray(value.membershipChoices) &&
     Array.isArray(value.bindingHints) && Array.isArray(value.frozenBranches)
 }
-

@@ -1,4 +1,4 @@
-import { defineStore, type Pinia } from 'pinia'
+import { defineStore } from 'pinia'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
@@ -37,15 +37,7 @@ function failureIdentity(input: MessageInput): MessageIdentity {
     input.failure.repository ?? null, text]) }
 }
 
-const messageToasts = new WeakMap<object, ReturnType<typeof useToastStore>>()
-
-function ownedToasts(store: object): ReturnType<typeof useToastStore> {
-  const toasts = messageToasts.get(store)
-  if (toasts === undefined) throw new Error('Message store has no toast owner')
-  return toasts
-}
-
-const createMessagesStore = defineStore('messages', {
+export const useMessagesStore = defineStore('messages', {
   state: () => ({ items: [] as Message[], sequence: 0, credentialStoreReported: false, credentialStoreReportedAccounts: [] as string[] }),
   getters: {
     unread: state => ({
@@ -92,7 +84,7 @@ const createMessagesStore = defineStore('messages', {
           const toast = { key: previous.key, kind: input.severity === 'info' ? 'success' as const : input.severity,
             message: `${input.text} (${MESSAGE_COPY.repeated(previous.count)})`, details: input.detail, action: previous.action,
             journaled: true }
-          const toasts = ownedToasts(this)
+          const toasts = useToastStore()
           if (toasts.items.some(item => item.key === previous.key)) toasts.update(toast)
           else toasts.show(toast)
         }
@@ -100,7 +92,7 @@ const createMessagesStore = defineStore('messages', {
       }
       const id = ++this.sequence
       this.items = [...this.items, { ...input, key, identity, id, count: 1, timestamp, read: false, busy: false }].slice(-MESSAGE_LIMIT)
-      if (options.toast !== false) ownedToasts(this).show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
+      if (options.toast !== false) useToastStore().show({ key, kind: input.severity === 'info' ? 'success' : input.severity,
         message: input.text, details: input.detail, action: input.action, journaled: true })
       return id
     },
@@ -121,9 +113,3 @@ const createMessagesStore = defineStore('messages', {
     },
   },
 })
-
-export function useMessagesStore(pinia?: Pinia) {
-  const store = createMessagesStore(pinia)
-  messageToasts.set(store, useToastStore(pinia))
-  return store
-}

@@ -1253,9 +1253,9 @@ describe('review analysis store', () => {
     const selected = store.selectAnchor(anchor(), 'runtime')
     await flushPromises()
     const tasks = useBackgroundTasksStore()
-    const running = tasks.running.filter(task => task.kind === 'review-file-diff')
-    expect(running.length).toBe(1)
-    expect(running[0]).toMatchObject({ subject: 'runtime', revealed: true })
+    const active = [...tasks.running, ...tasks.queued].filter(task => task.kind === 'review-file-diff')
+    expect(active.length).toBe(1)
+    expect(active[0]).toMatchObject({ subject: 'runtime', revealed: true })
     finishDiff(ok(null))
     await selected
     const failures = tasks.failures.filter(task => task.kind === 'review-file-diff')
@@ -1270,7 +1270,6 @@ describe('review analysis store', () => {
     expect(messages).toHaveLength(1)
     expect(messages[0]?.failure?.kind).toBe('review-analysis')
     expect(messages[0]?.text).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
-    expect(useToastStore().items.filter(item => item.message === REVIEW_ANALYSIS_COPY.anchorDiffMissing)).toHaveLength(1)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
   })
 

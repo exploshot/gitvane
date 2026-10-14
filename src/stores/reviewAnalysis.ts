@@ -626,8 +626,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const message = failure?.message ?? record.pageErrors[failedPages[0]!]
       if (message === undefined) return
       const detail = failure?.details ?? record.pageErrorDetails[failedPages[0]!]
-      if (toast?.message === message && toast.details === detail
-        && useMessagesStore().items.some(item => item.key === activeToastKey)) return
+      if (toast?.message === message && toast.details === detail) return
       const generation = this.requestGeneration
       let toastId: number | null = null
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
@@ -1560,23 +1559,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const current = (): boolean => generation === this.diffGeneration && this.activeScopeKey === scopeKey
         && this.selectedDiffTaskId === taskId
       const failTask = (message: string, code?: string): void => {
-        const retry = {
+        tasks.fail(taskId, message, {
           available: () => this.activeScopeKey === scopeKey && this.diffGeneration === generation,
           run: () => { void this.selectAnchor(anchor, fileId) },
-        }
-        const messageKey = record.review === null ? `review-file-diff:${scopeKey}:${fileId}` : failureToastKey(record.review)
-        if (!useMessagesStore().items.some(item => item.key === messageKey)) {
-          useMessagesStore().add({
-            key: messageKey,
-            identity: { kind: 'review-analysis', subject: JSON.stringify([scopeKey, fileId]) },
-            failure: { kind: 'review-analysis', code, provider: record.review?.connectionId,
-              repository: record.review?.fullPath },
-            severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: message,
-            action: { label: REVIEW_ANALYSIS_COPY.retry, disabled: () => !retry.available(),
-              run: async () => { retry.run() } },
-          })
-        }
-        tasks.fail(taskId, message, retry, false, code)
+        }, !this.reviewViewMounted || reportableFailure(record) === undefined, code)
       }
       if (anchor.baseOid !== scope.baseOid || anchor.headOid !== scope.headOid) {
         const reason = new ReviewAnalysisLocalError('anchorScopeMismatch')

@@ -18,6 +18,7 @@ const commands = vi.hoisted(() => ({
   pruneGuestLayers: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/utils/jobId', async importOriginal => await importOriginal())
 
 const statuses = [
   { name: 'base', installed: true, corrupt: false, fetching: false, sha256: 'a', bytes: 12,

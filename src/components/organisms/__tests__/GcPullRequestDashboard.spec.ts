@@ -225,7 +225,7 @@ describe('GcPullRequestDashboard', () => {
   })
 
   it('keeps fresh, stale and offline details in the Sync tooltip without a standalone line', async () => {
-    const oneHourAgo = Math.floor(Date.now() / 1000) - 3_600
+    const oneHourAgo = Math.floor(Date.now() / MILLISECONDS_PER_SECOND) - 3_600
     api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: oneHourAgo } }))
     const { wrapper, store } = mountDashboard(null, true)
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))

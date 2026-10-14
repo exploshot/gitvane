@@ -6,7 +6,7 @@ import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'

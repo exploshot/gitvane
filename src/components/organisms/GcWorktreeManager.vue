@@ -7,7 +7,7 @@ import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'

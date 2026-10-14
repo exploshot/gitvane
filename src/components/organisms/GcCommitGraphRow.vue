@@ -7,7 +7,7 @@ import { getActivePinia } from 'pinia'
 
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcGraphRefMenu from '@/components/molecules/GcGraphRefMenu.vue'

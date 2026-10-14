@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use git2::{
     Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
     Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
-    TreeWalkMode, TreeWalkResult,
+    TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
@@ -30,12 +30,12 @@ use crate::repository::{git_err, open_repository, repository_directory_error};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
 use crate::submodules::limits::{
-    CANCEL_CHECK_INTERVAL, GITLINK_MODE, MAX_GITFILE_BYTES, MAX_HEAD_TREE_DEPTH,
-    MAX_HEAD_TREE_ENTRIES, MAX_INDEX_ENTRIES_SCANNED, MAX_SUBMODULE_ENTRIES,
-    MAX_SUBMODULE_PATH_BYTES, MAX_SUBMODULE_PATH_DEPTH,
+    CANCEL_CHECK_INTERVAL, GITLINK_MODE, MAX_GITFILE_BYTES, MAX_HEAD_TREE_ENTRIES,
+    MAX_INDEX_ENTRIES_SCANNED, MAX_SUBMODULE_ENTRIES, MAX_SUBMODULE_PATH_BYTES,
+    MAX_SUBMODULE_PATH_DEPTH,
 };
 use crate::submodules::metadata::{
-    Head, IndexRead, MAX_TOTAL_TREE_BYTES, read_head, read_index, tree_size,
+    Head, IndexRead, TreeDepthPolicy, read_head, read_index, tree_size, walk_bounded_tree,
 };
 use crate::submodules::safe_read::{
     BoundedRead, Located, OpenMode, PATH_SEPARATOR, Resolver, read_bounded, safe_components,
@@ -1228,65 +1228,33 @@ fn collect_head_gitlinks(
     gitlinks: &mut BTreeMap<String, Oid>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    let mut visited = 0usize;
-    let mut bytes = 0usize;
     let mut overflowed = false;
-    let mut aborted_for_budget = false;
-    let mut failure = None;
-    let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-        visited += 1;
-        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
-            && let Err(error) = checkpoint()
-        {
-            failure = Some(error);
-            return TreeWalkResult::Abort;
-        }
-        if visited > MAX_HEAD_TREE_ENTRIES || gitlinks.len() >= MAX_SUBMODULE_ENTRIES {
-            overflowed = true;
-            aborted_for_budget = true;
-            return TreeWalkResult::Abort;
-        }
-        if root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH {
-            overflowed = true;
-            return TreeWalkResult::Skip;
-        }
-        if entry.kind() == Some(ObjectType::Tree) {
-            match tree_size(repository, entry.id()) {
-                Ok(Some(size)) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => {
-                    bytes += size;
-                }
-                Ok(Some(_)) | Ok(None) => {
-                    overflowed = true;
-                    return TreeWalkResult::Skip;
-                }
-                Err(error) => {
-                    failure = Some(error);
-                    return TreeWalkResult::Abort;
-                }
+    let collected = Cell::new(gitlinks.len());
+    let complete = walk_bounded_tree(
+        repository,
+        tree,
+        MAX_HEAD_TREE_ENTRIES,
+        TreeDepthPolicy::Skip,
+        checkpoint,
+        || collected.get() >= MAX_SUBMODULE_ENTRIES,
+        |root, entry| {
+            if entry.filemode() != GITLINK_MODE {
+                return Ok(TreeWalkResult::Ok);
             }
-        }
-        if entry.filemode() != GITLINK_MODE {
-            return TreeWalkResult::Ok;
-        }
-        let Ok(name) = std::str::from_utf8(entry.name_bytes()) else {
-            overflowed = true;
-            return TreeWalkResult::Ok;
-        };
-        if let Some(path) = normalized_path(&format!("{root}{name}")) {
-            gitlinks.insert(path, entry.id());
-        } else {
-            overflowed = true;
-        }
-        TreeWalkResult::Ok
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if aborted_for_budget {
-        return Ok(false);
-    }
-    walked.map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
-    Ok(!overflowed)
+            let Ok(name) = std::str::from_utf8(entry.name_bytes()) else {
+                overflowed = true;
+                return Ok(TreeWalkResult::Ok);
+            };
+            if let Some(path) = normalized_path(&format!("{root}{name}")) {
+                gitlinks.insert(path, entry.id());
+                collected.set(gitlinks.len());
+            } else {
+                overflowed = true;
+            }
+            Ok(TreeWalkResult::Ok)
+        },
+    )?;
+    Ok(complete && !overflowed)
 }
 
 fn collect_index_gitlinks(

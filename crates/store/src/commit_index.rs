@@ -1165,6 +1165,53 @@ pub fn commit_index_layout_is_complete(
             }
         }
     }
+    for record in rows
+        .range((repository_key.as_slice(), 0)..=(repository_key.as_slice(), u64::MAX))
+        .map_err(failure)?
+    {
+        let (row_key, _) = record.map_err(failure)?;
+        if layouts.get(row_key.value()).map_err(failure)?.is_none() {
+            return Ok(false);
+        }
+    }
+    let coverage = read.open_table(PIN_COVERAGE).map_err(failure)?;
+    let pinned_layouts = read.open_table(PIN_LAYOUT).map_err(failure)?;
+    let empty: [u8; 0] = [];
+    let max_pin = [u8::MAX; PIN_KEY_BYTES];
+    let max_pin_row = [u8::MAX; PIN_ROW_KEY_BYTES];
+    let mut pinned_rows = pinned_layouts
+        .range(
+            (repository_key.as_slice(), empty.as_slice())
+                ..=(repository_key.as_slice(), max_pin_row.as_slice()),
+        )
+        .map_err(failure)?;
+    for record in coverage
+        .range(
+            (repository_key.as_slice(), empty.as_slice())
+                ..=(repository_key.as_slice(), max_pin.as_slice()),
+        )
+        .map_err(failure)?
+    {
+        let (coverage_key, covered) = record.map_err(failure)?;
+        let pin_bytes = coverage_key.value().1;
+        if pin_bytes.len() != PIN_KEY_BYTES {
+            return Ok(false);
+        }
+        let mut pin = [0; PIN_KEY_BYTES];
+        pin.copy_from_slice(pin_bytes);
+        for ordinal in 0..covered.value() {
+            let Some((row_key, _)) = pinned_rows.next().transpose().map_err(failure)? else {
+                return Ok(false);
+            };
+            if row_key.value() != (repository_key.as_slice(), pin_row_key(&pin, ordinal).as_slice())
+            {
+                return Ok(false);
+            }
+        }
+    }
+    if pinned_rows.next().transpose().map_err(failure)?.is_some() {
+        return Ok(false);
+    }
     Ok(true)
 }
 

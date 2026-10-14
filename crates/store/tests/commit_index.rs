@@ -158,6 +158,153 @@ fn missing_indexed_layout_invalidates_and_rebuilds_cache_namespace() {
     assert_eq!(range.nodes.len(), nodes.len());
 }
 
+#[test]
+fn missing_stale_tail_layout_invalidates_before_cleanup() {
+    use redb::{ReadableTableMetadata, TableDefinition};
+    use sha2::{Digest, Sha256};
+
+    let db = store::open_in_memory().expect("store");
+    let original = (1..=3).map(node).collect::<Vec<_>>();
+    assert!(original.len() > 1);
+    begin_commit_index(&db, "repo", "original").expect("begin original");
+    append_indexed_commits(&db, "repo", "original", 0, &original).expect("append original");
+    finish_commit_index(&db, "repo", "original").expect("finish original");
+    begin_commit_index(&db, "repo", "shorter").expect("begin shorter");
+    append_indexed_commits(&db, "repo", "shorter", 0, &original[..1]).expect("append shorter");
+    finish_commit_index(&db, "repo", "shorter").expect("finish shorter");
+    let origin = store::get_commit_index_row_origin(&db, "repo")
+        .expect("row origin")
+        .expect("stored origin");
+    let repository = Sha256::digest(b"repo");
+    let physical_rows = {
+        let read = db.begin_read().expect("read");
+        let table = read
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
+            .expect("rows");
+        table.len().expect("row population")
+    };
+    assert!(physical_rows > 1);
+    let write = db.begin_write().expect("write");
+    {
+        let mut table = write
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v2"))
+            .expect("layouts");
+        assert!(table.remove((&repository[..], origin + 2)).expect("remove tail").is_some());
+    }
+    write.commit().expect("commit corruption");
+    assert!(store::cleanup_commit_index_batch(&db, "repo", "shorter").is_err());
+    assert!(
+        !store::commit_index_layout_is_complete(&db, "repo", "shorter")
+            .expect("detect stale tail layout")
+    );
+    store::invalidate_commit_index(&db, "repo", "shorter").expect("invalidate cache");
+    assert!(get_commit_index_status(&db, "repo").expect("status").is_none());
+    begin_commit_index(&db, "repo", "shorter").expect("retry same snapshot");
+    append_indexed_commits(&db, "repo", "shorter", 0, &original[..1]).expect("rebuild rows");
+    finish_commit_index(&db, "repo", "shorter").expect("finish rebuild");
+    assert!(store::commit_index_layout_is_complete(&db, "repo", "shorter").expect("rebuilt"));
+    assert_eq!(get_commit_range(&db, "repo", "shorter", 0, 1).expect("range").nodes.len(), 1);
+}
+
+fn persisted_pin_key(snapshot: &str, pin: &str) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+
+    let mut key = Sha256::digest(snapshot.as_bytes()).to_vec();
+    key.extend_from_slice(&Sha256::digest(pin.as_bytes()));
+    key
+}
+
+#[test]
+fn missing_covered_pinned_row_invalidates_and_rebuilds_same_snapshot() {
+    use redb::TableDefinition;
+    use sha2::{Digest, Sha256};
+
+    let db = store::open_in_memory().expect("store");
+    let nodes = (1..=3).map(node).collect::<Vec<_>>();
+    assert!(nodes.len() > 1);
+    let pin = &nodes[0].sha;
+    begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish");
+    store::append_pinned_layout(&db, "repo", "snapshot", pin, 0, &layouts(&nodes), &[])
+        .expect("pin");
+    let coverage =
+        store::get_pinned_layout_coverage(&db, "repo", "snapshot", pin).expect("coverage");
+    assert_eq!(coverage, nodes.len() as u64);
+    let mut pin_row = persisted_pin_key("snapshot", pin);
+    pin_row.extend_from_slice(&1_u64.to_be_bytes());
+    let repository = Sha256::digest(b"repo");
+    let write = db.begin_write().expect("write");
+    {
+        let mut table = write
+            .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v2"))
+            .expect("pinned rows");
+        assert!(table.remove((&repository[..], pin_row.as_slice())).expect("remove pin").is_some());
+    }
+    write.commit().expect("commit corruption");
+    assert!(store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 3, pin).is_err());
+    assert!(
+        !store::commit_index_layout_is_complete(&db, "repo", "snapshot")
+            .expect("detect covered gap")
+    );
+    store::invalidate_commit_index(&db, "repo", "snapshot").expect("invalidate cache");
+    assert!(get_commit_index_status(&db, "repo").expect("status").is_none());
+    begin_commit_index(&db, "repo", "snapshot").expect("retry same snapshot");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("rebuild rows");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish rebuild");
+    store::append_pinned_layout(&db, "repo", "snapshot", pin, 0, &layouts(&nodes), &[])
+        .expect("rebuild pin");
+    let range = store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 3, pin)
+        .expect("rebuilt pinned range");
+    assert_eq!(range.nodes.len(), nodes.len());
+    assert_eq!(range.layout.len(), nodes.len());
+    assert!(!range.layout_pending);
+}
+
+#[test]
+fn pinned_rows_without_coverage_invalidate_cache_namespace() {
+    use redb::{ReadableTableMetadata, TableDefinition};
+    use sha2::{Digest, Sha256};
+
+    let db = store::open_in_memory().expect("store");
+    let nodes = (1..=2).map(node).collect::<Vec<_>>();
+    assert!(nodes.len() > 1);
+    let pin = &nodes[0].sha;
+    begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish");
+    store::append_pinned_layout(&db, "repo", "snapshot", pin, 0, &layouts(&nodes), &[])
+        .expect("pin");
+    let repository = Sha256::digest(b"repo");
+    let pin_key = persisted_pin_key("snapshot", pin);
+    let write = db.begin_write().expect("write");
+    {
+        let mut table = write
+            .open_table(TableDefinition::<(&[u8], &[u8]), u64>::new("commit_index_pin_coverage_v2"))
+            .expect("coverage");
+        assert!(table.remove((&repository[..], pin_key.as_slice())).expect("remove").is_some());
+    }
+    write.commit().expect("commit corruption");
+    let pinned_rows = {
+        let read = db.begin_read().expect("read");
+        let table = read
+            .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v2"))
+            .expect("pin rows");
+        table.len().expect("pin population")
+    };
+    assert!(pinned_rows > 0);
+    assert!(
+        !store::commit_index_layout_is_complete(&db, "repo", "snapshot")
+            .expect("detect missing coverage")
+    );
+    store::invalidate_commit_index(&db, "repo", "snapshot").expect("invalidate cache");
+    assert!(get_commit_index_status(&db, "repo").expect("status").is_none());
+    begin_commit_index(&db, "repo", "snapshot").expect("retry same snapshot");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("rebuild rows");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish rebuild");
+    assert!(store::commit_index_layout_is_complete(&db, "repo", "snapshot").expect("rebuilt"));
+}
+
 fn seed_complete_history(db: &store::StoreHandle, snapshot: &str, nodes: &[CommitNode]) {
     use shared_types::repository_insights::ActivityCommit;
 

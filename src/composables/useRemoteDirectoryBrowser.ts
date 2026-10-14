@@ -1,10 +1,11 @@
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 
 import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_SCHEMA_VERSION } from '@/constants/remoteConnect'
 import { commands } from '@/api/ipcCommands'
 import type { IpcErrorCode, RemoteDirectoryListing, RemoteDirectoryRequest } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useBackgroundTaskHandle } from '@/composables/useBackgroundTaskHandle'
 
 export interface RemoteHostCoordinates {
   host: string
@@ -26,10 +27,10 @@ export function useRemoteDirectoryBrowser() {
   const errorMessage = ref<string | null>(null)
   const errorCode = ref<IpcErrorCode | null>(null)
   const backgroundTasks = useBackgroundTasksStore()
+  const backgroundTask = useBackgroundTaskHandle()
 
   const cache = new Map<string, RemoteDirectoryListing>()
   let requestSequence = 0
-
   function cacheListing(key: string, value: RemoteDirectoryListing): void {
     cache.delete(key)
     cache.set(key, value)
@@ -41,6 +42,7 @@ export function useRemoteDirectoryBrowser() {
 
   function reset(): void {
     requestSequence += 1
+    backgroundTask.abandon()
     listing.value = null
     state.value = 'idle'
     errorMessage.value = null
@@ -53,6 +55,7 @@ export function useRemoteDirectoryBrowser() {
     options: { forceRefresh?: boolean } = {},
   ): Promise<void> {
     const sequence = ++requestSequence
+    backgroundTask.abandon()
     const key = cacheKey(coordinates, path)
     const cached = cache.get(key)
     if (cached !== undefined && options.forceRefresh !== true) {
@@ -75,6 +78,8 @@ export function useRemoteDirectoryBrowser() {
       port: coordinates.port,
       path,
     }
+    const currentTaskId = backgroundTask.begin({ phase: 'running', kind: 'component-progress',
+      subject: REMOTE_CONNECT_COPY.pickerTask, identityKey: key })
     let result: Awaited<ReturnType<typeof commands.listRemoteDirectory>>
     try {
       result = await commands.listRemoteDirectory(request)
@@ -84,8 +89,7 @@ export function useRemoteDirectoryBrowser() {
       state.value = 'error'
       errorMessage.value = failure.message
       errorCode.value = failure.code
-      backgroundTasks.recordFailure({ kind: 'component-progress', subject: REMOTE_CONNECT_COPY.pickerFailureFallback,
-        identityKey: key }, failure.message, null)
+      backgroundTask.fail(currentTaskId, failure.message, null)
       return
     }
     if (sequence !== requestSequence) return
@@ -93,17 +97,19 @@ export function useRemoteDirectoryBrowser() {
       state.value = 'error'
       errorMessage.value = result.error.message
       errorCode.value = result.error.code
-      backgroundTasks.recordFailure({ kind: 'component-progress', subject: REMOTE_CONNECT_COPY.pickerFailureFallback,
-        identityKey: key }, result.error.message, null)
+      backgroundTask.fail(currentTaskId, result.error.message, null)
       return
     }
     cacheListing(key, result.data)
     cacheListing(cacheKey(coordinates, result.data.path), result.data)
     listing.value = result.data
     state.value = 'loaded'
+    backgroundTask.settle(currentTaskId)
     if (result.data.truncated) backgroundTasks.warn({ kind: 'component-progress',
       subject: REMOTE_CONNECT_COPY.pickerFailureFallback, identityKey: key }, REMOTE_CONNECT_COPY.pickerTruncated)
   }
+
+  onScopeDispose(backgroundTask.abandon)
 
   return { state, listing, errorMessage, errorCode, list, reset }
 }

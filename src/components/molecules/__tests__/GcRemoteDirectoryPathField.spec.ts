@@ -38,6 +38,18 @@ function ok(path: string, entries: Array<{ name: string, kind: 'directory' | 'fi
 }
 
 describe('GcRemoteDirectoryPathField browsing', () => {
+  it('gates directory results while a listing is pending', async () => {
+    mockCommands.listRemoteDirectory.mockReturnValue(new Promise(() => {}))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="remote-connect.directory-loading"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.directory-list"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="remote-connect.directory-empty"]').exists()).toBe(false)
+    expect((wrapper.get('[data-ui="remote-connect.directory-up"]').element as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('starts at ~, lists directories only, and hides files and symlinks', async () => {
     mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
       { name: 'project', kind: 'directory', isGitRepository: false },

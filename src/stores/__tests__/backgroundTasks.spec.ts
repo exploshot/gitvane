@@ -1,11 +1,13 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, ref } from 'vue'
 
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { supersededJob } from '@/utils/jobSupersession'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 
 const REPO = '/repo'
 const getJobProgress = vi.hoisted(() => vi.fn())
@@ -22,6 +24,22 @@ afterEach(() => {
 })
 
 describe('background tasks store', () => {
+  it('supersedes an active status task when its identity changes', () => {
+    const busy = ref(true)
+    const identityKey = ref('history:/repo:file.txt:revision')
+    const scope = effectScope()
+    scope.run(() => useBackgroundStatusTask({ kind: 'component-progress', active: () => busy.value,
+      repoPath: () => REPO, subject: () => 'Loading file history', identityKey: () => identityKey.value }))
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(1)
+    identityKey.value = 'blame:/repo:file.txt:revision'
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.identityKey).toBe(identityKey.value)
+    busy.value = false
+    expect(tasks.tasks).toHaveLength(0)
+    scope.stop()
+  })
+
   it('publishes a vanished-worktree task failure to the message centre', () => {
     const tasks = useBackgroundTasksStore()
     const id = tasks.begin({ kind: 'component-progress', repoPath: REPO })

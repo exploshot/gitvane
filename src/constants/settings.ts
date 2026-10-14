@@ -397,7 +397,6 @@ export const MODEL_PROVIDER_COPY = {
   laneLocal: 'Local',
   markClaude: 'CC',
   markCodex: 'CX',
-  laneLoading: 'Loading accounts…',
   changeFailed: 'Could not change this account. Refresh and try again.',
   invalidChange: 'This change was refused. Refresh accounts and check for active work before retrying.',
   invalidConcurrency: 'Concurrency must be a positive whole number.',

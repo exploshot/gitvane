@@ -89,6 +89,30 @@ describe('GcSettingsModelProviders', () => {
     expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(2)
   })
 
+  it('tracks model-provider loading and failures only in Background jobs', async () => {
+    let resolveSnapshot!: (value: unknown) => void
+    commands.getModelProviderSnapshot.mockReturnValueOnce(new Promise(resolve => { resolveSnapshot = resolve }))
+    const wrapper = panel()
+    await flushPromises()
+    const listingTasks = () => useBackgroundTasksStore().tasks.filter(task =>
+      task.kind === 'component-progress' && task.subject === copy.load)
+    expect(listingTasks()).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(copy.load)
+
+    resolveSnapshot({ status: 'ok', data: snapshot })
+    await flushPromises()
+    expect(listingTasks()).toHaveLength(0)
+
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({
+      status: 'error', error: { code: 'store', message: 'private detail' },
+    })
+    event.callback?.({ payload: { replay: { events: [{}] } } })
+    await flushPromises()
+    expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(true)
+    expect(wrapper.text()).not.toContain(copy.loadFailed)
+    expect(wrapper.text()).not.toContain('private detail')
+  })
+
   it('shows two equal connect tiles and a single connected account list', async () => {
     const second = { ...account, id: 'account-2', lane: 'apiKey', label: 'API account' }
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: { ...snapshot, accounts: [account, second] } })
@@ -126,7 +150,15 @@ describe('GcSettingsModelProviders', () => {
     await flushPromises()
     expect(wrapper.findAll('[data-model-provider-account]')).toHaveLength(0)
     expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(true)
+    expect(useBackgroundTasksStore().failures.some(item => item.message === copy.loadFailed)).toBe(true)
+    expect(wrapper.text()).not.toContain(copy.loadFailed)
     expect(wrapper.text()).not.toContain('private detail')
+    expect(wrapper.get('[data-model-provider-refresh]').text()).toBe(copy.retry)
+    expect(wrapper.get('[data-model-provider-refresh]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-model-provider-add-other]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-model-provider-refresh]').trigger('click')
+    await flushPromises()
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(3)
   })
 
   it('renames inline with Enter and cancels with Escape', async () => {

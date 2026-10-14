@@ -456,33 +456,41 @@ impl Adapter {
         cursor: PageCursor,
         statuses: bool,
     ) -> Result<ProviderCheckPage, Error> {
-        let page = match self {
+        let (page, errors) = match self {
             Self::GitHub(adapter) => {
                 let source = source_repository(self.scope(), repository, request)?;
                 if statuses {
-                    adapter.commit_statuses(&source, &request.head_oid, cursor).await?
+                    (adapter.commit_statuses(&source, &request.head_oid, cursor).await?, Vec::new())
                 } else {
-                    adapter.check_runs(&source, &request.head_oid, cursor).await?
+                    let checks = adapter.check_runs(&source, &request.head_oid, cursor).await?;
+                    (checks.page, checks.errors)
                 }
             }
             Self::GitLab(adapter) => {
                 if statuses {
-                    adapter.commit_statuses(repository, &request.head_oid, cursor).await?
+                    (
+                        adapter.commit_statuses(repository, &request.head_oid, cursor).await?,
+                        Vec::new(),
+                    )
                 } else {
-                    adapter
-                        .merge_request_pipelines(
-                            repository,
-                            request.number,
-                            &request.head_oid,
-                            cursor,
-                        )
-                        .await?
+                    (
+                        adapter
+                            .merge_request_pipelines(
+                                repository,
+                                request.number,
+                                &request.head_oid,
+                                cursor,
+                            )
+                            .await?,
+                        Vec::new(),
+                    )
                 }
             }
         };
         Ok(ProviderCheckPage {
             items: page.items.into_iter().map(check_dto).collect(),
             next_cursor: page.next.map(|url| url.to_string()),
+            diagnostics: errors.into_iter().map(|error| error.to_string()).collect(),
         })
     }
 
@@ -539,7 +547,10 @@ impl Adapter {
             Self::GitHub(adapter) => adapter.job_log(repository, check_id, search_query).await?,
             Self::GitLab(adapter) => adapter.job_log(repository, check_id, search_query).await?,
         };
-        outcome.into_available()
+        match outcome {
+            CapabilityOutcome::Available(log) => Ok(log),
+            CapabilityOutcome::Unavailable { .. } => Err(Error::ProviderJobLogUnavailable),
+        }
     }
 }
 
@@ -608,12 +619,16 @@ fn check_dto(value: domain::CheckRun) -> ProviderCheck {
     ProviderCheck {
         id: value.id,
         name: value.name,
+        workflow: value.workflow,
+        job_id: value.job_id,
         status: format!("{:?}", value.status).to_ascii_lowercase(),
         conclusion: value
             .conclusion
             .map(|conclusion| format!("{conclusion:?}").to_ascii_lowercase()),
         head_oid: value.head_oid,
         web_url: value.web_url,
+        started_at: value.started_at.map(|time| time.as_str().to_owned()),
+        completed_at: value.completed_at.map(|time| time.as_str().to_owned()),
     }
 }
 

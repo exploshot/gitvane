@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::provider::{ProviderIssue, ProviderIssueState};
@@ -36,9 +38,17 @@ const GITHUB_ISSUE_STATE_CLOSED: &str = "closed";
 const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
+const GITHUB_ACTIONS_SLUG: &str = "github-actions";
+const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
+const ACTIONS_RUN_MISSING_STATUS: u16 = 404;
 
 pub struct GithubAdapter {
     client: ApiClient,
+}
+
+pub struct GithubCheckRunPage {
+    pub page: Page<CheckRun>,
+    pub errors: Vec<Error>,
 }
 
 enum StackReadback {
@@ -584,7 +594,7 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         head_oid: &str,
         cursor: PageCursor,
-    ) -> Result<Page<CheckRun>> {
+    ) -> Result<GithubCheckRunPage> {
         self.check_runs_with_history(repository, head_oid, cursor, false).await
     }
 
@@ -593,7 +603,7 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         head_oid: &str,
         cursor: PageCursor,
-    ) -> Result<Page<CheckRun>> {
+    ) -> Result<GithubCheckRunPage> {
         self.check_runs_with_history(repository, head_oid, cursor, true).await
     }
 
@@ -603,8 +613,9 @@ impl GithubAdapter {
         head_oid: &str,
         cursor: PageCursor,
         all_attempts: bool,
-    ) -> Result<Page<CheckRun>> {
-        let mut path = self.repository_path(repository).await?;
+    ) -> Result<GithubCheckRunPage> {
+        let repository_path = self.repository_path(repository).await?;
+        let mut path = repository_path.clone();
         path.extend([
             "commits".into(),
             wire::commit_oid(head_oid, "head_oid")?,
@@ -614,9 +625,57 @@ impl GithubAdapter {
         if all_attempts {
             query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
         }
-        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
-            parse_check(value, head_oid)
-        })
+        let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
+        let mut checks = Page {
+            items: page
+                .items
+                .iter()
+                .map(|value| parse_check(value, head_oid))
+                .collect::<Result<Vec<_>>>()?,
+            next: page.next,
+            rate_limit: page.rate_limit,
+            visited_pages: page.visited_pages,
+        };
+        let mut workflows: HashMap<String, Option<String>> = HashMap::new();
+        let mut errors = Vec::new();
+        for (index, value) in page.items.iter().enumerate() {
+            let check = checks.items.get_mut(index).ok_or_else(|| wire::rejected("check count"))?;
+            if wire::optional_text(value, "workflow_name")?.is_some() {
+                continue;
+            }
+            let Some((run_id, _)) = github_actions_run_job(value)? else {
+                continue;
+            };
+            if !workflows.contains_key(&run_id) {
+                let mut run_path = repository_path.clone();
+                run_path.extend(["actions".into(), "runs".into(), run_id.clone()]);
+                let workflow = match self.client.get(&borrow_path(&run_path)).await {
+                    Ok(run) => match wire::text(&run, "name") {
+                        Ok(name) => Some(name),
+                        Err(error) => {
+                            errors.push(error);
+                            None
+                        }
+                    },
+                    Err(Error::ProviderResponse { status_code, .. })
+                        if status_code == ACTIONS_RUN_FORBIDDEN_STATUS
+                            || status_code == ACTIONS_RUN_MISSING_STATUS =>
+                    {
+                        None
+                    }
+                    Err(error) => {
+                        errors.push(error);
+                        None
+                    }
+                };
+                workflows.insert(run_id.clone(), workflow);
+            }
+            let workflow = workflows.get(&run_id).ok_or_else(|| wire::rejected("workflow"))?;
+            if let Some(workflow) = workflow {
+                check.workflow = Some(workflow.clone());
+            }
+        }
+        Ok(GithubCheckRunPage { page: checks, errors })
     }
 
     pub async fn change_request_commit_oids(
@@ -1378,6 +1437,54 @@ pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
     })
 }
 
+fn github_actions_run_job(value: &Value) -> Result<Option<(String, String)>> {
+    let Some(app) = value.get("app").filter(|app| !app.is_null()) else {
+        return Ok(None);
+    };
+    if wire::text(app, "slug")? != GITHUB_ACTIONS_SLUG {
+        return Ok(None);
+    }
+    let Some(details_url) = wire::optional_https_url(value, "details_url")? else {
+        return Ok(None);
+    };
+    let url = reqwest::Url::parse(&details_url).map_err(|_| wire::rejected("details_url"))?;
+    let segments: Vec<_> =
+        url.path_segments().ok_or_else(|| wire::rejected("details_url"))?.collect();
+    let (run, job) = match segments.as_slice() {
+        [_, _, "actions", "runs", run, "job", job] | [_, _, "runs", run, "jobs", job] => (run, job),
+        _ => return Ok(None),
+    };
+    let run_id = wire::positive_number_field(run, "run_id")?;
+    let job_id = wire::positive_number_field(job, "job_id")?;
+    Ok(Some((run_id, job_id)))
+}
+
+fn github_actions_job(value: &Value) -> Result<(Option<String>, Option<String>)> {
+    let Some((_, job_id)) = github_actions_run_job(value)? else {
+        return Ok((None, None));
+    };
+    let workflow = match wire::optional_text(value, "workflow_name")? {
+        Some(name) => Some(name),
+        None => check_suite_app_name(value)?,
+    };
+    Ok((workflow, Some(job_id)))
+}
+
+fn check_suite_app_name(value: &Value) -> Result<Option<String>> {
+    for app in [value.get("check_suite").and_then(|suite| suite.get("app")), value.get("app")]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(name) = wire::optional_text(app, "name")? {
+            return Ok(Some(name));
+        }
+        if let Some(slug) = wire::optional_text(app, "slug")? {
+            return Ok(Some(slug));
+        }
+    }
+    Ok(None)
+}
+
 pub fn parse_check(value: &Value, expected_head: &str) -> Result<CheckRun> {
     let head_oid = wire::commit_oid_field(value, "head_sha")?;
     if head_oid != expected_head {
@@ -1402,9 +1509,12 @@ pub fn parse_check(value: &Value, expected_head: &str) -> Result<CheckRun> {
             _ => Err(wire::rejected("check conclusion")),
         })
         .transpose()?;
+    let (workflow, job_id) = github_actions_job(value)?;
     Ok(CheckRun {
         id: wire::count(value, "id")?.to_string(),
         name: wire::text(value, "name")?,
+        workflow,
+        job_id,
         status,
         conclusion,
         head_oid,
@@ -1424,6 +1534,8 @@ pub fn parse_status(value: &Value, head_oid: &str) -> Result<CheckRun> {
     Ok(CheckRun {
         id: wire::count(value, "id")?.to_string(),
         name: wire::text(value, "context")?,
+        workflow: None,
+        job_id: None,
         status,
         conclusion,
         head_oid: wire::commit_oid(head_oid, "head_oid")?,

@@ -6,7 +6,7 @@ use providers::contract::{
     capability::CapabilityOutcome,
     identity::*,
 };
-use providers::github::GithubAdapter;
+use providers::github::{self, GithubAdapter};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
@@ -22,6 +22,12 @@ const SECRET: &str = "fixture-token-never-live";
 const TRUSTED_REDIRECT_LOCATION: &str =
     "https://productionresultssa.blob.core.windows.net/logs/42.txt?sig=abc";
 const UNTRUSTED_REDIRECT_LOCATION: &str = "https://evil.example.test/steal";
+const ACTIONS_HEAD: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";
+const ACTIONS_CHECK_RUN: &str = include_str!("fixtures/github/actions-check-run.json");
+const ACTIONS_JOB_LOG: &str = include_str!("fixtures/github/actions-job-log.txt");
+const ACTIONS_RUN_FORBIDDEN: &str = include_str!("fixtures/github/actions-run-forbidden.json");
+const ACTIONS_RUN_ERROR: &str = include_str!("fixtures/github/actions-run-error.json");
+const ACTIONS_RUN_MISSING: &str = include_str!("fixtures/github/actions-run-missing.json");
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -107,6 +113,163 @@ fn github_repository() -> Value {
     json!({"id":42,"full_name":"group/project","fork":false,"default_branch":"main",
         "permissions":{"pull":true,"push":false,"admin":false},
         "html_url":"https://github.com/group/project"})
+}
+
+#[tokio::test]
+async fn actions_check_uses_its_job_id_for_the_redirected_log() {
+    let check: Value = serde_json::from_str(ACTIONS_CHECK_RUN).unwrap();
+    let parsed = github::parse_check(&check, ACTIONS_HEAD).unwrap();
+    assert_eq!(parsed.id, "72021876181");
+    assert_eq!(parsed.job_id.as_deref(), Some("72021876181"));
+    assert_eq!(parsed.workflow.as_deref(), Some("Repo Guard"));
+    assert_eq!(
+        parsed.completed_at.as_ref().map(|time| time.as_str()),
+        Some("2026-04-19T15:19:35Z")
+    );
+    let mut distinct_check = check.clone();
+    distinct_check["id"] = json!(88);
+    let distinct = github::parse_check(&distinct_check, ACTIONS_HEAD).unwrap();
+    assert_eq!(distinct.id, "88");
+    assert_eq!(distinct.job_id.as_deref(), parsed.job_id.as_deref());
+    let identity = RepositoryIdentity::new(
+        github_scope(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("netkeep80/PersistMemoryManager").unwrap(),
+    );
+    let mut repository = github_repository();
+    repository["full_name"] = json!("netkeep80/PersistMemoryManager");
+    repository["html_url"] = json!("https://github.com/netkeep80/PersistMemoryManager");
+    let transport = ScriptedTransport::new(vec![
+        response(repository),
+        redirect_response(TRUSTED_REDIRECT_LOCATION),
+        text_response(StatusCode::OK, ACTIONS_JOB_LOG),
+    ]);
+    let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
+    let outcome =
+        adapter.job_log(&identity, distinct.job_id.as_deref().unwrap(), None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("the Actions fixture must provide a job log");
+    };
+    assert!(!log.lines.is_empty());
+    assert_eq!(log.lines.len(), ACTIONS_JOB_LOG.lines().count());
+    assert!(log.lines[1].text.contains("Complete"));
+    transport.assert_exhausted(3);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests[1].url().path().ends_with("/actions/jobs/72021876181/logs"));
+    assert!(requests[2].headers().get(reqwest::header::AUTHORIZATION).is_none());
+}
+
+#[tokio::test]
+async fn actions_check_runs_resolve_workflow_name_without_job_metadata() {
+    let mut check: Value = serde_json::from_str(ACTIONS_CHECK_RUN).unwrap();
+    check.as_object_mut().unwrap().remove("workflow_name");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(json!({"total_count":1,"check_runs":[check]})),
+        response(json!({"name":"Repo Guard"})),
+    ]);
+    let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
+    let outcome = adapter
+        .check_runs(
+            &github_identity(),
+            ACTIONS_HEAD,
+            providers::transport::pagination::PageCursor::First,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.errors.is_empty());
+    let page = outcome.page;
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].workflow.as_deref(), Some("Repo Guard"));
+    transport.assert_exhausted(3);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[2].url().path().ends_with("/actions/runs/24632375728"));
+}
+
+#[tokio::test]
+async fn actions_run_permission_denial_keeps_every_check_in_its_app_group() {
+    let mut check: Value = serde_json::from_str(ACTIONS_CHECK_RUN).unwrap();
+    check.as_object_mut().unwrap().remove("workflow_name");
+    check["check_suite"] = json!({"app":{"name":"GitHub Actions"}});
+    let mut other = check.clone();
+    other["id"] = json!(72021876182_u64);
+    other["name"] = json!("repo-guard second check");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(json!({"total_count":2,"check_runs":[check,other]})),
+        text_response(StatusCode::FORBIDDEN, ACTIONS_RUN_FORBIDDEN),
+    ]);
+    let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
+    let outcome = adapter
+        .check_runs(
+            &github_identity(),
+            ACTIONS_HEAD,
+            providers::transport::pagination::PageCursor::First,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.page.items.len(), 2);
+    assert_eq!(
+        outcome
+            .page
+            .items
+            .iter()
+            .filter(|check| check.workflow.as_deref() == Some("GitHub Actions"))
+            .count(),
+        2
+    );
+    assert!(outcome.errors.is_empty());
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn actions_run_not_found_keeps_the_check_and_app_fallback() {
+    let mut check: Value = serde_json::from_str(ACTIONS_CHECK_RUN).unwrap();
+    check.as_object_mut().unwrap().remove("workflow_name");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(json!({"total_count":1,"check_runs":[check]})),
+        text_response(StatusCode::NOT_FOUND, ACTIONS_RUN_MISSING),
+    ]);
+    let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
+    let outcome = adapter
+        .check_runs(
+            &github_identity(),
+            ACTIONS_HEAD,
+            providers::transport::pagination::PageCursor::First,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.page.items.len(), 1);
+    assert_eq!(outcome.page.items[0].workflow.as_deref(), Some("github-actions"));
+    assert!(outcome.errors.is_empty());
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn actions_run_server_error_keeps_checks_and_reports_typed_error() {
+    let mut check: Value = serde_json::from_str(ACTIONS_CHECK_RUN).unwrap();
+    check.as_object_mut().unwrap().remove("workflow_name");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(json!({"total_count":1,"check_runs":[check]})),
+        text_response(StatusCode::INTERNAL_SERVER_ERROR, ACTIONS_RUN_ERROR),
+    ]);
+    let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
+    let outcome = adapter
+        .check_runs(
+            &github_identity(),
+            ACTIONS_HEAD,
+            providers::transport::pagination::PageCursor::First,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.page.items.len(), 1);
+    assert_eq!(outcome.page.items[0].workflow.as_deref(), Some("github-actions"));
+    assert_eq!(outcome.errors.len(), 1);
+    assert!(matches!(&outcome.errors[0], Error::ProviderResponse { status_code: 500, .. }));
+    transport.assert_exhausted(3);
 }
 
 #[tokio::test]

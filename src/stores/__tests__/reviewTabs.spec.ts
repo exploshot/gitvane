@@ -38,7 +38,7 @@ function request(number = 7, head = HEAD): ProviderChangeRequest {
 }
 function review(number = 7, head = HEAD): ProviderReviewDetail {
   return { request: request(number, head), files: { items: [{ path: 'first.ts', previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false, patch: '+code' }], nextCursor: 'files-next' }, comments: { items: [{ id: 'c1', author: 'reviewer', body: 'Please clarify', createdAt: 'today', path: 'first.ts', line: 1, headOid: head, threadId: 'thread', resolved: false }], nextCursor: 'comments-next' },
-    checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: ['comment', 'approve', 'requestChanges'], diagnostics: [] }
+    checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: ['comment', 'approve', 'requestChanges'], diagnostics: [] }
 }
 
 function open(number = 7, connectionId = account.connectionId): string {
@@ -732,6 +732,47 @@ describe('auto-paging the files section', () => {
 
     expect(tasks.failures.some(failure => failure.kind === 'pr-checks')).toBe(false)
     expect(tasks.failures.some(failure => failure.kind === 'pr-approvals')).toBe(true)
+  })
+
+  it('keeps a paged check and reports its workflow lookup error in Messages', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    const detail = review()
+    detail.checks.nextCursor = 'checks-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    const check = { id: 'check-1', name: 'build', workflow: 'GitHub Actions', jobId: '901',
+      status: 'completed', conclusion: 'success', headOid: HEAD, webUrl: null, startedAt: null, completedAt: null }
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'checks', page: {
+      items: [check], nextCursor: null, diagnostics: ['GitHub HTTP 500: workflow run unavailable'],
+    } } })
+
+    expect(await reviews.more(id, 'checks')).toBe(true)
+
+    expect(reviews.records[id]?.detail?.checks.items.length).toBe(1)
+    expect(reviews.records[id]?.detail?.checks.items[0]?.workflow).toBe('GitHub Actions')
+    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+    const messages = useMessagesStore().items.filter(item => item.text.includes('HTTP 500'))
+    expect(messages.length).toBe(1)
+    expect(messages[0]?.identity.kind).toBe('pr-checks')
+  })
+
+  it('keeps first-page checks when workflow enrichment reports an error', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    const detail = review()
+    detail.checks.items = [{ id: 'check-1', name: 'build', workflow: 'GitHub Actions', jobId: '901',
+      status: 'completed', conclusion: 'success', headOid: HEAD, webUrl: null, startedAt: null, completedAt: null }]
+    detail.checks.diagnostics = ['GitHub HTTP 500: workflow run unavailable']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+
+    expect(await reviews.load(id)).toBe(true)
+
+    expect(reviews.records[id]?.detail?.checks.items.length).toBe(1)
+    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+    const messages = useMessagesStore().items.filter(item => item.text.includes('HTTP 500'))
+    expect(messages.length).toBe(1)
+    expect(messages[0]?.identity.kind).toBe('pr-checks')
   })
 
   it('preserves section failures while a refresh fails again', async () => {

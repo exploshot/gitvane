@@ -56,6 +56,7 @@ const reviews = useReviewTabsStore()
 const messages = useMessagesStore()
 
 const lineComposer = ref<{ focus: () => void } | null>(null)
+const diffPane = ref<InstanceType<typeof GcSurface> | null>(null)
 const lineComments = useReviewLineComments({
   reviewTabId: () => props.reviewTabId ?? null,
   baseOid: () => props.baseOid ?? null,
@@ -329,7 +330,7 @@ function downloadPatch(): void {
         :files="files" :files-truncated="filesTruncated" :expected-file-count="expectedFileCount"
         :files-page-error="filesPageError" :stack-scope="stackScope"
         @selected-path="emit('selectedPath', $event)" @clear-stack-scope="emit('clearStackScope')" />
-      <GcSurface variant="island"
+      <GcSurface ref="diffPane" variant="island"
         data-ui="pr-diff-pane"
         class="diff-pane"
         :style="{ '--diff-file-header-height': `${REVIEW_DIFF_STICKY_PX.fileHeader}px`, '--diff-hunk-summary-height': `${REVIEW_DIFF_STICKY_PX.hunkSummary}px` }"
@@ -410,7 +411,8 @@ function downloadPatch(): void {
                     :decorations="decorations"
                     :mode="effectiveDiffLayout"
                     :selected-anchor="currentAnchor"
-                    :bounded="!hunkContainsActiveLine(hunk)"
+                    :bounded="false"
+                    :scroll-container="diffPane?.getElement() ?? null"
                     :active-line="hunkContainsActiveLine(hunk) ? commentingLine : null"
                     @dependency-interaction="interact"
                   >

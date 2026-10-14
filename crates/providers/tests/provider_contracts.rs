@@ -1480,7 +1480,7 @@ async fn ghes_fork_pr_diff_review_checks_and_submission_use_documented_paths() {
         1
     );
     assert_eq!(adapter.reviews(&identity, 7, PageCursor::First).await.unwrap().items.len(), 1);
-    let checks = adapter.check_runs(&identity, HEAD, PageCursor::First).await.unwrap();
+    let checks = adapter.check_runs(&identity, HEAD, PageCursor::First).await.unwrap().page;
     assert_eq!(checks.items.len(), 1);
     assert_eq!(checks.items[0].head_oid, HEAD);
     let draft = ReviewDraft {
@@ -1993,7 +1993,7 @@ async fn github_check_runs_request_all_reruns() {
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let page =
-        adapter.check_run_attempts(&identity(&scope), HEAD, PageCursor::First).await.unwrap();
+        adapter.check_run_attempts(&identity(&scope), HEAD, PageCursor::First).await.unwrap().page;
     assert_eq!(page.items.len(), 2);
     transport.assert_exhausted(2);
     let requests = transport.requests.lock().unwrap();

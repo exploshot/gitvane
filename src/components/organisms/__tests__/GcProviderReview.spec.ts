@@ -6,9 +6,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
+import { PROVIDER_COPY as providerCopy, PROVIDER_JOB_LOG_UNAVAILABLE_CODE } from '@/constants/providers'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useToastStore } from '@/stores/toasts'
 import { useShellStore } from '@/stores/shell'
 import { useAgentBusStore } from '@/stores/agentBus'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
@@ -34,7 +36,7 @@ const baseDetail: ProviderReviewDetail = {
     author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40),
     fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '', changedFiles: 0 },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
-  checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
+  checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: [], diagnostics: [],
 }
 
 
@@ -129,28 +131,64 @@ describe('GcProviderReview comments tab grouping', () => {
 })
 
 describe('GcProviderReview CI log', () => {
-  it('shows failed check conclusions and statuses beside their names', () => {
+  it('groups checks by workflow and orders failed and pending rows first', () => {
     const detail: ProviderReviewDetail = { ...baseDetail,
       checks: { items: [
-        { id: 'check-1', name: 'cargo-deny', status: 'completed', conclusion: 'failure',
-          headOid: baseDetail.request.headOid, webUrl: null },
-        { id: 'check-2', name: 'build', status: 'completed', conclusion: 'success',
-          headOid: baseDetail.request.headOid, webUrl: null },
-      ], nextCursor: null },
+        { id: 'check-2', name: 'build', workflow: 'CI', jobId: '902', status: 'completed', conclusion: 'success',
+          headOid: baseDetail.request.headOid, webUrl: null, startedAt: '2026-10-14T10:00:00Z', completedAt: '2026-10-14T10:01:10Z' },
+        { id: 'check-1', name: 'cargo-deny', workflow: 'CI', jobId: '901', status: 'completed', conclusion: 'failure',
+          headOid: baseDetail.request.headOid, webUrl: null, startedAt: null, completedAt: null },
+        { id: 'check-3', name: 'typecheck', workflow: 'CI', jobId: '903', status: 'queued', conclusion: null,
+          headOid: baseDetail.request.headOid, webUrl: null, startedAt: null, completedAt: null },
+      ], nextCursor: null, diagnostics: [] },
       statuses: { items: [
-        { id: 'status-1', name: 'integration', status: 'failed', conclusion: null,
-          headOid: baseDetail.request.headOid, webUrl: null },
-      ], nextCursor: null },
+        { id: 'status-1', name: 'integration', workflow: 'Quality', jobId: null, status: 'queued', conclusion: null,
+          headOid: baseDetail.request.headOid, webUrl: null, startedAt: null, completedAt: null },
+      ], nextCursor: null, diagnostics: [] },
     }
     const wrapper = mount(GcProviderReview, { props: {
       id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
       submitting: false, receipt: null, section: 'checks',
     } })
-    const rows = wrapper.findAll('.review-checks article')
-    expect(rows).toHaveLength(3)
-    expect(rows.map(row => [row.get('strong').text(), row.get('span').text()])).toEqual([
-      ['cargo-deny', 'failure'], ['build', 'success'], ['integration', 'failed'],
+    const groups = wrapper.findAll('[data-ui="provider-check.group"]')
+    const rows = wrapper.findAll('[data-ui="provider-check.row"]')
+    expect(groups.length).toBeGreaterThan(0)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(groups).toHaveLength(2)
+    expect(groups[0]!.get('summary').text()).toContain('CI')
+    expect(groups[1]!.get('summary').text()).toContain(providerCopy.providerStatusChecks)
+    expect(rows.map(row => [row.get('.check-name').text(), row.attributes('data-state')])).toEqual([
+      ['cargo-deny', 'failure'], ['typecheck', 'pending'], ['build', 'success'], ['integration', 'pending'],
     ])
+    expect(rows[2]!.text()).toContain('1m 10s')
+    expect(rows[1]!.find('[data-ui="provider-check.open-log"]').exists()).toBe(false)
+    expect(rows[3]!.find('[data-ui="provider-check.open-log"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('offers logs only after GitLab jobs have started', () => {
+    const states = [
+      { name: 'manual', status: 'manual', conclusion: 'action_required' },
+      { name: 'created', status: 'queued', conclusion: null },
+      { name: 'scheduled', status: 'queued', conclusion: null },
+      { name: 'waiting_for_resource', status: 'queued', conclusion: null },
+      { name: 'running', status: 'running', conclusion: null },
+      { name: 'failed', status: 'completed', conclusion: 'failure' },
+    ] as const
+    const detail: ProviderReviewDetail = { ...baseDetail, checks: { items: states.map((state, index) => ({
+      id: `check-${index}`, name: state.name, workflow: 'Pipeline', jobId: `${index + 1}`,
+      status: state.status, conclusion: state.conclusion, headOid: baseDetail.request.headOid, webUrl: null,
+      startedAt: index < 4 ? null : '2026-10-14T10:00:00Z', completedAt: null,
+    })), nextCursor: null, diagnostics: [] } }
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitLab', busy: false,
+      submitting: false, receipt: null, section: 'checks',
+    } })
+    const rows = wrapper.findAll('[data-ui="provider-check.row"]')
+    expect(rows).toHaveLength(6)
+    const logRows = rows.filter(row => row.find('[data-ui="provider-check.open-log"]').exists())
+    expect(logRows).toHaveLength(2)
+    expect(logRows.map(row => row.get('.check-name').text()).sort()).toEqual(['failed', 'running'])
     wrapper.unmount()
   })
 
@@ -163,6 +201,12 @@ describe('GcProviderReview CI log', () => {
       id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
       submitting: false, receipt: null, section: 'checks',
     } })
+    const trends = wrapper.get('[data-ui="review.ci-trends"]')
+    expect(trends.exists()).toBe(true)
+    expect(wrapper.find('[data-ui="ci-insights"]').exists()).toBe(false)
+    const trendDetails = trends.element as HTMLDetailsElement
+    trendDetails.open = true
+    await trends.trigger('toggle')
     expect(wrapper.find('[data-ui="ci-insights"]').exists()).toBe(true)
     await vi.waitFor(() => expect(commands.getCiInsights).toHaveBeenCalledWith({
       connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', webUrl: '', canWrite: false,
@@ -175,23 +219,76 @@ describe('GcProviderReview CI log', () => {
     reviews.register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })
     const logText = '<img src=x onerror=alert(1)>'
     commands.getProviderJobLog.mockResolvedValue({ status: 'ok', data: {
-      checkId: 'check-1', lines: [{ number: 1, text: logText }], truncated: false,
+      checkId: '901', lines: [{ number: 1, text: logText }], truncated: false,
       byteLength: logText.length, ansiStripped: true, searchHits: [], searchHitsTruncated: false,
     } })
     const detail: ProviderReviewDetail = { ...baseDetail, checks: { items: [{
-      id: 'check-1', name: 'Build', status: 'completed', conclusion: 'failure',
-      headOid: baseDetail.request.headOid, webUrl: null,
-    }], nextCursor: null } }
+      id: 'check-1', name: 'Build', workflow: 'CI', jobId: '901', status: 'completed', conclusion: 'failure',
+      headOid: baseDetail.request.headOid, webUrl: null, startedAt: null, completedAt: null,
+    }], nextCursor: null, diagnostics: [] } }
     const wrapper = mount(GcProviderReview, { props: {
       id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
       submitting: false, receipt: null, section: 'checks',
     } })
     await wrapper.get('[data-ui="provider-check.open-log"]').trigger('click')
+    expect(wrapper.findAll('[data-ui="provider-check.row"]').length).toBeGreaterThan(0)
     await vi.waitFor(() => expect(wrapper.get('[data-ui="provider-check.log-text"]').text()).toBe(logText))
     expect(wrapper.find('[data-ui="provider-check.log"] img').exists()).toBe(false)
     expect(commands.getProviderJobLog).toHaveBeenCalledWith({ repository: {
       connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', webUrl: '', canWrite: false,
-    }, checkId: 'check-1', searchQuery: null })
+    }, checkId: '901', searchQuery: null })
+    wrapper.unmount()
+  })
+
+  it('sends job-log failures only to the message centre', async () => {
+    const reviews = useReviewTabsStore()
+    reviews.register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })
+    commands.getProviderJobLog.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Log unavailable' } })
+    const detail: ProviderReviewDetail = { ...baseDetail, checks: { items: [{
+      id: 'check-1', name: 'Build', workflow: 'CI', jobId: '901', status: 'completed', conclusion: 'failure',
+      headOid: baseDetail.request.headOid, webUrl: null, startedAt: null, completedAt: null,
+    }], nextCursor: null, diagnostics: [] } }
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'checks',
+    } })
+    const rows = wrapper.findAll('[data-ui="provider-check.row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    await rows[0]!.get('[data-ui="provider-check.open-log"]').trigger('click')
+    await vi.waitFor(() => expect(useMessagesStore().items.some(item => item.text === 'Log unavailable')).toBe(true))
+    expect(wrapper.find('[data-ui="provider-check.log-text"]').exists()).toBe(false)
+    expect(rows[0]!.get('[data-ui="provider-check.open-log"]').attributes('disabled')).toBeUndefined()
+    expect(useToastStore().items).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('disables an unavailable log per job and does not retry it', async () => {
+    const reviews = useReviewTabsStore()
+    reviews.register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })
+    commands.getProviderJobLog.mockResolvedValue({ status: 'error', error: {
+      code: PROVIDER_JOB_LOG_UNAVAILABLE_CODE, message: 'Log unavailable',
+    } })
+    const detail: ProviderReviewDetail = { ...baseDetail, checks: { items: ['901', '902'].map(jobId => ({
+      id: `check-${jobId}`, name: `Build ${jobId}`, workflow: 'CI', jobId,
+      status: 'completed', conclusion: 'failure', headOid: baseDetail.request.headOid,
+      webUrl: null, startedAt: null, completedAt: null,
+    })), nextCursor: null, diagnostics: [] } }
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'checks',
+    } })
+    const rows = wrapper.findAll('[data-ui="provider-check.row"]')
+    expect(rows).toHaveLength(2)
+    await rows[0]!.get('[data-ui="provider-check.open-log"]').trigger('click')
+    await vi.waitFor(() => expect(reviews.records['tab-1']?.unavailableJobLogs['901']).toBe(true))
+    const unavailable = rows[0]!.get('[data-ui="provider-check.open-log"]')
+    expect(unavailable.attributes('disabled')).toBeDefined()
+    expect(unavailable.attributes('aria-label')).toBe(providerCopy.jobLogUnavailable)
+    await unavailable.trigger('click')
+    expect(commands.getProviderJobLog).toHaveBeenCalledTimes(1)
+    expect(rows[1]!.get('[data-ui="provider-check.open-log"]').attributes('disabled')).toBeUndefined()
+    expect(useMessagesStore().items.filter(item => item.text === 'Log unavailable')).toHaveLength(1)
+    expect(useToastStore().items).toHaveLength(0)
     wrapper.unmount()
   })
 })

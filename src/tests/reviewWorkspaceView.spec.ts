@@ -78,7 +78,7 @@ function request(): ProviderChangeRequest {
 }
 function review(): ProviderReviewDetail {
   return { request: request(), files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
-    checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: ['comment', 'approve', 'requestChanges'], diagnostics: [] }
+    checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: ['comment', 'approve', 'requestChanges'], diagnostics: [] }
 }
 
 const baseOid = 'b'.repeat(40)

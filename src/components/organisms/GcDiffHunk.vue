@@ -6,7 +6,7 @@ import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, ReviewAnchor } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ hunk: DiffHunk; decorations?: DependencyDecorations; mode?: DiffMode; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; bounded?: boolean }>(), { selectedAnchor: null, activeLine: null, bounded: true })
+const props = withDefaults(defineProps<{ hunk: DiffHunk; decorations?: DependencyDecorations; mode?: DiffMode; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; bounded?: boolean; scrollContainer?: HTMLElement | null }>(), { selectedAnchor: null, activeLine: null, bounded: true, scrollContainer: null })
 const emit = defineEmits<{ dependencyInteraction: [interaction: DependencyTokenInteraction] }>()
 const hunks = computed(() => [props.hunk])
 </script>
@@ -25,6 +25,7 @@ const hunks = computed(() => [props.hunk])
       :selected-anchor="selectedAnchor"
       :active-line="activeLine"
       :bounded="bounded"
+      :scroll-container="scrollContainer"
       @dependency-interaction="emit('dependencyInteraction', $event)"
     >
       <template #actions>

@@ -240,7 +240,7 @@ it('retries review analysis and clears resolved messages when a pending credenti
       author: 'reviewer', sourceBranch: 'topic', targetBranch: 'main', headOid, baseOid: null, fromFork: false,
       webUrl: 'https://github.com/team/project/pull/4', updatedAt: '', changedFiles: null },
     files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
-    checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null },
+    checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] },
     actions: [], diagnostics: [],
   } satisfies ProviderReviewDetail
   mockCommands.fixtureAnalysis.mockRejectedValueOnce(new ReviewAnalysisApiError({

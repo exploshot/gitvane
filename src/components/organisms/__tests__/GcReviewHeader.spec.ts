@@ -22,7 +22,7 @@ const detail: ProviderReviewDetail = {
     baseOid: 'a'.repeat(40), changedFiles: null, fromFork: false, webUrl: 'https://example.test/review', updatedAt: '',
   },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
-  checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null },
+  checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] },
   actions: [], diagnostics: [],
 }
 const localRecord: LocalPullRequestRecord = {

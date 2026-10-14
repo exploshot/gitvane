@@ -802,7 +802,9 @@ impl ProviderCommandConnection for FakeConnection {
         _cursor: PageCursor,
         _statuses: bool,
     ) -> ProviderFuture<'a, ProviderCheckPage> {
-        Box::pin(async { Ok(ProviderCheckPage { items: Vec::new(), next_cursor: None }) })
+        Box::pin(async {
+            Ok(ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() })
+        })
     }
 
     fn approvals<'a>(

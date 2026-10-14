@@ -1,7 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
-import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
+import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_JOB_LOG_UNAVAILABLE_CODE, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
@@ -32,6 +32,14 @@ function publishProviderCheckFailures(id: string, checks: readonly ProviderCheck
   }
 }
 
+function publishCheckEnrichmentDiagnostics(id: string, context: WorkspaceReview, diagnostics: readonly string[]): void {
+  for (const message of diagnostics) {
+    useMessagesStore().add({ key: JSON.stringify(['provider-check-enrichment', id, message]),
+      identity: { kind: 'pr-checks', subject: JSON.stringify([taskSubject(context), message]) },
+      severity: 'error', source: PROVIDER_COPY.checks, text: message })
+  }
+}
+
 export interface ReviewDraft { body: string; action: ProviderReviewAction; revision: number }
 export interface ReviewJobLogState { checkId: string | null; log: ProviderJobLog | null; loading: boolean; error: string | null }
 export interface ReviewTabState {
@@ -45,6 +53,7 @@ export interface ReviewTabState {
   generation: number
   pageCounts: Record<ProviderReviewSection, number>
   drafts: Record<string, ReviewDraft>
+  unavailableJobLogs: Record<string, true>
   receipt: ProviderReviewReceipt | null
   section: ReviewTabSection
   selectedPath: string | null
@@ -147,7 +156,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
       this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),
         detail: null, busy: false, submitting: false, error: null, unavailable: null,
-        generation: ++this.sequence, pageCounts: { files: 0, comments: 0, checks: 0, statuses: 0 }, drafts: {}, receipt: null, section: 'files', selectedPath: null,
+        generation: ++this.sequence, pageCounts: { files: 0, comments: 0, checks: 0, statuses: 0 }, drafts: {}, unavailableJobLogs: {}, receipt: null, section: 'files', selectedPath: null,
         filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
         linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
     },
@@ -175,24 +184,32 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     closeJobLog(id: string): void {
       delete this.jobLogs[id]
     },
-    async openJobLog(id: string, checkId: string): Promise<void> {
+    async openJobLog(id: string, checkId: string, jobId: string): Promise<void> {
       const record = this.records[id]
-      if (record === undefined) return
+      if (record === undefined || record.unavailableJobLogs[jobId]) return
       const state: ReviewJobLogState = { checkId, log: null, loading: true, error: null }
       this.jobLogs[id] = state
       const current = this.jobLogs[id]
       try {
-        const result = await commands.getProviderJobLog({ repository: repository(record.context), checkId, searchQuery: null })
+        const result = await commands.getProviderJobLog({ repository: repository(record.context), checkId: jobId, searchQuery: null })
         if (this.records[id] !== record || this.jobLogs[id] !== current) return
-        if (result.status === 'error') { current.error = result.error.message; return }
-        if (result.data.checkId !== checkId) { current.error = PROVIDER_COPY.jobLogMismatch; return }
+        if (result.status === 'error') {
+          if (String(result.error.code) === PROVIDER_JOB_LOG_UNAVAILABLE_CODE) record.unavailableJobLogs[jobId] = true
+          current.error = result.error.message
+          return
+        }
+        if (result.data.checkId !== jobId) { current.error = PROVIDER_COPY.jobLogMismatch; return }
         current.log = result.data
         if (result.data.truncated) useBackgroundTasksStore().warn({ kind: 'component-progress',
           repoPath: null, subject: PROVIDER_COPY.jobLogLoading, identityKey: `${id}:${checkId}` }, PROVIDER_COPY.jobLogTruncated)
       } catch (reason: unknown) {
         if (this.records[id] === record && this.jobLogs[id] === current) current.error = errorMessage(reason, PROVIDER_COPY.jobLogFailed)
       } finally {
-        if (this.jobLogs[id] === current) current.loading = false
+        if (this.jobLogs[id] === current) {
+          current.loading = false
+          if (current.error !== null) useMessagesStore().add({ key: `provider-job-log:${id}:${checkId}`,
+            severity: 'error', source: PROVIDER_COPY.checks, text: current.error }, { toast: false })
+        }
       }
     },
     async sync(id: string): Promise<boolean> {
@@ -297,11 +314,15 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           record.linkedMergeBaseOid = null
           record.linkedMergeBaseKey = null
         }
-        if (record.detail?.request.headOid !== result.data.request.headOid) delete this.jobLogs[id]
+        if (record.detail?.request.headOid !== result.data.request.headOid) {
+          delete this.jobLogs[id]
+          record.unavailableJobLogs = {}
+        }
         result.data.files.items = markRaw(result.data.files.items)
         record.detail = result.data
         record.unavailable = null
         publishProviderCheckFailures(id, result.data.checks.items)
+        publishCheckEnrichmentDiagnostics(id, record.context, result.data.checks.diagnostics)
         for (const head of Object.keys(record.drafts)) {
           if (head !== result.data.request.headOid) delete record.drafts[head]
         }
@@ -387,7 +408,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         switch (page.kind) {
           case 'files': detail.files.items = markRaw([...detail.files.items, ...page.page.items]); detail.files.nextCursor = page.page.nextCursor; break
           case 'comments': detail.comments.items.push(...page.page.items); detail.comments.nextCursor = page.page.nextCursor; break
-          case 'checks': detail.checks.items.push(...page.page.items); detail.checks.nextCursor = page.page.nextCursor; publishProviderCheckFailures(id, page.page.items); break
+          case 'checks':
+            detail.checks.items.push(...page.page.items)
+            detail.checks.nextCursor = page.page.nextCursor
+            publishProviderCheckFailures(id, page.page.items)
+            publishCheckEnrichmentDiagnostics(id, record.context, page.page.diagnostics)
+            break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break
         }
         record.pageCounts[section]++

@@ -1,4 +1,5 @@
 import type { ProviderCapability, ProviderCompatibilityVerdict } from '@/types/generated/bindings'
+import { SECONDS_PER_MINUTE } from '@/constants/time'
 
 export const PROVIDER_COPY = {
   gitLabVerdictSource: 'Pull request inbox',
@@ -30,8 +31,14 @@ export const PROVIDER_COPY = {
   checkFailure: (name: string, outcome: string) => `${name}: ${outcome}`,
   description: 'Description',
   noComments: 'No review comments.', noChecks: 'No checks reported for this head.',
+  otherChecks: 'Other checks', providerStatusChecks: 'Provider status checks', ciTrends: 'CI trends',
+  checkCount: (count: number) => `${count} checks`,
+  checkStateCount: (state: string, count: number) => `${count} ${state}`,
+  checkDuration: (seconds: number) => seconds < SECONDS_PER_MINUTE ? `${seconds}s` : `${Math.floor(seconds / SECONDS_PER_MINUTE)}m ${seconds % SECONDS_PER_MINUTE}s`,
+  checkFinished: (date: string) => `Finished ${date}`,
   openJobLog: 'Open job log', closeJobLog: 'Close job log', jobLogLoading: 'Loading job log…',
   jobLogFailed: 'Could not load the job log.', jobLogMismatch: 'The provider returned a different job log.',
+  jobLogUnavailable: 'Job log unavailable',
   jobLogTruncated: 'This log was truncated by the provider.',
   draft: 'Draft', fork: 'From a fork', resolved: 'Resolved', outdated: 'Outdated',
   review: 'Submit a review', reviewBody: 'Review comment', comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes',
@@ -110,8 +117,9 @@ export const PROVIDER_ENDPOINTS = {
 } as const
 
 export const PROVIDER_PAGE_LIMIT = 20
-export const PROVIDER_TERMINAL_CHECK_STATUSES = ['completed', 'failed', 'success', 'canceled', 'cancelled', 'skipped', 'timed_out'] as const
+export const PROVIDER_JOB_LOG_UNAVAILABLE_CODE = 'provider_job_log_unavailable'
 export const PROVIDER_FAILURE_CHECK_OUTCOMES = new Set(['failure', 'failed', 'timed_out', 'action_required', 'error'])
+export const PROVIDER_CHECK_STATE_ORDER = ['failure', 'pending', 'success', 'skipped', 'cancelled'] as const
 
 export const PROVIDER_SIGN_IN_POLL = {
   defaultSeconds: 5,

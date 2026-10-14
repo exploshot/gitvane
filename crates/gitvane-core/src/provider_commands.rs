@@ -716,7 +716,7 @@ pub async fn get_provider_review_impl(
                 kind: ProviderReviewDiagnosticKind::Checks,
                 message: error.to_string(),
             });
-            ProviderCheckPage { items: Vec::new(), next_cursor: None }
+            ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
         }
     };
     let statuses = match statuses {
@@ -726,7 +726,7 @@ pub async fn get_provider_review_impl(
                 kind: ProviderReviewDiagnosticKind::Statuses,
                 message: error.to_string(),
             });
-            ProviderCheckPage { items: Vec::new(), next_cursor: None }
+            ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
         }
     };
     let actions = if !connection.can_review() {

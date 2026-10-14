@@ -33,7 +33,7 @@ function detail(number: number): ProviderReviewDetail {
     baseOid: null, fromFork: false, webUrl: `https://github.com/group/repo/pull/${number}`, updatedAt: '', changedFiles: null },
   files: { items: [{ path: `${number}.ts`, previousPath: null, kind: 'modified', additions: 1, deletions: 0,
     binary: false, patch: `+layer${number}` }], nextCursor: null }, comments: { items: [], nextCursor: null },
-  checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: ['comment'], diagnostics: [] }
+  checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: ['comment'], diagnostics: [] }
 }
 function navigation(branch: string): StackNavigationView {
   const index = branches.indexOf(branch)

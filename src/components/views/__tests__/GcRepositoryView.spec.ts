@@ -137,6 +137,15 @@ function mountView(attach = false) {
   return { store, wrapper, pinia }
 }
 
+function readyRepositoryReads(): void {
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: {
+    head: 'main', headSha: childCommit.sha, detached: false, entries: [],
+  } })
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+}
+
 function viewNotices(toasts: ReturnType<typeof useToastStore>) {
   return toasts.items.filter(toast => toast.key.startsWith('workspace-view:') && toast.key.endsWith(':notice'))
 }
@@ -384,8 +393,10 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     useMessagesStore(pinia).clear()
     useToastStore(pinia).items = []
-    store.$patch({ repoPath: path, loadState: 'error',
-      error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
+    const tab = useWorkspaceStore(pinia).openRepositoryTab(path)
+    store.registerTab(tab)
+    store.activateTab(tab)
+    expect(store.markRecentUnavailable(path, tab)).toBe(true)
     await flushPromises()
 
     const unavailable = wrapper.get('[data-ui="repo.unavailable"]')
@@ -449,8 +460,8 @@ describe('GcRepositoryView', () => {
       commands.getCommitIdentity, commands.listSubmodules, commands.listSubtrees]
     expect(scopedCommands.length).toBeGreaterThanOrEqual(6)
     expect(scopedCommands.filter(command => command.mock.calls.length > 0)).toHaveLength(0)
-    expect(useMessagesStore(pinia).items).toHaveLength(0)
-    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(1)
+    expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(1)
   })
 
   it('keeps the session grant for an available recent repository', async () => {
@@ -502,26 +513,31 @@ describe('GcRepositoryView', () => {
   })
 
   it('shows a way out when an open repository disappears during refresh', async () => {
+    readyRepositoryReads()
     const { store, wrapper, pinia } = mountView()
     const workspace = useWorkspaceStore(pinia)
     const recent = useRecentRepositories(pinia)
     await recent.load()
     recent.repositories = [{ path: '/missing', openedAt: 1 }]
-    workspace.openRepositoryTab('/missing')
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    const tab = workspace.openRepositoryTab('/missing')
+    expect(await store.loadRepository('/missing', tab)).toEqual({ status: 'ready' })
     await flushPromises()
     useMessagesStore(pinia).clear()
     useToastStore(pinia).items = []
-    store.$patch({ repoPath: '/missing', loadState: 'ready', refreshState: 'error',
-      refreshError: { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' } })
+    store.$patch({ repoPath: '/missing', loadState: 'ready', refreshState: 'idle', refreshError: null, error: null })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_path_unavailable', message: 'Repository path is unavailable.',
+    } })
+    expect(await store.refreshRepository(tab)).toBe(false)
+    expect(store.refreshError?.code).toBe('repository_path_unavailable')
     await nextTick()
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).not.toContain(REPOSITORY_COPY.unavailableHeading)
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain('/missing')
     expect(wrapper.getComponent(GcFilePath).props('path')).toBe('/missing')
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository_path_unavailable)
-    expect(useToastStore(pinia).items).toHaveLength(1)
-    expect(useToastStore(pinia).items[0]?.kind).toBe('error')
-    expect(useMessagesStore(pinia).items).toHaveLength(1)
-    expect(useMessagesStore(pinia).items[0]?.severity).toBe('error')
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'repository_path_unavailable')).toHaveLength(1)
     expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
     await wrapper.get('[data-ui="repo.reopen"]').trigger('click')
@@ -558,27 +574,57 @@ describe('GcRepositoryView', () => {
   })
 
   it('reloads the blocked tab after its path is granted', async () => {
+    readyRepositoryReads()
     const { store, wrapper } = mountView()
     const workspace = useWorkspaceStore()
     const tabId = workspace.openRepositoryTab('/ungranted')
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
     await flushPromises()
-    const load = vi.spyOn(store, 'loadRepository').mockImplementation(async () => {
-      store.$patch({ loadState: 'ready', error: null })
-      return { status: 'ready' }
-    })
+    const load = vi.spyOn(store, 'loadRepository')
     commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/ungranted/' } })
+    commands.canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: '/ungranted' })
 
     await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
     await flushPromises()
 
+    expect(await commands.openRepository.mock.results[0]?.value).toEqual({ status: 'ok',
+      data: { kind: 'local', path: '/ungranted/' } })
     expect(workspace.activeTabId).toBe(tabId)
     expect(workspace.repositoryTabFor('/ungranted')?.id).toBe(tabId)
-    expect(load).toHaveBeenCalledWith('/ungranted', tabId, true)
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith('/ungranted', tabId, true))
     expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.unavailableScope).toBeNull()
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(false)
+  })
+
+  it('shows a typed unavailable state when a confirmed grant has no load error', async () => {
+    const path = '/ungranted'
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab(path)
+    store.$patch({ repoPath: path, loadState: 'error', error: { code: 'repository_not_in_session',
+      message: 'Repository is not open in this session.' } })
+    await flushPromises()
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'unavailable', error: null })
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path } })
+
+    await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
+    await flushPromises()
+
+    expect(await commands.openRepository.mock.results[0]?.value).toEqual({ status: 'ok',
+      data: { kind: 'local', path } })
+    expect(load).toHaveBeenCalledWith(path, tabId, true)
+    expect(store.error).toEqual({ code: 'repository_path_unavailable', message: REPOSITORY_COPY.unavailableDetail })
+    expect(store.unavailableScope).toBe('repository')
+    expect(wrapper.find('[data-ui="repo.session-grant"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).not.toContain(REPOSITORY_COPY.unavailableDetail)
+    expect(useMessagesStore().items.filter(item => item.identity.kind === 'repository-open'
+      && item.identity.subject === path && item.text === REPOSITORY_COPY.unavailableDetail)).toHaveLength(1)
   })
 
   it('suppresses a refused history index toast when a successful grant remounts the graph', async () => {
+    readyRepositoryReads()
     const path = '/ungranted'
     const key = `history-index:${path}`
     const refusal = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
@@ -598,16 +644,16 @@ describe('GcRepositoryView', () => {
     store.$patch({ loadState: 'error', error: refusal })
     await flushPromises()
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(false)
-    const load = vi.spyOn(store, 'loadRepository').mockImplementation(async () => {
-      store.$patch({ loadState: 'ready', error: null })
-      return { status: 'ready' }
-    })
+    const load = vi.spyOn(store, 'loadRepository')
 
     await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
     await vi.waitFor(() => expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true))
 
     expect(load).toHaveBeenCalledWith(path, tabId, true)
     expect(workspace.activeTabId).toBe(tabId)
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.unavailableScope).toBeNull()
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
     expect(toasts.items.some(toast => toast.key === key)).toBe(false)
   })
@@ -625,33 +671,42 @@ describe('GcRepositoryView', () => {
 
   it('shows a branch-list failure without presenting empty or detached branch data and retries it', async () => {
     const { store, wrapper, pinia } = mountView()
+    store.registerTab('branch-failure')
+    store.activateTab('branch-failure')
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+    commands.listBranches.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Branch scan failed' } })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+    await store.loadRepository('/repo', 'branch-failure')
     const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
-    store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Branch scan failed' },
-      branchLoadError: { code: 'git', message: 'Branch scan failed' } })
     await flushPromises()
-    const message = useMessagesStore(pinia).items.find(item => item.detail === 'Branch scan failed')
-    expect(message?.source).toBe('References')
+    const message = useMessagesStore(pinia).items.find(item => item.text === 'Branch scan failed')
+    expect(message?.failure?.code).toBe('git')
     expect(wrapper.find('[data-ui="explorer-branches-error"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('No local branches')
     expect(wrapper.text()).not.toContain('No remote branches')
     expect(wrapper.text()).not.toContain('Detached HEAD')
     await message?.action?.run()
-    expect(retry).toHaveBeenCalledWith('/repo')
+    expect(retry).toHaveBeenCalledWith('/repo', 'branch-failure', true)
   })
 
   it('shows a graph failure in the history viewport and retries it', async () => {
     const { store, wrapper } = mountView()
+    store.registerTab('graph-failure')
+    store.activateTab('graph-failure')
+    commands.getCommitGraph.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Graph scan failed' } })
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+    await store.loadRepository('/repo', 'graph-failure')
     const retry = vi.spyOn(store, 'loadRepository').mockResolvedValue({ status: 'ready' })
-    store.$patch({ repoPath: '/repo', loadState: 'error', error: { code: 'git', message: 'Graph scan failed' },
-      graphLoadError: { code: 'git', message: 'Graph scan failed' }, commitGraph: [childCommit],
-      commitGraphLayout: graphData([childCommit]).layout })
     await flushPromises()
     const panel = wrapper.getComponent(GcCommitGraphPanel)
     expect(panel.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes('Graph scan failed'))).toBe(true)
+    const message = useMessagesStore().items.find(item => item.text === 'Graph scan failed')
+    expect(message?.failure?.code).toBe('git')
     expect(panel.find('[data-index-row]').exists()).toBe(false)
-    await panel.get('[data-ui="graph.retry"]').trigger('click')
-    expect(retry).toHaveBeenCalledWith('/repo')
+    expect(panel.find('[data-ui="graph.retry"]').exists()).toBe(false)
+    await message?.action?.run()
+    expect(retry).toHaveBeenCalledWith('/repo', 'graph-failure', true)
   })
 
   it('records a refresh failure with Retry in message history', async () => {
@@ -1065,7 +1120,7 @@ describe('GcRepositoryView', () => {
     expect(useToastStore(pinia).items.filter(item => item.message === 'Inspection failed')).toHaveLength(1)
   })
 
-  it('falls back and refreshes without publishing when the selected worktree vanishes', async () => {
+  it('falls back, refreshes and reports when the selected worktree vanishes', async () => {
     const { store, wrapper, pinia } = mountView()
     await flushPromises()
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
@@ -1083,9 +1138,8 @@ describe('GcRepositoryView', () => {
     expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
     await vi.waitFor(() => expect(store.selectedSha).toBeNull())
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo')
-    expect(useMessagesStore(pinia).items).toHaveLength(0)
-    expect(useToastStore(pinia).items).toHaveLength(0)
-    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'worktree_not_a_working_tree')).toHaveLength(1)
+    expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.message === 'Path vanished')).toHaveLength(1)
   })
 
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {

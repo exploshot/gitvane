@@ -2,7 +2,8 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobId } from '@/types/generated/bindings'
-import { HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
+import { HISTORY_PURGE_COPY, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
+import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
 
 const commands = vi.hoisted(() => ({
   purgeHistory: vi.fn(), undoHistoryPurge: vi.fn(), finalizeHistoryPurge: vi.fn(), listHistoryPurges: vi.fn(),
@@ -12,6 +13,8 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const { useHistoryPurgeStore } = await import('@/stores/historyPurge')
 const { useRepositoryStore } = await import('@/stores/repository')
+const { useBackgroundTasksStore } = await import('@/stores/backgroundTasks')
+const { useMessagesStore } = await import('@/stores/messages')
 
 const REPO = '/work/example'
 const OTHER_REPO = '/work/other'
@@ -125,6 +128,21 @@ describe('history purge wizard state', () => {
     }), expect.anything())
   })
 
+  it('publishes a repository refresh failure once after a completed purge', async () => {
+    vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(false)
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockResolvedValueOnce({ status: 'ok', data: PREVIEW })
+
+    expect(await store.purge()).toBe(true)
+    const failures = useMessagesStore().items.filter(item => item.severity === 'error')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toEqual(expect.objectContaining({
+      key: `history-purge:refresh:${REPO}`,
+      source: HISTORY_PURGE_COPY.title,
+      text: HISTORY_PURGE_COPY.refreshed,
+    }))
+  })
+
   it('refuses a stale preview after paths change', async () => {
     commands.purgeHistory.mockResolvedValue({ status: 'ok', data: PREVIEW })
     const store = useHistoryPurgeStore()
@@ -150,6 +168,7 @@ describe('history purge wizard state', () => {
     store.finalizeConfirmed = true
     expect(await store.finalize()).toBe(true)
     expect(commands.finalizeHistoryPurge).toHaveBeenCalledWith(REPO, PREVIEW.purgeId)
+    expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', outcome: 'finished' }))
   })
 
   it('lists a saved purge and restores it for undo', async () => {
@@ -181,11 +200,81 @@ describe('history purge wizard state', () => {
     await flushPromises()
     expect(store.purgeJob).not.toBeNull()
     store.close()
+    expect(store.repoPath).toBeNull()
+    expect(store.purgeJob).not.toBeNull()
+    store.open(REPO)
     expect(store.repoPath).toBe(REPO)
-    expect(await store.cancelPurge()).toBe(true)
+    expect(store.step).toBe('confirm')
+    const task = useBackgroundTasksStore().tasks.find(candidate => candidate.kind === 'history-purge')
+    expect(task).toBeDefined()
+    expect(task?.outcome).toBeNull()
+    useBackgroundTasksStore().cancel(task!.id)
+    await flushPromises()
     expect(commands.cancelJob).toHaveBeenCalledWith({ job: store.purgeJob, reason: 'requestedByUser' })
-    finish?.({ status: 'error', error: { code: 'cancelled', message: 'Cancelled' } })
+    const messageCount = useMessagesStore().items.length
+    finish?.({ status: 'error', error: { code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'Cancelled' } })
     expect(await running).toBe(false)
+    expect(store.report).toBeNull()
+    expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', outcome: 'cancelled' }))
+    expect(useMessagesStore().items).toHaveLength(messageCount)
+    expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
+  })
+
+  it('publishes a failed cancellation once through Background jobs', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    commands.purgeHistory.mockImplementationOnce(async () => ({ status: 'ok', data: PREVIEW }))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    commands.cancelJob.mockResolvedValue({ status: 'error', error: IPC_ERROR })
+    const store = await confirmedPurge()
+    const running = store.purge()
+    await flushPromises()
+    const task = useBackgroundTasksStore().tasks.find(candidate => candidate.kind === 'history-purge')
+    expect(task).toBeDefined()
+    useBackgroundTasksStore().report(task!.id, 2, 4)
+    useBackgroundTasksStore().cancel(task!.id)
+    await flushPromises()
+    const runningTask = useBackgroundTasksStore().tasks.find(candidate => candidate.id === task!.id)
+    expect(runningTask?.outcome).toBeNull()
+    expect(runningTask?.progress).toEqual({ completed: 2, total: 4 })
+    expect(runningTask?.cancel).not.toBeNull()
+    const failures = useMessagesStore().items.filter(item => item.severity === 'error')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toBe(IPC_ERROR.message)
+    expect(useBackgroundTasksStore().failures).toContainEqual(expect.objectContaining({ message: IPC_ERROR.message }))
+    finish?.({ status: 'error', error: { code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'Cancelled' } })
+    expect(await running).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ id: task!.id, outcome: 'cancelled' }))
+  })
+
+  it('restores a completed background purge until undo acknowledges it', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    commands.undoHistoryPurge.mockResolvedValue({ status: 'ok', data: PREVIEW })
+    const running = store.purge()
+    await flushPromises()
+    store.close()
+    expect(store.repoPath).toBeNull()
+    finish?.({ status: 'ok', data: PREVIEW })
+    expect(await running).toBe(true)
+    store.open(REPO)
+    expect(store.step).toBe('result')
+    expect(store.report).toEqual(PREVIEW)
+    expect(await store.undo()).toBe(true)
+    expect(store.report).toBeNull()
+    store.open(REPO)
+    expect(store.step).toBe('paths')
+  })
+
+  it('starts fresh input at the same path without restoring an earlier report', async () => {
+    const store = await completedPurge()
+    store.open(REPO, ['new-secret.txt'])
+    expect(store.step).toBe('paths')
+    expect(store.pathsText).toBe('new-secret.txt')
+    expect(store.report).toBeNull()
+    store.close()
+    store.open(REPO)
+    expect(store.step).toBe('paths')
     expect(store.report).toBeNull()
   })
 
@@ -208,6 +297,7 @@ describe('history purge wizard state', () => {
     expect(store.report).toBeNull()
     expect(store.busy).toBe(false)
     expect(store.purgeJob).toBeNull()
+    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: IPC_ERROR.message, severity: 'error' }))
   })
 
   it('retains the rewritten report when undo IPC returns an error', async () => {
@@ -296,8 +386,12 @@ describe('history purge wizard state', () => {
     const running = store.purge()
     await flushPromises()
     expect(store.purgeJob).not.toBeNull()
-    expect(await store.cancelPurge()).toBe(false)
-    expect(store.error).toEqual(IPC_ERROR)
+    const task = useBackgroundTasksStore().tasks.find(candidate => candidate.kind === 'history-purge')
+    if (task === undefined) throw new Error('history purge task missing')
+    const messagesBefore = useMessagesStore().items.length
+    expect(await store.cancelPurge(task.id)).toBe(false)
+    expect(store.error).toBeNull()
+    expect(useMessagesStore().items.length).toBe(messagesBefore + 1)
     expect(store.cancelling).toBe(false)
     finish?.({ status: 'error', error: IPC_ERROR })
     expect(await running).toBe(false)
@@ -317,6 +411,26 @@ describe('history purge wizard state', () => {
       expect(store.purgeJob).not.toBeNull()
       finish?.({ status: 'error', error: IPC_ERROR })
       expect(await running).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('publishes job stream progress on the Background task', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    commands.getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job: store.purgeJob, phase: { kind: 'running' }, completedUnits: 3, totalUnits: 7,
+    } })
+    vi.useFakeTimers()
+    try {
+      const running = store.purge()
+      await vi.advanceTimersByTimeAsync(HISTORY_PURGE_POLL_INTERVAL_MS)
+      const task = useBackgroundTasksStore().tasks.find(candidate => candidate.kind === 'history-purge')
+      expect(task?.progress).toEqual({ completed: 3, total: 7 })
+      finish?.({ status: 'ok', data: PREVIEW })
+      expect(await running).toBe(true)
     } finally {
       vi.useRealTimers()
     }

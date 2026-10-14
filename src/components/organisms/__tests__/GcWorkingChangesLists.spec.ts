@@ -79,7 +79,8 @@ describe('working changes groups', () => {
     pending[0].resolve({ status: 'error', error: { code, message: 'Changes failed' } })
     await flushPromises()
     expect(useMessagesStore().items.filter(item => item.text === 'Changes failed'))
-      .toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+      .toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === 'Changes failed')?.failure?.code).toBe(code)
   })
   it('tracks one peer comparison load without inline loading copy', async () => {
     const wrapper = create()

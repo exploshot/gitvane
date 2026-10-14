@@ -1705,7 +1705,7 @@ impl RunLifecycle {
             }
             result => result?,
         }
-        let handle = self.start_with_fence(&current, permit, context).await?;
+        let handle = Box::pin(self.start_with_fence(&current, permit, context)).await?;
         match self
             .transition(run_id, revision, RunTransition::Started(self.runner.isolation()), now_ms)
             .await

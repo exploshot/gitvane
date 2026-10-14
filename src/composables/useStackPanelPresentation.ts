@@ -1,7 +1,8 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed } from 'vue';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { STACK_VIEW_COPY, STACK_STEP_LABELS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView';
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView';
+
 import { shortOid } from '@/constants/oid';
 import { relativeShort } from '@/composables/useRelativeTime';
 import { declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches } from '@/composables/useStackPlan';

@@ -10,6 +10,7 @@ import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } f
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
@@ -354,7 +355,7 @@ it('requests one repository PR sync after a successful fetch or push to its prov
   dashboard.repository = { connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true }
   dashboard.repoPath = '/repo'
   dashboard.loadState = 'ready'
-  dashboard.freshness = { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }
+  dashboard.freshness = { kind: 'fresh', fetchedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND) }
   const triggerRefresh = vi.spyOn(dashboard, 'triggerRefresh').mockResolvedValue(undefined)
   mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [
     { name: 'origin', sanitizedUrl: 'git@github.com:group/project.git' },

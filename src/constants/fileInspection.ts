@@ -9,4 +9,3 @@ export const FILE_INSPECTION_COPY = {
   openDiff: 'Open file diff',
 } as const
 
-export const SECONDS_TO_MILLISECONDS = 1000

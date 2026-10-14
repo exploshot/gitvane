@@ -16,7 +16,7 @@ use crate::repository::{open_repository, open_repository_worktree, repository_id
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
     REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, get_worktree_state,
-    prune_agent_worktree_registration, remove_worktree,
+    prune_agent_worktree_registration, remove_worktree, with_rollback,
 };
 
 const WORKTREE_NAME_PREFIX: &str = "gitvane-agent-";
@@ -227,7 +227,7 @@ pub fn create_agent_worktree(
     })();
     match created {
         Ok(identity) => Ok(identity),
-        Err(error) => Err(with_create_rollback(
+        Err(error) => Err(with_rollback(
             error,
             rollback_created_worktree(&repo, &root, run_id, &run_handle, &name),
         )),
@@ -542,16 +542,6 @@ fn remove_pinned_entries(
     Ok(())
 }
 
-fn with_create_rollback(original: Error, rollback: Result<(), Error>) -> Error {
-    match rollback {
-        Ok(()) => original,
-        Err(error) => Error::WorktreeRollbackFailed {
-            original: Box::new(original),
-            rollback_detail: error.to_string(),
-        },
-    }
-}
-
 struct RootPin {
     common: PathBuf,
     path: PathBuf,
@@ -626,7 +616,7 @@ impl RootPin {
             Ok(handle) => File::from(handle),
             Err(_) => {
                 let original = root_refused(&path, ROOT_CHANGED);
-                return Err(with_create_rollback(original, self.remove_run(run_id)));
+                return Err(with_rollback(original, self.remove_run(run_id)));
             }
         };
         Ok(handle)

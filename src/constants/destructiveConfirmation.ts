@@ -35,12 +35,14 @@ export interface MainlineCandidate {
   summary: string | null
 }
 
+export type DestructiveConfirmationFailure = IpcError & { alreadyPublished?: true }
+
 export interface DestructiveConfirmationState {
   operation: DestructiveOperation
   consequence: OperationConsequence | null
   mainlineCandidates: readonly MainlineCandidate[]
   selectedMainlineIndex: number | null
-  error: IpcError | null
+  error: DestructiveConfirmationFailure | null
   pending: boolean
 }
 

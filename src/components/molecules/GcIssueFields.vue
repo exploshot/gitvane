@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
@@ -7,7 +8,7 @@ import type { IssueReference } from '@/composables/issueReferences'
 import { ISSUE_ASSETS } from '@/constants/issueAssets'
 import { ISSUE_HOVER_COPY as copy, TRACKER_COLOR_CHANNEL_MAX } from '@/constants/issueHover'
 import { UI_LOCALE } from '@/constants/locale'
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
+
 import type { ProviderIssue, TrackerColor, TrackerIssuePreview } from '@/types/generated/bindings'
 import { computed } from 'vue'
 

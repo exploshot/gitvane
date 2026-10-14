@@ -3,6 +3,8 @@ export const IPC_CONTRACT_COPY = {
   recovery: 'The app and generated IPC bindings disagree. Run make generate-types, then restart the dev app.',
 } as const
 
+export const IPC_JOB_CANCELLED_ERROR_CODE = 'job_cancelled'
+
 export const IPC_CONTRACT_MISMATCH_PATTERNS = [
   /^unknown command\b/i,
   /^command\s+[`'"]?\S+[`'"]?\s+not found\b/i,

@@ -33,17 +33,51 @@ function mountViewer() {
 }
 
 describe('GcDiffViewer', () => {
-  it('does not render scheduler saturation as a diff error', async () => {
+  it('keeps transient diff failures retryable and publishes them to the message centre', async () => {
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
     store.diffLoadState = 'error'
     store.diffError = { code: 'scheduler_saturated', message: 'scheduler saturated' }
     await nextTick()
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('scheduler saturated')
-    store.diffFileSummaries = summaries([diffFile])
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Path unavailable')
+    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'scheduler saturated' }))
+    expect(store.diffLoadState).toBe('error')
+    expect(wrapper.findAll('button').some(button => button.text() === DIFF_COPY.load)).toBe(true)
+    listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [diffFile] })
+    await wrapper.findAll('button').find(button => button.text() === DIFF_COPY.load)?.trigger('click')
+    await flushPromises()
+    expect(store.diffLoadState).toBe('ready')
     await nextTick()
     expect(wrapper.text()).not.toContain('scheduler saturated')
+  })
+
+  it.each(['repository_not_found', 'repository_path_unavailable'] as const)(
+    'renders the unavailable state for %s diff failures', async code => {
+      const { store, wrapper } = mountViewer()
+      store.repoPath = '/repo'
+      store.diffLoadState = 'error'
+      store.diffError = { code, message: 'repository path unavailable' }
+      await nextTick()
+
+      expect(wrapper.get('[data-repository-unavailable]').text()).toContain('Path unavailable')
+      expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'repository path unavailable' }))
+    },
+  )
+
+  it('hides a preserved diff when the worktree disappears', async () => {
+    const { store, wrapper } = mountViewer()
+    store.repoPath = '/repo'
+    store.diffFiles = [diffFile]
+    store.diffFileSummaries = summaries([diffFile])
+    store.diffLoadState = 'error'
+    store.diffError = { code: 'worktree_not_a_working_tree', message: 'worktree is gone' }
+    await nextTick()
+
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
+    expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
+    expect(wrapper.find('.diff-viewport').exists()).toBe(false)
+    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'worktree is gone' }))
   })
 
   it('keeps the selected viewport mounted and scrolled throughout a background comparison refresh', async () => {

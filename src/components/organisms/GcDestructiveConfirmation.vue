@@ -17,8 +17,8 @@ import {
   MAINLINE_PICKER_MINIMUM,
   REMOTE_DELETE_COPY,
 } from '@/constants/destructiveConfirmation'
-import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'
-import type { IpcError, OperationConsequence } from '@/types/generated/bindings'
+import type { ConfirmationOperation, DestructiveConfirmationFailure, MainlineCandidate } from '@/constants/destructiveConfirmation'
+import type { OperationConsequence } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -27,7 +27,7 @@ const props = defineProps<{
   consequence: OperationConsequence | null
   mainlineCandidates: readonly MainlineCandidate[]
   selectedMainlineIndex: number | null
-  error: IpcError | null
+  error: DestructiveConfirmationFailure | null
   pending: boolean
 }>()
 const backgroundTasks = useBackgroundTasksStore()
@@ -65,7 +65,7 @@ watch([() => props.operation, () => props.consequence], () => {
   }, blocker)
 }, { immediate: true })
 watch(() => props.error, failure => {
-  if (failure !== null) messages.add({ key: `destructive-confirmation:${props.operation.kind}:${failure.code}`,
+  if (failure !== null && failure.alreadyPublished !== true) messages.add({ key: `destructive-confirmation:${props.operation.kind}:${failure.code}`,
     severity: 'error', source: title.value, text: failure.message })
 }, { immediate: true })
 </script>

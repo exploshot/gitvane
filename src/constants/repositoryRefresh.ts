@@ -5,6 +5,7 @@ export const REPOSITORY_REFRESH = {
   watchRetryInitialMs: 1_000,
   watchRetryMaxMs: 15_000,
   watchRetryMultiplier: 2,
+  refBurstSettleMs: 150,
   tokenPattern: /^[a-f0-9]{40}$/,
 } as const
 

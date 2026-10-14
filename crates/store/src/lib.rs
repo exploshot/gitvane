@@ -14,11 +14,14 @@ pub use commit_index::corrupt_commit_index_status_for_test;
 pub use commit_index::{
     COMMIT_INDEX_AGGREGATE_BUDGET_BYTES, COMMIT_INDEX_MAX_BYTES, COMMIT_INDEX_MAX_CHUNK,
     COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE, COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES,
-    append_indexed_commits, append_pinned_layout, begin_commit_index,
-    begin_commit_index_with_checkpoint, cleanup_commit_index_batch, commit_index_identity,
-    evict_pinned_layouts_except_many, finish_commit_index, get_commit_index_membership,
-    get_commit_index_status, get_commit_layout_inputs, get_commit_position, get_commit_range,
-    get_commit_range_with_pin, get_pinned_layout_coverage,
+    CommitIndexTips, CommitIndexUpdate, append_indexed_commits, append_pinned_layout,
+    begin_commit_index, begin_commit_index_with_checkpoint, cleanup_commit_index_batch,
+    commit_index_identity, evict_pinned_layouts_except_many, finish_commit_index,
+    get_commit_index_membership, get_commit_index_order, get_commit_index_row_origin,
+    get_commit_index_status, get_commit_index_tips, get_commit_layout_inputs, get_commit_position,
+    get_commit_range, get_commit_range_with_pin, get_pinned_layout_coverage,
+    get_repository_indexed_commit_nodes, put_commit_index_tips, rebind_commit_index_snapshot,
+    replace_commit_index_order,
 };
 
 mod account_registry;
@@ -66,10 +69,12 @@ pub use repository_insights::{
 mod redb_sqlite_migration;
 mod repository_activity;
 pub use repository_activity::{
-    ActivityCachedDay, ActivityCoverage, append_repository_activity,
+    ActivityCachedDay, ActivityCoverage, ActivityDeltaWrites, append_repository_activity,
     append_repository_activity_lines, begin_repository_activity, begin_repository_activity_lines,
     finish_repository_activity, finish_repository_activity_lines, get_repository_activity_commits,
-    get_repository_activity_days, missing_repository_activity,
+    get_repository_activity_days, get_repository_activity_line_statistics,
+    missing_repository_activity, rebind_repository_activity_snapshot,
+    replace_repository_activity_prefix, repository_activity_ready,
 };
 #[cfg(test)]
 #[path = "../tests/unit/redb_sqlite_migration.rs"]

@@ -6,6 +6,82 @@ use std::time::{Duration, Instant};
 
 const UNRELATED_RETIREMENT_WAIT: Duration = Duration::from_millis(100);
 
+#[test]
+fn one_commit_update_computes_churn_for_one_oid() {
+    use shared_types::Signature;
+
+    const ORIGINAL_COMMITS: usize = 3;
+    const COMMIT_TIMESTAMP: i64 = 86_400;
+    let db = store::open_in_memory().expect("store");
+    let nodes = (1..=ORIGINAL_COMMITS + 1)
+        .map(|index| {
+            let author = Signature {
+                name: "Author".to_owned(),
+                email: "author@example.test".to_owned(),
+                timestamp: COMMIT_TIMESTAMP,
+                offset_minutes: 0,
+            };
+            CommitNode {
+                sha: format!("{index:040x}"),
+                parents: Vec::new(),
+                author: author.clone(),
+                committer: author,
+                summary: format!("commit {index}"),
+                body: None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let original = &nodes[..ORIGINAL_COMMITS];
+    let activity = original
+        .iter()
+        .map(|node| ActivityCommit {
+            sha: node.sha.clone(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            timestamp: node.committer.timestamp,
+            additions: 1,
+            deletions: 2,
+        })
+        .collect::<Vec<_>>();
+    let membership = original.iter().map(|node| node.sha.clone()).collect::<HashSet<_>>();
+    assert!(membership.len() > 1);
+    store::begin_repository_activity(&db, "repo", "before", 0).expect("begin counts");
+    store::append_repository_activity(&db, "repo", "before", 0, activity.len(), &activity)
+        .expect("append counts");
+    store::finish_repository_activity(&db, "repo", "before", activity.len() as u64, &membership)
+        .expect("finish counts");
+    store::begin_repository_activity_lines(&db, "repo", "before", activity.len() as u64)
+        .expect("begin lines");
+    store::append_repository_activity_lines(&db, "repo", "before", 0, &activity)
+        .expect("append lines");
+    store::finish_repository_activity_lines(
+        &db,
+        "repo",
+        "before",
+        activity.len() as u64,
+        || Ok(()),
+    )
+    .expect("finish lines");
+    let cached = store::get_repository_activity_line_statistics(&db, "repo", original)
+        .expect("cached churn");
+    assert_eq!(cached.iter().filter(|value| value.is_some()).count(), membership.len());
+
+    store::begin_repository_activity_lines(&db, "repo", "after", nodes.len() as u64)
+        .expect("begin updated lines");
+    let mut churn_inputs = 0;
+    let churn = activity_line_statistics(&db, "repo", &nodes, |missing| {
+        churn_inputs += missing.len();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].sha, nodes[ORIGINAL_COMMITS].sha);
+        Ok(vec![(3, 4)])
+    })
+    .expect("incremental churn");
+    assert_eq!(churn_inputs, 1);
+    assert_eq!(churn.len(), membership.len() + 1);
+    assert_eq!(churn[..ORIGINAL_COMMITS], [(1, 2); ORIGINAL_COMMITS]);
+    assert_eq!(churn[ORIGINAL_COMMITS], (3, 4));
+}
+
 #[tokio::test]
 async fn complete_history_exposes_partial_activity_during_backfill() {
     use shared_types::repository_insights::{

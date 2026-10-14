@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
-import { REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 
 const mocks = vi.hoisted(() => ({ listen: vi.fn(), watch: vi.fn(), unwatch: vi.fn(), native: vi.fn(), stop: vi.fn() }))
@@ -28,7 +28,7 @@ beforeEach(() => {
     Promise.resolve({ status: 'ok', data: { subscription: ++subscriptionId, repoPath, generation, watchedDirectories: 3 } }))
   mocks.unwatch.mockResolvedValue({ status: 'ok', data: null })
 })
-afterEach(() => { handle?.stop(); handle = undefined })
+afterEach(() => { handle?.stop(); handle = undefined; vi.useRealTimers() })
 
 function setup() {
   const path = ref<string | null>('/repo')
@@ -67,8 +67,11 @@ describe('native repository invalidations', () => {
     expect(status()).toEqual({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
     event({ generation: 0 }); event({ repoPath: '/other' }); event({ subscription: 50 })
     expect(changed).not.toHaveBeenCalled()
+    vi.useFakeTimers()
     event(); event(); event({ sequence: 2 })
-    expect(changed).toHaveBeenCalledTimes(2)
+    expect(changed).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.refBurstSettleMs)
+    expect(changed).toHaveBeenCalledOnce()
   })
 
   it('drops a stale subscription response and unregisters it after switching repositories', async () => {
@@ -83,8 +86,22 @@ describe('native repository invalidations', () => {
     expect(mocks.unwatch).toHaveBeenCalledWith(99, TAB_ID)
     event({ subscription: 99 })
     expect(changed).not.toHaveBeenCalled()
+    vi.useFakeTimers()
     event({ subscription: 1, repoPath: '/other', generation: 2 })
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.refBurstSettleMs)
     expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('coalesces a burst of 50 ref deletions into one update', async () => {
+    const { changed } = setup()
+    await flushPromises()
+    vi.useFakeTimers()
+    const refDeletions = Array.from({ length: 50 }, (_, index) => index + 1)
+    expect(refDeletions.length).toBeGreaterThan(0)
+    for (const sequence of refDeletions) event({ sequence })
+    expect(changed).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.refBurstSettleMs)
+    expect(changed).toHaveBeenCalledOnce()
   })
 
   it('ignores a stale unwatch failure after a replacement watcher becomes active', async () => {

@@ -5,7 +5,7 @@ import type { Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY, repositoryPollingMessage } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY, repositoryPollingMessage } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import type { RepositoryWatchStatus } from '@/stores/repository'
@@ -41,6 +41,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   let current: Subscription | null = null
   let lastSequence = 0
   let stopListening: (() => void) | undefined
+  let invalidationTimer: ReturnType<typeof setTimeout> | undefined
 
   function setStatus(status: RepositoryWatchStatus): void {
     store.setTabWatchStatus(tabId, status)
@@ -77,6 +78,8 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   }
 
   async function restart(): Promise<void> {
+    if (invalidationTimer !== undefined) clearTimeout(invalidationTimer)
+    invalidationTimer = undefined
     const requestEpoch = ++epoch
     const previous = current
     current = null
@@ -128,8 +131,17 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
         markRepositoryUnavailable(value.unavailableReason)
         return
       }
-      if (value.error !== null) unavailable(new Error(value.error))
-      onInvalidation()
+      if (value.error !== null) {
+        unavailable(new Error(value.error))
+        onInvalidation()
+        return
+      }
+      if (invalidationTimer !== undefined) clearTimeout(invalidationTimer)
+      invalidationTimer = setTimeout(() => {
+        invalidationTimer = undefined
+        if (active && current?.subscription === value.subscription
+          && repoPath.value === value.repoPath && revision.value === value.generation) onInvalidation()
+      }, REPOSITORY_REFRESH.refBurstSettleMs)
     }).then(unlisten => {
       if (!active) { unlisten(); return }
       stopListening = unlisten
@@ -140,6 +152,8 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   const stopWatchingInputs = watch([repoPath, revision], () => { void restart() })
 
   function stop(): void {
+    if (invalidationTimer !== undefined) clearTimeout(invalidationTimer)
+    invalidationTimer = undefined
     active = false
     epoch += 1
     stopWatchingInputs()

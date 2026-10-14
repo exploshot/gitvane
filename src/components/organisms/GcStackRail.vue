@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -35,10 +35,10 @@ const emit = defineEmits<{
 </script>
 
 <template>
-    <GcIsland as="aside" class="sp-rail">
+    <GcSurface variant="island" as="aside" class="sp-rail">
       <GcSectionHeader variant="eyebrow" class="sp-list-head" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.stacks" :count="repositoryReady && state.loadState === 'ready' ? visibleStacks.length : null" />
             <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-10">
-              <GcIsland as="button"
+              <GcSurface variant="island" as="button"
                 v-for="candidate in visibleStacks" :key="candidate.id" type="button"
                 :data-stack-id="candidate.id" :aria-pressed="candidate.id === stack?.id"
                 class="sp-stack-card flex w-full flex-col items-start px-gc-13 py-gc-12 text-left text-gc-12_5"
@@ -50,7 +50,7 @@ const emit = defineEmits<{
                 <span data-stack-trunk class="sp-card-trunk">{{ STACK_VIEW_COPY.trunkCard(candidate.trunkBranch) }}</span>
                 <span class="sp-card-meta"><GcStatusPill tone="neutral" :label="provenanceLabel(candidate)" /><GcStatusPill tone="neutral" :label="shapeLabel(candidate)" /><GcCountBadge :count="STACK_COPY.nodeCount(candidate.nodes.length)" /></span>
                 <GcStatusPill v-for="latest in (state.discoveryState === 'available' ? state.operationsByStack[candidate.id] ?? [] : []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />
-              </GcIsland>
+              </GcSurface>
             </nav>
       <GcEmptyState v-if="repositoryReady && state.loadState === 'ready' && visibleStacks.length === 0" data-stack-list-empty layout="stage" icon="branch" :line="STACK_VIEW_COPY.noStacks" :detail="STACK_VIEW_COPY.noStacksDetail" />
       <slot />
@@ -74,7 +74,7 @@ const emit = defineEmits<{
                 </GcListRow>
               </div>
             </div>
-    </GcIsland>
+    </GcSurface>
 </template>
 
 <style scoped>

@@ -6,7 +6,7 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -112,7 +112,7 @@ defineExpose({ showAllRepositories })
 </script>
 
 <template>
-  <GcIsland class="recent-repositories overflow-hidden">
+  <GcSurface variant="island" class="recent-repositories overflow-hidden">
     <div ref="heading" tabindex="-1" class="flex flex-wrap items-center gap-gc-12 px-gc-16 pt-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac">
       <GcSectionHeader variant="panel" :title="WORKSPACE_COPY.recent" />
       <GcButton v-if="repositories.length > 0" variant="ghost" size="row" :disabled="refreshing" class="ml-auto gap-gc-6" @click="dashboard.refresh()">
@@ -191,7 +191,7 @@ defineExpose({ showAllRepositories })
       </GcRepoCard>
     </div>
     
-  </GcIsland>
+  </GcSurface>
 </template>
 
 <style scoped>

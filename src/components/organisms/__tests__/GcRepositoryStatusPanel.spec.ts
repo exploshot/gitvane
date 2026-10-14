@@ -382,7 +382,7 @@ describe('GcRepositoryStatusPanel', () => {
     store.registerTab('status-panel-test-tab')
     const wrapper = shallowMount(GcRepositoryView, {
       global: { plugins: [pinia], stubs: {
-        GcIsland: false,
+        GcSurface: false,
         GcCommitGraphPanel: false,
         GcCommitGraphView: false,
         GcCommitGraphList: true,

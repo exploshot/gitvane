@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { AGENT_RUN_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY, AGENT_STATS_PERCENT } from '@/constants/agentRuns'
 import type { AgentRunDetail, AgentRunId, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
@@ -44,44 +44,44 @@ defineProps<{
             class="agents-stats"
             data-ui="agent-workspace.metrics.stats"
           >
-            <GcIsland>
+            <GcSurface variant="island">
               <small>
                 {{ AGENT_WORKBENCH_COPY.runLedger }}
               </small>
               <strong>
                 {{ runCount }}
               </strong>
-            </GcIsland>
-            <GcIsland>
+            </GcSurface>
+            <GcSurface variant="island">
               <small>
                 {{ AGENT_RUN_COPY.groups.running }}
               </small>
               <strong>
                 {{ runningCount }}
               </strong>
-            </GcIsland>
-            <GcIsland>
+            </GcSurface>
+            <GcSurface variant="island">
               <small>
                 {{ AGENT_WORKBENCH_COPY.attention }}
               </small>
               <strong>
                 {{ attentionCount }}
               </strong>
-            </GcIsland>
-            <GcIsland>
+            </GcSurface>
+            <GcSurface variant="island">
               <small>
                 {{ AGENT_RUN_COPY.groups.queued }}
               </small>
               <strong>
                 {{ queuedCount }}
               </strong>
-            </GcIsland>
+            </GcSurface>
           </div>
           <div
             v-if="phase === 'ready'"
             class="agents-metrics-columns"
           >
-            <GcIsland
+            <GcSurface variant="island"
               v-if="runStats?.state === 'ready'"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types"
@@ -111,13 +111,13 @@ defineProps<{
                 </span>
               </div>
               <GcEmptyState v-if="runStats.value.byAgentType.length === 0" icon="agents" :line="AGENT_WORKBENCH_COPY.statsEmpty" />
-            </GcIsland>
-            <GcIsland
+            </GcSurface>
+            <GcSurface variant="island"
               v-else-if="runStats?.state === 'repositoryUnavailable'"
               class="agents-metric-card"
               data-ui="agent-workspace.metrics.types-unavailable"
-            ><GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.typeStatistics" class="mb-gc-12" /><GcEmptyState icon="agents" :line="AGENT_WORKBENCH_COPY.statsEmpty" /></GcIsland>
-            <GcIsland v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
+            ><GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.typeStatistics" class="mb-gc-12" /><GcEmptyState icon="agents" :line="AGENT_WORKBENCH_COPY.statsEmpty" /></GcSurface>
+            <GcSurface variant="island" v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
               <GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.whereWorkRan" class="mb-gc-12" />
               <div
                 v-for="entry in metricIsolation"
@@ -135,8 +135,8 @@ defineProps<{
                 </div>
               </div>
               <GcEmptyState v-if="metricIsolation.length === 0" icon="agents" :line="AGENT_WORKBENCH_COPY.noRuns" />
-            </GcIsland>
-            <GcIsland v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card agents-metric-throughput">
+            </GcSurface>
+            <GcSurface variant="island" v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card agents-metric-throughput">
               <GcSectionHeader variant="panel" as="h4" :title="AGENT_WORKBENCH_COPY.throughput" class="mb-gc-12" />
               <p class="agents-muted">
                 {{ AGENT_WORKBENCH_COPY.runsStartedPerDay }}
@@ -157,9 +157,9 @@ defineProps<{
                 </div>
               </div>
               <GcEmptyState v-if="metricThroughput.length === 0" icon="agents" :line="AGENT_WORKBENCH_COPY.noRuns" />
-            </GcIsland>
+            </GcSurface>
           </div>
-          <GcIsland
+          <GcSurface variant="island"
             v-if="detail && runStats?.state !== 'repositoryUnavailable'"
             class="agents-metric-card"
             data-ui="agent-workspace.metrics.inspector"
@@ -221,8 +221,8 @@ defineProps<{
             <p v-if="detail.nextStepSequence !== null || detail.nextArtifactId !== null">
               {{ AGENT_WORKSPACE_COPY.moreRecords }}
             </p>
-          </GcIsland>
-          <GcIsland
+          </GcSurface>
+          <GcSurface variant="island"
             v-else-if="selectedRunId !== null && runStats?.state !== 'repositoryUnavailable'"
             class="agents-metric-card"
             data-ui="agent-workspace.metrics.inspector"
@@ -230,7 +230,7 @@ defineProps<{
             <GcSectionHeader variant="panel" as="h4" :title="selectedRunId" class="mb-gc-12" />
             <div v-if="selectedRunUnavailable || historyPhase === 'unavailable' || historyPhase === 'error'" />
             <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
-          </GcIsland>
+          </GcSurface>
         </div>
 </template>
 

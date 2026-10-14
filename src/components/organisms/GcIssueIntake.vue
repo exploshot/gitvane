@@ -5,7 +5,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
@@ -52,7 +52,7 @@ function onJiraUpdated(): void {
       :loading="loading" :tracker-loading="trackerLoading" @refresh="refresh()"
     />
     <div class="issue-content">
-      <GcIsland class="issue-card">
+      <GcSurface variant="island" class="issue-card">
         <div class="issue-main">
           <GcCredentialWaitingState v-if="state.kind === 'credentialStoreUnavailable'" data-ui="issues.credential-store-unavailable" show-account-settings
             @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await resolve(repoPath) })"
@@ -133,7 +133,7 @@ function onJiraUpdated(): void {
               @updated="onJiraUpdated" />
           </div>
         </aside>
-      </GcIsland>
+      </GcSurface>
       <p class="issue-shortcuts">{{ copy.shortcutHint }}</p>
     </div>
   </section>

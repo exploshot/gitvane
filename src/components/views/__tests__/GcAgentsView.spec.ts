@@ -1250,7 +1250,7 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     const stats = wrapper.get('[data-ui="agent-workspace.metrics.stats"]')
     expect(stats.classes()).toContain('agents-stats')
-    const tiles = stats.findAll('.gc-island')
+    const tiles = stats.findAll('.gc-surface--island')
     expect(tiles).toHaveLength(4)
     expect(tiles.every(tile => tile.element.parentElement === stats.element)).toBe(true)
     expect(tiles.map(tile => tile.get('small').text())).toEqual([

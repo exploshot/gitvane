@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 
 describe('GcToolbar', () => {
   it('renders named slots in order with toolbar semantics', () => {
@@ -29,7 +29,7 @@ describe('GcToolbar', () => {
 
   it('uses the shared island for a framed workspace toolbar', () => {
     const wrapper = mount(GcToolbar, { props: { label: 'Workspace', surface: true } })
-    expect(wrapper.findComponent(GcIsland).exists()).toBe(true)
+    expect(wrapper.findComponent(GcSurface).exists()).toBe(true)
     expect(wrapper.attributes('role')).toBe('toolbar')
   })
 })

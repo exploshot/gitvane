@@ -12,7 +12,7 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import type { StatusTone } from '@/constants/shell'
@@ -215,7 +215,7 @@ async function deleteSelected(): Promise<void> {
     </div>
     <div v-else-if="state === 'unavailable'" />
     <template v-else-if="state === 'ready'">
-      <GcIsland class="overflow-hidden" data-ui="branch-health.queue">
+      <GcSurface variant="island" class="overflow-hidden" data-ui="branch-health.queue">
         <div class="flex flex-wrap items-center gap-gc-8 border-b border-bd2 px-gc-16 py-gc-12">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.cleanup" :count="copy.eligibleCount(eligibleCount)" count-ui="branch-health.eligible-count" />
           <GcButton variant="danger" size="sm" class="ml-auto" data-ui="branch-health.delete-selected"
@@ -247,7 +247,7 @@ async function deleteSelected(): Promise<void> {
             <span role="cell" class="text-right tabular-nums" :class="{ 'text-tx3': row.debt === 0 }">{{ row.debt ?? copy.unknown }}</span>
           </div>
         </div>
-      </GcIsland>
+      </GcSurface>
       <GcModal v-if="confirming" open role="alertdialog" :title="copy.confirmDelete" @close="confirming = false">
         <p class="text-gc-13">{{ copy.confirm(selectedEntries.length) }}</p>
         <template #actions>

@@ -22,6 +22,13 @@ describe('GcSurface', () => {
     }
   })
 
+  it('renders the island variant and exposes its element', () => {
+    const wrapper = mount(GcSurface, { props: { as: 'aside', variant: 'island' } })
+    expect(wrapper.element.tagName).toBe('ASIDE')
+    expect(wrapper.classes()).toContain('gc-surface--island')
+    expect(wrapper.vm.getElement()).toBe(wrapper.element)
+  })
+
   it('forwards attributes and merges classes', () => {
     const wrapper = mount(GcSurface, { attrs: { class: 'custom', 'data-ui': 'surface', role: 'status' } })
     expect(wrapper.classes()).toContain('custom')

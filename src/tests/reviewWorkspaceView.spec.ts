@@ -2,7 +2,7 @@ import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
@@ -1024,13 +1024,13 @@ describe('GcReviewWorkspaceView', () => {
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await flushPromises()
     expect(reviews.records[id]?.section).toBe('files')
-    expect(wrapper.findAllComponents(GcIsland)).toHaveLength(2)
+    expect(wrapper.findAllComponents(GcSurface)).toHaveLength(2)
     expect(wrapper.find('[data-ui="pr-diff-pane"]').exists()).toBe(true)
 
     wrapper.getComponent(GcProviderReview).vm.showSection('comments')
     await flushPromises()
     expect(reviews.records[id]?.section).toBe('comments')
-    expect(wrapper.findAllComponents(GcIsland)).toHaveLength(0)
+    expect(wrapper.findAllComponents(GcSurface)).toHaveLength(0)
     expect(wrapper.find('[data-ui="pr-diff-pane"]').exists()).toBe(false)
     wrapper.unmount()
   })

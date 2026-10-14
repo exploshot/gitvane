@@ -1,19 +1,15 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::time::Duration;
 
 use shared_errors::SshHostSpecsError as Error;
-use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label};
 use shared_types::remote_host_specs::{
     BYTES_PER_KIBIBYTE, RemoteHostSpecs, RemoteHostSpecsRequest,
 };
 use tokio::process::{Child, Command};
 
-use crate::ssh_capture::{
-    self, CONNECT_TIMEOUT_SECONDS, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure,
-};
-use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_port, quote};
+use crate::ssh_capture::{self, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure};
+use crate::ssh_invocation::{self, SshInvocationError, quote};
 use crate::ssh_spawn::spawn_with_retry_async;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -23,7 +19,6 @@ pub const PROBE_LIMIT: Duration = Duration::from_secs(15);
 const READ_CHUNK: usize = 1024;
 const STDOUT_LIMIT: usize = 4096;
 const STDERR_LIMIT: usize = 8 * 1024;
-const EXECUTABLE_BITS: u32 = 0o111;
 const SSH_FAILURE_EXIT: i32 = 255;
 const REMOTE_EXIT_UNSUPPORTED: i32 = 70;
 const HEADER: &str = "GITVANE_SPECS_V1";
@@ -126,44 +121,30 @@ fn parse(stdout: &[u8]) -> Result<RemoteHostSpecs> {
 }
 
 fn command(config: &SshHostSpecsConfig, request: &RemoteHostSpecsRequest) -> Result<Command> {
-    let mut command = Command::new(&config.ssh_binary);
-    command.args(HARDENED_SSH_ARGUMENTS);
-    command.arg("-o").arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"));
-    add_port(&mut command, request.port());
-    if let Some(user) = request.user() {
-        command.arg("-l").arg(user);
-    }
-    command
-        .arg("--")
-        .arg(request.host())
-        .arg(format!("sh -c {}", quote(SCRIPT)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    let mut command =
+        ssh_invocation::command(&config.ssh_binary, request.port(), request.user(), request.host());
+    command.arg(format!("sh -c {}", quote(SCRIPT)));
     Ok(command)
 }
 
 fn validate(config: &SshHostSpecsConfig, request: &RemoteHostSpecsRequest) -> Result<()> {
-    if !ssh_label(request.host(), HOST_BYTES) {
-        return Err(invalid("host"));
+    ssh_invocation::validate(
+        request.host(),
+        request.user(),
+        config.timeout,
+        PROBE_LIMIT,
+        &config.known_hosts,
+        &config.ssh_binary,
+    )
+    .map_err(invocation_error)
+}
+
+fn invocation_error(error: SshInvocationError) -> Error {
+    match error {
+        SshInvocationError::InvalidRequest { field } => invalid(field),
+        SshInvocationError::HostTrustUnusable { reason } => unusable(reason),
+        SshInvocationError::Io { operation, source } => io(operation, source),
     }
-    if request.user().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
-        return Err(invalid("user"));
-    }
-    if config.timeout.is_zero() || config.timeout > PROBE_LIMIT {
-        return Err(invalid("timeout"));
-    }
-    ssh_capture::trusted_anchor(&config.known_hosts).map_err(|refusal| unusable(refusal.reason))?;
-    if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {
-        return Err(invalid("ssh_binary"));
-    }
-    let metadata =
-        config.ssh_binary.metadata().map_err(|source| io("inspect_ssh_binary", source))?;
-    if metadata.permissions().mode() & EXECUTABLE_BITS == 0 {
-        return Err(invalid("ssh_binary"));
-    }
-    Ok(())
 }
 
 fn invalid(field: &'static str) -> Error {

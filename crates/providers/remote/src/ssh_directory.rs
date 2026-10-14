@@ -1,23 +1,20 @@
 use std::collections::HashSet;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::time::Duration;
 
 use shared_errors::SshDirectoryError as Error;
 use shared_types::remote_connect::{
-    HOST_BYTES, MAX_REMOTE_DIRECTORY_ENTRIES, MAX_REMOTE_DIRECTORY_PATH_BYTES,
-    MAX_REMOTE_ENTRY_NAME_BYTES, REMOTE_HOME_ALIAS, REMOTE_HOME_PREFIX, RemoteDirectoryEntry,
-    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryKind, USER_BYTES,
-    is_absolute_remote_path, is_browsable_remote_path, ssh_label,
+    MAX_REMOTE_DIRECTORY_ENTRIES, MAX_REMOTE_DIRECTORY_PATH_BYTES, MAX_REMOTE_ENTRY_NAME_BYTES,
+    REMOTE_HOME_ALIAS, REMOTE_HOME_PREFIX, RemoteDirectoryEntry, RemoteDirectoryListing,
+    RemoteDirectoryRequest, RemoteEntryKind, is_absolute_remote_path, is_browsable_remote_path,
 };
 use tokio::process::{Child, Command};
 
 use crate::ssh_capture::{
-    self, CONNECT_TIMEOUT_SECONDS, CaptureFailure, CapturedOutput, EMPTY_KNOWN_HOSTS, ReapOutcome,
-    SessionFailure,
+    self, CaptureFailure, CapturedOutput, EMPTY_KNOWN_HOSTS, ReapOutcome, SessionFailure,
 };
-use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_port, quote};
+use crate::ssh_invocation::{self, SshInvocationError, quote};
 use crate::ssh_spawn::spawn_with_retry_async;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -28,7 +25,6 @@ const READ_CHUNK: usize = 4096;
 const STDERR_LIMIT: usize = 8 * 1024;
 const SSH_DIRECTORY_NAME: &str = ".ssh";
 const KNOWN_HOSTS_FILE_NAME: &str = "known_hosts";
-const EXECUTABLE_BITS: u32 = 0o111;
 const FIELD_TERMINATOR: u8 = 0;
 const HEADER: &[u8] = b"GITVANE_DIR_V1";
 const RECORD_ENTRY: &[u8] = b"e";
@@ -247,21 +243,9 @@ fn finish(
 }
 
 fn command(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Result<Command> {
-    let mut command = Command::new(&config.ssh_binary);
-    command.args(HARDENED_SSH_ARGUMENTS);
-    command.arg("-o").arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECONDS}"));
-    add_port(&mut command, request.port());
-    if let Some(user) = request.user() {
-        command.arg("-l").arg(user);
-    }
-    command
-        .arg("--")
-        .arg(request.host())
-        .arg(format!("sh -c {} sh {}", quote(SCRIPT), quote(request.path())))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    let mut command =
+        ssh_invocation::command(&config.ssh_binary, request.port(), request.user(), request.host());
+    command.arg(format!("sh -c {} sh {}", quote(SCRIPT), quote(request.path())));
     Ok(command)
 }
 
@@ -282,28 +266,25 @@ pub fn user_known_hosts_at(home: &Path) -> Result<PathBuf> {
 }
 
 fn validate(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Result<()> {
-    if !ssh_label(request.host(), HOST_BYTES) {
-        return Err(invalid("host"));
-    }
-    if request.user().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
-        return Err(invalid("user"));
-    }
+    ssh_invocation::validate_identity(request.host(), request.user()).map_err(invocation_error)?;
     if !is_browsable_remote_path(request.path()) {
         return Err(invalid("path"));
     }
-    if config.timeout.is_zero() || config.timeout > LISTING_LIMIT {
-        return Err(invalid("timeout"));
+    ssh_invocation::validate_security(
+        config.timeout,
+        LISTING_LIMIT,
+        &config.known_hosts,
+        &config.ssh_binary,
+    )
+    .map_err(invocation_error)
+}
+
+fn invocation_error(error: SshInvocationError) -> Error {
+    match error {
+        SshInvocationError::InvalidRequest { field } => invalid(field),
+        SshInvocationError::HostTrustUnusable { reason } => unusable(reason),
+        SshInvocationError::Io { operation, source } => io(operation, source),
     }
-    ssh_capture::trusted_anchor(&config.known_hosts).map_err(|refusal| unusable(refusal.reason))?;
-    if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {
-        return Err(invalid("ssh_binary"));
-    }
-    let metadata =
-        config.ssh_binary.metadata().map_err(|source| io("inspect_ssh_binary", source))?;
-    if metadata.permissions().mode() & EXECUTABLE_BITS == 0 {
-        return Err(invalid("ssh_binary"));
-    }
-    Ok(())
 }
 
 fn invalid(field: &'static str) -> Error {

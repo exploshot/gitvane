@@ -107,7 +107,11 @@ const RUST_TEST_RUNNER = `runuser -u ${RUST_TEST_USER} -- env HOME=${RUST_TEST_H
 const CARGO_TARGET_TMP_PATH = `${CARGO_TARGET_PATH}/tmp`
 const GNU_RUST_TARGETS = ['X86_64_UNKNOWN_LINUX_GNU', 'AARCH64_UNKNOWN_LINUX_GNU']
 const ROOT_OWNERSHIP_TEST = 'an_app_data_directory_owned_by_another_user_is_refused'
+const ROOT_OWNERSHIP_EXPECTED_TEST_COUNT = '1'
 const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'store_integration', '--', `sql_permissions::${ROOT_OWNERSHIP_TEST}`, '--exact']
+const STORE_PACKAGE = 'store'
+const STORE_INTEGRATION_TEST = 'store_integration'
+const STORE_PERMISSION_TEST_PREFIX = 'sql_permissions::'
 const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
 const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--', `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}`, '--exact']
 const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST]
@@ -186,6 +190,7 @@ const E2E_FIXTURE_PACKAGE = 'git-engine'
 const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_POPULATION_HEADERS = 'headers'
+const LANE_POPULATION_EXPECTED_TEST_COUNT = 'expected-test-count'
 const LANE_POPULATION_GATED = 'gated'
 const LANE_POPULATION_PLATFORM = 'platform'
 const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
@@ -860,7 +865,6 @@ export class Ci {
 
   private async testBody(source: Directory): Promise<string> {
     return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS]))
       .withExec([...LANE_POPULATION, 'consolidated'])
       .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
@@ -884,8 +888,15 @@ export class Ci {
     testTarget: string,
     filter: string = '',
   ): Promise<string> {
-    const filterArgs = filter.length === 0 ? [] : ['--', filter]
-    return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
+    const rootOwnershipTest = packageName === STORE_PACKAGE && testTarget === STORE_INTEGRATION_TEST
+    const filterArgs = rootOwnershipTest
+      ? ['--', ...(filter.length === 0 ? [] : [filter]), '--skip', `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}`]
+      : filter.length === 0 ? [] : ['--', filter]
+    let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
+    if (rootOwnershipTest) {
+      container = container.withExec([...LANE_POPULATION, LANE_POPULATION_EXPECTED_TEST_COUNT, ROOT_OWNERSHIP_EXPECTED_TEST_COUNT, ...ROOT_OWNERSHIP_TEST_ARGS])
+    }
+    return this.rustTestContainer(container)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
       .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs])
@@ -945,12 +956,12 @@ export class Ci {
   }
 
   private async storeSqlTestsBody(source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store',
         '--test', 'store_integration', '--no-fail-fast', '--',
         'sql_schema::', 'sql_pull_request_sync::', 'sql_migrations::',
         'sql_roundtrip::', 'sql_types::', 'sql_permissions::',
-        'sql_worker::', 'sql_backup::', 'sql_invariants::',
+        'sql_worker::', 'sql_backup::', 'sql_invariants::', '--skip', ROOT_OWNERSHIP_TEST,
         'sql_schema_conformance::', 'sql_review_analysis::',
         'sql_migration_review_analysis::'])
       .stdout()
@@ -1305,8 +1316,7 @@ export class Ci {
         .withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', CARGO_REAL_ACCEPTANCE])
-      rust = rust.withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
-        .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
+      rust = rust.withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
       rust = this.rustTestContainer(rust)
         .withExec([...LANE_POPULATION, 'consolidated'])
         .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])

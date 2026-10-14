@@ -360,7 +360,7 @@ describe('GcRepositoryStatusPanel', () => {
     const published = messages.items.filter(item => item.text === error.message)
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
-    expect(wrapper.get('[data-repository-unavailable]').exists()).toBe(true)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(sidebar.exists()).toBe(true)
   })
 
@@ -377,7 +377,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
     expect(published[0]?.failure?.code).toBe(error.code)
-    expect(wrapper.get('[data-repository-unavailable]').exists()).toBe(true)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(sidebar.exists()).toBe(true)
   })
 

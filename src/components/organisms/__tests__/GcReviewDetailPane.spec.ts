@@ -31,7 +31,7 @@ function mountPane(overrides: Partial<PaneOverrides> = {}) {
     attachTo: document.body,
     props: {
       diff: 'diff' in overrides ? overrides.diff ?? null : diffFile,
-      anchor: 'anchor' in overrides ? overrides.anchor : null,
+      anchor: overrides.anchor ?? null,
       reviewNodeId: overrides.reviewNodeId ?? null,
       failed: overrides.failed ?? false,
       viewerKey: 'tab-1',

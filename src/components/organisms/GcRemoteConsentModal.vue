@@ -76,7 +76,7 @@ async function onApprove(): Promise<void> {
       <div v-if="prepareError !== null"><GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton></div>
 
       <template v-else-if="request !== null">
-        <p data-ui="remote-consent.contained-availability" role="status" class="text-gc-12 text-tx2">{{ remoteContainedTaskAvailability(request.resourceBundleStatus) }}</p>
+        <p data-ui="remote-consent.contained-availability" role="status" class="text-gc-12 text-tx2">{{ remoteContainedTaskAvailability(request.resourceBundleStatus ?? 'unknown') }}</p>
         <section data-ui="remote-consent.destination" class="flex flex-col gap-gc-4">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.destinationHeading" />
           <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">

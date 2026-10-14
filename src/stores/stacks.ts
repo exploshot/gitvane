@@ -1139,7 +1139,7 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.submissionBusy || state.selectedStackId !== preview.stackId || state.submissionPreview !== preview ||
         state.submissionPreviewState !== 'ready' ||
-        this.activeSubmissionPreviewKeys[repoPath] !== submissionPreviewIdentity(repoPath, preview.stackId, preview.rootBranch)) return false
+        this.activeSubmissionPreviewKeys[repoPath] !== submissionPreviewIdentity(repoPath, preview.stackId, preview.rootBranch ?? null)) return false
       state.submissionBusy = true
       try {
         const request = { repoPath, preview }
@@ -1641,6 +1641,7 @@ export const useStacksStore = defineStore('stacks', {
           detail: detectionError.code,
         })
         for (const detection of successfulDetections) {
+          if (detection.kind === 'none') continue
           const key = `stack-import-unsupported:${repoPath}:${detection.tool}`
           if (detection.kind === 'importable' || detection.kind === 'nothingImportable') {
             messages.dismissKey(key)

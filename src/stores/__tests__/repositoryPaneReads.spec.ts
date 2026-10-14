@@ -77,15 +77,15 @@ describe('repository pane read actions', () => {
     expect(job).toEqual({ queryKey: expect.any(String), sequence: expect.any(Number) })
     const tasks = useBackgroundTasksStore()
     expect(tasks.tasks.filter(task => task.job?.queryKey === job.queryKey
-      && task.job.sequence === job.sequence)).toHaveLength(1)
+      && task.job?.sequence === job.sequence)).toHaveLength(1)
     await vi.waitFor(() => expect(tasks.running.filter(task => task.job?.queryKey === job.queryKey
-      && task.job.sequence === job.sequence)).toHaveLength(1),
+      && task.job?.sequence === job.sequence)).toHaveLength(1),
     { interval: BACKGROUND_TASK_JOB_POLL_MS })
     expect(commands.getJobProgress).toHaveBeenCalledWith(job)
     complete({ status: 'ok', data: [] })
     await request
     expect(tasks.tasks.filter(task => task.job?.queryKey === job.queryKey
-      && task.job.sequence === job.sequence)).toHaveLength(0)
+      && task.job?.sequence === job.sequence)).toHaveLength(0)
   })
 
   it('forwards stack provider projection reads through the stacks store', async () => {

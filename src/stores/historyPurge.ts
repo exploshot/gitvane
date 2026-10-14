@@ -422,7 +422,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         return false
       }
       if (!isPurgeReport(result.data)) {
-        const failure = { code: 'validation', message: HISTORY_PURGE_COPY.invalid }
+        const failure: IpcError = { code: 'validation', message: HISTORY_PURGE_COPY.invalid }
         publishFailure('purge', path, failure)
         backgroundTasks.fail(taskId, HISTORY_PURGE_COPY.invalid, null, false, failure.code)
         return false

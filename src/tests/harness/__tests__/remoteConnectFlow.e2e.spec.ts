@@ -12,6 +12,7 @@ import {
 } from '@/tests/harness/invariants'
 import { mountRealApp } from '@/tests/harness/mountApp'
 import { REMOTE_CONNECTION_PRESENTATION_COPY } from '@/constants/remoteConnect'
+import type { IpcError, RemoteConnectionCatalog, Result } from '@/types/generated/bindings'
 
 const fixtureData = vi.hoisted(() => {
   const SESSION = 'session_a_1234567'
@@ -72,8 +73,8 @@ vi.mock('@/types/generated/bindings', () => ({
         unacknowledgedLimit: fixtureData.WORKER_OUTPUT_LIMIT,
       },
     })),
-    connect: vi.fn(async () => ({
-      status: 'ok' as const,
+    connect: vi.fn(async (): Promise<Result<RemoteConnectionCatalog, IpcError>> => ({
+      status: 'ok',
       data: {
         schemaVersion: 1,
         sessionId: fixtureData.SESSION,

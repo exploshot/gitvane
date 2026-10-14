@@ -213,6 +213,7 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   userNamespaceDenied: 'User namespaces are denied on this host.',
   insufficientIsolation: 'The host does not meet the microVM isolation requirements.',
   guestLayerUnavailable: 'The packaged guest image is unavailable.',
+  guestImageUnreadable: 'The packaged guest image cannot be read.',
 }
 
 export const GUEST_LAYER_ROWS = [

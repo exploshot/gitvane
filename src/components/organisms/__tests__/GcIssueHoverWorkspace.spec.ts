@@ -41,7 +41,10 @@ beforeEach(() => {
   vi.spyOn(useProvidersStore(), 'getIssue').mockImplementation((target, number) => ipc.getProviderIssue(target, number))
   vi.spyOn(useIssueTrackerStore(), 'listConnections').mockImplementation(() => ipc.listIssueTrackerConnections())
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  vi.stubGlobal('IntersectionObserver', class {
+  vi.stubGlobal('IntersectionObserver', class implements IntersectionObserver {
+    readonly root = null
+    readonly rootMargin = '0px'
+    readonly thresholds = [0]
     private callback: IntersectionObserverCallback
     private observed = new Set<Element>()
     constructor(callback: IntersectionObserverCallback) {
@@ -54,10 +57,13 @@ beforeEach(() => {
     observe(element: Element) { this.observed.add(element) }
     unobserve(element: Element) { this.observed.delete(element) }
     disconnect() { this.observed.clear() }
+    takeRecords(): IntersectionObserverEntry[] { return [] }
     private emit(elements: HTMLElement[], visible: boolean) {
       this.callback(elements.filter(element => this.observed.has(element)).map(element => ({
         target: element, isIntersecting: visible, intersectionRatio: visible ? 1 : 0,
-      }) as IntersectionObserverEntry), this as unknown as IntersectionObserver)
+        boundingClientRect: element.getBoundingClientRect(),
+        intersectionRect: element.getBoundingClientRect(), rootBounds: null, time: performance.now(),
+      })), this)
     }
   })
   vi.stubGlobal('crypto', { randomUUID: vi.fn(() => 'warm-request-1') })

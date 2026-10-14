@@ -314,7 +314,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
                   </div>
                 </template>
               </template>
-              <div v-if="selectedRun" v-show="detailTab === 'events'">
+              <div v-if="selectedRun && selectedRunId !== null" v-show="detailTab === 'events'">
                 <GcAgentHistoryPanel
                   ref="historyPanel"
                   :key="selectedRunId"

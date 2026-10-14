@@ -92,7 +92,9 @@ const runIsolationReason = computed(() => {
   }
   const reason = status.fallbackReason
   return reason === null ? FLOW_COPY.isolationUnavailable
-    : SANDBOX_FALLBACK_REASONS[reason] ?? FLOW_COPY.isolationUnavailable
+    : typeof reason === 'string'
+      ? SANDBOX_FALLBACK_REASONS[reason] ?? FLOW_COPY.isolationUnavailable
+      : SANDBOX_FALLBACK_REASONS.guestImageUnreadable
 })
 const showOsSandboxOptIn = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
   && !!props.repositoryPath && repositoryOptInPath.value === props.repositoryPath

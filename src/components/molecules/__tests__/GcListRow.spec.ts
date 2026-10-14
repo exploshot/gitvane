@@ -67,7 +67,7 @@ describe('GcListRow', () => {
   })
 
   it('wraps the full title and subtitle when requested', () => {
-    const wrapper = mount(GcListRow, { props: { textWrap: 'wrap' }, slots: {
+    const wrapper = mount(GcListRow, { props: { fullTitle: 'A long pull request title', textWrap: 'wrap' }, slots: {
       title: 'A long pull request title that needs several lines',
       subtitle: 'A long repository path and account label that need several lines',
     } })

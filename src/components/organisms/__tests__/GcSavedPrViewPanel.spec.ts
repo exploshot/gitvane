@@ -57,6 +57,11 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve }
 }
 
+function focusElement(element: unknown): void {
+  if (!(element instanceof HTMLElement)) throw new TypeError('Expected focusable HTML element')
+  element.focus()
+}
+
 describe('GcSavedPrViewPanel', () => {
   it('aligns PR view labels with compact explorer rows and shows the leading kind icon', async () => {
     const { wrapper, store } = await mountPanel()
@@ -105,8 +110,8 @@ describe('GcSavedPrViewPanel', () => {
         expect(actions.get(`[id="${hintId}"]`).text()).toBe(SAVED_PR_VIEW_COPY.reorderHint)
         expect(button.attributes('title')).toBe(SAVED_PR_VIEW_COPY.reorderHint)
       }
-      expect(actions.get('[data-ui="saved-pr-views.row.edit"]').exists()).toBe(true)
-      expect(actions.get('[data-ui="saved-pr-views.row.remove"]').exists()).toBe(true)
+      expect(actions.find('[data-ui="saved-pr-views.row.edit"]').exists()).toBe(true)
+      expect(actions.find('[data-ui="saved-pr-views.row.remove"]').exists()).toBe(true)
     }
 
     const countedRows = rows.filter(row => row.find('[data-ui="saved-pr-views.row.count"]').exists())
@@ -140,7 +145,7 @@ describe('GcSavedPrViewPanel', () => {
     expect(rows.length).toBeGreaterThan(0)
     const row = rows[0]!
     const remove = row.get('[data-ui="saved-pr-views.row.remove"]')
-    remove.element.focus()
+    focusElement(remove.element)
     expect(document.activeElement).toBe(remove.element)
     const removeKeydown = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     remove.element.dispatchEvent(removeKeydown)
@@ -272,13 +277,14 @@ describe('GcSavedPrViewPanel', () => {
     const movedId = owned[1]!
     const button = wrapper.findAll(`[data-ui="saved-pr-views.row.move-${direction}"]`).at(1)
     expect(button).toBeDefined()
-    expect(button!.attributes('data-saved-pr-view-reorder-id')).toBe(movedId)
-    button!.element.focus()
-    expect(document.activeElement).toBe(button!.element)
+    if (button === undefined) throw new Error('Move button fixture is missing')
+    expect(button.attributes('data-saved-pr-view-reorder-id')).toBe(movedId)
+    focusElement(button.element)
+    expect(document.activeElement).toBe(button.element)
     expect(wrapper.get(`[data-ui="saved-pr-views.row.select"][data-saved-pr-view-id="${movedId}"]`).attributes('tabindex')).toBe('-1')
 
     const keydown = new KeyboardEvent('keydown', { key, altKey: true, bubbles: true, cancelable: true })
-    button!.element.dispatchEvent(keydown)
+    button.element.dispatchEvent(keydown)
     await flushPromises()
 
     expect(keydown.defaultPrevented).toBe(true)
@@ -436,7 +442,7 @@ describe('GcSavedPrViewPanel', () => {
 
     await row!.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
     const confirm = row!.get('[data-ui="saved-pr-views.row.remove-confirm-yes"]')
-    confirm.element.focus()
+    focusElement(confirm.element)
     expect(document.activeElement).toBe(confirm.element)
     await confirm.trigger('click')
     await flushPromises()
@@ -469,7 +475,7 @@ describe('GcSavedPrViewPanel', () => {
     expect(row).toBeDefined()
     await row!.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
     const confirm = row!.get('[data-ui="saved-pr-views.row.remove-confirm-yes"]')
-    confirm.element.focus()
+    focusElement(confirm.element)
     expect(document.activeElement).toBe(confirm.element)
     await confirm.trigger('click')
     await vi.waitFor(() => expect(wrapper.find('[data-saved-pr-view-id="middle"]').exists()).toBe(false))
@@ -494,7 +500,7 @@ describe('GcSavedPrViewPanel', () => {
     expect(wrapper.findAll('[data-ui="saved-pr-views.row"]')).toHaveLength(1)
     await wrapper.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
     const confirm = wrapper.get('[data-ui="saved-pr-views.row.remove-confirm-yes"]')
-    confirm.element.focus()
+    focusElement(confirm.element)
     await confirm.trigger('click')
     await flushPromises()
 
@@ -516,7 +522,7 @@ describe('GcSavedPrViewPanel', () => {
     })
     await wrapper.get('[data-ui="saved-pr-views.row.remove"]').trigger('click')
     const confirm = wrapper.get('[data-ui="saved-pr-views.row.remove-confirm-yes"]')
-    confirm.element.focus()
+    focusElement(confirm.element)
     await confirm.trigger('click')
     await vi.waitFor(() => expect(wrapper.findAll('[data-ui="saved-pr-views.row"]')).toHaveLength(0))
     await flushPromises()

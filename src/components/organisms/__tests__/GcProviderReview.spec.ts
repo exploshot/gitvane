@@ -217,7 +217,7 @@ describe('GcProviderReview CI log', () => {
       id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
       submitting: false, receipt: null, section: 'checks',
     } })
-    const trends = wrapper.get('[data-ui="review.ci-trends"]')
+    const trends = wrapper.find('[data-ui="review.ci-trends"]')
     expect(trends.exists()).toBe(true)
     expect(wrapper.find('[data-ui="ci-insights"]').exists()).toBe(false)
     const trendDetails = trends.element as HTMLDetailsElement
@@ -316,7 +316,7 @@ describe('GcProviderReview CI log', () => {
     const detail: ProviderReviewDetail = { ...baseDetail, checks: { items: [{
       id: 'check-1', name: 'Build', status: 'completed', conclusion: 'failure',
       headOid: baseDetail.request.headOid, webUrl: null,
-    }], nextCursor: null } }
+    }], nextCursor: null, diagnostics: [] } }
     const wrapper = mount(GcProviderReview, { props: {
       id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
       submitting: false, receipt: null, section: 'checks',

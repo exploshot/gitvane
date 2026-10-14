@@ -86,7 +86,7 @@ describe('GcRemoteConsentModal', () => {
     await flushPromises()
     expect(commands.prepareRemoteWorkerConsent).toHaveBeenCalledWith(TARGET)
     expect(commands.prepareRemoteDeploymentConsent).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="remote-consent.resources"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-consent.resources"]').exists()).toBe(true)
     expect(wrapper.text()).toContain(REMOTE_CONSENT_COPY.containedTitle)
   })
 
@@ -109,7 +109,7 @@ describe('GcRemoteConsentModal', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="remote-consent.contained-availability"]').text()).toContain('unavailable')
     expect(wrapper.find('[data-ui="remote-consent.resources"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="remote-consent.artifact"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-consent.artifact"]').exists()).toBe(true)
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
     expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(expect.objectContaining({ resources: [] }))

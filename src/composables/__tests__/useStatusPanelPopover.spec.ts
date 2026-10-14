@@ -84,8 +84,8 @@ describe('useStatusPanelPopover', () => {
 
     expect(onOpen).toHaveBeenCalledTimes(1)
     expect(document.activeElement).toBe(panel)
-    const last = panel.querySelector('button:last-child')
-    const first = panel.querySelector('button:first-child')
+    const last = panel.querySelector<HTMLButtonElement>('button:last-child')
+    const first = panel.querySelector<HTMLButtonElement>('button:first-child')
     last?.focus()
     const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
     popover.onKeydown(event)

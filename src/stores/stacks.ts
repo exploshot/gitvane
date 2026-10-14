@@ -1623,7 +1623,6 @@ export const useStacksStore = defineStore('stacks', {
     },
     async detectImportable(repoPath: string, source: StackForeignStackSource = ipcForeignStackSource): Promise<void> {
       const state = this.repoState(repoPath)
-      const messages = useMessagesStore()
       const generation = (this.importDetectionGenerations[repoPath] ?? 0) + 1
       this.importDetectionGenerations[repoPath] = generation
       state.importDetectionBusy = true
@@ -1634,7 +1633,7 @@ export const useStacksStore = defineStore('stacks', {
         const detectionError = failedDetection?.kind === 'failed' ? failedDetection.error : null
         state.importDetectionError = detectionError
         const successfulDetections = detections.filter((detection): detection is ForeignStackDetection => detection.kind !== 'failed')
-        if (detectionError !== null) messages.add({
+        if (detectionError !== null) useMessagesStore().add({
           key: `stack-import-detection:${repoPath}`,
           identity: { kind: 'stack-import', subject: `${repoPath}:detection` },
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: detectionError.message,
@@ -1643,11 +1642,11 @@ export const useStacksStore = defineStore('stacks', {
         for (const detection of successfulDetections) {
           const key = `stack-import-unsupported:${repoPath}:${detection.tool}`
           if (detection.kind === 'importable' || detection.kind === 'nothingImportable') {
-            messages.dismissKey(key)
+            useMessagesStore().dismissKey(key)
             continue
           }
           if (detection.kind !== 'unsupportedVersion') continue
-          messages.add({
+          useMessagesStore().add({
             key,
             identity: { kind: 'stack-import', subject: `${repoPath}:${detection.tool}:unsupported` },
             severity: 'error', source: STACK_COPY.importPreviewHeading,
@@ -1656,7 +1655,7 @@ export const useStacksStore = defineStore('stacks', {
           })
         }
         for (const detection of successfulDetections) if (detection.kind === 'importable') {
-          for (const item of detection.preview.unimportable) messages.add({
+          for (const item of detection.preview.unimportable) useMessagesStore().add({
             key: `stack-import:${repoPath}:${detection.tool}:${item.branchName}:${item.parentBranch ?? ''}`,
             identity: { kind: 'stack-import', subject: `${repoPath}:${detection.tool}:${item.branchName}:${item.parentBranch ?? ''}` },
             severity: 'warning', source: STACK_COPY.importPreviewHeading,
@@ -1683,7 +1682,7 @@ export const useStacksStore = defineStore('stacks', {
         state.pendingImports = []
         this.advanceImportOffer(repoPath)
         state.importDetectionError = toIpcError(reason, STACK_COPY.ipcFailed)
-        messages.add({ key: `stack-import-detection:${repoPath}`,
+        useMessagesStore().add({ key: `stack-import-detection:${repoPath}`,
           identity: { kind: 'stack-import', subject: `${repoPath}:detection` },
           severity: 'error', source: STACK_COPY.importPreviewHeading, text: state.importDetectionError.message,
           detail: state.importDetectionError.code })

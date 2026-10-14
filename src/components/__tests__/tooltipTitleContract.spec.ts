@@ -40,8 +40,8 @@ const components = import.meta.glob('../**/*.vue', { import: 'default' }) as Rec
 
 const oid = 'a'.repeat(40)
 const title = 'native title must not render'
-const expectedConsumers = 17
-const expectedDeclarations = 30
+const expectedConsumers = 18
+const expectedDeclarations = 31
 const switcherRepoPath = '/repo'
 const switcherBranch = makeBranch('main', childCommit.sha)
 
@@ -158,6 +158,7 @@ const fixtures: Record<string, Fixture> = {
     { declaration: 1, trigger: '[data-ui="commit-hash.copy"]' },
   ] },
   GcExplorerWorktreeControl: { props: { path: '/repo', dirtyCount: 0 }, trigger: '[data-ui="explorer-worktree-badge"]' },
+  GcExplorerRefRow: { props: { branch: switcherBranch }, trigger: '[data-ui="explorer-select-ref"]' },
 }
 
 function tooltipDeclarations(node: unknown): number {

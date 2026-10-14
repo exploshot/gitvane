@@ -24,7 +24,6 @@ use providers::transport::{
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use shared_errors::{Error, ReviewCaptureRejection};
-use workspace_runtime::review_precompute::ReviewPrecomputeStatus;
 use shared_types::{
     AppSettings, DEFAULT_MAX_SYMBOL_FANOUT, InboxSignalValue, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
     ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity, ReviewInventoryCompleteness,
@@ -38,6 +37,7 @@ use store::{
     PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, StoredDeployment,
     StoredProviderKind,
 };
+use workspace_runtime::review_precompute::ReviewPrecomputeStatus;
 
 use crate::ipc::dispatch::{
     GrantSource, grant_repository_to_scope, remove_repository_grant,

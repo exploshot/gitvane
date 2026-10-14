@@ -54,18 +54,6 @@ impl TransportOperation {
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
         }
     }
-    fn kind(&self) -> GitOperationKind {
-        match self {
-            Self::Pull { .. } | Self::PullAbortingConflicts { .. } => {
-                GitOperationKind::TransportMutation
-            }
-            Self::Fetch { .. }
-            | Self::UpdateSubmodule { .. }
-            | Self::Push { .. }
-            | Self::PushRefspec { .. }
-            | Self::DeleteRemoteBranch { .. } => GitOperationKind::Mutation,
-        }
-    }
 }
 impl TransportResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
@@ -146,10 +134,18 @@ where
     F: Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error> + Send + Sync + 'static,
 {
     wire::validate(&operation)?;
+    let job = Some(match job {
+        Some(job) => job,
+        None => crate::jobs::mutation_submission_job(crate::jobs::named_job_for_request(
+            operation.command_name(),
+            authority.admission.common(),
+            &operation,
+        )?)?,
+    });
     let TransportAuthority { scope, admission, credentials } = authority;
     let common = admission.common().to_path_buf();
     scheduler
-        .run(operation.kind(), Some(common), job, move |context| {
+        .run(GitOperationKind::BackgroundTransportMutation, Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
             external_checkpoint(git_engine::TransportCheckpointPhase::BeforeDispatch)?;

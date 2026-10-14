@@ -1,11 +1,19 @@
-use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use ngg::error::IpcErrorCode;
+use ngg::ipc::dispatch::{
+    GitOperationKind, GrantSource, grant_repository_to_scope, remove_repository_grant,
+    repository_identity_from_directory, run_git_operation, run_repository_identity_operation,
+};
 use std::sync::mpsc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const REPO_KEY: &str = "indexed-dispatch-fixture";
 const SNAPSHOT: &str = "indexed-dispatch-snapshot";
+const HELD_HEAVY_READ_COUNT: usize = 2;
 
 fn fixture() -> (tempfile::TempDir, String, String, Arc<store::StoreHandle>) {
     let root = tempfile::tempdir().unwrap();
@@ -54,29 +62,26 @@ fn fixture() -> (tempfile::TempDir, String, String, Arc<store::StoreHandle>) {
 }
 
 #[tokio::test]
-async fn indexed_wrapper_admission_and_populated_reads_bypass_two_held_ordinary_workers() {
+async fn indexed_wrapper_admission_and_populated_reads_bypass_held_heavy_workers() {
     let (_root, path, identity, db) = fixture();
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let mut held = Vec::new();
     let mut releases = Vec::new();
     let mut started = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..HELD_HEAVY_READ_COUNT {
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, wait) = mpsc::channel();
-        let worker = scheduler.clone();
         held.push(tokio::spawn(async move {
-            worker
-                .run(GitOperationKind::Read, None, None, move |_| {
-                    entered.send(()).unwrap();
-                    wait.recv_timeout(DEADLINE * 3).unwrap();
-                    Ok(())
-                })
-                .await
+            run_git_operation(GitOperationKind::HeavyRead, move || {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE * 3).unwrap();
+                Ok(())
+            })
+            .await
         }));
         releases.push(release);
         started.push(waiting);
     }
-    assert_eq!(started.len(), 2);
+    assert_eq!(started.len(), HELD_HEAVY_READ_COUNT);
     let entered = tokio::time::timeout(DEADLINE, async {
         for waiting in started {
             waiting.await.unwrap();
@@ -86,24 +91,20 @@ async fn indexed_wrapper_admission_and_populated_reads_bypass_two_held_ordinary_
     let range_db = Arc::clone(&db);
     let progress_db = Arc::clone(&db);
     let reads = tokio::time::timeout(DEADLINE, async {
-        let range = repository_operation_on(
-            &scheduler,
+        let range = run_repository_identity_operation(
             path.clone(),
             GitOperationKind::IndexedRead,
-            None,
             move |_| store::get_commit_range(&range_db, REPO_KEY, SNAPSHOT, 0, 1),
         );
-        let progress = repository_operation_on(
-            &scheduler,
+        let progress = run_repository_identity_operation(
             path.clone(),
             GitOperationKind::IndexedRead,
-            None,
             move |_| store::get_commit_index_status(&progress_db, REPO_KEY),
         );
         tokio::join!(range, progress)
     })
     .await;
-    assert_eq!(releases.len(), 2);
+    assert_eq!(releases.len(), HELD_HEAVY_READ_COUNT);
     for release in releases {
         let _ = release.send(());
     }
@@ -111,8 +112,8 @@ async fn indexed_wrapper_admission_and_populated_reads_bypass_two_held_ordinary_
         worker.await.unwrap().unwrap();
     }
     remove_repository_grant(&identity).unwrap();
-    entered.expect("both ordinary permits must be held before indexed reads");
-    let (range, progress) = reads.expect("indexed admission must not await ordinary read permits");
+    entered.expect("heavy permits must be held before indexed reads");
+    let (range, progress) = reads.expect("indexed admission must not await heavy read permits");
     let range = range.unwrap();
     assert_eq!(range.nodes.len(), 1);
     assert_eq!(range.nodes[0].summary, "retained indexed row");
@@ -125,15 +126,10 @@ async fn indexed_wrapper_admission_and_populated_reads_bypass_two_held_ordinary_
 #[tokio::test]
 async fn indexed_wrapper_refuses_revoked_repository_before_executing() {
     let (_root, path, identity, _db) = fixture();
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
     assert_eq!(
-        repository_operation_on(
-            &scheduler,
-            path.clone(),
-            GitOperationKind::IndexedRead,
-            None,
-            |_| Ok(23_u32),
-        )
+        run_repository_identity_operation(path.clone(), GitOperationKind::IndexedRead, |_| Ok(
+            23_u32
+        ),)
         .await
         .unwrap(),
         23
@@ -142,11 +138,11 @@ async fn indexed_wrapper_refuses_revoked_repository_before_executing() {
     let called = Arc::new(AtomicBool::new(false));
     let executed = Arc::clone(&called);
     let result =
-        repository_operation_on(&scheduler, path, GitOperationKind::IndexedRead, None, move |_| {
+        run_repository_identity_operation(path, GitOperationKind::IndexedRead, move |_| {
             executed.store(true, Ordering::SeqCst);
             Ok(23_u32)
         })
         .await;
-    assert_eq!(result.unwrap_err().code, crate::error::IpcErrorCode::RepositoryNotInSession);
+    assert_eq!(result.unwrap_err().code, IpcErrorCode::RepositoryNotInSession);
     assert!(!called.load(Ordering::SeqCst));
 }

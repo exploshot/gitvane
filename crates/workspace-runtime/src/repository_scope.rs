@@ -1058,10 +1058,15 @@ pub async fn admit_and_validate_scheduled_repository(
     let admission_scope = Arc::clone(&scope);
     let admitted = Arc::clone(&admission);
     scheduler
-        .run(GitOperationKind::Read, None, None, move |_| {
-            admission_scope.validate_repository_admission(&admitted)?;
-            Ok(())
-        })
+        .run(
+            GitOperationKind::Read,
+            None,
+            Some(crate::jobs::named_job_for_scope("repository-admission", admission.common())?),
+            move |_| {
+                admission_scope.validate_repository_admission(&admitted)?;
+                Ok(())
+            },
+        )
         .await?;
     Ok(admission)
 }

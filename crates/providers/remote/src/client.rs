@@ -97,6 +97,7 @@ struct ClientStreams {
 
 struct Pending<P, R> {
     request: RpcRequest<P>,
+    id_sender: Option<oneshot::Sender<RequestId>>,
     reply: Option<oneshot::Sender<Result<RpcResponse<R>>>>,
     cancellation: Cancellation,
     cancel_sent: bool,
@@ -261,6 +262,24 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 
     pub async fn request(&self, grant_id: RemoteGrantId, params: P) -> Result<RpcResponse<R>> {
+        self.request_inner(grant_id, params, None).await
+    }
+
+    pub async fn request_with_id(
+        &self,
+        grant_id: RemoteGrantId,
+        params: P,
+        id_sender: oneshot::Sender<RequestId>,
+    ) -> Result<RpcResponse<R>> {
+        self.request_inner(grant_id, params, Some(id_sender)).await
+    }
+
+    async fn request_inner(
+        &self,
+        grant_id: RemoteGrantId,
+        params: P,
+        id_sender: Option<oneshot::Sender<RequestId>>,
+    ) -> Result<RpcResponse<R>> {
         if self.sender.is_closed() || self.terminal.borrow().is_some() {
             return Err(self.closed_error().await);
         }
@@ -309,6 +328,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             .sender
             .send(Command::Request(Pending {
                 request,
+                id_sender,
                 reply: Some(reply),
                 cancellation,
                 cancel_sent: false,
@@ -477,6 +497,9 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             entry.deadline = Instant::now() + limits.request_timeout;
                             bytes += entry.bytes;
                             entry.attempted.store(entry.request.id.value(), Ordering::Release);
+                            if let Some(sender) = entry.id_sender.take() {
+                                let _delivery = sender.send(entry.request.id);
+                            }
                             pending.insert(entry.request.id, entry);
                             if frame.len() <= limits.request_bytes {
                                 send(&mut socket, connection::message(frame)?).await?;

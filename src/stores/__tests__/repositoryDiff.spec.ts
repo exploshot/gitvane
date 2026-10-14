@@ -63,22 +63,27 @@ describe('repository diff slice', () => {
     expect(useToastStore().items).toHaveLength(0)
   })
 
-  it('registers and settles one task for an initial diff load', async () => {
+  it('shows per-file diff progress before the listing completes', async () => {
     const pending = deferred()
     listDiffFiles.mockReturnValueOnce(pending.promise)
     const store = useRepositoryStore()
     const tasks = useBackgroundTasksStore()
     const submitted = vi.spyOn(tasks, 'submitted')
+    getJobProgress
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'job_not_found', message: 'Pending' } })
+      .mockImplementation(async job => ({ status: 'ok', data: {
+        job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+      } }))
     store.repoPath = '/repo'
     const request = store.loadDiff()
     await flushPromises()
     expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
-    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
-    expect(submitted).not.toHaveBeenCalled()
-    expect(getJobProgress).not.toHaveBeenCalled()
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS * 3))
+    expect(submitted).toHaveBeenCalledOnce()
+    expect(getJobProgress).toHaveBeenCalled()
+    expect(tasks.tasks.find(task => task.kind === 'diff')?.progress).toEqual({ completed: 1, total: 2 })
     pending.resolve({ status: 'ok', data: [] })
     await request
-    expect(submitted).toHaveBeenCalledOnce()
     expect(tasks.tasks.filter(task => task.kind === 'diff')).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
   })
@@ -100,11 +105,11 @@ describe('repository diff slice', () => {
     expect(diffTasks()).toHaveLength(1)
     const taskId = diffTasks()[0]?.id
     await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
-    expect(submitted).not.toHaveBeenCalled()
-    expect(getJobProgress).not.toHaveBeenCalled()
+    expect(submitted).toHaveBeenCalledWith(taskId, expect.objectContaining({ queryKey: expect.any(String) }))
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS * 2))
+    expect(getJobProgress).toHaveBeenCalled()
     pending.resolve({ status: 'ok', data: [] })
     await request
-    expect(submitted).toHaveBeenCalledWith(taskId, expect.objectContaining({ queryKey: expect.any(String) }))
     expect(begin.mock.calls.filter(([start]) => start.kind === 'diff')).toHaveLength(1)
     expect(settle).toHaveBeenCalledTimes(1)
     expect(settle).toHaveBeenCalledWith(taskId)

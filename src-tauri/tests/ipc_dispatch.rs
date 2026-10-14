@@ -506,3 +506,42 @@ async fn a_failed_worker_returns_a_typed_ipc_error_and_keeps_the_dispatcher_usab
     assert!(!error.message.contains("synthetic worker failure"));
     run_git_operation(GitOperationKind::Read, || Ok(())).await.expect("dispatcher remains usable");
 }
+
+#[test]
+fn desktop_mutation_tests_are_registered_only_in_the_integration_target() {
+    let dispatch = syn::parse_file(include_str!("../src/ipc/dispatch.rs")).unwrap();
+    assert!(!dispatch.items.is_empty());
+    let inline = dispatch.items.iter().filter_map(|item| match item {
+        syn::Item::Mod(module) => Some(module.ident.to_string()),
+        _ => None,
+    });
+    assert!(!inline.into_iter().any(|name| {
+        name == "desktop_mutation_tests" || name == "stack_mutation_identity_tests"
+    }));
+
+    let target = syn::parse_file(include_str!("ngg/main.rs")).unwrap();
+    assert!(!target.items.is_empty());
+    let registered = target.items.iter().filter(
+        |item| matches!(item, syn::Item::Mod(module) if module.ident == "desktop_mutations"),
+    );
+    assert_eq!(registered.count(), 1);
+}
+
+#[test]
+fn dispatch_has_no_inline_tests_and_registers_the_moved_integration_modules() {
+    let source = include_str!("../src/ipc/dispatch.rs");
+    let dispatch = syn::parse_file(source).unwrap();
+    assert!(!dispatch.items.is_empty());
+    assert!(!source.contains("#[cfg(test)]"));
+
+    let target = syn::parse_file(include_str!("ngg/main.rs")).unwrap();
+    let moved = ["admitted_worktree_lookup", "history_status_dispatch", "indexed_read_dispatch"];
+    for name in moved {
+        let registered = target
+            .items
+            .iter()
+            .filter(|item| matches!(item, syn::Item::Mod(module) if module.ident.to_string() == name))
+            .count();
+        assert_eq!(registered, 1, "{name} must be registered exactly once");
+    }
+}

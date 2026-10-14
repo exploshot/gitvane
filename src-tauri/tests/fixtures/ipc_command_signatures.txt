@@ -135,7 +135,7 @@ async submitReviewDraft(request: SubmitReviewDraftRequest) : Promise<Result<Subm
 async reconcileReviewDraftSubmission(request: SubmitReviewDraftRequest) : Promise<Result<ReconcileReviewDraftSubmissionOutcome, IpcError>> {
 async computeAnchorContextHash(request: AnchorContextHashRequest) : Promise<Result<string, IpcError>> {
 async reconcileReviewDraftAnchors(repoPath: string, reviewDraftId: string) : Promise<Result<ReconcileReviewDraftAnchorsResponse, IpcError>> {
-async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
+async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest | null, IpcError>> {
 async resolveReviewPullRequestId(review: WorkspaceReview) : Promise<Result<string, IpcError>> {
 async getReviewAnalysisManifest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest | null, IpcError>> {
 async getReviewAnalysisPage(review: WorkspaceReview, ordinal: number, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisPage, IpcError>> {
@@ -261,7 +261,7 @@ async saveStash(repoPath: string, request: StashSaveRequest) : Promise<Result<St
 async applyStash(repoPath: string, request: StashApplyRequest) : Promise<Result<StashListing, IpcError>> {
 async popStash(repoPath: string, request: StashPopRequest) : Promise<Result<StashListing, IpcError>> {
 async dropStash(repoPath: string, request: StashDropRequest) : Promise<Result<StashListing, IpcError>> {
-async getWorktreeWipDiff(repoPath: string, targetRef: string) : Promise<Result<DiffFile[], IpcError>> {
+async getWorktreeWipDiff(repoPath: string, targetRef: string, job: JobId) : Promise<Result<DiffFile[], IpcError>> {
 async listDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null) : Promise<Result<DiffFileSummary[], IpcError>> {
 async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null) : Promise<Result<DiffFile, IpcError>> {

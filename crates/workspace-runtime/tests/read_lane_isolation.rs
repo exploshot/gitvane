@@ -42,13 +42,18 @@ fn hold(scheduler: GitScheduler, kind: GitOperationKind, repository: Option<&str
     let (release, wait) = mpsc::channel();
     let handle = tokio::spawn(async move {
         scheduler
-            .run(kind, repository, None, move |context| {
-                context.checkpoint()?;
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE * 3).unwrap();
-                context.checkpoint()?;
-                Ok(())
-            })
+            .run(
+                kind,
+                repository,
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |context| {
+                    context.checkpoint()?;
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE * 3).unwrap();
+                    context.checkpoint()?;
+                    Ok(())
+                },
+            )
             .await
     });
     (handle, started, release)
@@ -95,11 +100,17 @@ async fn interactive_read_during_background_submission(
     let background_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         background_scheduler
-            .run_read_in_lane(background_kind, JobLane::Background, Some(common), None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE * 3).unwrap();
-                Ok(())
-            })
+            .run_read_in_lane(
+                background_kind,
+                JobLane::Background,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE * 3).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
@@ -389,8 +400,12 @@ async fn background_review_fetch_allows_repository_reads_and_excludes_other_muta
         Some(common.to_str().unwrap()),
     )
     .await;
-    let mut mutation =
-        Box::pin(scheduler.run(GitOperationKind::Mutation, Some(common.clone()), None, |_| Ok(())));
+    let mut mutation = Box::pin(scheduler.run(
+        GitOperationKind::Mutation,
+        Some(common.clone()),
+        Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+        |_| Ok(()),
+    ));
     assert_pending(mutation.as_mut()).await;
 
     let state = tokio::time::timeout(
@@ -668,13 +683,13 @@ async fn refresh_lane_shutdown_cancels_queued_waiters_and_rejects_new_refreshes(
     let mut same_repository = Box::pin(scheduler.run(
         GitOperationKind::Refresh,
         Some(PathBuf::from("a")),
-        None,
+        Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
         |_| -> Result<(), Error> { panic!("shutdown same-repository refresh executed") },
     ));
     let mut global_waiter = Box::pin(scheduler.run(
         GitOperationKind::Refresh,
         Some(PathBuf::from("c")),
-        None,
+        Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
         |_| -> Result<(), Error> { panic!("shutdown global refresh waiter executed") },
     ));
     assert_pending(same_repository.as_mut()).await;
@@ -688,7 +703,7 @@ async fn refresh_lane_shutdown_cancels_queued_waiters_and_rejects_new_refreshes(
         scheduler.run(
             GitOperationKind::Refresh,
             Some(PathBuf::from("d")),
-            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
             |_| -> Result<(), Error> { panic!("refresh submitted after shutdown executed") },
         ),
     )
@@ -718,7 +733,12 @@ async fn refresh_without_repository_never_enters_the_legacy_mutation_slot() {
 
     let admitted = tokio::time::timeout(
         DEADLINE,
-        scheduler.run(GitOperationKind::Refresh, None, None, |_| Ok(11)),
+        scheduler.run(
+            GitOperationKind::Refresh,
+            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(11),
+        ),
     )
     .await
     .expect("refresh admission must not contend with the legacy mutation slot")
@@ -749,7 +769,12 @@ async fn refresh_lane_is_bounded_per_repository_and_globally_with_queued_cancell
 
     let other = tokio::time::timeout(
         DEADLINE,
-        scheduler.run(GitOperationKind::Refresh, Some(PathBuf::from("b")), None, |_| Ok(5)),
+        scheduler.run(
+            GitOperationKind::Refresh,
+            Some(PathBuf::from("b")),
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(5),
+        ),
     )
     .await
     .expect("another repository's refresh must run while a holds its slot")
@@ -769,7 +794,12 @@ async fn refresh_lane_is_bounded_per_repository_and_globally_with_queued_cancell
 
     let ordinary = tokio::time::timeout(
         DEADLINE,
-        scheduler.run(GitOperationKind::Read, Some(PathBuf::from("c")), None, |_| Ok(3)),
+        scheduler.run(
+            GitOperationKind::Read,
+            Some(PathBuf::from("c")),
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(3),
+        ),
     )
     .await
     .expect("ordinary reads must not share the refresh lane")

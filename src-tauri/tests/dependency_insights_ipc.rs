@@ -147,6 +147,14 @@ async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_
 }
 
 #[test]
+fn review_dependency_read_keys_the_complete_analysis_scope() {
+    let source = include_str!("../src/ipc/dependency_insights.rs");
+    let (_, analysis) = source.split_once("async fn analyze_pair(").expect("analysis entry point");
+    let (analysis, _) = analysis.split_once("pub fn report(").expect("analysis boundary");
+    assert!(analysis.contains(".run(&scope, move |path|"));
+}
+
+#[test]
 fn command_signatures_match_the_ipc_bindings_baseline() {
     let baseline: serde_json::Value =
         serde_json::from_str(include_str!("../../tools/ci/contracts/ipc-bindings-v1.json"))

@@ -182,7 +182,15 @@ async fn newer_sequence_preserves_old_read_and_mutations_finish_during_shutdown(
             .is_err()
     );
     scheduler.shutdown().unwrap();
-    let error = scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap_err();
+    let error = scheduler
+        .run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::Ipc));
     release.send(()).unwrap();
     handle.await.unwrap().unwrap();
@@ -309,7 +317,15 @@ async fn abandoning_a_queued_future_records_cancellation_and_releases_admission(
         scheduler.poll(&id).unwrap().phase,
         JobPhase::Cancelled { point: JobCancellationPoint::BeforeExecution, .. }
     ));
-    scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap();
+    scheduler
+        .run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
     release.send(()).unwrap();
     first.await.unwrap().unwrap();
 }
@@ -334,7 +350,15 @@ async fn shutdown_drain_waits_for_running_mutations_without_blocking_the_runtime
     })
     .await;
     assert!(matches!(scheduler.poll(&mutation).unwrap().phase, JobPhase::Running));
-    let error = scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap_err();
+    let error = scheduler
+        .run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::Ipc));
     tokio::time::timeout(DEADLINE, tokio::task::yield_now()).await.unwrap();
     release.send(()).unwrap();

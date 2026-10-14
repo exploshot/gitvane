@@ -6176,11 +6176,16 @@ async fn queued_idempotent_retry_checks_revoked_grant_before_returning() {
     let scheduler = fixture.scheduler.clone();
     let blocker = tokio::spawn(async move {
         scheduler
-            .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |_| {
-                entered.send(()).expect("blocker started");
-                released.blocking_recv().expect("blocker released");
-                Ok(())
-            })
+            .run_mutation(
+                MutationInterruption::Unsupported,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).expect("blocker started");
+                    released.blocking_recv().expect("blocker released");
+                    Ok(())
+                },
+            )
             .await
     });
     started.await.expect("blocker entered");

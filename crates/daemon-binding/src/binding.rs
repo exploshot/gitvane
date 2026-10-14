@@ -847,7 +847,7 @@ impl Drop for JobLease {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Admitted {
     canonical: std::path::PathBuf,
     #[serde(skip)]

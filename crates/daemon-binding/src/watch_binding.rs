@@ -336,15 +336,23 @@ impl DaemonWatchHub {
         let snapshot_reader = Arc::clone(&reader);
         let snapshot = self
             .scheduler
-            .run(GitOperationKind::Read, None, None, move |job| {
-                job.checkpoint()?;
-                check_active(&authority, &cancelled)?;
-                scope.validate_repository_admission(&admission)?;
-                snapshot_reader
-                    .lock()
-                    .map_err(|_| invalid("remote snapshot reader unavailable"))?
-                    .snapshot()
-            })
+            .run(
+                GitOperationKind::BackgroundRead,
+                Some(admission.common().to_path_buf()),
+                Some(workspace_runtime::jobs::named_job_for_scope(
+                    "remote-watch-snapshot",
+                    admission.common(),
+                )?),
+                move |job| {
+                    job.checkpoint()?;
+                    check_active(&authority, &cancelled)?;
+                    scope.validate_repository_admission(&admission)?;
+                    snapshot_reader
+                        .lock()
+                        .map_err(|_| invalid("remote snapshot reader unavailable"))?
+                        .snapshot()
+                },
+            )
             .await?;
         Ok((reader, snapshot))
     }
@@ -361,15 +369,23 @@ impl DaemonWatchHub {
         let admission = repository.admission();
         let authority = repository.clone();
         self.scheduler
-            .run(GitOperationKind::Read, None, None, move |job| {
-                job.checkpoint()?;
-                check_active(&authority, &cancelled)?;
-                scope.validate_repository_admission(&admission)?;
-                reader
-                    .lock()
-                    .map_err(|_| invalid("remote snapshot reader unavailable"))?
-                    .snapshot_after_changes(&previous, ref_changes.as_deref())
-            })
+            .run(
+                GitOperationKind::BackgroundRead,
+                Some(admission.common().to_path_buf()),
+                Some(workspace_runtime::jobs::named_job_for_scope(
+                    "remote-watch-update",
+                    admission.common(),
+                )?),
+                move |job| {
+                    job.checkpoint()?;
+                    check_active(&authority, &cancelled)?;
+                    scope.validate_repository_admission(&admission)?;
+                    reader
+                        .lock()
+                        .map_err(|_| invalid("remote snapshot reader unavailable"))?
+                        .snapshot_after_changes(&previous, ref_changes.as_deref())
+                },
+            )
             .await
     }
 }

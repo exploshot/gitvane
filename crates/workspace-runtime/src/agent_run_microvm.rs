@@ -556,10 +556,7 @@ impl MicroVmBundle {
             let scheduler = scheduler.clone();
             let fetcher = Arc::clone(&fetcher);
             Box::pin(async move {
-                let job = shared_types::JobId {
-                    query_key: format!("guest-layer/{name}"),
-                    sequence: crate::jobs::issue_job_sequence()?,
-                };
+                let job = crate::jobs::named_job_for_scope(&format!("guest-layer-{name}"), &root)?;
                 let fetch_root = root.clone();
                 let fetch_name = name.clone();
                 let fetcher = Arc::clone(&fetcher);

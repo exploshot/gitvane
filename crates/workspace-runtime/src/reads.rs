@@ -30,7 +30,7 @@ use shared_types::{
 
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
-use crate::jobs::{GitOperationKind, GitScheduler, JobLane};
+use crate::jobs::{GitOperationKind, GitScheduler, JobLane, named_job_for_request};
 use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
@@ -494,10 +494,10 @@ impl ReadOperation {
             Self::Status { .. } => GitOperationKind::Read,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
-            Self::Diff { .. } => GitOperationKind::Read,
-            Self::WorktreeWipDiff { .. } => GitOperationKind::HeavyRead,
-            Self::DiffFiles { .. } => GitOperationKind::Read,
-            Self::DiffStats { .. } => GitOperationKind::Read,
+            Self::Diff { .. } => GitOperationKind::BackgroundRead,
+            Self::WorktreeWipDiff { .. } => GitOperationKind::BackgroundRead,
+            Self::DiffFiles { .. } => GitOperationKind::BackgroundRead,
+            Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
@@ -511,6 +511,10 @@ impl ReadOperation {
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
         }
+    }
+
+    pub fn lane(&self) -> JobLane {
+        self.kind().lane()
     }
 }
 
@@ -759,6 +763,11 @@ pub async fn execute_read_in_lane(
 ) -> Result<ReadResult, Error> {
     let issued_at = Instant::now();
     let LaneReadRequest { operation, job, environment, lane } = request;
+    let lane = if operation.lane() == JobLane::Background { JobLane::Background } else { lane };
+    let job = Some(match job {
+        Some(job) => job,
+        None => named_job_for_request(operation.command_name(), &path, &operation)?,
+    });
     operation.validate_indexed_history()?;
     let refresh_admission = match operation.kind() {
         GitOperationKind::Refresh => Some(scope.admit(&path)?),
@@ -793,7 +802,7 @@ pub async fn execute_read_in_lane(
                         &authority,
                         environment,
                         &|| context.checkpoint(),
-                        &|completed| context.report(completed, None),
+                        &|completed, total| context.report(completed, total),
                     )
                 })?;
                 authority.scope.validate_repository_admission(&authority.admission)?;
@@ -838,6 +847,15 @@ where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
     let LaneReadRequest { operation, job, environment, lane } = request;
+    let lane = if operation.lane() == JobLane::Background { JobLane::Background } else { lane };
+    let job = Some(match job {
+        Some(job) => job,
+        None => named_job_for_request(
+            operation.command_name(),
+            authority.admission.common(),
+            &operation,
+        )?,
+    });
     operation.validate_indexed_history()?;
     let common = authority.admission.common().to_path_buf();
     scheduler
@@ -857,7 +875,7 @@ where
                         checkpoint()?;
                         context.checkpoint()
                     },
-                    &|completed| context.report(completed, None),
+                    &|completed, total| context.report(completed, total),
                 )
             })?;
             checkpoint()?;
@@ -886,7 +904,7 @@ fn dispatch_read(
     authority: &ReadAuthority,
     environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
-    progress: &impl Fn(u32) -> Result<(), Error>,
+    progress: &impl Fn(u32, Option<u32>) -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
         ReadOperation::CurrentOwnershipGaps { since, provider_kind } => {
@@ -918,7 +936,8 @@ fn dispatch_read(
             Ok(ReadResult::MessageInsightsSample(sample))
         }
         ReadOperation::HistorySearch { request } => {
-            let outcome = git_engine::search_history(path, &request, progress)?;
+            let outcome =
+                git_engine::search_history(path, &request, &|completed| progress(completed, None))?;
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
         }
         ReadOperation::CurrentFileHotspots { since } => {
@@ -1252,14 +1271,31 @@ fn dispatch_read(
             Ok(ReadResult::ChangeToken(git_engine::get_repository_change_token(path)?))
         }
         ReadOperation::Diff { target } => {
-            Ok(ReadResult::Diff(git_engine::get_diff_with_checkpoint(path, &target, checkpoint)?))
+            let files = git_engine::get_diff_with_progress(
+                path,
+                &target,
+                checkpoint,
+                &|completed, total| progress(completed, Some(total)),
+            )?;
+            Ok(ReadResult::Diff(files))
         }
-        ReadOperation::WorktreeWipDiff { target_ref } => Ok(ReadResult::Diff(
-            git_engine::get_worktree_wip_diff_with_checkpoint(path, &target_ref, checkpoint)?,
-        )),
-        ReadOperation::DiffFiles { target, tracked_only } => Ok(ReadResult::DiffFiles(
-            git_engine::list_diff_files_filtered(path, &target, tracked_only)?,
-        )),
+        ReadOperation::WorktreeWipDiff { target_ref } => {
+            Ok(ReadResult::Diff(git_engine::get_worktree_wip_diff_with_progress(
+                path,
+                &target_ref,
+                checkpoint,
+                &|completed, total| progress(completed, Some(total)),
+            )?))
+        }
+        ReadOperation::DiffFiles { target, tracked_only } => {
+            Ok(ReadResult::DiffFiles(git_engine::list_diff_files_filtered_with_progress(
+                path,
+                &target,
+                tracked_only,
+                checkpoint,
+                &|completed, total| progress(completed, Some(total)),
+            )?))
+        }
         ReadOperation::DiffStats { target, paths, tracked_only } => {
             Ok(ReadResult::DiffStats(git_engine::get_diff_file_stats_with_checkpoint(
                 path,

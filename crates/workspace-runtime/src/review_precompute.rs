@@ -81,6 +81,7 @@ impl ReviewJobOrigin {
 #[derive(Clone)]
 struct ReviewPrecomputeFailure {
     error: Error,
+    order_rule_digest: Option<String>,
     sync_scope: Option<(String, String)>,
 }
 
@@ -197,6 +198,58 @@ impl ReviewPrecomputeQueue {
         F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
+        self.enqueue_current_with_policy(
+            store,
+            account_id,
+            key,
+            head_oid,
+            order_rule_digest,
+            true,
+            work_for,
+        )
+        .await
+    }
+
+    pub async fn enqueue_current_if_not_failed_with_progress<F, Fut>(
+        &self,
+        store: &SqlStore,
+        account_id: String,
+        key: String,
+        head_oid: String,
+        order_rule_digest: String,
+        work_for: F,
+    ) -> Result<()>
+    where
+        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.enqueue_current_with_policy(
+            store,
+            account_id,
+            key,
+            head_oid,
+            order_rule_digest,
+            false,
+            work_for,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn enqueue_current_with_policy<F, Fut>(
+        &self,
+        store: &SqlStore,
+        account_id: String,
+        key: String,
+        head_oid: String,
+        order_rule_digest: String,
+        retry_failed: bool,
+        work_for: F,
+    ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
+    where
+        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
         let _admission = self.admission.lock().await;
         let current = current_review_job_key(store, &key).await?;
         if current.head_oid != head_oid || current.order_rule_digest != order_rule_digest {
@@ -206,7 +259,18 @@ impl ReviewPrecomputeQueue {
                 current_head_oid: current.head_oid,
             });
         }
-        self.enqueue_with_subscription(account_id, key, head_oid, order_rule_digest, work_for)
+        self.enqueue_inner(
+            account_id,
+            key,
+            head_oid,
+            JobScope {
+                order_rule_digest: Some(order_rule_digest),
+                origin: ReviewJobOrigin::Interactive,
+            },
+            true,
+            retry_failed,
+            work_for,
+        )
     }
 
     pub fn enqueue_with_progress<F, Fut>(
@@ -246,6 +310,7 @@ impl ReviewPrecomputeQueue {
                 origin: ReviewJobOrigin::Interactive,
             },
             true,
+            true,
             work_for,
         )
     }
@@ -266,6 +331,7 @@ impl ReviewPrecomputeQueue {
             head_oid,
             JobScope { order_rule_digest: None, origin: ReviewJobOrigin::Interactive },
             false,
+            true,
             |_, _| work,
         )
         .map(|_| ())
@@ -296,6 +362,7 @@ impl ReviewPrecomputeQueue {
                 },
             },
             true,
+            true,
             work_for,
         )
         .map(|_| ())
@@ -308,6 +375,7 @@ impl ReviewPrecomputeQueue {
         head_oid: String,
         scope: JobScope,
         cooperative: bool,
+        retry_failed: bool,
         work_for: F,
     ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
     where
@@ -320,6 +388,13 @@ impl ReviewPrecomputeQueue {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         if state.shutdown {
             return Err(Error::Ipc { detail: QUEUE_CLOSED.to_owned() });
+        }
+        if !retry_failed
+            && let Some(failure) = state.failures.get(&(key.clone(), head_oid.clone()))
+            && (failure.order_rule_digest.as_ref() == order_rule_digest.as_ref()
+                || failure.order_rule_digest.is_none())
+        {
+            return Err(failure.error.clone());
         }
         if let Some(active) = state.jobs.get_mut(&key).filter(|active| {
             active.head_oid == head_oid && active.order_rule_digest == order_rule_digest
@@ -471,7 +546,14 @@ impl ReviewPrecomputeQueue {
                     retain_failure_order(&mut state);
                 }
                 Some(Err(error)) => {
-                    record_failure(&mut state, key, head_oid, error, sync_scope);
+                    record_failure(
+                        &mut state,
+                        key,
+                        head_oid,
+                        active.order_rule_digest,
+                        error,
+                        sync_scope,
+                    );
                 }
                 None => {}
             }
@@ -523,9 +605,35 @@ impl ReviewPrecomputeQueue {
             .map(|failure| failure.error.clone()))
     }
 
+    pub fn failure_for_revision(
+        &self,
+        key: &str,
+        head_oid: &str,
+        order_rule_digest: &str,
+    ) -> Result<Option<Error>> {
+        let state = self.state.lock().map_err(|_| queue_lock_error())?;
+        Ok(state.failures.get(&(key.to_owned(), head_oid.to_owned())).and_then(|failure| {
+            (failure.order_rule_digest.as_deref() == Some(order_rule_digest)
+                || failure.order_rule_digest.is_none())
+            .then(|| failure.error.clone())
+        }))
+    }
+
     pub fn record_failure(&self, key: &str, head_oid: &str, error: Error) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        record_failure(&mut state, key, head_oid, error, None);
+        record_failure(&mut state, key, head_oid, None, error, None);
+        Ok(())
+    }
+
+    pub fn record_failure_for_revision(
+        &self,
+        key: &str,
+        head_oid: &str,
+        order_rule_digest: &str,
+        error: Error,
+    ) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
+        record_failure(&mut state, key, head_oid, Some(order_rule_digest.to_owned()), error, None);
         Ok(())
     }
 
@@ -542,6 +650,7 @@ impl ReviewPrecomputeQueue {
             &mut state,
             key,
             head_oid,
+            None,
             error,
             Some((provider_account_id.to_owned(), provider_repository_id.to_owned())),
         );
@@ -689,6 +798,7 @@ fn record_failure(
     state: &mut QueueState,
     key: &str,
     head_oid: &str,
+    order_rule_digest: Option<String>,
     error: Error,
     sync_scope: Option<(String, String)>,
 ) {
@@ -698,7 +808,11 @@ fn record_failure(
     });
     state.failures.insert(
         failure_key.clone(),
-        ReviewPrecomputeFailure { error: precompute_failure(key, head_oid, error), sync_scope },
+        ReviewPrecomputeFailure {
+            error: precompute_failure(key, head_oid, error),
+            order_rule_digest,
+            sync_scope,
+        },
     );
     state.failure_order.retain(|existing| existing != &failure_key);
     state.failure_order.push_back(failure_key);

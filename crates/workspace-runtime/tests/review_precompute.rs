@@ -119,11 +119,19 @@ async fn cooperative_review_reads_do_not_take_interactive_admission() {
             ORIGINAL_DIGEST.into(),
             move |_, _| async move {
                 background_scheduler
-                    .run(GitOperationKind::Read, None, None, move |_| {
-                        entered.send(()).unwrap();
-                        waiting.recv().unwrap();
-                        Ok(())
-                    })
+                    .run(
+                        GitOperationKind::Read,
+                        None,
+                        Some(
+                            workspace_runtime::jobs::named_job("test-scheduler-job")
+                                .expect("test job"),
+                        ),
+                        move |_| {
+                            entered.send(()).unwrap();
+                            waiting.recv().unwrap();
+                            Ok(())
+                        },
+                    )
                     .await
             },
         )
@@ -131,7 +139,12 @@ async fn cooperative_review_reads_do_not_take_interactive_admission() {
     tokio::time::timeout(TEST_DEADLINE, started).await.unwrap().unwrap();
     tokio::time::timeout(
         TEST_DEADLINE,
-        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())),
+        scheduler.run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(()),
+        ),
     )
     .await
     .expect("interactive read finishes during review precompute")
@@ -201,7 +214,12 @@ async fn mixed_review_jobs_share_background_bound_and_preserve_interactive_reads
 
     tokio::time::timeout(
         TEST_DEADLINE,
-        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())),
+        scheduler.run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(()),
+        ),
     )
     .await
     .expect("interactive read admitted while background jobs are held")
@@ -979,6 +997,79 @@ async fn failed_job_keeps_the_original_error_for_the_same_head() {
     assert!(queue.progress("review", "head").is_err());
     queue.cancel_if_head_differs("review", "next").expect("move head");
     assert!(queue.failure("review", "head").expect("old failure cleared").is_none());
+}
+
+#[tokio::test]
+async fn failed_current_revision_rejects_poll_admission_until_explicit_retry() {
+    const FAILURE: &str = "precompute failure";
+    const EXPECTED_EXECUTIONS: usize = 1;
+    let fixture = ReviewSyncFixture::new(PullRequestState::Open).await;
+    let queue = ReviewPrecomputeQueue::default();
+    let executions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let first = Arc::clone(&executions);
+    queue
+        .enqueue_current_with_progress(
+            &fixture.store,
+            fixture.scope.provider_account_id.clone(),
+            fixture.key.clone(),
+            fixture.scope.head_oid.clone(),
+            fixture.digest.clone(),
+            move |_, _| async move {
+                first.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(shared_errors::Error::Validation { reason: FAILURE.to_owned() })
+            },
+        )
+        .await
+        .expect("initial precompute admitted");
+    tokio::time::timeout(TEST_DEADLINE, async {
+        loop {
+            if queue
+                .failure(&fixture.key, &fixture.scope.head_oid)
+                .expect("failure state")
+                .is_some()
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("failure settles");
+    let second = Arc::clone(&executions);
+    let error = queue
+        .enqueue_current_if_not_failed_with_progress(
+            &fixture.store,
+            fixture.scope.provider_account_id.clone(),
+            fixture.key.clone(),
+            fixture.scope.head_oid.clone(),
+            fixture.digest.clone(),
+            move |_, _| async move {
+                second.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect_err("poll cannot replace failed revision");
+    assert!(matches!(error, shared_errors::Error::ReviewPrecomputeFailed { .. }));
+    assert_eq!(executions.load(std::sync::atomic::Ordering::SeqCst), EXPECTED_EXECUTIONS);
+    assert!(
+        queue.failure(&fixture.key, &fixture.scope.head_oid).expect("failure retained").is_some()
+    );
+    queue
+        .enqueue_current_with_subscription(
+            &fixture.store,
+            fixture.scope.provider_account_id.clone(),
+            fixture.key.clone(),
+            fixture.scope.head_oid.clone(),
+            fixture.digest,
+            |_, _| async { Ok(()) },
+        )
+        .await
+        .expect("explicit retry admitted");
+    assert!(
+        queue.failure(&fixture.key, &fixture.scope.head_oid).expect("failure cleared").is_none()
+    );
+    queue.shutdown_and_drain().await.expect("retry drains");
 }
 
 #[tokio::test]

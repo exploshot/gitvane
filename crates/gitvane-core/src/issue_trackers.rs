@@ -1,16 +1,16 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    self, OsTrackerCredentialStore, PreviewCache, SystemTrackerHttpClient, TrackerAssets,
-    TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery,
-    ValidatedTrackerConnection,
+    self, OsTrackerCredentialStore, PreviewCache, PreviewFetcher, PreviewGeneration,
+    SystemTrackerHttpClient, TrackerAssets, TrackerClient, TrackerCredentialStore,
+    TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery, ValidatedTrackerConnection,
 };
 use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
 use shared_errors::Error;
@@ -20,7 +20,7 @@ use shared_types::{
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
     TrackerSource,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this repository";
 const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configured";
@@ -47,6 +47,12 @@ const MAX_PREFIX_BYTES: usize = 16;
 const MAX_ISSUE_DIGITS: usize = 10;
 pub const MAX_ISSUE_PREFIX_SCAN_BYTES: usize = 65_536;
 pub const MAX_DETECTED_ISSUE_PREFIXES: usize = 256;
+const PREVIEW_BINDING_CAPACITY: usize = 256;
+pub const PREVIEW_REQUEST_CAPACITY: usize = 64;
+const PREVIEW_REQUEST_ID_CAPACITY: usize = 64;
+
+pub type JiraPreviewFactory =
+    dyn Fn(&TrackerConnection) -> Result<Option<JiraClient>, Error> + Send + Sync;
 
 pub type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
 
@@ -398,12 +404,101 @@ pub struct TrackerService {
     http: Arc<dyn TrackerHttpClient>,
     edits: Mutex<()>,
     cache: PreviewCache,
+    preview_bindings: Mutex<HashMap<(String, String, u64), PreviewBinding>>,
+    preview_clients: Mutex<HashMap<(String, u64), Option<Arc<dyn PreviewFetcher>>>>,
+    jira_preview_factory: Arc<JiraPreviewFactory>,
+    preview_requests: StdMutex<PreviewRequests>,
     issue_lists: IssueListCache,
     project_lists: ProjectListCache,
     assets: Arc<TrackerAssets>,
 }
 
+#[derive(Clone)]
+struct PreviewBinding {
+    connection: TrackerConnection,
+    prefixes: HashSet<String>,
+}
+
+struct PreviewRequestGuard<'a> {
+    service: &'a TrackerService,
+    request_id: String,
+}
+
+#[derive(Default)]
+struct PreviewRequests {
+    active: HashMap<String, watch::Sender<bool>>,
+    cancelled: VecDeque<String>,
+}
+
+fn validate_preview_request_id(request_id: &str) -> Result<(), Error> {
+    if request_id.is_empty()
+        || request_id.len() > PREVIEW_REQUEST_ID_CAPACITY
+        || !request_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Err(invalid("invalid issue preview request id"));
+    }
+    Ok(())
+}
+
+impl Drop for PreviewRequestGuard<'_> {
+    fn drop(&mut self) {
+        let mut requests = match self.service.preview_requests.lock() {
+            Ok(requests) => requests,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let _ = requests.active.remove(&self.request_id);
+    }
+}
+
 impl TrackerService {
+    fn begin_preview_request(
+        &self,
+        request_id: &str,
+    ) -> Result<(PreviewRequestGuard<'_>, watch::Receiver<bool>), Error> {
+        validate_preview_request_id(request_id)?;
+        let mut requests = self
+            .preview_requests
+            .lock()
+            .map_err(|_| invalid("issue preview requests unavailable"))?;
+        if let Some(index) = requests.cancelled.iter().position(|id| id == request_id) {
+            requests
+                .cancelled
+                .remove(index)
+                .ok_or_else(|| invalid("issue preview cancellation state invalid"))?;
+            return Err(invalid("issue preview request cancelled"));
+        }
+        if requests.active.contains_key(request_id) {
+            return Err(invalid("issue preview request duplicated"));
+        }
+        if requests.active.len() >= PREVIEW_REQUEST_CAPACITY {
+            return Err(invalid("issue preview requests full"));
+        }
+        let (sender, receiver) = watch::channel(false);
+        requests.active.insert(request_id.to_owned(), sender);
+        Ok((PreviewRequestGuard { service: self, request_id: request_id.to_owned() }, receiver))
+    }
+
+    pub fn cancel_preview_request(&self, request_id: &str) -> Result<(), Error> {
+        validate_preview_request_id(request_id)?;
+        self.cache.cancel_refresh_request(request_id)?;
+        let mut requests = self
+            .preview_requests
+            .lock()
+            .map_err(|_| invalid("issue preview requests unavailable"))?;
+        if let Some(sender) = requests.active.get(request_id) {
+            sender.send_replace(true);
+        } else if !requests.cancelled.iter().any(|id| id == request_id) {
+            if requests.cancelled.len() >= PREVIEW_REQUEST_CAPACITY {
+                requests
+                    .cancelled
+                    .pop_front()
+                    .ok_or_else(|| invalid("issue preview cancellation state invalid"))?;
+            }
+            requests.cancelled.push_back(request_id.to_owned());
+        }
+        Ok(())
+    }
+
     pub fn new(store: Arc<store::SqlStore>) -> Self {
         Self::with_dependencies(
             store,
@@ -417,12 +512,30 @@ impl TrackerService {
         credentials: Arc<dyn TrackerCredentialStore>,
         http: Arc<dyn TrackerHttpClient>,
     ) -> Self {
+        Self::with_jira_preview_factory(
+            store,
+            credentials,
+            http,
+            Arc::new(JiraClient::from_keychain),
+        )
+    }
+
+    pub fn with_jira_preview_factory(
+        store: Arc<store::SqlStore>,
+        credentials: Arc<dyn TrackerCredentialStore>,
+        http: Arc<dyn TrackerHttpClient>,
+        jira_preview_factory: Arc<JiraPreviewFactory>,
+    ) -> Self {
         Self {
             store,
             credentials,
             http,
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
+            preview_bindings: Mutex::new(HashMap::new()),
+            preview_clients: Mutex::new(HashMap::new()),
+            jira_preview_factory,
+            preview_requests: StdMutex::new(PreviewRequests::default()),
             issue_lists: IssueListCache::default(),
             project_lists: ProjectListCache::new(),
             assets: Arc::new(TrackerAssets::default()),
@@ -435,6 +548,8 @@ impl TrackerService {
 
     async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
         self.cache.invalidate_connection(connection_id)?;
+        self.preview_bindings.lock().await.retain(|(_, id, _), _| id != connection_id);
+        self.preview_clients.lock().await.retain(|(id, _), _| id != connection_id);
         self.assets.invalidate_connection(connection_id)?;
         self.issue_lists.invalidate_connection(connection_id).await?;
         self.project_lists.invalidate(connection_id).await;
@@ -450,6 +565,30 @@ impl TrackerService {
             .load(&validated)?
             .map(|token| self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets)))
             .transpose()
+    }
+
+    async fn preview_client(
+        &self,
+        connection: &TrackerConnection,
+        generation: u64,
+    ) -> Result<Option<Arc<dyn PreviewFetcher>>, Error> {
+        let key = (connection.connection_id.clone(), generation);
+        let mut clients = self.preview_clients.lock().await;
+        if let Some(client) = clients.get(&key) {
+            return Ok(client.clone());
+        }
+        let client: Option<Arc<dyn PreviewFetcher>> = match connection.source {
+            TrackerSource::Jira => (self.jira_preview_factory)(connection)?
+                .map(|client| Arc::new(client) as Arc<dyn PreviewFetcher>),
+            TrackerSource::YouTrack => {
+                self.client(connection)?.map(|client| Arc::new(client) as Arc<dyn PreviewFetcher>)
+            }
+        };
+        if clients.len() >= issue_tracker::PREVIEW_CONNECTION_CAPACITY {
+            clients.clear();
+        }
+        clients.insert(key, client.clone());
+        Ok(client)
     }
 
     pub async fn verify_detected_bindings(
@@ -557,10 +696,16 @@ impl TrackerService {
         })
     }
 
-    pub async fn refresh_project_lists(&self, candidates: &[RepositoryTrackerBinding]) {
-        self.project_lists
-            .invalidate_all(candidates.iter().map(|binding| binding.connection_id.as_str()))
-            .await;
+    pub async fn refresh_project_lists(
+        &self,
+        candidates: &[RepositoryTrackerBinding],
+    ) -> Result<(), Error> {
+        for connection_id in
+            candidates.iter().map(|binding| binding.connection_id.as_str()).collect::<HashSet<_>>()
+        {
+            self.invalidate_connection(connection_id).await?;
+        }
+        Ok(())
     }
 
     async fn connection_for_id(
@@ -933,8 +1078,10 @@ where
     E: From<Error>,
 {
     let _edit = service.edits.lock().await;
-    service.invalidate_connection(&binding.connection_id).await?;
-    admitted(Arc::clone(&service.store), binding).await
+    let connection_id = binding.connection_id.clone();
+    admitted(Arc::clone(&service.store), binding).await?;
+    service.invalidate_connection(&connection_id).await?;
+    Ok(())
 }
 
 pub async fn remove_binding_admitted<F, Fut, E>(
@@ -949,8 +1096,58 @@ where
     E: From<Error>,
 {
     let _edit = service.edits.lock().await;
+    admitted(Arc::clone(&service.store), repo_path, connection_id.clone()).await?;
     service.invalidate_connection(&connection_id).await?;
-    admitted(Arc::clone(&service.store), repo_path, connection_id).await
+    Ok(())
+}
+
+async fn preview_connection_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    prefix: &str,
+    admitted: F,
+) -> Result<Option<(PreviewBinding, PreviewGeneration)>, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    let generation = service.cache.snapshot(&connection_id)?;
+    let key = (repo_path.clone(), connection_id.clone(), generation.number());
+    let cached = service.preview_bindings.lock().await.get(&key).cloned();
+    let binding = if let Some(binding) = cached {
+        if !binding.prefixes.contains(prefix) {
+            return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
+        }
+        binding
+    } else {
+        let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
+        let relevant = candidates
+            .into_iter()
+            .filter(|binding| binding.connection_id == connection_id)
+            .collect();
+        let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
+        let connection =
+            service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
+        if service.cache.snapshot(&connection_id)?.number() != generation.number() {
+            return Ok(None);
+        }
+        let prefixes = verified
+            .bindings
+            .into_iter()
+            .filter(|binding| binding.connection_id == connection_id)
+            .flat_map(|binding| binding.prefixes)
+            .collect();
+        let mut bindings = service.preview_bindings.lock().await;
+        if bindings.len() >= PREVIEW_BINDING_CAPACITY {
+            bindings.clear();
+        }
+        let binding = PreviewBinding { connection, prefixes };
+        bindings.insert(key, binding.clone());
+        binding
+    };
+    Ok(Some((binding, generation)))
 }
 
 pub async fn preview_admitted<F, Fut, E>(
@@ -965,32 +1162,121 @@ where
     Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
     E: From<Error> + for<'a> From<&'a Error>,
 {
+    preview_admitted_with_request(service, repo_path, connection_id, issue_id, None, admitted).await
+}
+
+async fn preview_admitted_with_request<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    request_id: Option<&str>,
+    admitted: F,
+) -> Result<TrackerIssueOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error> + for<'a> From<&'a Error>,
+{
     let prefix = issue_prefix(&issue_id)?;
-    let (connection, generation) = {
-        let _edit = service.edits.lock().await;
-        let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
-        let relevant = candidates
-            .into_iter()
-            .filter(|binding| binding.connection_id == connection_id)
-            .collect();
-        let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
-        let connection =
-            service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
-        (connection, service.cache.snapshot(&connection_id)?)
+    let Some((binding, generation)) =
+        preview_connection_admitted(service, repo_path, connection_id.clone(), prefix, admitted)
+            .await?
+    else {
+        return Ok(TrackerIssueOutcome::Unavailable {
+            connection_id,
+            issue_id,
+            reason: shared_types::TrackerUnavailableReason::ConnectionUnavailable,
+        });
     };
-    if connection.source == TrackerSource::Jira {
-        return match JiraClient::from_keychain(&connection)? {
-            Some(client) => client.issue_preview(&issue_id).await.map_err(E::from),
-            None => Ok(TrackerIssueOutcome::SignInRequired { connection_id, issue_id }),
-        };
-    }
-    match service.client(&connection)? {
+    match service.preview_client(&binding.connection, generation.number()).await? {
         Some(client) => service
             .cache
-            .lookup(Arc::new(client), &issue_id, generation)
+            .lookup_with_request(client, &issue_id, generation, request_id)
             .await
             .map_err(|error| E::from(error.as_ref())),
         None => Ok(TrackerIssueOutcome::SignInRequired { connection_id, issue_id }),
+    }
+}
+
+pub async fn preview_request_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    request_id: String,
+    admitted: F,
+) -> Result<TrackerIssueOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error> + for<'a> From<&'a Error>,
+{
+    let (_request, mut cancelled) = service.begin_preview_request(&request_id)?;
+    tokio::select! {
+        result = preview_admitted_with_request(service, repo_path, connection_id, issue_id, Some(&request_id), admitted) => result,
+        changed = cancelled.changed() => {
+            changed.map_err(|_| E::from(invalid("issue preview cancellation unavailable")))?;
+            Err(E::from(invalid("issue preview request cancelled")))
+        }
+    }
+}
+
+pub async fn warm_previews_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_ids: Vec<String>,
+    request_id: String,
+    admitted: F,
+) -> Result<usize, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    let (_request, mut cancelled) = service.begin_preview_request(&request_id)?;
+    if *cancelled.borrow() {
+        return Ok(0);
+    }
+    tokio::select! {
+        result = warm_previews_inner(service, repo_path, connection_id, issue_ids, admitted) => result,
+        changed = cancelled.changed() => {
+            changed.map_err(|_| E::from(invalid("issue preview warm cancellation unavailable")))?;
+            Ok(0)
+        }
+    }
+}
+
+async fn warm_previews_inner<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_ids: Vec<String>,
+    admitted: F,
+) -> Result<usize, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    if issue_ids.is_empty() || issue_ids.len() > issue_tracker::PREVIEW_BATCH_CAPACITY {
+        return Err(E::from(invalid("invalid issue preview batch size")));
+    }
+    let prefix = issue_prefix(&issue_ids[0])?;
+    let Some((binding, generation)) =
+        preview_connection_admitted(service, repo_path, connection_id, prefix, admitted).await?
+    else {
+        return Ok(0);
+    };
+    for issue_id in &issue_ids {
+        if !binding.prefixes.contains(issue_prefix(issue_id)?) {
+            return Err(E::from(invalid(PREFIX_NOT_CONFIGURED)));
+        }
+    }
+    match service.preview_client(&binding.connection, generation.number()).await? {
+        Some(client) => service.cache.warm(client, &issue_ids, generation).await.map_err(E::from),
+        None => Ok(0),
     }
 }
 

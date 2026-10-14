@@ -5,19 +5,238 @@ use guarded_transport_execution::execute_transport;
 use shared_errors::Error;
 use shared_types::{FetchRequest, JobId, PullPolicy, PullRequest, PullStatus, PushRequest};
 use std::sync::{
-    Arc,
+    Arc, Condvar, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use workspace_runtime::jobs::GitScheduler;
+use std::time::Duration;
+use workspace_runtime::jobs::{
+    GitOperationKind, GitScheduler, INTERACTIVE_ADMISSION_RESERVE, MUTATION_CAPACITY,
+};
 use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
-use workspace_runtime::transport::TransportOperation;
+use workspace_runtime::transport::{
+    TransportAuthority, TransportOperation, TransportResult, execute_admitted_guarded_transport,
+};
 
 const CONFIRMED_OID_HEX_BYTES: usize = 40;
 const OVERSIZED_OID_HEX_BYTES: usize = CONFIRMED_OID_HEX_BYTES + 1;
 const OVERSIZED_REFSPEC_COUNT: usize = 10_000;
+const QUEUED_TRANSPORT_DEADLINE: Duration = Duration::from_secs(5);
+const HELD_JOB_COUNT: usize = 1;
+const QUEUED_SUBMISSION_COUNT: usize = 2;
+const BACKGROUND_FETCH_COUNT: usize = MUTATION_CAPACITY;
+const INTERACTIVE_MUTATION_DEADLINE: Duration = Duration::from_millis(500);
+
+#[tokio::test]
+async fn interactive_mutation_does_not_wait_for_running_fetches() {
+    use agents::{LeaseService, SystemLeaseClock};
+    use workspace_runtime::lease_gate::LeaseMutationAdmission;
+
+    let root = tempfile::tempdir().unwrap();
+    let remote = git2::Repository::init_bare(root.path().join("remote.git")).unwrap();
+    bare_commit(&remote, None, "initial\n");
+    remote.set_head("refs/heads/main").unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let scheduler = GitScheduler::new(workspace_runtime::jobs::SchedulerLimits {
+        admitted: BACKGROUND_FETCH_COUNT + INTERACTIVE_ADMISSION_RESERVE,
+        ..Default::default()
+    })
+    .unwrap();
+    let leases = Arc::new(
+        LeaseService::new(BACKGROUND_FETCH_COUNT, Arc::new(SystemLeaseClock::default())).unwrap(),
+    );
+    let gate: Arc<dyn workspace_runtime::mutations::MutationAdmission> =
+        Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
+    let credentials: Arc<dyn CredentialSource> = Arc::new(Credentials::default());
+    let running = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let mut fetches = Vec::new();
+    for number in 0..BACKGROUND_FETCH_COUNT {
+        let path = root.path().join(format!("local-{number}"));
+        git2::Repository::clone(remote.path().to_str().unwrap(), &path).unwrap();
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(&path).unwrap(),
+                &path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+        let admission = Arc::new(scope.admit(&path).unwrap());
+        let scope = Arc::clone(&scope);
+        let scheduler = scheduler.clone();
+        let gate = Arc::clone(&gate);
+        let credentials = Arc::clone(&credentials);
+        let running = Arc::clone(&running);
+        let release = Arc::clone(&release);
+        fetches.push(tokio::spawn(async move {
+            execute_admitted_guarded_transport(
+                TransportAuthority::new(scope, admission, credentials),
+                &scheduler,
+                TransportOperation::Fetch {
+                    request: FetchRequest {
+                        remote_name: "origin".to_owned(),
+                        refspecs: vec!["+refs/heads/main:refs/remotes/origin/main".to_owned()],
+                        prune: false,
+                        download_tags: false,
+                    },
+                },
+                None,
+                gate,
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                move |_| {
+                    running.fetch_add(1, Ordering::SeqCst);
+                    let (lock, changed) = &*release;
+                    let mut released = lock.lock().unwrap();
+                    while !*released {
+                        released = changed.wait(released).unwrap();
+                    }
+                    Ok(())
+                },
+            )
+            .await
+        }));
+    }
+    let started = tokio::time::timeout(QUEUED_TRANSPORT_DEADLINE, async {
+        while running.load(Ordering::SeqCst) < BACKGROUND_FETCH_COUNT
+            || scheduler.submitted_job_count() < BACKGROUND_FETCH_COUNT
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    if started.is_err() {
+        let (lock, changed) = &*release;
+        *lock.lock().unwrap() = true;
+        changed.notify_all();
+    }
+    assert_eq!(running.load(Ordering::SeqCst), BACKGROUND_FETCH_COUNT);
+    started.unwrap();
+    let interactive = tokio::time::timeout(
+        INTERACTIVE_MUTATION_DEADLINE,
+        scheduler.run(
+            GitOperationKind::Mutation,
+            None,
+            Some(workspace_runtime::jobs::named_job("interactive-behind-fetch").unwrap()),
+            |_| Ok(()),
+        ),
+    )
+    .await;
+    {
+        let (lock, changed) = &*release;
+        *lock.lock().unwrap() = true;
+        changed.notify_all();
+    }
+    for fetch in fetches {
+        assert!(matches!(fetch.await.unwrap(), Ok(TransportResult::Fetch(_))));
+    }
+    assert_eq!(scheduler.submitted_job_count(), BACKGROUND_FETCH_COUNT + 1);
+    assert!(interactive.is_ok(), "interactive mutation queued behind fetch");
+    interactive.unwrap().unwrap();
+}
+
+async fn submit_repeated_fetch(
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    admission: Arc<workspace_runtime::repository_scope::RepositoryAdmission>,
+    gate: Arc<dyn workspace_runtime::mutations::MutationAdmission>,
+    credentials: Arc<dyn CredentialSource>,
+) -> Result<TransportResult, Error> {
+    execute_admitted_guarded_transport(
+        TransportAuthority::new(scope, admission, credentials),
+        &scheduler,
+        TransportOperation::Fetch {
+            request: FetchRequest {
+                remote_name: "origin".to_owned(),
+                refspecs: vec!["+refs/heads/main:refs/remotes/origin/main".to_owned()],
+                prune: false,
+                download_tags: false,
+            },
+        },
+        None,
+        gate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        |_| Ok(()),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn separate_transport_mutations_both_complete_after_queueing() {
+    use agents::{LeaseService, SystemLeaseClock};
+    use workspace_runtime::lease_gate::LeaseMutationAdmission;
+
+    let root = tempfile::tempdir().unwrap();
+    let remote = git2::Repository::init_bare(root.path().join("remote.git")).unwrap();
+    bare_commit(&remote, None, "initial\n");
+    remote.set_head("refs/heads/main").unwrap();
+    let path = root.path().join("local");
+    git2::Repository::clone(remote.path().to_str().unwrap(), &path).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let common = admission.common().to_path_buf();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let leases = Arc::new(
+        LeaseService::new(QUEUED_SUBMISSION_COUNT, Arc::new(SystemLeaseClock::default())).unwrap(),
+    );
+    let gate: Arc<dyn workspace_runtime::mutations::MutationAdmission> =
+        Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
+    let credentials: Arc<dyn CredentialSource> = Arc::new(Credentials::default());
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("transport-mutation-holder").unwrap()),
+                move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(QUEUED_TRANSPORT_DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(QUEUED_TRANSPORT_DEADLINE, started).await.unwrap().unwrap();
+    let first = tokio::spawn(submit_repeated_fetch(
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&admission),
+        Arc::clone(&gate),
+        Arc::clone(&credentials),
+    ));
+    tokio::time::timeout(QUEUED_TRANSPORT_DEADLINE, async {
+        while scheduler.submitted_job_count() < HELD_JOB_COUNT + 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let second =
+        tokio::spawn(submit_repeated_fetch(scope, scheduler.clone(), admission, gate, credentials));
+    tokio::time::timeout(QUEUED_TRANSPORT_DEADLINE, async {
+        while scheduler.submitted_job_count() < HELD_JOB_COUNT + QUEUED_SUBMISSION_COUNT {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert!(matches!(first.await.unwrap(), Ok(TransportResult::Fetch(_))));
+    assert!(matches!(second.await.unwrap(), Ok(TransportResult::Fetch(_))));
+    assert_eq!(scheduler.submitted_job_count(), HELD_JOB_COUNT + QUEUED_SUBMISSION_COUNT);
+}
 
 #[tokio::test]
 async fn local_transport_rejects_oversized_fetch_refspec_vectors_before_dispatch() {

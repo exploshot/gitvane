@@ -169,7 +169,7 @@ async fn analyze_pair(
         }
         DependencyRepositoryAccess::Review { repository, .. } => {
             repository
-                .run(move |path| dispatch::dependency_insights::read_at(path, &read_scope))
+                .run(&scope, move |path| dispatch::dependency_insights::read_at(path, &read_scope))
                 .await?
         }
     };

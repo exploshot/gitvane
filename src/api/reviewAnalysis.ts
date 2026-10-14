@@ -162,9 +162,10 @@ function validated<T>(value: unknown, guard: (candidate: unknown) => candidate i
 export async function analyzePullRequest(
   review: WorkspaceReview,
   onProgress: (progress: ReviewRepositoryProgress) => void,
-): Promise<ReviewAnalysisManifest> {
+): Promise<ReviewAnalysisManifest | null> {
   const value = await withProgressDeadline(progress => commands.analyzePullRequest(review, progress), onProgress)
-  return validated(unwrapIpc(value, ReviewAnalysisApiError), manifest)
+  const result = unwrapIpc(value, ReviewAnalysisApiError)
+  return result === null ? null : validated(result, manifest)
 }
 
 export async function getReviewAnalysisManifest(

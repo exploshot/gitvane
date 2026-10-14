@@ -158,13 +158,13 @@ const MANAGED_REVIEW_DISPATCH_SOURCE: &str = "src/ipc/dispatch/managed_review.rs
 const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 0] = [];
 const REVIEW_ANALYSIS_COMMAND: &str = "analyze_pull_request";
 const REVIEW_ANALYSIS_QUEUE_WORK: &str = "review_precompute_work";
-const REVIEW_ANALYSIS_QUEUE_ADMISSION: &str = "enqueue_current_with_subscription";
+const REVIEW_ANALYSIS_QUEUE_ADMISSION: &str = "enqueue_current_with_progress";
 const REVIEW_ANALYSIS_RUN: &str = "run_review_analysis";
 const REVIEW_PRECOMPUTE_CORE_SOURCE: &str = "../crates/gitvane-core/src/review_analysis_start.rs";
 const REVIEW_PRECOMPUTE_LINK_SOURCE: &str = "../crates/gitvane-core/src/review_analysis.rs";
 const REVIEW_PRECOMPUTE_COMMANDS: [(&str, &str); 3] = [
     (REVIEW_ANALYSIS_COMMAND, REVIEW_ANALYSIS_QUEUE_ADMISSION),
-    ("get_review_analysis_manifest", "enqueue_current_with_progress"),
+    ("get_review_analysis_manifest", "enqueue_current_if_not_failed_with_progress"),
     ("sync_pull_requests", "reconcile_review_precomputes"),
 ];
 const REVIEW_REPOSITORY_SOURCE: &str = "src/review_repository.rs";

@@ -146,8 +146,9 @@ pub use credentials::{
 pub use diff::{
     diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff, get_diff_file,
     get_diff_file_with_checkpoint, get_diff_path_with_checkpoint, get_diff_with_checkpoint,
-    get_worktree_wip_diff, get_worktree_wip_diff_with_checkpoint, list_diff_files,
-    list_diff_files_filtered, list_diff_files_filtered_with_checkpoint,
+    get_diff_with_progress, get_worktree_wip_diff, get_worktree_wip_diff_with_checkpoint,
+    get_worktree_wip_diff_with_progress, list_diff_files, list_diff_files_filtered,
+    list_diff_files_filtered_with_checkpoint, list_diff_files_filtered_with_progress,
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};

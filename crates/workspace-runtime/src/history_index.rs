@@ -107,13 +107,18 @@ where
     F: FnOnce(&HistoryAdmission, &JobContext) -> Result<()> + Send + 'static,
 {
     scheduler
-        .run(kind, Some(admission.admission.common().to_path_buf()), None, move |context| {
-            context.checkpoint()?;
-            admission.checkpoint()?;
-            admission.admission.with_binding(|| operation(&admission, &context))?;
-            admission.checkpoint()?;
-            context.checkpoint()
-        })
+        .run(
+            kind,
+            Some(admission.admission.common().to_path_buf()),
+            Some(crate::jobs::named_job_for_scope("history-index", admission.admission.common())?),
+            move |context| {
+                context.checkpoint()?;
+                admission.checkpoint()?;
+                admission.admission.with_binding(|| operation(&admission, &context))?;
+                admission.checkpoint()?;
+                context.checkpoint()
+            },
+        )
         .await
 }
 

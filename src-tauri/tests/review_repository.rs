@@ -13,6 +13,34 @@ const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
 const PROGRESS_ARGUMENT: &str = "progress";
 
 #[test]
+fn analyze_command_returns_after_precompute_admission() {
+    let source = include_str!("../src/review_analysis_commands.rs");
+    let (_, command) =
+        source.split_once("pub async fn analyze_pull_request(").expect("analysis command");
+    let (command, _) =
+        command.split_once("async fn load_review_analysis_manifest(").expect("command boundary");
+    assert!(command.contains("enqueue_current_with_progress("));
+    assert!(command.contains("Ok(None)"));
+    assert!(!command.contains("status.changed()"));
+    assert!(!command.contains("ReviewPrecomputeStatus::Finished"));
+}
+
+#[test]
+fn awaited_review_revalidation_uses_interactive_lane() {
+    use ngg::review_repository::{REVIEW_REPOSITORY_JOB_KIND, REVIEW_REVALIDATION_JOB_KIND};
+    use workspace_runtime::jobs::JobLane;
+
+    assert_eq!(REVIEW_REVALIDATION_JOB_KIND.lane(), JobLane::Interactive);
+    assert_eq!(REVIEW_REPOSITORY_JOB_KIND.lane(), JobLane::Background);
+    let source = include_str!("../src/review_analysis_commands.rs");
+    let (_, revalidation) = source.split_once("async fn revalidate_repository(").unwrap();
+    let (revalidation, _) =
+        revalidation.split_once("async fn require_current_connection_ownership(").unwrap();
+    assert!(revalidation.contains("access.validate("));
+    assert!(!revalidation.contains("access.run("));
+}
+
+#[test]
 fn ipc_inventory_matches_registered_commands() {
     let absent = ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
         shared_errors::Error::RepositoryPathUnavailable {
@@ -203,4 +231,38 @@ fn analysis_and_cached_lookup_require_invocation_scoped_progress() {
         include_str!("../src/review_analysis_commands.rs")
             .contains("enqueue_current_with_progress")
     );
+}
+
+#[test]
+fn review_repository_scheduler_result_bound_is_cloneable() {
+    let source = syn::parse_file(include_str!("../src/review_repository.rs"))
+        .expect("review repository source must parse");
+    let methods = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Impl(block) => Some(block.items.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(function)
+                if function.sig.ident == "run" || function.sig.ident == "run_checked" =>
+            {
+                Some(function)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(methods.len(), 2);
+    for method in methods {
+        let result = method
+            .sig
+            .generics
+            .type_params()
+            .find(|param| param.ident == "T")
+            .expect("scheduler result generic must exist");
+        assert!(result.bounds.iter().any(|bound| matches!(bound,
+            syn::TypeParamBound::Trait(trait_bound) if trait_bound.path.is_ident("Clone"))));
+    }
 }

@@ -78,6 +78,8 @@ mod jira_commands;
 mod job;
 #[path = "../job_remote.rs"]
 mod job_remote;
+#[path = "../json_payload.rs"]
+mod json_payload;
 #[path = "../lease.rs"]
 mod lease;
 #[path = "../live_client.rs"]

@@ -8,6 +8,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { PR_DASHBOARD_COPY, PR_SEARCH_DEBOUNCE_MS } from '@/constants/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { IpcError, NormalizedPullRequest, PrPageResponse, ProviderRepository } from '@/types/generated/bindings'
 
@@ -59,7 +60,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
 }
 
 function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
-  return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }, providerAccountId: 'account-1', needsFactRefresh: false, ...overrides }
+  return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND) }, providerAccountId: 'account-1', needsFactRefresh: false, ...overrides }
 }
 
 function mountDashboard(repoPath: string | null = null, staticCache = false) {
@@ -304,7 +305,7 @@ describe('GcPullRequestDashboard', () => {
     const now = new Date('2026-10-07T10:00:00Z')
     vi.setSystemTime(now)
     const interval = PR_AUTO_SYNC.minimumIntervalMs * 2
-    api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor((now.getTime() - interval) / PR_AUTO_SYNC.millisecondsPerSecond) } }))
+    api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor((now.getTime() - interval) / MILLISECONDS_PER_SECOND) } }))
     api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
     const pinia = createPinia()
     setActivePinia(pinia)

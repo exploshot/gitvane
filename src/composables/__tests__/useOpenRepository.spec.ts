@@ -103,6 +103,26 @@ describe('useOpenRepository', () => {
     expect(picker.error.value).toBeNull()
   })
 
+  it('reloads the tab when its confirmed grant overtakes an older load', async () => {
+    const path = '/repositories/granted'
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: path })
+    const tabId = useWorkspaceStore().openRepositoryTab(path)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: path, loadState: 'loading' })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
+      repository.$patch({ loadState: 'ready', error: null })
+      return { status: 'ready' }
+    })
+
+    const picker = useOpenRepository()
+    await picker.openRepository(path)
+
+    expect(load).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledWith(path, tabId, true)
+    expect(picker.openResult.value).toBe('opened')
+  })
+
   it('rejects a selection whose filesystem identity differs from the blocked tab', async () => {
     openRepository.mockResolvedValue(ok({ kind: 'local', path: '/repositories/other' }))
     canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: '/repositories/expected' })
@@ -256,15 +276,12 @@ describe('useOpenRepository', () => {
       })
     })
     const inFlight = repository.loadRepository(path, tabId)
-    const navigation = useRepositoryNavigation()
-
-    expect(await navigation.openPath(path)).toEqual({ status: 'pending' })
     expect(repository.pendingRepositoryLoad(tabId)).not.toBeNull()
 
+    const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
     const opening = picker.openRepository()
-    await Promise.resolve()
-    await Promise.resolve()
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE }))
 
     expect(picker.openResult.value).toBe('pending')
     expect(picker.opening.value).toBe(true)

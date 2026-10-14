@@ -6,6 +6,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcConflictCaseNotice from '@/components/molecules/GcConflictCaseNotice.vue'
 import GcConflictFileRow from '@/components/molecules/GcConflictFileRow.vue'
 import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
@@ -22,6 +23,7 @@ import { useConflictStore } from '@/stores/conflict'
 import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationRequest, RebasePause } from '@/types/generated/bindings'
 import { isSchedulerSaturated } from '@/utils/ipcError'
+import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 
 const props = withDefaults(defineProps<{
   repoPath: string | null
@@ -69,6 +71,14 @@ watch(() => error.value?.message, failure => {
 
 const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT
   && (props.rebaseRequest !== null || props.mergeRequest !== null))
+
+function retryLoad(): void {
+  if (props.repoPath === null) return
+  const request = props.rebaseRequest ?? props.mergeRequest
+  const admission = props.scopeRepoPath === null || request === null
+    ? null : { repoPath: props.scopeRepoPath, sourceWorktreePath: props.sourceWorktreePath, request, pause: props.rebasePause }
+  void store.loadConflicts(props.repoPath, null, admission)
+}
 
 const oursBranch = computed(() => {
   const request = props.rebaseRequest ?? props.mergeRequest
@@ -194,7 +204,10 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
       </aside>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <GcEmptyState v-if="loadState === 'idle'" data-conflict-idle icon="fileDiff" :line="CONFLICT_COPY.idle" />
-        <template v-else-if="loadState === 'error'"></template>
+        <GcRepositoryUnavailableState v-else-if="loadState === 'error' && error !== null && isRepositoryPathUnavailableCode(error.code)" reason="path" />
+        <GcEmptyState v-else-if="loadState === 'error'" icon="fileDiff" :line="CONFLICT_COPY.idle">
+          <GcButton data-conflict-retry @click="retryLoad">{{ CONFLICT_COPY.retryLoad }}</GcButton>
+        </GcEmptyState>
         <div v-else-if="loadState === 'loading'" />
         <p v-else-if="readyToContinue" role="status" data-conflict-ready class="p-gc-12 text-gc-13 text-green">
           {{ rebaseRequest !== null ? CONFLICT_COPY.readyRebase : CONFLICT_COPY.readyMerge }}

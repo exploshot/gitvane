@@ -1,7 +1,8 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed, ref, watch } from 'vue'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import type { OwnershipGaps } from '@/api/ownershipGaps'
-import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
 import type { OwnershipWatchReason } from '@/constants/reviewAnalysis'
 import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositoryPathWatch'
@@ -123,7 +124,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
     const recoveringPath = pathUnavailable === 'unavailable' && !tabUnavailable
     if (unavailable && !recoveringPath) return
     const readPath = path
-    const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
+    const since = Math.floor(Date.now() / MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
     async function read(): Promise<void> {
       try {
         const response = await getOwnershipGaps(readPath, since)

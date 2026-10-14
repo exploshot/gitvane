@@ -72,7 +72,6 @@ export const FLOW_MINUTE_MS = 60_000
 export const FLOW_HOUR_MS = 60 * FLOW_MINUTE_MS
 export const FLOW_DAY_MS = 24 * FLOW_HOUR_MS
 export const FLOW_YAML_VALIDATION_DELAY_MS = 400
-export const FLOW_MILLIS_PER_SECOND = 1_000
 export const FLOW_BUILTIN_ID = 'implement-review-deliver'
 export const FLOW_DELIVERY_INTEGRATE = 'delivery.integrate' as FlowNodeType
 export const FLOW_DUPLICATE_SUFFIX = ' copy'

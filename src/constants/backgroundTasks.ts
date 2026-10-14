@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { UI_LOCALE } from '@/constants/locale'
 
 export type BackgroundTaskKind =
@@ -22,7 +23,6 @@ export const BACKGROUND_TASK_TERMINAL_LIMIT = 5
 export const BACKGROUND_TASK_PERCENT = 100
 
 const SECONDS_PER_MINUTE = 60
-const MILLISECONDS_PER_SECOND = 1_000
 const SECOND_DIGITS = 2
 const QUEUED_LABEL = 'Queued'
 

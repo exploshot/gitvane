@@ -7,7 +7,6 @@ import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
-  FOREIGN_STACK_TOOL_LABELS,
   FOREIGN_STACK_TOOLS,
   foreignDetectionDigest,
   isStack,
@@ -35,6 +34,7 @@ import type {
   StackUpstreamMergeProbe,
 } from '@/composables/useStackPlan'
 import {
+  FOREIGN_STACK_TOOL_LABELS,
   STACK_OPERATION_HISTORY_LIMIT,
   STACK_INITIAL_NODE_COUNT,
   STACK_OID_PATTERN,

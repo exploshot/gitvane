@@ -11,7 +11,7 @@ import { keyboardShortcutChord, OPEN_GLOBAL_SEARCH_SHORTCUT } from '@/constants/
 import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useShellStore } from '@/stores/shell'

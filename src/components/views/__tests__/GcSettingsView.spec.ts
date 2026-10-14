@@ -349,10 +349,13 @@ describe('GcSettingsView', () => {
     expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
   })
 
-  it('maps settings load failures to a toast without showing store diagnostics inline', async () => {
+  it('publishes a settings load failure once without showing store diagnostics inline', async () => {
     commands.getAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'SQLite file is locked' } })
     const { wrapper } = await panel()
     expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.loadFailed)
+    const entries = useMessagesStore().items.filter(item => item.text === SETTINGS_COPY.loadFailed)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('SQLite file is locked')
   })
@@ -372,6 +375,9 @@ describe('GcSettingsView', () => {
     expect(options[1].attributes('aria-pressed')).toBe('true')
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain('Comfortable')
     expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.saveFailed)
+    const entries = useMessagesStore().items.filter(item => item.text === SETTINGS_COPY.saveFailed)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('Disk is full')
   })

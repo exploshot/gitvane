@@ -12,6 +12,7 @@ type PendingLineComment = DraftCommentDto | ReviewSessionComment
 
 export interface ReviewLineCommentsInput {
   reviewTabId: () => string | null
+  path: () => string | null
   baseOid: () => string | null
   headOid: () => string | null
   comments: () => readonly ProviderReviewComment[]
@@ -24,7 +25,6 @@ export interface ReviewLineComments {
   commentingPath: Readonly<Ref<string | null>>
   replyingKey: Readonly<Ref<string | null>>
   editingCommentId: Readonly<Ref<string | null>>
-  actionError: Readonly<Ref<string | null>>
   prAuthor: ComputedRef<string>
   draftRecord: ComputedRef<ReviewDraftTabState | undefined>
   draftsUnavailable: ComputedRef<boolean>
@@ -71,7 +71,12 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
   const commentingTrigger = ref<Element | null>(null)
   const replyingKey = ref<string | null>(null)
   const editingCommentId = ref<string | null>(null)
-  const actionError = ref<string | null>(null)
+  let active = true
+  if (getCurrentScope() !== undefined) onScopeDispose(() => { active = false })
+  function fail(failure: string, path: string | null): void {
+    const id = input.reviewTabId()
+    if (active && id !== null) drafts.publishCommentFailure(id, path, failure)
+  }
 
   const draftRecord = computed(() => {
     const reviewTabId = input.reviewTabId()
@@ -186,7 +191,6 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
   }
   function openComposer(path: string, line: DiffLine, trigger: Element | null, focusComposer: () => void): void {
     if (commentActionsDisabled.value) return
-    actionError.value = null
     commentingLine.value = line
     commentingPath.value = path
     commentingTrigger.value = trigger
@@ -204,7 +208,6 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
   }
   function openReply(line: DiffLine): void {
     if (commentActionsDisabled.value) return
-    actionError.value = null
     replyingKey.value = lineKey(line)
     closeComposer()
   }
@@ -217,10 +220,10 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     const headOid = input.headOid()
     const record = draftRecord.value
     if (!reviewTabId || !baseOid || !headOid) return
-    if (commentActionsDisabled.value) { actionError.value = draftCopy.unavailable; return }
+    if (commentActionsDisabled.value) { fail(draftCopy.unavailable, path); return }
     const lineNumber = resolveLineNumber(line)
     if (lineNumber === null) {
-      actionError.value = draftCopy.anchorUnavailable
+      fail(draftCopy.anchorUnavailable, path)
       return
     }
     const side = resolveDiffSide(line)
@@ -234,10 +237,9 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
         body,
       })
       if (saved === null) {
-        actionError.value = draftRecord.value?.error ?? draftCopy.saveFailed
+        fail(draftRecord.value?.error ?? draftCopy.saveFailed, path)
         return
       }
-      actionError.value = null
       clearSubmittedComposer(path, line, body)
       closeReply()
       return
@@ -248,13 +250,12 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     } catch {
       // see NGG-232 round3: a thrown error is a real backend failure, distinct
       // from the structural "cannot anchor yet" null case below.
-      actionError.value = draftCopy.anchorCheckFailed
       return
     }
     if (drafts.records[reviewTabId] !== record || input.reviewTabId() !== reviewTabId
       || input.baseOid() !== baseOid || input.headOid() !== headOid) return
     if (contextHash === null) {
-      actionError.value = draftCopy.anchorUnavailable
+      fail(draftCopy.anchorUnavailable, path)
       return
     }
     const saved = drafts.upsertComment(reviewTabId, baseOid, headOid, contextHash, {
@@ -266,10 +267,9 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
       body,
     })
     if (saved === null) {
-      actionError.value = draftsUnavailable.value ? (draftRecord.value?.error ?? draftCopy.unavailable) : draftCopy.saveFailed
+      fail(draftsUnavailable.value ? (draftRecord.value?.error ?? draftCopy.unavailable) : draftCopy.saveFailed, path)
       return
     }
-    actionError.value = null
     clearSubmittedComposer(path, line, body)
     closeReply()
   }
@@ -282,8 +282,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
   async function removeLineComment(commentId: string): Promise<void> {
     const reviewTabId = input.reviewTabId()
     if (!reviewTabId || commentActionsDisabled.value) return
-    const removed = await drafts.removeComment(reviewTabId, commentId)
-    actionError.value = removed ? null : draftCopy.deleteFailed
+    await drafts.removeComment(reviewTabId, commentId)
   }
   function startEditComment(commentId: string): void {
     if (commentActionsDisabled.value) return
@@ -302,7 +301,6 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     commentingPath,
     replyingKey,
     editingCommentId,
-    actionError,
     prAuthor: computed(() => input.prAuthor()),
     draftRecord,
     draftsUnavailable,

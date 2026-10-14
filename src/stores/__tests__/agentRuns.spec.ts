@@ -6,6 +6,7 @@ import { AGENT_TEST_REPOSITORY, agentEvent, agentOwners, agentReplay, agentRun }
 import { AgentRunApiError } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE } from '@/constants/agentRuns'
 import { useAgentRunsStore } from '@/stores/agentRuns'
+import { useMessagesStore } from '@/stores/messages'
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunDetail: vi.fn(), getAgentRunReplay: vi.fn(),
@@ -40,6 +41,8 @@ describe('agent runs store', () => {
     await store.act(agentRun(), 'pause')
     expect(store.phase).toBe('repositoryUnavailable')
     expect(store.runs).toEqual({})
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Repository unavailable', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
   it('classifies an ungranted repository separately from a missing repository', async () => {
     const store = useAgentRunsStore()
@@ -67,6 +70,8 @@ describe('agent runs store', () => {
     expect(store.phase).toBe('repositoryUnavailable')
     expect(store.groupedRuns.running).toHaveLength(0)
     expect(store.runs[agentRun().runId]).toBeDefined()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ count: 1 })
   })
 
   it('refreshes an already admitted run so a second cancel uses its running revision', async () => {

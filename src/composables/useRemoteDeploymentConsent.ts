@@ -5,7 +5,7 @@ import { REMOTE_CONSENT_COPY as copy, remoteConsentPrepareErrorMessage, remoteDe
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
+import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -22,7 +22,6 @@ export function useRemoteDeploymentConsent() {
   const granting = ref(false)
 
   const grants = ref<RemoteDeploymentConsentGrant[]>([])
-  const unreadableCount = ref(0)
   const listing = ref(false)
   const listError = ref<IpcError | null>(null)
 
@@ -71,6 +70,9 @@ export function useRemoteDeploymentConsent() {
         return null
       }
       request.value = result.data
+      if (result.data.resourceBundleStatus === 'failedVerification') {
+        useRemoteWorkersStore().reportConsentBundleFailure(remoteDeploymentConsentKey(target))
+      }
       useBackgroundTasksStore().settle(taskId)
       return result.data
     } catch (reason: unknown) {
@@ -122,8 +124,7 @@ export function useRemoteDeploymentConsent() {
     }
     tasks.describe(taskId, error.message)
     tasks.fail(taskId, message, null, false)
-    useMessagesStore().add({ key: `remote-consent:grant:${identityKey}`,
-      severity: 'error', source: copy.title, text: message })
+    useRemoteWorkersStore().reportConsentGrantFailure(identityKey, message)
   }
 
   async function list(): Promise<void> {
@@ -133,7 +134,7 @@ export function useRemoteDeploymentConsent() {
       const result = await commands.listRemoteDeploymentConsent()
       if (result.status === 'error') { listError.value = result.error; return }
       grants.value = result.data.grants
-      unreadableCount.value = result.data.unreadableCount
+      if (result.data.unreadableCount > 0) useRemoteWorkersStore().reportUnreadableRemoteConsentGrants(result.data.unreadableCount)
     } catch (reason: unknown) {
       listError.value = worktreeError(reason)
     } finally {
@@ -147,12 +148,17 @@ export function useRemoteDeploymentConsent() {
     listError.value = null
     try {
       const result = await commands.revokeRemoteDeploymentConsent(target)
-      if (result.status === 'error') { listError.value = result.error; return false }
+      if (result.status === 'error') {
+        listError.value = result.error
+        useRemoteWorkersStore().reportRemoteConsentGrantRevocationFailure(key, result.error.message)
+        return false
+      }
       if (!result.data) staleKey.value = key
       await list()
       return result.data
     } catch (reason: unknown) {
       listError.value = worktreeError(reason)
+      useRemoteWorkersStore().reportRemoteConsentGrantRevocationFailure(key, listError.value.message)
       return false
     } finally {
       revokingKey.value = null
@@ -162,7 +168,7 @@ export function useRemoteDeploymentConsent() {
   return {
     preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest,
     granting, grant,
-    grants, unreadableCount, listing, listError, list,
+    grants, listing, listError, list,
     revokingKey, staleKey, revoke,
   }
 }

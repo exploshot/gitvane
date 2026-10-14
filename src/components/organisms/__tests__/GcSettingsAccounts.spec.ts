@@ -28,6 +28,16 @@ function mountAccounts() {
 }
 
 describe('GcSettingsAccounts', () => {
+  it('records one rejected account load from the store', async () => {
+    commands.listProviderAccounts.mockRejectedValueOnce(new Error('account load failed'))
+    mountAccounts()
+    await flushPromises()
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toBe(copy.operationFailed)
+    expect(messages[0]?.count).toBe(1)
+  })
+
   it('lists a connected account with a disconnect control fed by real IPC data', async () => {
     commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
     const wrapper = mountAccounts()

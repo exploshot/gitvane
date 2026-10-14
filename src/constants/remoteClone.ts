@@ -3,6 +3,7 @@ import type { CloneCredentialMode, CloneDepthMode, CloneFailure, CloneStage, Rem
 // see NGG-285: mirrors crates/shared-types/src/remote_clone.rs.
 export const REMOTE_CLONE_SCHEMA_VERSION = 1
 export const REMOTE_CLONE_PROGRESS_EVENT = 'remote-clone-progress-event'
+export const REMOTE_CLONE_LISTENER_TASK_KEY = 'remote-clone-progress-listener'
 // see NGG-346: crates/shared-types/src/remote_clone.rs:30
 export const LOCAL_CLONE_PROGRESS_EVENT = 'local-clone-progress-event'
 export const REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE: CloneCredentialMode = 'hostCredentials'
@@ -69,6 +70,7 @@ export const REMOTE_CLONE_COPY = {
   cancelFailed: 'Could not cancel the clone.',
   jobInsertMissing: 'Remote clone job was not readable immediately after insertion.',
   notificationsUnavailable: 'Remote clone progress notifications unavailable.',
+  progressListener: 'Remote clone progress notifications',
 } as const
 
 // see NGG-285: keyed by the typed RemoteCloneFailureCode carried on

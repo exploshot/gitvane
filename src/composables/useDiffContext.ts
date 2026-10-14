@@ -88,6 +88,13 @@ export function useDiffContext(
   const gaps = shallowRef<readonly DiffContextGap[]>([])
   const unavailableReason = shallowRef<string | null>(null)
   const backgroundTasks = useBackgroundTasksStore()
+  backgroundTasks.observeNotices(() => unavailableReason.value, message => {
+    const path = repoPath.value
+    const current = file.value
+    if (message === null || path === null || current === null || current === undefined) return []
+    return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: path,
+      subject: DIFF_CONTEXT_COPY.unavailable, identityKey: current.newPath ?? current.oldPath }, message }]
+  }, { flush: 'sync' })
   let original: readonly DiffContextGap[] = []
   let generation = 0
   const requests = new Map<number, { cancelled: boolean }>()
@@ -114,21 +121,15 @@ export function useDiffContext(
     if (next.context === null || next.context === undefined) {
       const message = next.contextUnavailableReason ?? DIFF_CONTEXT_COPY.unavailable
       unavailableReason.value = message
-      backgroundTasks.warn({ kind: 'component-progress', repoPath: repoPath.value,
-        subject: DIFF_CONTEXT_COPY.unavailable, identityKey: next.newPath ?? next.oldPath }, message)
       return
     }
     if (!isDiffContext(next.context)) {
       unavailableReason.value = DIFF_CONTEXT_COPY.invalidSnapshot
-      backgroundTasks.warn({ kind: 'component-progress', repoPath: repoPath.value,
-        subject: DIFF_CONTEXT_COPY.unavailable, identityKey: next.newPath ?? next.oldPath }, DIFF_CONTEXT_COPY.invalidSnapshot)
       return
     }
     const initial = initialGaps(next, next.context)
     if (initial === null) {
       unavailableReason.value = DIFF_CONTEXT_COPY.invalidSnapshot
-      backgroundTasks.warn({ kind: 'component-progress', repoPath: repoPath.value,
-        subject: DIFF_CONTEXT_COPY.unavailable, identityKey: next.newPath ?? next.oldPath }, DIFF_CONTEXT_COPY.invalidSnapshot)
       return
     }
     original = initial

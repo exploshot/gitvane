@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 
 import { useLocalCloneWindow } from '@/composables/useLocalCloneWindow'
-import { LOCAL_CLONE_COPY } from '@/constants/localClone'
+import { LOCAL_CLONE_COPY, LOCAL_CLONE_LISTENER_TASK_KEY } from '@/constants/localClone'
 import { LOCAL_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
 import { useLocalCloneStore } from '@/stores/localClone'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const mocks = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), startLocalClone: vi.fn(), cancelLocalClone: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
@@ -31,7 +33,7 @@ function deferred<T>() {
 function setup(pinia = createPinia()) {
   const clones = useLocalCloneStore(pinia)
   wrapper = mount(defineComponent({ setup() { useLocalCloneWindow(); return () => null } }), { global: { plugins: [pinia] } })
-  return { clones }
+  return { clones, pinia }
 }
 
 function seedCloneJob(clones: ReturnType<typeof useLocalCloneStore>): void {
@@ -87,11 +89,18 @@ describe('useLocalCloneWindow', () => {
     expect(mocks.unlisten).toHaveBeenCalledTimes(1)
   })
 
-  it('surfaces a listener setup failure as a persistent listenerError', async () => {
+  it('publishes one listener setup failure and records a failed Background job', async () => {
     mocks.listen.mockReset().mockRejectedValue(new Error('listen failed'))
-    const { clones } = setup()
+    const { pinia } = setup()
     await flushPromises()
-    expect(clones.listenerError).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+    const messages = useMessagesStore(pinia).items.filter(item => item.text === LOCAL_CLONE_COPY.notificationsUnavailable)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(1)
+    const tasks = useBackgroundTasksStore(pinia)
+    const failures = tasks.failures.filter(item => item.identityKey === LOCAL_CLONE_LISTENER_TASK_KEY)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.message).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+    expect(tasks.completed.filter(item => item.identityKey === LOCAL_CLONE_LISTENER_TASK_KEY && item.outcome === 'failed')).toHaveLength(1)
   })
 
   it('ignores a listener setup failure after unmount when a new listener succeeds', async () => {
@@ -101,7 +110,7 @@ describe('useLocalCloneWindow', () => {
       callbacks.set(name, handler)
       return Promise.resolve(mocks.unlisten)
     }).mockReturnValueOnce(staleRegistration.promise)
-    const { clones } = setup(pinia)
+    setup(pinia)
     const staleWrapper = wrapper
     staleWrapper!.unmount()
     wrapper = undefined
@@ -112,6 +121,7 @@ describe('useLocalCloneWindow', () => {
     await flushPromises()
 
     expect(mocks.listen).toHaveBeenCalledTimes(2)
-    expect(clones.listenerError).toBeNull()
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
   })
 })

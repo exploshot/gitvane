@@ -9,6 +9,7 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import type { JobId } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -234,6 +235,33 @@ describe('GcHistoryPurgeWizard', () => {
     expect(store.pathsText).toBe('.env')
   })
 
+  it.each<[string, unknown, string]>([
+    ['returned', { status: 'error', error: { code: 'ipc', message: 'Size audit refused' } }, 'Size audit refused'],
+    ['invalid', { status: 'ok', data: { status: 'ready', data: { blobs: [] } } }, HISTORY_PURGE_COPY.failed],
+    ['unavailable', { status: 'ok', data: { status: 'unavailable', data: { reason: 'head' } } }, HISTORY_PURGE_COPY.sizeAuditUnavailable],
+  ])('publishes one message for a %s size audit', async (_case, response, expectedText) => {
+    commands.getHistorySize.mockResolvedValue(response)
+    const { wrapper } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    const entries = useMessagesStore().items.filter(item => item.identity.subject === `${REPO}:size`)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ text: expectedText, count: 1 })
+    expect(useToastStore().items.filter(item => item.message === expectedText)).toHaveLength(1)
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+  })
+
+  it('publishes one message for a rejected size audit', async () => {
+    commands.getHistorySize.mockRejectedValue(new Error('size transport failed'))
+    const { wrapper } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    const entries = useMessagesStore().items.filter(item => item.identity.subject === `${REPO}:size`)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ text: 'size transport failed', count: 1 })
+    expect(useToastStore().items.filter(item => item.message === 'size transport failed')).toHaveLength(1)
+  })
+
   it('shows a typed scope refusal without calling the repository unavailable', async () => {
     commands.getHistorySize.mockResolvedValue({ status: 'error', error: {
       code: 'repository_not_in_session', message: 'Repository is not open in this session',
@@ -288,14 +316,14 @@ describe('GcHistoryPurgeWizard', () => {
     const { wrapper, store } = mountWizard()
     expect(wrapper.get('[data-ui="history-purge.rotation"]').classes()).toContain('gc-surface')
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
-    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === HISTORY_PURGE_COPY.rotation)).toHaveLength(1)
     expect(wrapper.find('[data-ui="history-purge.preview"]').exists()).toBe(true)
     await wrapper.get('[data-ui="history-purge.preview"]').trigger('click')
     await flushPromises()
     expect(store.step).toBe('preview')
     expect(wrapper.text()).toContain(HISTORY_PURGE_COPY.signatures)
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
-    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === HISTORY_PURGE_COPY.rotation)).toHaveLength(1)
   })
 
   it('requires the typed repository name and a separate finalize confirmation', async () => {
@@ -311,9 +339,12 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
     await flushPromises()
     expect(store.step).toBe('result')
+    for (const text of [HISTORY_PURGE_COPY.backup, HISTORY_PURGE_COPY.forcePushGuidance, HISTORY_PURGE_COPY.finalizeWarning]) {
+      expect(useMessagesStore().items.filter(item => item.text === text)).toHaveLength(1)
+    }
     expect(wrapper.get('[data-ui="history-purge.finalize"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="history-purge.rotation"]').text()).not.toContain(HISTORY_PURGE_COPY.rotation)
-    expect(useMessagesStore().items.some(item => item.text === HISTORY_PURGE_COPY.rotation)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === HISTORY_PURGE_COPY.rotation)).toHaveLength(1)
     await wrapper.get('[data-ui="history-purge.finalize-confirm"]').setValue(true)
     expect(wrapper.get('[data-ui="history-purge.finalize"]').attributes('disabled')).toBeUndefined()
   })
@@ -340,6 +371,32 @@ describe('GcHistoryPurgeWizard', () => {
     expect(commands.pushRefspec).toHaveBeenCalledWith(REPO, {
       remoteName: 'origin', sourceBranch: 'main', destinationBranch: 'main', expectedRemoteOid: REPORT.remotesContaining[0]!.oldRemoteOid,
     })
+  })
+
+  it.each<[string, unknown, string]>([
+    ['returned', { status: 'error', error: { code: 'git', message: 'Remote moved' } }, 'Remote moved'],
+    ['rejected', null, 'Push transport failed'],
+  ])('publishes one message for a %s force-push failure', async (_case, response, expectedText) => {
+    if (response === null) commands.pushRefspec.mockRejectedValue(new Error(expectedText))
+    else commands.pushRefspec.mockResolvedValue(response)
+    const { wrapper, store } = mountWizard()
+    store.report = REPORT
+    store.step = 'result'
+    await flushPromises()
+    const remote = wrapper.findAll('button').find(button => button.text() === 'origin/main')
+    expect(remote).toBeDefined()
+    await remote!.trigger('click')
+    const confirmation = wrapper.findAll('label').find(label => label.text().includes(HISTORY_PURGE_COPY.forcePushConfirm))
+    expect(confirmation).toBeDefined()
+    await confirmation!.find('input').setValue(true)
+    const push = wrapper.findAll('button').find(button => button.text() === HISTORY_PURGE_COPY.forcePush)
+    expect(push).toBeDefined()
+    await push!.trigger('click')
+    await flushPromises()
+    const entries = useMessagesStore().items.filter(item => item.key === `history-purge:push:${REPO}:${REPORT.remotesContaining[0]!.refName}`)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ text: expectedText, count: 1 })
+    expect(useToastStore().items.filter(item => item.message === expectedText)).toHaveLength(1)
   })
 
   it('keeps a late force-push result out of the next purge session', async () => {

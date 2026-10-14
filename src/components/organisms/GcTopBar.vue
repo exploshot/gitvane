@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcSurface from '@/components/atoms/GcSurface.vue'
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
@@ -12,24 +12,15 @@ import GcCloneModal from '@/components/organisms/GcCloneModal.vue'
 import GcGlobalSearch from '@/components/organisms/GcGlobalSearch.vue'
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
-import { useOpenRepository } from '@/composables/useOpenRepository'
+import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { SHELL_COPY } from '@/constants/copy'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
-import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
-import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 
-const { openRepository, opening, error, openResult } = useOpenRepository()
-const messages = useMessagesStore()
+const { openRepository, opening, openResult } = useOpenRepositoryStore().createSession()
 const shell = useShellStore()
 const { canGoBack, canGoForward } = storeToRefs(shell)
-function reportWindowFailure(failure: string): void {
-  messages.add({ key: `window:${failure}`, severity: 'error', source: WINDOW_CHROME_COPY.controls, text: failure })
-}
-watch(error, failure => {
-  if (failure) messages.add({ key: `open-repository:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
-})
 const openButton = ref<InstanceType<typeof GcButton> | null>(null)
 const remoteConnectDialog = ref<InstanceType<typeof GcRemoteConnectDialog> | null>(null)
 const cloneModal = ref<InstanceType<typeof GcCloneModal> | null>(null)
@@ -83,6 +74,6 @@ function reopenCloneOnRemoteTab(): void {
     </GcSurface>
     <GcRemoteConnectDialog ref="remoteConnectDialog" :show-trigger="false" @return-to-clone="reopenCloneOnRemoteTab" />
     <GcCloneModal ref="cloneModal" @connect-remote="openRemoteConnect" />
-    <GcWindowControls @failure="reportWindowFailure" />
+    <GcWindowControls @failure="shell.reportWindowFailure" />
   </header>
 </template>

@@ -9,7 +9,7 @@ const { openRepository, canonicalizeRepositoryPath, listRepositoryGrants } = vi.
 
 vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository, canonicalizeRepositoryPath, listRepositoryGrants } }))
 
-const { useOpenRepository } = await import('@/composables/useOpenRepository')
+const { useOpenRepositoryStore } = await import('@/stores/openRepository')
 const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useMessagesStore } = await import('@/stores/messages')
@@ -31,7 +31,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('useOpenRepository', () => {
+describe('useOpenRepositoryStore', () => {
   it('reloads a ready repository after the native picker renews its grant', async () => {
     const path = '/repositories/open'
     openRepository.mockResolvedValue(ok({ kind: 'local', path }))
@@ -40,7 +40,7 @@ describe('useOpenRepository', () => {
     repository.$patch({ repoPath: path, loadState: 'ready' })
     const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue({ status: 'ready' })
 
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
     await picker.openRepository()
 
     expect(load).toHaveBeenCalledOnce()
@@ -71,7 +71,7 @@ describe('useOpenRepository', () => {
       .toEqual({ status: 'opened' })
     expect(loadDiff).toHaveBeenCalledOnce()
 
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
     await picker.openRepository()
 
     expect(load).toHaveBeenCalledTimes(2)
@@ -95,13 +95,13 @@ describe('useOpenRepository', () => {
       repository.$patch({ repoPath: path, loadState: 'ready' })
       return { status: 'ready' }
     })
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository(expectedPath)
 
     expect(canonicalizeRepositoryPath).toHaveBeenCalledWith(expectedPath)
     expect(load).toHaveBeenCalledWith(expectedPath, useWorkspaceStore().repositoryTabFor(expectedPath)?.id, true)
-    expect(picker.error.value).toBeNull()
+    expect(picker.openResult.value).toBe('opened')
   })
 
   it('reloads the tab when its confirmed grant overtakes an older load', async () => {
@@ -116,7 +116,7 @@ describe('useOpenRepository', () => {
       return { status: 'ready' }
     })
 
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
     await picker.openRepository(path)
 
     expect(load).toHaveBeenCalledOnce()
@@ -128,14 +128,15 @@ describe('useOpenRepository', () => {
     openRepository.mockResolvedValue(ok({ kind: 'local', path: '/repositories/other' }))
     canonicalizeRepositoryPath.mockResolvedValue({ status: 'ok', data: '/repositories/expected' })
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository('/repositories/expected')
 
     expect(load).not.toHaveBeenCalled()
-    expect(picker.error.value).toBe(REPOSITORY_COPY.grantPathMismatch)
+    expect(picker.openResult.value).toBe('failed')
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items).toMatchObject([{ identity: {
-      kind: 'repository-open', subject: '/repositories/expected' }, text: REPOSITORY_COPY.grantPathMismatch }])
+      kind: 'repository-open', subject: '/repositories/expected' }, text: REPOSITORY_COPY.grantPathMismatch, count: 1 }])
   })
 
   it('loads the exact selected local endpoint path and opens the repository view', async () => {
@@ -148,7 +149,7 @@ describe('useOpenRepository', () => {
     })
     const shell = useShellStore()
     const navigate = vi.spyOn(shell, 'navigate')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository()
 
@@ -160,7 +161,6 @@ describe('useOpenRepository', () => {
     expect(navigate).toHaveBeenCalledTimes(1)
     expect(navigate).toHaveBeenCalledWith({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE })
     expect(shell.activeView).toBe('repository')
-    expect(picker.error.value).toBeNull()
     expect(picker.openResult.value).toBe('opened')
     expect(picker.opening.value).toBe(false)
   })
@@ -174,13 +174,13 @@ describe('useOpenRepository', () => {
       repository.$patch({ repoPath, loadState: 'error', error: refusal })
       return { status: 'unavailable', error: refusal }
     })
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository()
 
     expect(load).toHaveBeenCalledTimes(1)
     expect(picker.openResult.value).toBe('failed')
-    expect(picker.error.value).toBe(refusal.message)
+    expect(repository.error?.message).toBe(refusal.message)
     expect(picker.opening.value).toBe(false)
   })
 
@@ -193,12 +193,11 @@ describe('useOpenRepository', () => {
       repository.$patch({ repoPath, loadState: 'ready', error: null })
       return { status: 'unavailable', error: refusal }
     })
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository()
 
     expect(picker.openResult.value).toBe('failed')
-    expect(picker.error.value).toBe(refusal.message)
     expect(picker.opening.value).toBe(false)
   })
 
@@ -209,7 +208,7 @@ describe('useOpenRepository', () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: path, loadState: 'loading' })
     const load = vi.spyOn(repository, 'loadRepository')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
     const opening = picker.openRepository()
 
     await vi.waitFor(() => expect(useShellStore().activeView).toBe('repository'))
@@ -220,7 +219,6 @@ describe('useOpenRepository', () => {
 
     expect(load).not.toHaveBeenCalled()
     expect(picker.openResult.value).toBe('opened')
-    expect(picker.error.value).toBeNull()
     expect(picker.opening.value).toBe(false)
   })
 
@@ -241,7 +239,7 @@ describe('useOpenRepository', () => {
       })
     })
     const inFlight = repository.loadRepository(path, tabId)
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
     const opening = picker.openRepository()
 
     await vi.waitFor(() => expect(useShellStore().activeView).toBe('repository'))
@@ -256,7 +254,7 @@ describe('useOpenRepository', () => {
     expect(load).toHaveBeenCalledTimes(1)
     expect(repository.pendingRepositoryLoad(tabId)).toBeNull()
     expect(picker.openResult.value).toBe('failed')
-    expect(picker.error.value).toBe(refusal.message)
+    expect(repository.error?.message).toBe(refusal.message)
     expect(picker.opening.value).toBe(false)
   })
 
@@ -280,7 +278,7 @@ describe('useOpenRepository', () => {
     expect(repository.pendingRepositoryLoad(tabId)).not.toBeNull()
 
     const navigate = vi.spyOn(useShellStore(), 'navigate')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
     const opening = picker.openRepository()
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE }))
 
@@ -291,7 +289,7 @@ describe('useOpenRepository', () => {
     await Promise.all([inFlight, opening])
 
     expect(picker.openResult.value).toBe('failed')
-    expect(picker.error.value).toBe(refusal.message)
+    expect(repository.error?.message).toBe(refusal.message)
     expect(picker.opening.value).toBe(false)
   })
 
@@ -303,7 +301,7 @@ describe('useOpenRepository', () => {
     const shell = useShellStore()
     shell.activeView = 'agents'
     const navigate = vi.spyOn(shell, 'navigate')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository()
 
@@ -312,7 +310,7 @@ describe('useOpenRepository', () => {
     expect(navigate).toHaveBeenCalledTimes(0)
     expect(repository.repoPath).toBe('/existing')
     expect(shell.activeView).toBe('agents')
-    expect(picker.error.value).toBeNull()
+    expect(picker.openResult.value).toBe('cancelled')
     expect(picker.opening.value).toBe(false)
   })
 
@@ -321,14 +319,16 @@ describe('useOpenRepository', () => {
     openRepository.mockRejectedValue(failure)
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository()
 
     expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
     expect(navigate).toHaveBeenCalledTimes(0)
-    expect(picker.error.value).toBe(failure.message)
+    expect(picker.openResult.value).toBe('failed')
+    expect(useMessagesStore().items).toMatchObject([{ text: failure.message, count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(picker.opening.value).toBe(false)
   })
 
@@ -337,42 +337,48 @@ describe('useOpenRepository', () => {
     openRepository.mockResolvedValue({ status: 'error', error: refusal })
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository()
 
     expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
     expect(navigate).toHaveBeenCalledTimes(0)
-    expect(picker.error.value).toBe(refusal.message)
+    expect(picker.openResult.value).toBe('failed')
+    expect(useMessagesStore().items).toMatchObject([{ text: refusal.message, count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('rejects a non-local endpoint as an invalid selection', async () => {
     openRepository.mockResolvedValue(ok({ kind: 'remote', host: 'example.com', port: null, path: '/repo' }))
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository()
 
     expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
     expect(navigate).toHaveBeenCalledTimes(0)
-    expect(picker.error.value).toBe(REPOSITORY_COPY.invalidSelection)
+    expect(picker.openResult.value).toBe('failed')
+    expect(useMessagesStore().items).toMatchObject([{ text: REPOSITORY_COPY.invalidSelection, count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('rejects a local endpoint with an empty path as an invalid selection', async () => {
     openRepository.mockResolvedValue(ok({ kind: 'local', path: '' }))
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     await picker.openRepository()
 
     expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
     expect(navigate).toHaveBeenCalledTimes(0)
-    expect(picker.error.value).toBe(REPOSITORY_COPY.invalidSelection)
+    expect(picker.openResult.value).toBe('failed')
+    expect(useMessagesStore().items).toMatchObject([{ text: REPOSITORY_COPY.invalidSelection, count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('allows only one picker while a command invocation is pending', async () => {
@@ -380,7 +386,7 @@ describe('useOpenRepository', () => {
     openRepository.mockImplementation(() => new Promise<Result<RepositoryEndpoint | null, IpcError>>((resolve) => { cancel = resolve }))
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue({ status: 'ready' })
     const navigate = vi.spyOn(useShellStore(), 'navigate')
-    const picker = useOpenRepository()
+    const picker = useOpenRepositoryStore().createSession()
 
     const pending = picker.openRepository()
     expect(picker.opening.value).toBe(true)
@@ -397,8 +403,8 @@ describe('useOpenRepository', () => {
   it('shares the pending command guard between dashboard and topbar controls', async () => {
     let cancel: (value: Result<RepositoryEndpoint | null, IpcError>) => void = () => { throw new Error('Command was not invoked') }
     openRepository.mockImplementation(() => new Promise<Result<RepositoryEndpoint | null, IpcError>>((resolve) => { cancel = resolve }))
-    const dashboard = useOpenRepository()
-    const topbar = useOpenRepository()
+    const dashboard = useOpenRepositoryStore().createSession()
+    const topbar = useOpenRepositoryStore().createSession()
     const pending = dashboard.openRepository()
     expect(topbar.opening.value).toBe(true)
     await topbar.openRepository()

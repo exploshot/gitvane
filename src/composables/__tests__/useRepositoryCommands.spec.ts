@@ -12,6 +12,7 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), pullBranch: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
@@ -136,16 +137,18 @@ describe('repository commands', () => {
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
     expect(refresh).not.toHaveBeenCalled()
   })
-  it('preserves successful commit hook output and clears it for the next commit', async () => {
+  it('publishes successful commit hook output once and keeps it after a later refusal', async () => {
     const { actions } = setup()
     mocks.createCommit.mockResolvedValueOnce({ status: 'ok', data: {
       commitOid: sha, stdout: 'stdout warning\n', stderr: 'stderr warning\n',
     } })
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
-    expect(actions.commitOutput.value).toEqual(['stdout warning\n', 'stderr warning\n'])
+    const warnings = useMessagesStore().items.filter(item => item.text === 'stdout warning' || item.text === 'stderr warning')
+    expect(warnings).toHaveLength(2)
+    expect(warnings.every(item => item.count === 1)).toBe(true)
     mocks.createCommit.mockResolvedValueOnce({ status: 'error', error: { code: 'commit', message: 'refused' } })
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(false)
-    expect(actions.commitOutput.value).toEqual([])
+    expect(useMessagesStore().items.filter(item => item.text === 'stdout warning' || item.text === 'stderr warning')).toHaveLength(2)
   })
   it('does not show hook output from a commit completed after leaving its tab', async () => {
     const { actions, repository } = setup()
@@ -156,7 +159,7 @@ describe('repository commands', () => {
     await nextTick()
     finish({ status: 'ok', data: { commitOid: sha, stdout: 'old tab hook output' } })
     expect(await pending).toBe(false)
-    expect(actions.commitOutput.value).toEqual([])
+    expect(useMessagesStore().items.filter(item => item.text === 'old tab hook output')).toHaveLength(0)
   })
   it('does not refresh or show old completion on another repository', async () => {
     const { actions, repository, refresh } = setup()

@@ -2,7 +2,6 @@ import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import {
-  openChangeRequestInBrowser,
   resolveRemoteBranchReview,
 } from '@/api/remoteBranchReview'
 import { REMOTE_BRANCH_REVIEW_COPY, REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY } from '@/constants/remoteBranchReview'
@@ -127,7 +126,10 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
   async function openBrowser(): Promise<void> {
     const target = currentReview()
     if (target === null) return
-    await openChangeRequestInBrowser(target.connectionId, target.remoteId, target.number)
+    const captured = scope
+    const owned = token
+    await providers.openRemoteBranchReviewInBrowser(target,
+      () => captured !== null && owned === token && current(captured))
   }
 
   watch([

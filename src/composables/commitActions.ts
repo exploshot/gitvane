@@ -1,53 +1,45 @@
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ACTION_COPY } from '@/constants/commitActions'
 import { HISTORY_ACTION_COPY, historyEditSummary, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { commands } from '@/api/ipcCommands'
+import { useCommitOperationsStore } from '@/stores/commitOperations'
 import type { IpcError, ResetMode, Result, TagAnnotation } from '@/types/generated/bindings'
 
 export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Promise<void>) {
   const pending = ref(false)
   const error = ref<string | null>(null)
-  const notice = ref<string | null>(null)
+  const operations = useCommitOperationsStore()
   let epoch = 0
+
+  function fail(message: string | null): void {
+    error.value = message
+    if (message !== null) operations.publishFailure(repoPath.value, message)
+  }
 
   function reset(): void {
     epoch += 1
     pending.value = false
     error.value = null
-    notice.value = null
   }
 
   function dismiss(): void {
     error.value = null
-    notice.value = null
   }
 
   async function run<T>(operation: (repo: string) => Promise<Result<T, IpcError>>, succeeded: (value: T) => string, refreshAfterError = false): Promise<boolean> {
     const repo = repoPath.value
-    if (repo === null) { error.value = HISTORY_ACTION_COPY.refusals.noRepository; return false }
-    if (pending.value) { error.value = COMMIT_ACTION_COPY.refusals.busy; return false }
+    if (repo === null) { fail(HISTORY_ACTION_COPY.refusals.noRepository); return false }
+    if (pending.value) { fail(COMMIT_ACTION_COPY.refusals.busy); return false }
     const attempt = ++epoch
     pending.value = true
     error.value = null
-    notice.value = null
     try {
-      const result = await operation(repo)
-      if (attempt !== epoch) return false
-      if (result.status === 'error') {
-        error.value = result.error.message
-        if (refreshAfterError && (result.error.code === 'worktree' || result.error.code === 'worktree_rollback_failed')) await refresh()
-        return false
-      }
-      notice.value = succeeded(result.data)
-      await refresh()
+      const result = await operations.run(repo, operation, succeeded, refresh, () => attempt === epoch, refreshAfterError)
+      if (attempt !== epoch || result.status === 'stale') return false
+      if (result.status === 'error') { error.value = result.error; return false }
       return true
-    } catch (reason: unknown) {
-      if (attempt !== epoch) return false
-      if (error.value === null) error.value = errorMessage(reason, COMMIT_ACTION_COPY.failed)
-      return false
     } finally {
       if (attempt === epoch) pending.value = false
     }
@@ -94,23 +86,16 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
 
   async function copyPatch(commitOid: string): Promise<boolean> {
     const repo = repoPath.value
-    if (repo === null) { error.value = HISTORY_ACTION_COPY.refusals.noRepository; return false }
-    if (pending.value) { error.value = COMMIT_ACTION_COPY.refusals.busy; return false }
+    if (repo === null) { fail(HISTORY_ACTION_COPY.refusals.noRepository); return false }
+    if (pending.value) { fail(COMMIT_ACTION_COPY.refusals.busy); return false }
     const attempt = ++epoch
     pending.value = true
     error.value = null
-    notice.value = null
     try {
-      const result = await commands.createPatchFromCommit(repo, commitOid)
-      if (attempt !== epoch) return false
-      if (result.status === 'error') { error.value = result.error.message; return false }
-      await navigator.clipboard.writeText(result.data)
-      if (attempt !== epoch) return false
-      notice.value = COMMIT_ACTION_COPY.outcomes.patchCopied
+      const result = await operations.copyPatch(repo, commitOid, () => attempt === epoch)
+      if (attempt !== epoch || result.status === 'stale') return false
+      if (result.status === 'error') { error.value = result.error; return false }
       return true
-    } catch (reason: unknown) {
-      if (attempt === epoch) error.value = reason instanceof Error ? reason.message : COMMIT_ACTION_COPY.failed
-      return false
     } finally {
       if (attempt === epoch) pending.value = false
     }
@@ -125,7 +110,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
   }
 
   return {
-    pending, error, notice, reset, dismiss,
+    pending, error, reset, dismiss, fail,
     resetBranchTo, revertCommit, dropCommit, rewordCommit, moveCommitDown,
     createBranchAt, checkoutCommit, createWorktreeAt, applyPatch, copyPatch,
     createTagAt, createAnnotatedTagAt,

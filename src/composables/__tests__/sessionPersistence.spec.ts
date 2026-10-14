@@ -126,7 +126,7 @@ describe('session restore', () => {
 
     expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(2)
     expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
-    expect(settings.sessionReadError).toBeNull()
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
     expect(settings.savedWorkspaceTabCount).toBe(session.tabs.length)
   })
 
@@ -283,13 +283,11 @@ describe('session persistence', () => {
   it('clears persistence and Settings read failures after a successful session write', async () => {
     const settings = useSettingsStore()
     settings.reportSessionError('save')
-    settings.reportSessionReadError()
+    settings.publishSessionReadFailure()
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
 
     expect(await persistSession()).toBe(true)
 
-    expect(settings.sessionError).toBeNull()
-    expect(settings.sessionReadError).toBeNull()
     expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionSave)).toBe(false)
     expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
   })

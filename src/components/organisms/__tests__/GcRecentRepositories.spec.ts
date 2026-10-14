@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 
 const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
@@ -41,7 +42,7 @@ function mountRecent() {
   const recent = useRecentRepositories(pinia)
   const repository = useRepositoryStore(pinia)
   const wrapper = mount(GcRecentRepositories, { global: { plugins: [pinia] } })
-  return { wrapper, recent, repository, toasts: useToastStore(pinia) }
+  return { wrapper, recent, repository, toasts: useToastStore(pinia), messages: useMessagesStore(pinia) }
 }
 
 describe('GcRecentRepositories', () => {
@@ -139,9 +140,10 @@ describe('GcRecentRepositories', () => {
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta', '/work/alpha'])
   })
 
-  it('keeps the recent and shows an error toast when storage rejects removal', async () => {
-    const { wrapper, recent, toasts } = mountRecent()
+  it('keeps the recent and publishes one store failure when storage rejects removal', async () => {
+    const { wrapper, recent, toasts, messages } = mountRecent()
     recent.recordRepository('/work/beta', 2)
+    expect(recent.repositories.length).toBeGreaterThan(0)
     await wrapper.vm.$nextTick()
     await recent.flush()
     replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
@@ -151,14 +153,20 @@ describe('GcRecentRepositories', () => {
 
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta'])
     expect(recent.storageUnavailable).toBe(true)
+    expect(replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
+    expect(messages.items.length).toBeGreaterThan(0)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: 'recent-repository-persist', text: 'Storage blocked', count: 1 })
+    expect(toasts.items.length).toBeGreaterThan(0)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
-    expect(toasts.items[0]?.message).toBe(WORKSPACE_COPY.recentRemoveFailed)
+    expect(toasts.items[0]?.message).toBe('Storage blocked')
   })
 
-  it('keeps a removed repository removed and shows an error when Undo cannot persist', async () => {
-    const { wrapper, recent, toasts } = mountRecent()
+  it('keeps a removed repository removed and publishes one store failure when Undo cannot persist', async () => {
+    const { wrapper, recent, toasts, messages } = mountRecent()
     recent.recordRepository('/work/beta', 2)
+    expect(recent.repositories.length).toBeGreaterThan(0)
     await wrapper.vm.$nextTick()
     await recent.flush()
     await removeFromMenu(wrapper, 'beta')
@@ -172,9 +180,14 @@ describe('GcRecentRepositories', () => {
 
     expect(recent.repositories).toHaveLength(0)
     expect(recent.storageUnavailable).toBe(true)
+    expect(replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
+    expect(messages.items.length).toBeGreaterThan(0)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ key: 'recent-repository-persist', text: 'Storage blocked', count: 1 })
+    expect(toasts.items.length).toBeGreaterThan(0)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
-    expect(toasts.items[0]?.message).toBe(WORKSPACE_COPY.recentRestoreFailed)
+    expect(toasts.items[0]?.message).toBe('Storage blocked')
   })
 
   it('exposes a labeled, keyboard-operable search field and repository cards', async () => {

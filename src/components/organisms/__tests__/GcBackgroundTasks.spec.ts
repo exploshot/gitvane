@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -65,6 +65,53 @@ describe('GcBackgroundTasks', () => {
     expect(messages.items[0]?.text).toBe('diff failed')
     wrapper.unmount()
     expect(stop).toHaveBeenCalledOnce()
+    publish?.({ payload: { ...progress, activityFailure: 'late failure' } })
+    expect(messages.items).toHaveLength(1)
+    vi.mocked(isTauri).mockReturnValue(false)
+  })
+
+  it('records a terminal indexing failure through the background task store', async () => {
+    vi.mocked(isTauri).mockReturnValue(true)
+    let publish: ((event: { payload: unknown }) => void) | undefined
+    vi.mocked(listen).mockImplementation(async (_name, handler) => {
+      publish = handler as (event: { payload: unknown }) => void
+      return vi.fn()
+    })
+    const { tasks, messages, wrapper } = setup()
+    await flushPromises()
+    publish?.({ payload: { repoPath: '/repo', snapshot: 'one', totalCount: 1,
+      activityIndexedCount: 0, lineIndexedCount: 0, activityComplete: false,
+      activityCancelled: false, activityFailure: 'Index failed' } })
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toEqual([expect.objectContaining({ kind: 'indexing', repoPath: '/repo', message: 'Index failed' })])
+    expect(messages.items).toEqual([expect.objectContaining({ text: 'Index failed', count: 1 })])
+    wrapper.unmount()
+    vi.mocked(isTauri).mockReturnValue(false)
+  })
+
+  it('ignores a listener rejection after unmount', async () => {
+    vi.mocked(isTauri).mockReturnValue(true)
+    let rejectListen: (reason: unknown) => void = () => {}
+    vi.mocked(listen).mockImplementation(() => new Promise<() => void>((_resolve, reject) => { rejectListen = reject }))
+    const callsBefore = vi.mocked(listen).mock.calls.length
+    const { tasks, messages, wrapper } = setup()
+    expect(vi.mocked(listen).mock.calls.length).toBe(callsBefore + 1)
+    wrapper.unmount()
+    rejectListen(new Error('Late listener failure'))
+    await flushPromises()
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
+    vi.mocked(isTauri).mockReturnValue(false)
+  })
+
+  it('records a listener rejection while mounted exactly once', async () => {
+    vi.mocked(isTauri).mockReturnValue(true)
+    vi.mocked(listen).mockRejectedValueOnce(new Error('Listener failure'))
+    const { tasks, messages, wrapper } = setup()
+    await flushPromises()
+    expect(tasks.failures).toEqual([expect.objectContaining({ kind: 'indexing', message: 'Error: Listener failure' })])
+    expect(messages.items).toEqual([expect.objectContaining({ text: 'Error: Listener failure', count: 1 })])
+    wrapper.unmount()
     vi.mocked(isTauri).mockReturnValue(false)
   })
 

@@ -83,17 +83,13 @@ function review(section: LocalReviewState['section'] = 'files'): LocalReviewStat
     generation: 1,
     threads: [],
     threadsLoading: false,
-    threadsError: null,
     checkRun: null,
     checkVerdict: null,
     checksLoading: false,
-    checksError: null,
     mergePending: false,
-    mergeError: null,
     mergeRefusal: null,
     mergeNotice: null,
     advancePending: false,
-    advanceError: null,
     advanceNotice: null,
   }
 }
@@ -129,6 +125,19 @@ describe('local pull request head advance', () => {
     expect(activeReview.advanceNotice).toBe(LOCAL_PULL_REQUEST_COPY.advanceSucceeded)
     wrapper.unmount()
   })
+
+  it('publishes one head advance failure with the review mounted', async () => {
+    const activeReview = reactive(review())
+    const error = { code: 'git', message: 'Head moved' }
+    commands.advanceLocalPullRequest.mockResolvedValueOnce({ status: 'error', error })
+    const wrapper = mountReview(activeReview)
+    await wrapper.get('[data-ui="local-review.advance-head-ref"]').setValue('topic-next')
+    await wrapper.get('[data-ui="local-review.advance-submit"]').trigger('click')
+    await flushPromises()
+    const published = useMessagesStore().items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+  })
 })
 
 beforeEach(() => {
@@ -163,6 +172,21 @@ describe('GcLocalReview', () => {
       input: expect.objectContaining({ instructions: expect.stringContaining('Please adjust this.') }),
     }))
     expect(agentRuns.startAgentRun.mock.calls[0]?.[0]?.input?.instructions).not.toContain('Ignore the human')
+  })
+
+  it('publishes one revision failure while the review is mounted', async () => {
+    const activeReview = review('comments')
+    activeReview.threads = [thread]
+    agentRuns.startAgentRun.mockRejectedValue(new Error('run failed'))
+    const wrapper = mountReview(activeReview)
+
+    await wrapper.get('[data-ui="local-review.revise.thread-1"]').trigger('click')
+    await flushPromises()
+
+    const published = useMessagesStore().items.filter(item => item.text === LOCAL_PULL_REQUEST_COPY.revisionFailed)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    wrapper.unmount()
   })
 
   it('shows pending inline agent suggestions as plain text until accepted', async () => {
@@ -422,7 +446,24 @@ describe('GcLocalReview', () => {
     await wrapper.get('[data-ui="local-review.reply-input"]').setValue('A reply')
     await wrapper.get('[data-ui="local-review.reply"]').trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
+    const published = useMessagesStore().items.filter(item => item.text === JSON.stringify(refusal))
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+  })
+
+  it('publishes one thread resolution failure with the review mounted', async () => {
+    commands.listLocalReviewThreads.mockResolvedValue({
+      status: 'ok', data: { kind: 'listed', result: { revisionOid: 'c'.repeat(40), threads: [thread] } },
+    })
+    const error = { code: 'git', message: 'Thread resolution refused' }
+    commands.resolveLocalReviewThread.mockResolvedValueOnce({ status: 'error', error })
+    const wrapper = mountReview(reactive(review('comments')))
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.resolve"]').trigger('click')
+    await flushPromises()
+    const published = useMessagesStore().items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('preserves text typed while a reply is pending', async () => {
@@ -474,7 +515,9 @@ describe('GcLocalReview', () => {
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
     await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
     await flushPromises()
-    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
+    const published = useMessagesStore().items.filter(item => item.text === JSON.stringify(refusal))
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(wrapper.get('[data-ui="local-review.check-status"]').text()).not.toBe(LOCAL_PULL_REQUEST_COPY.checksGreen)
   })
 
@@ -576,7 +619,9 @@ describe('GcLocalReview', () => {
       strategy: 'merge',
       target_branch: 'refs/heads/main',
     }))
-    expect(useMessagesStore().items.at(-1)?.text).toBe(JSON.stringify(refusal))
+    const published = useMessagesStore().items.filter(item => item.text === JSON.stringify(refusal))
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="local-review.merge-success"]').exists()).toBe(false)
     expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(true)
   })

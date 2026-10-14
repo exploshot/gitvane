@@ -585,7 +585,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
-    updateFailureToast(update: FailureToastUpdate): void {
+    reportOwnershipUnavailable(path: string, reason: string): void {
+      useMessagesStore().add({ key: `review-ownership:${path}`,
+        identity: { kind: 'review-ownership', subject: path }, severity: 'warning',
+        source: REVIEW_ANALYSIS_COPY.ownersTitle, text: REVIEW_ANALYSIS_COPY.ownersUnavailable,
+        detail: reason })
+    },
+    publishToastFailure(update: FailureToastUpdate): void {
       if (update.kind === 'mount') this.reviewViewMounted = true
       if (update.kind === 'unmount') this.reviewViewMounted = false
       const toasts = useToastStore()
@@ -772,7 +778,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       const cached = record.fileDiffs[fileId]
       if (cached !== undefined && (cached.diff !== null || !retry && cached.error !== null)) {
-        if (cached.diff !== null && clearFailure(record, source) && record.review !== null) this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+        if (cached.diff !== null && clearFailure(record, source) && record.review !== null) this.publishToastFailure({ kind: 'success', review: record.review, headOid: scope.headOid })
         return cached
       }
       record.fileDiffs[fileId] = { diff: null, loading: true, error: null }
@@ -798,18 +804,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             const reason = new ReviewAnalysisLocalError('anchorDiffMissing')
             state.error = reason.message
             fail(record, reason, source)
-            if (record.review !== null) this.updateFailureToast({ kind: 'failure', review: record.review, headOid: scope.headOid })
+            if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: scope.headOid })
           }
           else if (diff.context !== null && (diff.context.target.kind !== 'treeToTree'
             || diff.context.target.oldSha !== scope.baseOid || diff.context.target.newSha !== scope.headOid)) {
             const reason = new ReviewAnalysisLocalError('anchorTargetMismatch')
             state.error = reason.message
             fail(record, reason, source)
-            if (record.review !== null) this.updateFailureToast({ kind: 'failure', review: record.review, headOid: scope.headOid })
+            if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: scope.headOid })
           } else {
             state.diff = diff
             if (clearFailure(record, source) && record.review !== null) {
-              this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+              this.publishToastFailure({ kind: 'success', review: record.review, headOid: scope.headOid })
             }
           }
         } catch (reason: unknown) {
@@ -817,7 +823,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             state.error = reviewAnalysisMessage(reason).message
             fail(record, reason, source)
             const review = record.review
-            if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: scope.headOid })
+            if (review !== null) this.publishToastFailure({ kind: 'failure', review, headOid: scope.headOid })
           }
         } finally {
           state.loading = false
@@ -928,7 +934,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.clearSelectedDiff()
         this.invalidateFileDiffRequests()
       }
-      this.updateFailureToast({ kind: 'close', review })
+      this.publishToastFailure({ kind: 'close', review })
     },
     deactivate(unmounted = false): void {
       useToastStore().remove(REVIEW_EXPANSION_TOAST_KEY)
@@ -940,7 +946,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.transient = emptyRecord()
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
-      this.updateFailureToast({ kind: unmounted ? 'unmount' : 'deactivate' })
+      this.publishToastFailure({ kind: unmounted ? 'unmount' : 'deactivate' })
     },
     updateProgress(key: string, generation: number, progress: ReviewRepositoryProgress): void {
       if (!this.isCurrent(key, generation) || !this.active.loading && !this.active.analyzing) return
@@ -1046,7 +1052,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         delete record.pageErrorDetails[ordinal]
         delete record.pageRecoveries[ordinal]
         clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
-        this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
+        this.publishToastFailure({ kind: 'success', review, headOid: manifest.scope.headOid })
         tasks.report(taskId, REVIEW_PAGE_PROGRESS_TOTAL, REVIEW_PAGE_PROGRESS_TOTAL)
         tasks.settle(taskId)
       } catch (reason: unknown) {
@@ -1064,7 +1070,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (repositoryUnavailable(reason, 'read')) {
             fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal)))
           }
-          this.updateFailureToast({ kind: 'failure', review, headOid: manifest.scope.headOid })
+          this.publishToastFailure({ kind: 'failure', review, headOid: manifest.scope.headOid })
           tasks.fail(taskId, record.pageErrors[ordinal], recovery === 'retry' ? {
             available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
               && record.manifest?.generation === manifest.generation,
@@ -1131,13 +1137,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.savedDensity = density
         }
         if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.preferences)) && record.review !== null) {
-          this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+          this.publishToastFailure({ kind: 'success', review: record.review, headOid: scope.headOid })
         }
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) {
           fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.preferences))
           const review = record.review
-          if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: scope.headOid })
+          if (review !== null) this.publishToastFailure({ kind: 'failure', review, headOid: scope.headOid })
         }
       } finally {
         if (preferenceRequests.get(toRaw(record)) === request) {
@@ -1162,7 +1168,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), loading: true, phase: 'resolving', headRestartCount }
-      this.updateFailureToast({ kind: 'switch', review })
+      this.publishToastFailure({ kind: 'switch', review })
       try {
         const manifest = await fetchReadyManifest(
           review,
@@ -1172,7 +1178,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           false,
         )
         if (!this.isCurrent(key, generation)) return
-        this.updateFailureToast({ kind: 'success', review, headOid })
+        this.publishToastFailure({ kind: 'success', review, headOid })
         if (manifest === null) {
           this.transient.loading = false
           this.transient.phase = null
@@ -1222,7 +1228,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (this.isCurrent(key, generation)) record.loading = false
         }
         if (record.analyzing) void this.followPublication(review, headOid, key, generation, record)
-        if (this.isCurrent(key, generation)) this.updateFailureToast({ kind: 'success', review, headOid })
+        if (this.isCurrent(key, generation)) this.publishToastFailure({ kind: 'success', review, headOid })
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           if (headMoveRefusal(reason)) {
@@ -1232,7 +1238,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.loading = false
           this.transient.phase = null
           failTarget(this.transient, reason)
-          this.updateFailureToast({ kind: 'failure', review, headOid })
+          this.publishToastFailure({ kind: 'failure', review, headOid })
         }
       }
     },
@@ -1282,7 +1288,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.analysis))
           record.analyzing = false
           record.phase = null
-          this.updateFailureToast({ kind: 'failure', review, headOid })
+          this.publishToastFailure({ kind: 'failure', review, headOid })
         }
       }
     },
@@ -1316,7 +1322,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         failTarget(this.active, new ReviewAnalysisLocalError('headRestartLimit'), 'analysis')
         this.active.analyzing = false
         this.active.phase = null
-        this.updateFailureToast({ kind: 'failure', review, headOid: expectedHeadOid })
+        this.publishToastFailure({ kind: 'failure', review, headOid: expectedHeadOid })
         return
       }
       while (restartCount <= REVIEW_HEAD_RESTART_LIMIT) {
@@ -1384,7 +1390,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             record.analyzing = publicationPending
           }
           if (publicationPending) void this.followPublication(review, manifest.scope.headOid, key, completedGeneration, record)
-          if (this.isCurrent(key, completedGeneration)) this.updateFailureToast({ kind: 'success', review, headOid: expectedHeadOid })
+          if (this.isCurrent(key, completedGeneration)) this.publishToastFailure({ kind: 'success', review, headOid: expectedHeadOid })
           return
         } catch (reason: unknown) {
           if (this.isCurrent(key, generation)) {
@@ -1400,7 +1406,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             this.active.loading = false
             this.active.analyzing = false
             this.active.phase = null
-            this.updateFailureToast({ kind: 'failure', review, headOid: expectedHeadOid })
+            this.publishToastFailure({ kind: 'failure', review, headOid: expectedHeadOid })
           }
           return
         }
@@ -1421,7 +1427,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) record.density = density
           if (this.activeScopeKey === scopeKey && record.review !== null) {
             if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.density))) {
-              this.updateFailureToast({ kind: 'success', review: record.review, headOid })
+              this.publishToastFailure({ kind: 'success', review: record.review, headOid })
             }
           }
         } catch (reason: unknown) {
@@ -1429,7 +1435,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             record.density = record.savedDensity
             fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.density))
             const review = record.review
-            if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid })
+            if (review !== null) this.publishToastFailure({ kind: 'failure', review, headOid })
           }
         }
       }
@@ -1463,14 +1469,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             }
             useToastStore().remove(REVIEW_EXPANSION_TOAST_KEY)
             if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.expansion)) && record.review !== null) {
-              this.updateFailureToast({ kind: 'success', review: record.review, headOid: request.scope.headOid })
+              this.publishToastFailure({ kind: 'success', review: record.review, headOid: request.scope.headOid })
             }
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
             if (repositoryUnavailable(reason, 'read')) {
               fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
-              if (record.review !== null) this.updateFailureToast({ kind: 'failure', review: record.review, headOid: request.scope.headOid })
+              if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: request.scope.headOid })
             }
             failureToast(reason, REVIEW_EXPANSION_TOAST_KEY)
           }
@@ -1500,14 +1506,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             }
             useToastStore().remove(REVIEW_EXPANSION_TOAST_KEY)
             if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.expansion)) && record.review !== null) {
-              this.updateFailureToast({ kind: 'success', review: record.review, headOid: request.scope.headOid })
+              this.publishToastFailure({ kind: 'success', review: record.review, headOid: request.scope.headOid })
             }
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
             if (repositoryUnavailable(reason, 'read')) {
               fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.expansion))
-              if (record.review !== null) this.updateFailureToast({ kind: 'failure', review: record.review, headOid: request.scope.headOid })
+              if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: request.scope.headOid })
             }
             failureToast(reason, REVIEW_EXPANSION_TOAST_KEY)
           }
@@ -1546,13 +1552,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         tasks.fail(taskId, message, {
           available: () => this.activeScopeKey === scopeKey && this.diffGeneration === generation,
           run: () => { void this.selectAnchor(anchor, fileId) },
-        }, true, code)
+        }, !this.reviewViewMounted || reportableFailure(record) === undefined, code)
       }
       if (anchor.baseOid !== scope.baseOid || anchor.headOid !== scope.headOid) {
         const reason = new ReviewAnalysisLocalError('anchorScopeMismatch')
         this.diffError = reason.message
         fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.fileDiff, fileId))
-        if (record.review !== null) this.updateFailureToast({ kind: 'failure', review: record.review, headOid: scope.headOid })
+        if (record.review !== null) this.publishToastFailure({ kind: 'failure', review: record.review, headOid: scope.headOid })
         failTask(reason.message)
         this.selectedDiffTaskId = null
         return

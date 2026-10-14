@@ -24,7 +24,7 @@ import {
 } from '@/constants/feedback'
 import { commands } from '@/api/ipcCommands'
 import type { FeedbackAttachment, FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
-import { useMessagesStore } from '@/stores/messages'
+import { useFeedbackStore } from '@/stores/feedback'
 import { trackFeedbackTask, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const FEEDBACK_TASK_KIND = 'component-progress'
@@ -42,7 +42,7 @@ const description = ref('')
 const kindId = ref('')
 const kinds = ref<FeedbackKind[]>([])
 const error = ref('')
-const messages = useMessagesStore()
+const feedback = useFeedbackStore()
 const tasks = useBackgroundTasksStore()
 const attachments = ref<FeedbackAttachment[]>([])
 const logText = ref<string | null>(null)
@@ -52,17 +52,11 @@ const addingImages = ref(false)
 const attachmentBusy = computed(() => capturePending.value || logsPending.value || addingImages.value)
 const hasScreenshot = computed(() => attachments.value.some(attachment => attachment.kind === 'viewScreenshot'))
 const hasLogs = computed(() => attachments.value.some(attachment => attachment.kind === 'logs'))
-let successCount = 0
 let loadSequence = 0
 let submitSequence = 0
-watch(error, failure => {
-  if (failure) messages.add({ key: `feedback:${failure}`, severity: 'error', source: copy.title, text: failure })
-})
-
 const emailValid = computed(() => anonymous.value || FEEDBACK_EMAIL_PATTERN.test(email.value))
 watch([email, anonymous], () => {
-  if (!emailValid.value && email.value) messages.add({ key: 'feedback:invalid-email',
-    severity: 'error', source: copy.title, text: copy.invalidEmail })
+  if (!emailValid.value && email.value) feedback.reportInvalidEmail()
 })
 
 watch(anonymous, value => { if (value) email.value = '' })
@@ -76,7 +70,7 @@ async function load(): Promise<void> {
     identityKey: FEEDBACK_LOAD_TASK_IDENTITY, phase: 'running' }, commands.getFeedbackKinds,
   { isCurrent: () => sequence === loadSequence,
     caught: () => copy.failed,
-    onFailure: message => { error.value = message } })
+    onFailure: message => { error.value = message; feedback.reportFailure(message) } })
   if (tracked.kind === 'completed') {
     kinds.value = tracked.value
     if (!tracked.value.some(kind => kind.id === kindId.value)) kindId.value = defaultKindId()
@@ -113,7 +107,7 @@ function close(): void {
 }
 
 function reportAttachmentError(message: string): void {
-  messages.add({ key: `feedback:attachment:${message}`, severity: 'error', source: copy.title, text: message })
+  feedback.reportAttachmentFailure(message)
 }
 
 function attachmentBytes(attachment: FeedbackAttachment): number {
@@ -293,11 +287,9 @@ async function submit(): Promise<void> {
     kindId: kindId.value, attachments: [...attachments.value] }),
   { isCurrent: () => sequence === submitSequence,
     caught: () => copy.uncertain,
-    onFailure: message => { error.value = message } })
+    onFailure: message => { error.value = message; feedback.reportFailure(message) } })
   if (tracked.kind === 'completed') {
-    successCount += 1
-    messages.add({ key: `${copy.successKey}:${successCount}`, severity: 'info', source: copy.title,
-      text: reporter.kind === 'anonymous' ? copy.received : copy.receivedWithId(tracked.value.issueId) })
+    feedback.reportSuccess(reporter.kind === 'anonymous' ? null : tracked.value.issueId)
     reset()
     open.value = false
   }

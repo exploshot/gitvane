@@ -248,5 +248,5 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     repositories.value = pending.reduce(applyMutation, persisted)
   }
 
-  return { repositories, storageUnavailable, displayRepositories, pendingMutationCount: computed(() => pending.length), load, flush, recordRepository, removeRepository, restoreRepository, rollbackFailedMutation }
+  return { repositories, storageUnavailable, displayRepositories, load, flush, recordRepository, removeRepository, restoreRepository, rollbackFailedMutation }
 })

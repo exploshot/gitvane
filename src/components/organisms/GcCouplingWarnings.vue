@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { commands } from '@/types/generated/bindings'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskNotice } from '@/stores/backgroundTasks'
 import { errorMessage } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null; paths: string[]; context: 'review' | 'commit' }>()
@@ -11,14 +12,17 @@ const state = ref<'idle' | 'loading' | 'ready' | 'unavailable' | 'error'>('idle'
 const failure = ref<string | null>(null)
 const selectionLimit = ref<{ selected: number; limit: number } | null>(null)
 const tasks = useBackgroundTasksStore()
+const notices = ref<BackgroundTaskNotice[]>([])
+tasks.observeNotices(() => notices.value, value => value, { flush: 'sync' })
 let generation = 0
-useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value === 'loading',
+useStoreStatusTask({ kind: 'component-progress', active: () => state.value === 'loading',
   repoPath: () => props.repoPath, subject: () => COUPLING_COPY.working,
   failure: () => failure.value })
 
 watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repoPath], previous) => {
   const request = ++generation
   selectionLimit.value = null
+  notices.value = []
   if (repoPath === null) { state.value = 'unavailable'; return }
   if (previous?.[0] !== repoPath) { state.value = 'idle'; failure.value = null }
   if (props.paths.length === 0) { state.value = 'idle'; failure.value = null; return }
@@ -42,17 +46,22 @@ watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repo
     if (report.status === 'unavailable'
       || !props.paths.every(path => report.observedPaths.includes(path) || report.unobservedPaths.includes(path))) {
       state.value = 'unavailable'
-      tasks.warn({ kind: 'component-progress', repoPath, subject: COUPLING_COPY.working }, COUPLING_COPY.unavailable)
+      notices.value = [{ kind: 'warning', start: { kind: 'component-progress', repoPath,
+        subject: COUPLING_COPY.working }, message: COUPLING_COPY.unavailable }]
       return
     }
     failure.value = null
-    for (const warning of report.missing) tasks.warn({ kind: 'component-progress', repoPath,
-      subject: COUPLING_COPY.working, identityKey: JSON.stringify([warning.path, warning.companion]) },
-      props.context === 'review' ? COUPLING_COPY.reviewWarning(warning.path, warning.companion)
-        : COUPLING_COPY.commitWarning(warning.path, warning.companion))
-    if (report.unobservedPaths.length > 0) tasks.warn({ kind: 'component-progress', repoPath,
-      subject: COUPLING_COPY.working, identityKey: props.context, detail: report.unobservedPaths.join('\n') },
-      COUPLING_COPY.unobservedPaths(report.unobservedPaths.length))
+    const observed: BackgroundTaskNotice[] = report.missing.map(warning => ({
+      kind: 'warning', start: { kind: 'component-progress', repoPath, subject: COUPLING_COPY.working,
+        identityKey: JSON.stringify([warning.path, warning.companion]) },
+      message: props.context === 'review' ? COUPLING_COPY.reviewWarning(warning.path, warning.companion)
+        : COUPLING_COPY.commitWarning(warning.path, warning.companion),
+    }))
+    if (report.unobservedPaths.length > 0) observed.push({ kind: 'warning', start: {
+      kind: 'component-progress', repoPath, subject: COUPLING_COPY.working,
+      identityKey: props.context, detail: report.unobservedPaths.join('\n'),
+    }, message: COUPLING_COPY.unobservedPaths(report.unobservedPaths.length) })
+    notices.value = observed
     state.value = 'ready'
   } catch (reason: unknown) {
     if (request === generation) { failure.value = errorMessage(reason, COUPLING_COPY.unavailable); state.value = 'error' }

@@ -7,25 +7,11 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import { BRANCH_INTEGRATION_COPY as copy, BRANCH_INTEGRATION_OPERATIONS, branchIntegrationReason } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
-import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationOperation } from '@/types/generated/bindings'
 
 const emit = defineEmits<{ inspectConflicts: [path: string, sourceWorktreePath: string | null] }>()
 const integration = useBranchIntegrationStore()
-const messages = useMessagesStore()
 const selected = ref<BranchIntegrationOperation>('merge')
-watch(() => integration.error, (error) => {
-  if (error === null || messages.items.some(item => item.text === error)) return
-  messages.add({ key: `branch-integration:${error}`, severity: 'error', source: copy.resultTitle, text: error })
-})
-watch(() => integration.outcome, (outcome) => {
-  if (outcome?.kind === 'applied') {
-    const message = copy.applied(outcome.operation, outcome.movedCommits, outcome.branchRef)
-    messages.add({ key: `branch-integration:${outcome.resultOid}`, severity: 'info', source: copy.resultTitle, text: message })
-  } else if (outcome?.kind === 'conflicted') {
-    messages.add({ key: `branch-integration-conflict:${outcome.worktreePath}`, severity: 'warning', source: copy.resultTitle, text: copy.conflicted })
-  }
-}, { immediate: true })
 watch(() => integration.choice, () => {
   selected.value = integration.selectedOperation ?? 'merge'
   if (reason(selected.value) !== null) {
@@ -63,7 +49,7 @@ function close(): void {
 </script>
 
 <template>
-  <GcModal :open="(integration.choice !== null && integration.showMenu) || integration.outcome !== null || (integration.error !== null && integration.mergeRequest === null && integration.rebaseRequest === null)" :title="integration.choice === null
+  <GcModal :open="(integration.choice !== null && integration.showMenu) || integration.outcome !== null" :title="integration.choice === null
     ? copy.resultTitle
     : copy.title(selected, integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)" @close="close">
     <template v-if="integration.choice !== null">
@@ -99,8 +85,6 @@ function close(): void {
     <template v-else-if="integration.outcome?.kind === 'conflicted'">
       
       <p v-for="path in integration.outcome.paths" :key="path" class="font-mono text-gc-11">{{ path }}</p>
-    </template>
-    <template v-else-if="integration.error !== null">
     </template>
     <template #actions>
       <template v-if="integration.choice !== null">

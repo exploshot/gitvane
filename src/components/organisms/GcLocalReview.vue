@@ -5,7 +5,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, reactive, ref, watch } from 'vue'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { getLocalAgentReviewCapability, listLocalAgentReviews, settleLocalAgentSuggestion, startLocalAgentReview } from '@/api/localAgentReview'
 import type { AgentReviewUnavailable, LocalAgentReviewReport, LocalAgentSuggestion } from '@/api/localAgentReview'
 import { LOCAL_AGENT_REVIEW_COPY as agentCopy, LOCAL_AGENT_SUGGESTION_STATE_COPY as agentStateCopy } from '@/constants/localAgentReview'
@@ -22,9 +22,6 @@ import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_COPY } from '@/constants/diff'
-import { AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES, AGENT_AUTHOR_REVISION_PREFIX, AGENT_AUTHOR_RUN_ID_PATTERN } from '@/constants/agentRuns'
-import { AGENT_RUN_COPY } from '@/constants/agentRuns'
-import { startAgentRun } from '@/api/agentRuns'
 import { useShellStore } from '@/stores/shell'
 import type { LocalMergeConfirmationOperation } from '@/constants/destructiveConfirmation'
 import {
@@ -32,14 +29,13 @@ import {
   localCheckVerdictCopy,
 } from '@/constants/localPullRequests'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
-import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskNotice } from '@/stores/backgroundTasks'
 import type { LocalReviewState } from '@/stores/localPullRequests'
 import type { DiffLine, LocalMergeStrategy } from '@/types/generated/bindings'
 
 const props = defineProps<{ review: LocalReviewState; tabId: string }>()
 const localPullRequests = useLocalPullRequestsStore()
-const messages = useMessagesStore()
 const backgroundTasks = useBackgroundTasksStore()
 const shell = useShellStore()
 const revisionPending = ref<string | null>(null)
@@ -61,30 +57,26 @@ const sectionTabs = computed(() => [
 const checkStatus = computed(() => props.review.checkVerdict?.kind === 'Red'
   ? '' : localCheckVerdictCopy(props.review.checkVerdict))
 const agentReports = ref<LocalAgentReviewReport[]>([])
-watch(() => [agentReports.value, props.review.record?.revision_oid] as const, ([reports, revision]) => {
+backgroundTasks.observeNotices(() => [agentReports.value, props.review.record?.revision_oid] as const, ([reports, revision]) => {
+  const notices: BackgroundTaskNotice[] = []
   for (const report of reports) {
     for (const suggestion of report.suggestions) {
       if (suggestion.state === 'pending' && suggestion.sourceRevisionOid !== revision) {
-        backgroundTasks.warn({ kind: 'component-progress', repoPath: props.review.identity.repoPath,
-          subject: agentCopy.tab, identityKey: suggestion.id }, agentCopy.stale)
+        notices.push({ kind: 'warning', start: { kind: 'component-progress', repoPath: props.review.identity.repoPath,
+          subject: agentCopy.tab, identityKey: suggestion.id }, message: agentCopy.stale })
       }
     }
   }
+  return notices
 })
 const agentUnavailable = ref<AgentReviewUnavailable | null>(null)
 const agentLoading = ref(false)
 const agentRunning = ref(false)
-watch(() => props.review.advanceError, error => {
-  if (error) messages.add({ key: `local-review:advance:${props.tabId}`, severity: 'error', source: copy.title, text: error })
-})
-watch(() => props.review.mergeError, error => {
-  if (error) messages.add({ key: `local-review:merge:${props.tabId}`, severity: 'error', source: copy.title, text: error })
-})
-useBackgroundStatusTask({ kind: 'component-progress', active: () => agentRunning.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => agentRunning.value,
   repoPath: () => props.review.identity.repoPath, subject: () => agentCopy.running,
   identityKey: () => props.review.identity.localPullRequestId,
   failure: () => agentUnavailable.value === null ? null : agentCopy.unavailable[agentUnavailable.value] })
-useBackgroundStatusTask({ kind: 'component-progress', active: () => agentLoading.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => agentLoading.value,
   repoPath: () => props.review.identity.repoPath, subject: () => agentCopy.running,
   identityKey: () => `${props.review.identity.localPullRequestId}:list`,
   failure: () => agentUnavailable.value === null ? null : agentCopy.unavailable[agentUnavailable.value] })
@@ -183,51 +175,20 @@ async function reply(threadId: string): Promise<void> {
   if (body.length === 0) return
   const replied = await localPullRequests.replyThread(props.tabId, threadId, body)
   if (replied && replies[threadId] === submittedBody) replies[threadId] = ''
-  if (props.review.threadsError) messages.add({ key: `local-review:reply:${props.tabId}:${threadId}`,
-    severity: 'error', source: copy.title, text: props.review.threadsError })
 }
 
 async function resolve(threadId: string, resolved: boolean): Promise<void> {
   await localPullRequests.resolveThread(props.tabId, threadId, resolved)
-  if (props.review.threadsError) messages.add({ key: `local-review:resolve:${props.tabId}:${threadId}`,
-    severity: 'error', source: copy.title, text: props.review.threadsError })
 }
 
 async function revise(threadId: string): Promise<void> {
-  const record = props.review.record
-  const thread = props.review.threads.find(item => item.id === threadId)
-  if (record === null || record.state !== 'open' || thread === undefined || revisionPending.value !== null) {
-    messages.add({ key: `local-review:revision:${props.tabId}`, severity: 'error', source: copy.title, text: copy.revisionUnavailable })
-    return
-  }
-  const humanComments = thread.comments.filter(comment => comment.author.kind === 'human')
-  if (humanComments.length === 0) {
-    messages.add({ key: `local-review:revision:${props.tabId}`, severity: 'error', source: copy.title, text: copy.revisionUnavailable })
-    return
-  }
-  const instructions = `${AGENT_RUN_COPY.authorFeedbackInstruction} ${thread.anchor.filePath}:${thread.anchor.lineStart}\n${humanComments.map(comment => comment.body).join('\n')}\n\n${AGENT_RUN_COPY.authorCommitInstruction}`
-  if (new TextEncoder().encode(instructions).length > AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES) {
-    messages.add({ key: `local-review:revision:${props.tabId}`, severity: 'error', source: copy.title, text: copy.revisionUnavailable })
-    return
-  }
+  if (revisionPending.value !== null) return
   revisionPending.value = threadId
   revisionNotice.value = null
   try {
-    await startAgentRun({
-      runId: crypto.randomUUID().replace(AGENT_AUTHOR_RUN_ID_PATTERN, ''),
-      repositoryPath: props.review.identity.repoPath,
-      kind: 'author',
-      taskRef: `${AGENT_AUTHOR_REVISION_PREFIX}${record.id}:${record.revision_oid}:${record.head_oid}`,
-      displayName: null,
-      provider: null,
-      ticketRef: null,
-      requiredIsolation: 'microVm',
-      input: { instructions, contextRefs: [], providerModel: null, accountPin: null },
-    })
+    if (!await localPullRequests.startAuthorRevision(props.tabId, threadId)) return
     revisionNotice.value = copy.revisionStarted
     shell.navigate({ view: 'agents', surface: shell.repositorySurface })
-  } catch {
-    messages.add({ key: `local-review:revision:${props.tabId}`, severity: 'error', source: copy.title, text: copy.revisionFailed })
   } finally {
     revisionPending.value = null
   }
@@ -284,7 +245,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
       <GcEmptyState v-if="review.files.length === 0" icon="fileDiff" :line="DIFF_COPY.empty" />
       <template v-else>
         <GcFormField class="local-review-selector" :label="copy.files">
-          
+
           <GcSelect :value="selectedPath" @change="selectFile">
             <option v-for="file in review.files" :key="diffFilePath(file) ?? ''" :value="diffFilePath(file) ?? ''">
               {{ diffFilePath(file) }}
@@ -368,7 +329,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
       </GcButton>
       <div v-if="review.record?.state === 'open'" class="local-review-merge">
         <GcFormField :label="copy.targetBranch">
-          
+
           <GcTextInput v-model="targetBranch" :placeholder="copy.targetBranchPlaceholder" data-ui="local-review.target-branch" />
         </GcFormField>
         <GcButton :disabled="review.mergePending || targetBranch.trim().length === 0" data-ui="local-review.merge" @click="openMerge('merge')">

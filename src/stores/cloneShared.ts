@@ -27,7 +27,7 @@ export function buildCloneRequest(draft: { url: string; destination: string }): 
 // by both the live-event path and the buffered-replay path in startClone.
 export function applyCloneUpdate(job: CloneProgressJob & { headOid: string | null }, update: CloneJobUpdate): void {
   if (update.kind === 'progress') {
-    job.status = 'running'
+    if (job.status !== 'cancelling') job.status = 'running'
     job.stage = update.value.stage
     job.completedUnits = update.value.completedUnits
     job.totalUnits = update.value.totalUnits
@@ -69,7 +69,6 @@ interface CloneCancellationOptions<TJob extends CloneProgressJob> {
   jobId: string
   job: TJob | undefined
   cancelling: Record<string, boolean>
-  cancelErrors: Record<string, IpcError>
   scope: CloneCancellationScope
   failureLabel: string
   call: (job: TJob) => Promise<CloneCancellationResult>
@@ -79,22 +78,19 @@ interface CloneCancellationOptions<TJob extends CloneProgressJob> {
 export async function cancelCloneJob<TJob extends CloneProgressJob>(
   options: CloneCancellationOptions<TJob>,
 ): Promise<boolean> {
-  const { jobId, job, cancelling, cancelErrors, scope, failureLabel, call, isCurrent } = options
+  const { jobId, job, cancelling, scope, failureLabel, call, isCurrent } = options
   if (job === undefined || TERMINAL_STATUSES.includes(job.status) || job.status === 'cancelling'
     || cancelling[jobId] === true
     || !isCurrent(job)) return false
-  delete cancelErrors[jobId]
   cancelling[jobId] = true
   try {
     const result = await call(job)
     if (!isCurrent(job)) return false
     if (result.status === 'error') {
-      cancelErrors[jobId] = result.error
       publishCloneCancellationError(scope, jobId, result.error.message)
       return false
     }
     if (!result.data.accepted) {
-      cancelErrors[jobId] = { code: 'ipc', message: failureLabel }
       publishCloneCancellationError(scope, jobId, failureLabel)
       return false
     }
@@ -102,9 +98,7 @@ export async function cancelCloneJob<TJob extends CloneProgressJob>(
     return true
   } catch (reason: unknown) {
     if (isCurrent(job)) {
-      const error = toIpcError(reason, failureLabel)
-      cancelErrors[jobId] = error
-      publishCloneCancellationError(scope, jobId, error.message)
+      publishCloneCancellationError(scope, jobId, toIpcError(reason, failureLabel).message)
     }
     return false
   } finally {

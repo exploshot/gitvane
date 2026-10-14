@@ -1,10 +1,14 @@
 import { defineStore } from 'pinia'
 
 import { emitRepositoryPalette, openRepositorySurface, repositoryActionUnavailability, RepositorySurfaceFailure } from '@/composables/repositoryPaletteEvents'
+import type { RepositorySurfaceFailureCode } from '@/composables/repositoryPaletteEvents'
+import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import { NAVIGATION_HISTORY_LIMIT } from '@/constants/shell'
 import { DEFAULT_SETTINGS_SECTION } from '@/constants/settings'
+import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
+import { useMessagesStore } from '@/stores/messages'
 import type { SettingsSectionId } from '@/constants/settings'
 import type { ShellView } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
@@ -17,6 +21,12 @@ export interface NavigationEntry {
 }
 
 export type RepositoryPaletteAction = 'fetch' | 'pull' | 'push' | 'branch'
+
+function publishSurfaceFailure(kind: RepositoryPaletteAction | 'stash', code: RepositorySurfaceFailureCode): void {
+  if (code === 'navigationSuperseded') return
+  useMessagesStore().add({ key: JSON.stringify(['repository-surface', kind, code]), severity: 'error',
+    source: REPOSITORY_COMMAND_COPY.error, text: REPOSITORY_COMMAND_COPY.unavailable })
+}
 
 interface ShellTabState {
   repositorySurface: RepositorySurface
@@ -77,11 +87,15 @@ export const useShellStore = defineStore('shell', {
     },
   },
   actions: {
+    reportWindowFailure(failure: string): void {
+      useMessagesStore().add({ key: `window:${failure}`, severity: 'error',
+        source: WINDOW_CHROME_COPY.controls, text: failure })
+    },
     async openStashSave(): Promise<boolean> {
       if (repositoryActionUnavailability(this, 'stash') !== null) return false
       try { await openRepositorySurface(this, 'stash', DEFAULT_REPOSITORY_SURFACE) }
       catch (reason) {
-        if (reason instanceof RepositorySurfaceFailure) return false
+        if (reason instanceof RepositorySurfaceFailure) { publishSurfaceFailure('stash', reason.code); return false }
         throw reason
       }
       if (repositoryActionUnavailability(this, 'stash') !== null) return false
@@ -92,7 +106,7 @@ export const useShellStore = defineStore('shell', {
       if (repositoryActionUnavailability(this, kind) !== null) return false
       try { await openRepositorySurface(this, kind, this.repositorySurface) }
       catch (reason) {
-        if (reason instanceof RepositorySurfaceFailure) return false
+        if (reason instanceof RepositorySurfaceFailure) { publishSurfaceFailure(kind, reason.code); return false }
         throw reason
       }
       if (repositoryActionUnavailability(this, kind) !== null) return false

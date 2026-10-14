@@ -20,7 +20,7 @@ const selected = computed(() => bus.selectedConversation)
 const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 useBackgroundStatusTask({ kind: 'component-progress', active: () => bus.phase === 'loading',
   subject: () => AGENT_BUS_COPY.loading, identityKey: () => props.principalId === null ? null : String(props.principalId),
-  failure: () => bus.error })
+  failure: () => null })
 
 watch(() => props.principalId, principal => { void bus.open(principal) }, { immediate: true })
 onBeforeUnmount(() => bus.stop())

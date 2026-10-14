@@ -51,7 +51,6 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
   commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null, pointer: boolean]; commitCardFocus: [anchor: HTMLElement]
-  failure: [message: string, source: string, key: string]
 }>()
 const isCurrent = computed(() => props.current ?? props.selected)
 const integration = getActivePinia() === undefined ? null : useBranchIntegrationStore()
@@ -249,9 +248,6 @@ const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
 const primaryRef = computed(() => props.refs[0] ?? null)
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
   props.refs.find(branch => branch.kind === 'remoteBranch') ?? primaryRef.value))
-watch(() => startPullRequest.error.value, failure => {
-  if (failure) emit('failure', failure, menuLabels.startPullRequest, `${props.repositoryKey}:${failure}`)
-})
 const rebaseAvailability = useInteractiveRebaseAvailability(computed(() => props.commit.sha))
 const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
 const targetState = useContextTargetState(
@@ -400,8 +396,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     </span>
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
-      @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)"
-      @failure="emit('failure', $event, GRAPH_REF_MENU_COPY.heading, `graph-ref:${$event}`)" />
+      @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)" />
   </GcContextMenu>
 </template>
 

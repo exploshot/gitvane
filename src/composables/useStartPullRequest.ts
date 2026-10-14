@@ -1,4 +1,4 @@
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
 import { commands } from '@/api/ipcCommands'
 import type { BranchRef, ResolveRemoteBranchReviewRequest } from '@/types/generated/bindings'
@@ -36,8 +36,8 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
   const providers = useProvidersStore()
   const reason = ref<string | null>(providers.accounts.length === 0
     ? unavailable.connectProviderAccount : unavailable.remoteNotLinked)
-  const error = ref<string | null>(null)
   let token = 0
+  onScopeDispose(() => { token += 1 })
   let prepared: ResolveRemoteBranchReviewRequest | null = null
   let opening = false
 
@@ -77,7 +77,6 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
   async function check(): Promise<void> {
     const owned = ++token
     prepared = null
-    error.value = null
     const candidate = request()
     if (candidate === null) {
       reason.value = repository.repoPath === null
@@ -104,21 +103,21 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
   async function open(): Promise<void> {
     const candidate = prepared
     if (candidate === null || !sameRequest(request(), candidate)) {
-      error.value = unavailable.staleRemoteBranch
+      providers.reportStartPullRequestFailure(repository.repoPath, unavailable.staleRemoteBranch)
       return
     }
     const owned = token
     opening = true
     try {
-      const result = await commands.startPullRequestInBrowser(candidate)
+      const result = await providers.startPullRequestInBrowser(candidate,
+        () => owned === token && sameRequest(request(), candidate))
       if (owned !== token || !sameRequest(request(), candidate)) return
       if (result.status === 'error') {
-        error.value = result.error.message
         reason.value = refusalReason(result.error.refusal, candidate) ?? (result.error.message || unavailable.startPrCheckFailed)
       }
     } catch (cause: unknown) {
       if (owned !== token || !sameRequest(request(), candidate)) return
-      error.value = message(cause)
+      reason.value = message(cause)
     } finally {
       opening = false
     }
@@ -139,5 +138,5 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
     prepared = null
     reason.value = unavailable.staleRemoteBranch
   })
-  return { reason: computed(() => reason.value), error: computed(() => error.value), check, open, close }
+  return { reason: computed(() => reason.value), check, open, close }
 }

@@ -8,7 +8,7 @@ import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/consta
 import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositoryPathWatch'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
+import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import type { RepositoryTabSlice } from '@/stores/repository'
 
 export type OwnershipFreshness = { kind: 'live' } | { kind: 'degraded'; reason: OwnershipWatchReason }
@@ -27,10 +27,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
     if (path === null || path === undefined || response === null) return
     if (response.state !== 'readError' && response.state !== 'repositoryUnavailable'
       && (response.state !== 'unavailable' || pathAvailability.value === 'available')) return
-    useMessagesStore().add({ key: `review-ownership:${path}`,
-      identity: { kind: 'review-ownership', subject: path },
-      severity: 'warning', source: REVIEW_ANALYSIS_COPY.ownersTitle,
-      text: REVIEW_ANALYSIS_COPY.ownersUnavailable, detail: response.reason })
+    useReviewAnalysisStore().reportOwnershipUnavailable(path, response.reason)
   }, { flush: 'sync' })
 
   const repositoryAvailable = computed(() => {

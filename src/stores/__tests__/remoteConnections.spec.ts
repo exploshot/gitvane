@@ -162,7 +162,7 @@ describe('useRemoteConnectionsStore connect', () => {
     const result = await store.connect(DRAFT)
     expect(result).toBeNull()
     expect(store.connectFailure).toEqual({ schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null })
-    expect(store.connectError).toBe('host unreachable')
+    expect(useMessagesStore().items.at(-1)?.text).toBe(REMOTE_CONNECT_FAILURE_COPY.tunnelFailed)
     expect(store.recordFor(ENDPOINT)).toBeNull()
   })
 
@@ -183,8 +183,6 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(await store.connect(DRAFT)).toBeNull()
     expect(store.connectFailure?.serverVersion).toBe(REMOTE_PROTOCOL_VERSION - 1)
     expect(store.connectFailure?.clientVersion).toBe(REMOTE_PROTOCOL_VERSION)
-    expect(store.connectError).toContain(String(REMOTE_PROTOCOL_VERSION - 1))
-    expect(store.connectError).toContain(String(REMOTE_PROTOCOL_VERSION))
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(1)
     expect(messages[0]?.text).toContain(String(REMOTE_PROTOCOL_VERSION - 1))
@@ -197,7 +195,7 @@ describe('useRemoteConnectionsStore connect', () => {
     const result = await store.connect(DRAFT)
     expect(result).toBeNull()
     expect(commands.connect).not.toHaveBeenCalled()
-    expect(store.connectError).toBe('no window')
+    expect(useMessagesStore().items.at(-1)?.text).toBe('no window')
   })
 
   it('de-duplicates two concurrent registrations into a single registerWindow call', async () => {
@@ -401,6 +399,7 @@ describe('useRemoteConnectionsStore connectAgain and closeWindow', () => {
     await store.closeWindow()
     expect(store.recordFor(ENDPOINT)).toBeNull()
     expect(store.windowRegistered).toBe(false)
+    expect(useMessagesStore().items.at(-1)?.text).toBe('window already gone')
   })
 })
 
@@ -445,6 +444,8 @@ describe('useRemoteConnectionsStore loadHostSpecs', () => {
     const store = await connected()
     await store.loadHostSpecs(ENDPOINT)
     expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'failed', message: 'ssh: connection refused' })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
   })
 
   it('surfaces a thrown error message rather than swallowing it', async () => {

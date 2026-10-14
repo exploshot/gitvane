@@ -19,9 +19,10 @@ import { REPOSITORY_COPY } from '@/constants/copy'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
 import type { DiffFile, IpcError } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 
-const commands = vi.hoisted(() => ({ getDiffFile: vi.fn(), getDiffFileStats: vi.fn() }))
+const commands = vi.hoisted(() => ({ getDiffFile: vi.fn(), getDiffFileStats: vi.fn(), openWorkdirFile: vi.fn(), revealWorkdirFile: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 enableAutoUnmount(afterEach)
@@ -54,6 +55,21 @@ function mountPanel() {
 }
 
 describe('GcCommitDetailPanel', () => {
+  it('publishes one workdir open failure while mounted', async () => {
+    commands.openWorkdirFile.mockResolvedValue({ status: 'error', error: { code: 'validation', message: 'File unavailable' } })
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: '/repo', commitGraph: [rootCommit], selectedSha: rootCommit.sha,
+      commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [], commitDiffLoadState: 'ready' })
+    await nextTick()
+
+    wrapper.findComponent(GcContextMenu).vm.$emit('select', 'default-program')
+    await flushPromises()
+
+    const published = useMessagesStore().items.filter(item => item.text === 'File unavailable')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+  })
+
   it('does not render scheduler saturation in commit diff errors', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({

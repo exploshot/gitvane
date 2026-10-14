@@ -7,11 +7,9 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import { LOCAL_PULL_REQUEST_COPY as copy, LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
-import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
-import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const props = defineProps<{ open: boolean }>()
@@ -20,7 +18,6 @@ const localPullRequests = useLocalPullRequestsStore()
 const repository = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const shell = useShellStore()
-const toasts = useToastStore()
 const title = ref('')
 const baseRef = ref('')
 const headRef = ref('')
@@ -47,15 +44,7 @@ async function create(): Promise<void> {
   const record = await localPullRequests.create(path, {
     title: title.value.trim(), baseRef: baseRef.value, headRef: headRef.value,
   })
-  if (record === null) {
-    const details = localPullRequests.createError
-    if (details !== null) {
-      toasts.show({ key: PULL_REQUEST_ERROR_TOAST_KEYS.localCreate, kind: 'error',
-        message: PULL_REQUEST_ERROR_COPY.localCreate, details })
-      localPullRequests.createError = null
-    }
-    return
-  }
+  if (record === null) return
   emit('close')
   workspace.openLocalReviewTab({ repoPath: path, localPullRequestId: record.id }, record.title)
   shell.navigate({ view: 'review', surface: shell.repositorySurface })

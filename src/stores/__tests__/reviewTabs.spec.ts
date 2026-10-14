@@ -19,6 +19,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { REVIEW_REPOSITORY_LINK_COPY } from '@/constants/reviewRepository'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -56,6 +57,42 @@ beforeEach(() => {
   commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['first.ts'], unobservedPaths: [], relations: [], missing: [] } })
 })
 describe('independent provider review tabs', () => {
+  it('reports a coupling repository request rejection once from its action', async () => {
+    commands.resolveReviewTabRepository.mockRejectedValueOnce(new Error('Private repository detail'))
+    const path = await useReviewTabsStore().resolveCouplingRepositoryPath(account.connectionId, repository.remoteId, () => true)
+    const entries = useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_LINK_COPY.resolveFailed)
+    expect(commands.resolveReviewTabRepository.mock.calls.length).toBeGreaterThan(0)
+    expect(path).toBeNull()
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+  })
+  it('publishes a returned coupling lookup failure without exposing its detail', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error',
+      error: { code: 'internal', message: 'Private repository detail' } })
+    const path = await useReviewTabsStore().resolveCouplingRepositoryPath(account.connectionId, repository.remoteId, () => true)
+    const entries = useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_LINK_COPY.resolveFailed)
+    expect(commands.resolveReviewTabRepository.mock.calls.length).toBeGreaterThan(0)
+    expect(path).toBeNull()
+    expect(entries).toHaveLength(1)
+    expect(useMessagesStore().items.some(item => item.text === 'Private repository detail')).toBe(false)
+  })
+  it('does not publish a coupling lookup failure after switching reviews', async () => {
+    const first = open()
+    const workspace = useWorkspaceStore()
+    const pending = deferred<{ status: 'error'; error: { code: 'internal'; message: string } }>()
+    commands.resolveReviewTabRepository.mockReturnValueOnce(pending.promise)
+    const lookup = useReviewTabsStore().resolveCouplingRepositoryPath(account.connectionId, repository.remoteId,
+      () => workspace.activeTabId === first)
+
+    const second = open(8)
+    workspace.activateTab(second)
+    pending.resolve({ status: 'error', error: { code: 'internal', message: 'Old review failure' } })
+
+    expect(workspace.tabs.length).toBeGreaterThan(1)
+    expect(commands.resolveReviewTabRepository).toHaveBeenCalledOnce()
+    expect(await lookup).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
   it('shows a rate-limit retry time in the review body and one message', async () => {
     const retrySeconds = 120
     const rateLimitMessage = `provider 'GitHub' rate limit exceeded: the provider rate limit is in cool-off; retry in ${retrySeconds} seconds`
@@ -342,12 +379,21 @@ describe('independent provider review tabs', () => {
   it('retains edited draft on submission completion and never applies closed-tab receipt to reopened tab', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
     const first = open(); await reviews.load(first)
+    const detail = reviews.records[first]?.detail
+    if (detail === null || detail === undefined) throw new Error('Review fixture missing')
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcProviderReview, { global: { plugins: [pinia] }, props: {
+      id: first, detail, draft: 'Submitted', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null,
+    } })
     reviews.setDraft(first, { body: 'Submitted' })
     const pending = deferred<unknown>()
     commands.submitProviderReview.mockReturnValueOnce(pending.promise)
     const submit = reviews.submit(first)
     reviews.setDraft(first, { body: 'Edited while pending' })
     pending.resolve({ status: 'ok', data: { confirmed: true, receiptId: 'r1', detail: 'Posted' } }); await submit
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === `${PROVIDER_COPY.confirmed} Posted`)).toHaveLength(1)
     expect(reviews.draft(first).body).toBe('Edited while pending')
     const late = deferred<unknown>()
     commands.submitProviderReview.mockReturnValueOnce(late.promise)
@@ -357,6 +403,7 @@ describe('independent provider review tabs', () => {
     late.resolve({ status: 'ok', data: { confirmed: true, receiptId: 'r2', detail: 'Posted' } }); await sending
     expect(reviews.records[reopened].receipt).toBeNull()
     expect(reviews.draft(reopened).body).toBe('New tab')
+    wrapper.unmount()
   })
   it('retains missing-account tabs and retries only after account availability without auto-auth', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
@@ -648,7 +695,27 @@ function changedFile(path: string) {
   return { path, previousPath: null, kind: 'modified' as const, additions: 1, deletions: 1, binary: false, patch: null }
 }
 describe('auto-paging the files section', () => {
-  it('recovers or warns when the first page has no cursor but metadata reports more files', async () => {
+  it('publishes one failure when a provider file page fails', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), messages = useMessagesStore()
+    const id = open()
+    const detail = review()
+    detail.request.changedFiles = 2
+    detail.files.items = [changedFile('provider-a.ts')]
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'File page unavailable' } })
+
+    await reviews.load(id)
+    messages.clear()
+    await reviews.autoPageFiles(id)
+
+    expect(commands.loadProviderReviewPage.mock.calls.length).toBeGreaterThan(0)
+    expect(tasks.failures.length).toBeGreaterThan(0)
+    expect(messages.items.length).toBeGreaterThan(0)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ text: 'File page unavailable', count: 1 })
+  })
+
+  it('recovers or reports truncation when the first page has no cursor but metadata reports more files', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
     const id = open()
     const detail = review()
@@ -1058,10 +1125,16 @@ describe('auto-paging the files section', () => {
       kind: 'treeToTree', oldSha: 'a'.repeat(40), newSha: detail.request.headOid,
     }, null)
     expect(reviews.records[id]?.filesTruncated).toBe(1)
+    expect(tasks.failures.length).toBeGreaterThan(0)
     expect(tasks.failures.some(failure => failure.kind === 'pr-files')).toBe(true)
+    const messages = useMessagesStore().items
+    expect(commands.listDiffFiles.mock.calls.length).toBeGreaterThan(0)
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(1)
   })
 
-  it('marks missing files and warns when the linked repository cannot recover the provider limit', async () => {
+  it('publishes one failure when the linked repository cannot recover the provider limit', async () => {
     const reviews = useReviewTabsStore()
     const tasks = useBackgroundTasksStore()
     const id = open()
@@ -1079,9 +1152,13 @@ describe('auto-paging the files section', () => {
     await reviews.autoPageFiles(id)
 
     expect(reviews.records[id]?.filesTruncated).toBe(145)
+    expect(tasks.failures.length).toBeGreaterThan(0)
     expect(tasks.failures.some(task => task.kind === 'pr-files')).toBe(true)
-    expect(useToastStore().items.some(toast => toast.kind === 'warning'
-      && toast.message === REVIEW_TAB_COPY.filesTruncated(145, true))).toBe(true)
+    const messages = useMessagesStore().items
+    expect(commands.resolveReviewTabRepository.mock.calls.length).toBeGreaterThan(0)
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ text: 'No local clone', count: 1 })
   })
 
   it('preserves cached detail and provides a retry toast when a refresh fails', async () => {

@@ -42,12 +42,12 @@ const security = computed(() => {
 })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => store.detail.status === 'loading',
   subject: () => COPY.securityLoading, identityKey: () => store.selection?.scope.selectionId ?? null,
-  failure: () => store.detail.message })
+  failure: () => store.detail.message, publishMessage: false })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => store.comparison.status === 'loading',
   subject: () => COPY.comparisonLoading, identityKey: () => store.selection?.scope.selectionId ?? null,
-  failure: () => store.comparison.message })
+  failure: () => store.comparison.message, publishMessage: false })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => store.corpus.status === 'loading',
-  subject: () => COPY.corpusLoading, failure: () => store.corpus.message })
+  subject: () => COPY.corpusLoading, failure: () => store.corpus.message, publishMessage: false })
 const sections = computed(() => {
   const selected = identity.value
   return selected === null ? null : dependencyDefinitionSections(selected, insight.value)
@@ -150,7 +150,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       <h2 class="min-w-0 break-words text-gc-13 font-semibold leading-gc-identity text-tx">{{ store.selection?.identity.name ?? COPY.title }}</h2>
       <GcButton
         size="iconSmall" variant="mutedIcon" type="button"
-       
+
         :aria-label="COPY.close"
         @click="close"
       >
@@ -196,7 +196,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         <GcButton
           size="action" variant="outlineHover" type="button"
           data-sync-corpus
-         
+
           :disabled="syncDisabled"
           @click="syncCorpus"
         >
@@ -206,7 +206,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         <GcButton
           size="action" variant="outlineHover" type="button"
           data-scan-dependency
-         
+
           :disabled="refreshDisabled || !onlineEnabled"
           :title="onlineEnabled ? DEPENDENCY_INTEGRATION_COPY.onlineEnabled : DEPENDENCY_INTEGRATION_COPY.onlineDisabled"
           @click="store.analyze(true)"
@@ -226,7 +226,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       <GcButton
         size="action" variant="outlineHover" type="button"
         data-refresh-dependency
-       
+
         :disabled="refreshDisabled"
         @click="store.analyze()"
       >
@@ -344,7 +344,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
         <GcButton
           size="action" variant="outlineHover" type="button"
           data-compare
-         
+
           :disabled="store.selection === null || store.selection.scope.baseRevision === null || store.comparison.status === 'loading'"
           @click="store.compare()"
         >
@@ -391,7 +391,7 @@ watch(onlineEnabled, (enabled, wasEnabled) => {
       <div class="flex flex-wrap items-center gap-gc-8">
         <GcButton
           size="action" variant="outlineHover" type="button"
-         
+
           :disabled="store.corpus.status === 'loading'"
           @click="store.loadCorpus()"
         >

@@ -26,6 +26,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskNotice } from '@/stores/backgroundTasks'
 import { errorMessage } from '@/utils/ipcError'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -33,7 +34,6 @@ import { useShellStore } from '@/stores/shell'
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
-import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
@@ -66,16 +66,11 @@ const returnAvailable = computed(() => {
     || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.refreshError.code)
 })
 const returnUnavailable = computed(() => hadRepository && !returnAvailable.value)
-watch(returnUnavailable, unavailable => {
-  if (unavailable && originRepositoryPath !== null) backgroundTasks.warn({ kind: 'agentRuns', repoPath: originRepositoryPath,
-    subject: AGENT_WORKSPACE_COPY.title, identityKey: 'return' }, AGENT_WORKSPACE_COPY.repositoryUnavailable(visibleRepositoryText(originRepositoryPath)))
-}, { immediate: true })
-watch(() => agentRuns.phase, phase => {
-  if (phase === 'repositoryUnavailable') backgroundTasks.warn({ kind: 'agentRuns',
-    repoPath: repository.repoPath, subject: AGENT_RUN_COPY.title, identityKey: 'load' }, AGENT_RUN_COPY.unavailable)
-  if (phase === 'authorization') backgroundTasks.warn({ kind: 'agentRuns',
-    repoPath: repository.repoPath, subject: AGENT_RUN_COPY.title, identityKey: 'load' }, AGENT_RUN_COPY.authorization)
-}, { immediate: true })
+backgroundTasks.observeNotices(() => returnUnavailable.value, unavailable =>
+  unavailable && originRepositoryPath !== null ? [{ kind: 'warning', start: {
+    kind: 'agentRuns', repoPath: originRepositoryPath, subject: AGENT_WORKSPACE_COPY.title,
+    identityKey: 'return' }, message: AGENT_WORKSPACE_COPY.repositoryUnavailable(visibleRepositoryText(originRepositoryPath)),
+  }] : [], { immediate: true })
 const viewElement = ref<HTMLElement | null>(null)
 const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
 shell.agentRunTarget = null
@@ -130,13 +125,16 @@ let egressGeneration = 0
 const partialHistory = computed(() => detail.value !== null
   && (detail.value.nextStepSequence !== null || detail.value.nextArtifactId !== null))
 const recordedLog = ref<{ phase: 'loading' | 'ready' | 'unavailable'; text: string }>({ phase: 'loading', text: '' })
-watch([selectedRunId, () => recordedLog.value.phase, partialHistory], ([runId, phase, partial]) => {
-  if (runId === null) return
-  if (phase === 'unavailable') backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: repository.repoPath,
-    subject: AGENT_WORKBENCH_COPY.source, identityKey: `${runId}:log` }, AGENT_WORKBENCH_COPY.logUnavailable, null)
-  if (partial) backgroundTasks.warn({ kind: 'agentRuns', repoPath: repository.repoPath,
-    subject: AGENT_WORKBENCH_COPY.source, identityKey: `${runId}:partial` }, AGENT_WORKBENCH_COPY.logPartial)
-})
+backgroundTasks.observeNotices(() => [selectedRunId.value, recordedLog.value.phase, partialHistory.value] as const,
+  ([runId, phase, partial]) => {
+    if (runId === null) return []
+    const notices: BackgroundTaskNotice[] = []
+    if (phase === 'unavailable') notices.push({ kind: 'failure', start: { kind: 'agentRuns', repoPath: repository.repoPath,
+      subject: AGENT_WORKBENCH_COPY.source, identityKey: `${runId}:log` }, message: AGENT_WORKBENCH_COPY.logUnavailable })
+    if (partial) notices.push({ kind: 'warning', start: { kind: 'agentRuns', repoPath: repository.repoPath,
+      subject: AGENT_WORKBENCH_COPY.source, identityKey: `${runId}:partial` }, message: AGENT_WORKBENCH_COPY.logPartial })
+    return notices
+  })
 let logGeneration = 0
 const completedSteps = computed(() => detail.value?.steps.filter(step => step.state === 'succeeded').length ?? 0)
 const artifactBytes = computed(() => detail.value?.artifacts.reduce((total, artifact) => total + artifact.sizeBytes, 0) ?? 0)
@@ -202,10 +200,10 @@ const instructions = ref('')
 const authorTitle = ref('')
 const authorPending = ref(false)
 const osSandboxOptIn = ref(false)
-watch(osSandboxOptIn, enabled => {
-  if (enabled) backgroundTasks.warn({ kind: 'component-progress', repoPath: repository.repoPath,
-    subject: AGENT_RUN_COPY.publishTitle, identityKey: 'os-sandbox' }, AGENT_RUN_COPY.osSandboxFallbackWarning)
-})
+backgroundTasks.observeNotices(() => osSandboxOptIn.value, enabled => enabled ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: repository.repoPath,
+    subject: AGENT_RUN_COPY.publishTitle, identityKey: 'os-sandbox' }, message: AGENT_RUN_COPY.osSandboxFallbackWarning,
+}] : [])
 const publishPending = ref<AgentRunId | null>(null)
 const authorMessage = ref<string | null>(null)
 
@@ -241,13 +239,12 @@ watch([surface, () => repository.repoPath, () => agentRuns.phase, () => agentRun
       try {
         const outcome = await getAgentRunStats(path)
         if (generation === runStatsGeneration && repository.repoPath === path) runStats.value = outcome
+        return TASK_SETTLED
       } catch {
-        if (generation === runStatsGeneration && repository.repoPath === path) {
-          backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
-            subject: AGENT_WORKBENCH_COPY.typeStatistics, identityKey: AGENT_WORKBENCH_COPY.typeStatistics }, AGENT_WORKBENCH_COPY.statsFailed, null)
-        }
+        if (generation === runStatsGeneration && repository.repoPath === path) return taskFailed(AGENT_WORKBENCH_COPY.statsFailed)
+        return TASK_SETTLED
       }
-    }, { outcome: () => TASK_SETTLED })
+    }, { outcome: value => value })
   }, { immediate: true })
 watch(detail, value => {
   void loadRecordedLog(value)

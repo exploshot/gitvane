@@ -31,6 +31,7 @@ vi.mock('@/composables/useRepository', () => ({
 
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useShellStore } = await import('@/stores/shell')
+const { useMessagesStore } = await import('@/stores/messages')
 
 const TEST_TAB_ID = 'repository-test-tab'
 const TEST_REPOSITORY_PATH = '/repo'
@@ -89,6 +90,7 @@ describe('useShellStore', () => {
     shell.navigate({ view: 'settings', surface: shell.repositorySurface })
     expect(await pending).toBe(false)
     expect(requests).toBe(0)
+    expect(useMessagesStore().items).toHaveLength(0)
     stop()
     stopSurface()
   })
@@ -101,6 +103,7 @@ describe('useShellStore', () => {
     const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'branch') requests += 1 })
     expect(await shell.requestRepositoryAction('branch')).toBe(false)
     expect(requests).toBe(0)
+    expect(useMessagesStore().items.filter(item => item.key.includes('repository-surface'))).toHaveLength(1)
     stop()
   })
 
@@ -203,7 +206,7 @@ describe('useShellStore', () => {
     resolveGraph({ status: 'ok', data: graphData([]) })
     await loading
     expect(repository.loadState).toBe('ready')
-    const recent = (await import('@/composables/useRecentRepositories')).useRecentRepositories()
+    const recent = (await import('@/stores/recentRepositories')).useRecentRepositories()
     await recent.flush()
     expect(replaceRecentRepositories).toHaveBeenCalledWith('development', [{ path, openedAt }])
     expect(localStorage.setItem).not.toHaveBeenCalled()

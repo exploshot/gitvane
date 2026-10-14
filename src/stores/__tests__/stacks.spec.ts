@@ -416,9 +416,7 @@ describe('useStacksStore', () => {
 
     expect(store.stateFor(repoPath).stacks).toHaveLength(1)
     expect(store.stateFor(repoPath).loadState).toBe('ready')
-    expect(store.stateFor(repoPath).discoveryRejected).toEqual([
-      { branchNames: ['huge/a', 'huge/b'], reason: 'stack exceeds the node limit' },
-    ])
+    expect(useMessagesStore().items.some(message => message.text === 'stack exceeds the node limit')).toBe(true)
   })
 
   it('adopts a discovered candidate only through the explicit IPC action', async () => {
@@ -864,9 +862,7 @@ describe('useStacksStore', () => {
     await store.previewRestack(repoPath, stack)
     expect(await store.applyRestack(repoPath, stack, preview)).toBe(false)
 
-    const applyError = store.stateFor(repoPath).applyError
-    expect(applyError).not.toBeNull()
-    expect(stackRefusalMessage(applyError as IpcError)).toBe(STACK_REFUSAL_COPY.restackPreviewStale)
+    expect(useMessagesStore().items.find(message => message.key === `stack:${repoPath}:apply`)?.text).toBe(STACK_REFUSAL_COPY.restackPreviewStale)
     expect(store.stateFor(repoPath).preview).toBeNull()
   })
 
@@ -1018,7 +1014,6 @@ describe('useStacksStore', () => {
     expect(written.edges).not.toContainEqual(probe.edge)
     expect(store.stateFor(repoPath).upstreamMergeBanner).toBeNull()
     expect(store.stateFor(repoPath).upstreamMergeReparentedEdge).toEqual(reparented)
-    expect(store.stateFor(repoPath).upstreamMergeReparentError).toBeNull()
   })
 
   it('persists nothing when the engine refuses the reparent and keeps the banner standing', async () => {
@@ -1036,9 +1031,7 @@ describe('useStacksStore', () => {
 
     expect(store.stateFor(repoPath).upstreamMergeBanner).not.toBeNull()
     expect(store.stateFor(repoPath).upstreamMergeReparentedEdge).toBeNull()
-    const error = store.stateFor(repoPath).upstreamMergeReparentError
-    expect(error).not.toBeNull()
-    expect(stackRefusalMessage(error as IpcError)).toBe(STACK_REFUSAL_COPY.reparentParentBranchGoneUnmerged)
+    expect(useMessagesStore().items.find(message => message.key.startsWith('stack-reparent:'))?.detail).toBe(STACK_REFUSAL_COPY.reparentParentBranchGoneUnmerged)
   })
 
   it('refuses an edge the engine did not reparent onto the announced new base', async () => {
@@ -1055,7 +1048,7 @@ describe('useStacksStore', () => {
     await store.checkUpstreamMerges(repoPath, tips)
 
     expect(await store.reparentOntoMergedUpstream(repoPath)).toBe(false)
-    expect(store.stateFor(repoPath).upstreamMergeReparentError?.code).toBe('validation')
+    expect(useMessagesStore().items.find(message => message.key.startsWith('stack-reparent:'))?.detail).toBe(STACK_COPY.ipcFailed)
   })
 
   it('rejects an unmodelled merge verdict instead of raising a banner from it', async () => {
@@ -1355,7 +1348,6 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).pendingImports).toHaveLength(1)
     store.dismissImportOffer(repoPath)
     expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
-    expect(store.stateFor(repoPath).importDismissed).toBe(false)
     store.dismissImportOffer(repoPath)
     await store.detectImportable(repoPath)
     expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(6)
@@ -1449,9 +1441,9 @@ describe('useStacksStore', () => {
       expect(state.stacks).toEqual(imported)
       expect(state.showHandoffNotice).toBe(true)
       expect(state.handoffTool).toBe('ghStack')
-      expect(state.verificationIssues).toEqual(outcome.verificationIssues)
+      expect(outcome.verificationIssues.length).toBeGreaterThan(0)
+      expect(useMessagesStore().items.filter(message => message.key.startsWith('stack-import-verification:'))).toHaveLength(outcome.verificationIssues.length)
       expect(state.importBusy).toBe(false)
-      expect(state.importError).toBeNull()
       expect(state.importDetectionError).toEqual(failureKind === 'malformed'
         ? { code: 'ipc', message: STACK_COPY.ipcFailed } : failure)
       expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
@@ -1465,7 +1457,6 @@ describe('useStacksStore', () => {
       await store.detectImportable(repoPath)
 
       expect(state.importDetectionError).toBeNull()
-      expect(state.importError).toBeNull()
       expect(state.importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview: second })
       expect(mockCommands.previewStackImport).toHaveBeenCalledTimes(9)
       expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
@@ -1536,8 +1527,7 @@ describe('useStacksStore', () => {
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
     expect(mutatingCalls()).toBe(1)
     expect(store.stateFor(repoPath).showHandoffNotice).toBe(false)
-    const importError = store.stateFor(repoPath).importError
-    expect(stackRefusalMessage(importError as IpcError)).toBe(STACK_REFUSAL_COPY.foreignMembershipChoiceUnoffered)
+    expect(useMessagesStore().items.find(message => message.key === `stack:${repoPath}:import`)?.text).toBe(STACK_REFUSAL_COPY.foreignMembershipChoiceUnoffered)
   })
 
   it('re-offers a dismissed import only when the foreign snapshot digest changed', async () => {
@@ -1627,16 +1617,12 @@ describe('useStacksStore', () => {
     expect(await store.refreshStaleCheckouts(repoPath, operation.id)).toBe(true)
 
     expect(reloadSequence).toEqual(['load', 'loadRecoveries', 'loadRestorePoints', 'afterMutation'])
-    expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(EXPECTED_STALE_CHECKOUT_COUNT)
-    expect(store.stateFor(repoPath).checkoutRefreshError).toBeNull()
+    expect(useMessagesStore().items.find(message => message.key === `stack:checkout-refresh:${repoPath}:${operation.id}`)?.text).toBe(STACK_COPY.refreshCheckoutDone(EXPECTED_STALE_CHECKOUT_COUNT))
     expect(store.stateFor(repoPath).restoreError).toBeNull()
     expect(isStaleCheckoutRefusal(store.stateFor(repoPath).restoreError)).toBe(false)
 
-    store.stateFor(repoPath).checkoutRefreshError = refused('restackRestorePointMissing').error
     mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, RESTORED_BRANCHES)))
     expect(await store.restoreBackup(repoPath, operation.id)).toBe(true)
-    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
-    expect(store.stateFor(repoPath).checkoutRefreshError).toBeNull()
   })
 
   it('rejects a refresh payload that does not belong to the operation it was asked to refresh', async () => {
@@ -1654,14 +1640,12 @@ describe('useStacksStore', () => {
     expect(foreignOperation.operationId).not.toBe(operation.id)
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(foreignOperation))
     expect(await store.refreshStaleCheckouts(repoPath, operation.id)).toBe(false)
-    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
-    expect(store.stateFor(repoPath).checkoutRefreshError).not.toBeNull()
+    expect(useMessagesStore().items.some(message => message.key === `stack:${repoPath}:checkout-refresh:${operation.id}`)).toBe(true)
 
     const foreignStack = { ...stackCheckoutRefreshFixture(operation.id, STALE_CHECKOUT_BRANCHES), stackId: linearStackFixture().id }
     expect(foreignStack.stackId).not.toBe(operation.stackId)
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(foreignStack))
     expect(await store.refreshStaleCheckouts(repoPath, operation.id)).toBe(false)
-    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
   })
 
   it('surfaces a refresh refusal and keeps the refusal that asked for it', async () => {
@@ -1675,11 +1659,7 @@ describe('useStacksStore', () => {
     expect(await store.restoreBackup(repoPath, operationId)).toBe(false)
     expect(await store.refreshStaleCheckouts(repoPath, operationId)).toBe(false)
 
-    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
-    expect(store.stateFor(repoPath).checkoutRefreshError?.refusal).toEqual({
-      kind: 'stack',
-      reason: 'stackCheckoutRefreshNothingStale',
-    })
+    expect(useMessagesStore().items.find(message => message.key === `stack:${repoPath}:checkout-refresh:${operationId}`)?.text).toBe(STACK_REFUSAL_COPY.stackCheckoutRefreshNothingStale)
     expect(isStaleCheckoutRefusal(store.stateFor(repoPath).restoreError)).toBe(true)
   })
 
@@ -1733,8 +1713,7 @@ describe('useStacksStore', () => {
 
     await store.loadRecoveries(repoPath)
 
-    expect(store.stateFor(repoPath).recoveryLoadState).toBe('error')
-    expect(store.stateFor(repoPath).recoveryError?.message).toBe('recovery listing failed')
+    expect(useMessagesStore().items.find(message => message.key === `stack:${repoPath}:recovery`)?.text).toBe('recovery listing failed')
     expect(store.stateFor(repoPath).incompleteOperations).toEqual([])
   })
 

@@ -2,7 +2,7 @@
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { AGENT_CONSOLE_TABS, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
 import type { AgentRunId } from '@/types/generated/bindings'
@@ -22,10 +22,9 @@ const uiPrefix = computed(() => props.context === 'map' ? 'agent-workspace.map' 
 const tab = ref<(typeof AGENT_CONSOLE_TABS)[number]>('output')
 const tabs = computed(() => AGENT_CONSOLE_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COPY.consoleTabs[id], dataUi: `${uiPrefix.value}.console.${id}` })))
 const backgroundTasks = useBackgroundTasksStore()
-watch(tab, value => {
-  if (value === 'commands') backgroundTasks.warn({ kind: 'agentRuns', subject: AGENT_WORKBENCH_COPY.source,
-    identityKey: `${props.runId}:commands` }, AGENT_WORKBENCH_COPY.commandsUnavailable)
-})
+backgroundTasks.observeNotices(() => tab.value, value => value === 'commands'
+  ? [{ kind: 'warning', start: { kind: 'agentRuns', subject: AGENT_WORKBENCH_COPY.source,
+    identityKey: `${props.runId}:commands` }, message: AGENT_WORKBENCH_COPY.commandsUnavailable }] : [])
 const query = ref('')
 const lines = computed(() => {
   if (tab.value === 'commands') return ''

@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcCloneModal from '@/components/organisms/GcCloneModal.vue'
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import { CLONE_MODAL_COPY } from '@/constants/clone'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
-import { REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
+import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_LISTENER_TASK_KEY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
 
@@ -18,8 +20,13 @@ const commands = vi.hoisted(() => ({
   pickCloneDestination: vi.fn(),
 }))
 const openPath = vi.hoisted(() => vi.fn())
+const navigationMode = vi.hoisted(() => ({ actual: false }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
-vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => ({ openPath }) }))
+vi.mock('@/composables/useRepositoryNavigation', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/composables/useRepositoryNavigation')>()
+  return { ...actual, useRepositoryNavigation: () => navigationMode.actual
+    ? actual.useRepositoryNavigation() : { openPath } }
+})
 
 const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
@@ -32,7 +39,7 @@ const ENDPOINT = 'ssh://user@host:22/srv/repo'
 
 enableAutoUnmount(afterEach)
 afterEach(() => { document.body.innerHTML = '' })
-beforeEach(() => { vi.resetAllMocks() })
+beforeEach(() => { vi.resetAllMocks(); navigationMode.actual = false })
 
 function mountModal() {
   const pinia = createPinia()
@@ -177,10 +184,11 @@ describe('GcCloneModal', () => {
     await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
     await wrapper.get('[data-ui="clone-modal.local-browse"]').trigger('click')
     await flushPromises()
-    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe('Folder unavailable')
+    expect(useMessagesStore(pinia).items).toHaveLength(1)
+    expect(useMessagesStore(pinia).items[0]).toMatchObject({ text: 'Folder unavailable', count: 1 })
   })
 
-  it('starts a local clone from valid form input and shows the running stage', async () => {
+  it('starts a local clone from valid form input and tracks its running stage in Background jobs', async () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
     const { wrapper, pinia } = mountModal()
     const instance = wrapper.vm as unknown as { show: () => void }
@@ -265,15 +273,33 @@ describe('GcCloneModal', () => {
     background.unmount()
   })
 
-  it('publishes a Background jobs open failure to the message centre', async () => {
+  it('keeps one repository-store publication for a failed Background jobs open', async () => {
+    navigationMode.actual = true
     const open = mountModal()
-    openPath.mockResolvedValueOnce({ status: 'unavailable', error: { code: 'validation', message: 'gone' } })
+    const background = await finishLocalClone(open)
+    useRecentRepositories(open.pinia).repositories = [{ path: DESTINATION, openedAt: 1, availability: 'missing' }]
+    await background.get('[data-ui="background-tasks.trigger"]').trigger('click')
+    await clickBackgroundCloneOpen()
+    await flushPromises()
+    expect(openPath).not.toHaveBeenCalled()
+    expect(open.wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
+    const published = useMessagesStore(open.pinia).items.filter(item => item.text === REPOSITORY_COPY.unavailableDetail)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    background.unmount()
+  })
+
+  it('records one Background jobs failure when opening a completed clone throws', async () => {
+    const open = mountModal()
+    openPath.mockRejectedValueOnce(new Error('Open failed'))
     const background = await finishLocalClone(open)
     await background.get('[data-ui="background-tasks.trigger"]').trigger('click')
     await clickBackgroundCloneOpen()
     await flushPromises()
-    expect(open.wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
-    expect(useMessagesStore(open.pinia).items.at(-1)?.text).toBe('gone')
+    expect(useBackgroundTasksStore(open.pinia).failures.filter(failure => failure.message === 'Open failed')).toHaveLength(1)
+    const published = useMessagesStore(open.pinia).items.filter(item => item.text === 'Open failed')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     background.unmount()
   })
 
@@ -326,16 +352,37 @@ describe('GcCloneModal', () => {
     const { wrapper, pinia } = mountModal()
     const { useLocalCloneStore } = await import('@/stores/localClone')
     const localClones = useLocalCloneStore(pinia)
-    localClones.listenerError = LOCAL_CLONE_COPY.notificationsUnavailable
+    localClones.reportListenerFailure()
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+    const published = useMessagesStore(pinia).items.filter(item => item.text === LOCAL_CLONE_COPY.notificationsUnavailable)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
     await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
     await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === LOCAL_CLONE_COPY.notificationsUnavailable)).toHaveLength(1)
+  })
+
+  it('keeps a remote listener failure in messages and Background jobs across form resets', async () => {
+    const { wrapper, pinia } = mountModal()
+    const { useRemoteCloneStore } = await import('@/stores/remoteClone')
+    useRemoteCloneStore(pinia).reportListenerFailure()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    const entries = useMessagesStore(pinia).items.filter(item => item.text === REMOTE_CLONE_COPY.notificationsUnavailable)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore(pinia).completed.filter(task =>
+      task.identityKey === REMOTE_CLONE_LISTENER_TASK_KEY && task.outcome === 'failed')).toHaveLength(1)
+    const background = mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [pinia] } })
+    await background.get('[data-ui="background-tasks.trigger"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelectorAll('[data-ui="background-tasks.completed-task"]')).toHaveLength(1)
+    background.unmount()
   })
 
   it('shows the consent-declined failure reason for a refused local clone start', async () => {
@@ -351,7 +398,9 @@ describe('GcCloneModal', () => {
     await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
     await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
     await flushPromises()
-    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe(REMOTE_CLONE_REFUSAL_COPY.consentDeclined)
+    const published = useMessagesStore(pinia).items.filter(item => item.text === REMOTE_CLONE_REFUSAL_COPY.consentDeclined)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('reaches a terminal failed state with mapped failure copy from a local clone progress event', async () => {
@@ -375,6 +424,7 @@ describe('GcCloneModal', () => {
     expect(useMessagesStore(pinia).items).toMatchObject([{ text: LOCAL_CLONE_FAILURE_COPY.destinationConflict, detail: 'already exists' }])
     await wrapper.vm.$nextTick()
     expect(useMessagesStore(pinia).items).toHaveLength(1)
+    expect(useMessagesStore(pinia).items[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
     expect(useBackgroundTasksStore(pinia).failures).toMatchObject([{ message: LOCAL_CLONE_FAILURE_COPY.destinationConflict }])
@@ -493,6 +543,7 @@ describe('GcCloneModal', () => {
     expect(useMessagesStore(pinia).items).toMatchObject([{ text: REMOTE_CLONE_FAILURE_COPY.authenticationRejected, detail: 'bad key' }])
     await wrapper.vm.$nextTick()
     expect(useMessagesStore(pinia).items).toHaveLength(1)
+    expect(useMessagesStore(pinia).items[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
     expect(useBackgroundTasksStore(pinia).failures).toMatchObject([{ message: REMOTE_CLONE_FAILURE_COPY.authenticationRejected }])
   })
@@ -522,7 +573,9 @@ describe('GcCloneModal', () => {
     await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
     await flushPromises()
     await cancelBackgroundClone(pinia)
-    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe('Cancellation was refused')
+    const published = useMessagesStore(pinia).items.filter(item => item.text === 'Cancellation was refused')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(useBackgroundTasksStore(pinia).tasks[0]?.cancelling).toBe(false)
   })
 
@@ -535,7 +588,9 @@ describe('GcCloneModal', () => {
     await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
     await flushPromises()
     await cancelBackgroundClone(pinia)
-    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe('Remote cancellation was refused')
+    const published = useMessagesStore(pinia).items.filter(item => item.text === 'Remote cancellation was refused')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(useBackgroundTasksStore(pinia).tasks[0]?.cancelling).toBe(false)
   })
 

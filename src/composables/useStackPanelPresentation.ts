@@ -8,7 +8,6 @@ import { relativeShort } from '@/composables/useRelativeTime';
 import { declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, resolutionDetailForBranch, resolutionTierForBranch, skippedStackBranches } from '@/composables/useStackPlan';
 import { FOREIGN_STACK_TOOL_LABELS, STACK_ANCHOR_VERDICT_EXPLAINERS, STACK_COPY, STACK_OPERATION_STATE_LABELS } from '@/constants/stacks';
 import { useRepositoryStore } from '@/stores/repository';
-import { useMessagesStore } from '@/stores/messages';
 import { upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks';
 import type { IpcError, Stack, StackBranchSummary, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackOperation, StackResolutionDetail, StackResolutionTier } from '@/types/generated/bindings';
 import type { ComputedRef, Ref } from 'vue';
@@ -30,8 +29,6 @@ interface StackPanelPresentationContext {
   selectedBranch: Ref<string | null>
   presentationMode: Ref<'native' | 'tree' | 'overview'>
   titleDraft: Ref<string>
-  titleRequired: Ref<boolean>
-  renameAttempted: Ref<boolean>
   editingTitle: Ref<boolean>
   importReview: Ref<boolean>
   orderedNodes: ComputedRef<StackNode[]>
@@ -44,7 +41,7 @@ interface StackPanelPresentationContext {
 
 export function useStackPanelPresentation(context: StackPanelPresentationContext) {
   const { props, stacks, repository, state, stack, branchTips, rowSummary, operationBranchNames, expandedOperations,
-    selectedBranch, presentationMode, titleDraft, titleRequired, renameAttempted, editingTitle,
+    selectedBranch, presentationMode, titleDraft, editingTitle,
     importReview, orderedNodes, walkPosition, operation, selectedPause, visibleReconciliationError,
     skippedRows } = context
   const modeOptions = [
@@ -63,21 +60,16 @@ export function useStackPanelPresentation(context: StackPanelPresentationContext
   function beginRename(): void {
     if (stack.value === null) return
     titleDraft.value = stack.value.displayName ?? ''
-    titleRequired.value = false
-    renameAttempted.value = false
     editingTitle.value = true
   }
 
   async function saveStackName(): Promise<void> {
     if (props.repoPath === null || stack.value === null) return
     const displayName = titleDraft.value.trim()
-    titleRequired.value = displayName.length === 0
-    if (titleRequired.value) {
-      useMessagesStore().add({ key: `stack-name:${props.repoPath}:${stack.value.id}`, severity: 'error',
-        source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
+    if (displayName.length === 0) {
+      stacks.reportStackNameRequired(props.repoPath, stack.value.id)
       return
     }
-    renameAttempted.value = true
     if (await stacks.renameStack(props.repoPath, stack.value, displayName)) editingTitle.value = false
   }
 

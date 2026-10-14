@@ -10,7 +10,8 @@ import { useMessagesStore } from '@/stores/messages'
 import type { ProviderSignInStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getProviderOauthAvailability: vi.fn(), cancelProviderSignIn: vi.fn(), openProviderSignInVerification: vi.fn(),
+  getProviderOauthAvailability: vi.fn(), beginProviderSignIn: vi.fn(),
+  cancelProviderSignIn: vi.fn(), openProviderSignInVerification: vi.fn(),
 }))
 const clipboard = vi.hoisted(() => ({ writeText: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -43,6 +44,15 @@ beforeEach(() => {
 })
 
 describe('provider browser connection form', () => {
+  it('publishes a browser sign-in failure once with the full form mounted', async () => {
+    commands.beginProviderSignIn.mockRejectedValue(new Error('Sign-in bridge unavailable'))
+    const { wrapper, start, pinia } = setup()
+    start.mockRestore()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === copy.signInGithub)!.trigger('click')
+    await flushPromises()
+    expect(useMessagesStore(pinia).items.filter(item => item.key === 'provider-account:sign-in')).toHaveLength(1)
+  })
   it('defaults to browser actions with manual credentials collapsed and scopes explicit', async () => {
     const { wrapper, start } = setup()
     await flushPromises()

@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
-import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
+import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { PROVIDER_COPY } from '@/constants/providers'
+import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -105,9 +105,8 @@ describe('GcPullRequestsView', () => {
     }] }))
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
-    const restoreKey = `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`
-    expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(true)
-    expect(useToastStore().items.some(item => item.key === restoreKey)).toBe(true)
+    const restoreKey = `provider-account:${account.connectionId}`
+    expect(useMessagesStore().items.filter(item => item.key === restoreKey)).toHaveLength(1)
 
     wrapper.unmount()
 
@@ -115,7 +114,6 @@ describe('GcPullRequestsView', () => {
     await flushPromises()
 
     expect(useMessagesStore().items.some(item => item.key === restoreKey)).toBe(false)
-    expect(useToastStore().items.some(item => item.key === restoreKey)).toBe(false)
   })
 
   it('shows one keychain state in the inbox and retries saved accounts from its action', async () => {
@@ -304,24 +302,19 @@ describe('GcPullRequestsView', () => {
     expect(scrollers.at(0)?.attributes('data-ui')).toBe('pr-inbox.scroll')
   })
 
-  it('toasts provider account failures with mapped copy and the backend diagnostic in details', async () => {
+  it('keeps provider account failures in the message centre after the full view mounts', async () => {
     const details = 'credential profile could not be restored'
     mockCommands.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: details } })
     const wrapper = mount(GcPullRequestsView)
     await flushPromises()
 
     expect(wrapper.find('.provider-error').exists()).toBe(false)
-    expect(useToastStore().items).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        key: PULL_REQUEST_ERROR_TOAST_KEYS.providerAccounts,
-        kind: 'error',
-        message: PULL_REQUEST_ERROR_COPY.providerAccounts,
-        details,
-      }),
-    ]))
+    expect(useMessagesStore().items.filter(item => item.key === PROVIDER_ACCOUNT_LOAD_TOAST_KEY)).toMatchObject([
+      { severity: 'error', text: PROVIDER_COPY.operationFailed, detail: details },
+    ])
   })
 
-  it('toasts each credential restoration failure and keeps its diagnostic out of the page', async () => {
+  it('publishes each credential restoration failure once and keeps its diagnostic out of the page', async () => {
     const details = 'credential keychain entry is unavailable'
     const secondDetails = 'stored token was rejected'
     const secondConnectionId = 'gitlab|https://gitlab.com:443/api/v4|2'
@@ -338,22 +331,11 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.text()).not.toContain(PROVIDER_COPY.accountRestoreFailed)
     expect(wrapper.text()).not.toContain(details)
     expect(wrapper.text()).not.toContain(secondDetails)
-    const restoreToasts = useToastStore().items.filter((toast) =>
-      toast.key.startsWith(`${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:`))
-    expect(restoreToasts).toHaveLength(2)
-    expect(restoreToasts).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`,
-        kind: 'error',
-        message: PULL_REQUEST_ERROR_COPY.providerAccountRestore,
-        details,
-      }),
-      expect.objectContaining({
-        key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${secondConnectionId}`,
-        kind: 'error',
-        message: PULL_REQUEST_ERROR_COPY.providerAccountRestore,
-        details: secondDetails,
-      }),
+    const failures = useMessagesStore().items.filter(item => item.key.startsWith('provider-account:'))
+    expect(failures).toHaveLength(2)
+    expect(failures).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: `provider-account:${account.connectionId}`, detail: details }),
+      expect.objectContaining({ key: `provider-account:${secondConnectionId}`, detail: secondDetails }),
     ]))
   })
 

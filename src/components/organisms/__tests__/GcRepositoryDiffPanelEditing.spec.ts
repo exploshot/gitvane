@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
-import { draftKey, readDraft, resetWorkingFileDrafts } from '@/stores/workingFileDrafts'
+import { discardDraft, draftKey, readDraft, resetWorkingFileDrafts, useWorkingFileDraftsStore, writeDraft } from '@/stores/workingFileDrafts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
-const { getDiffContext, readWorkingFile } = vi.hoisted(() => ({ getDiffContext: vi.fn(), readWorkingFile: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext, readWorkingFile } }))
+const { getDiffContext, readWorkingFile, saveWorkingFile } = vi.hoisted(() => ({
+  getDiffContext: vi.fn(), readWorkingFile: vi.fn(), saveWorkingFile: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext, readWorkingFile, saveWorkingFile } }))
 enableAutoUnmount(afterEach)
 
 const ORIGINAL = 'line1\nline2\n'
@@ -47,6 +50,7 @@ beforeEach(() => {
   resetWorkingFileDrafts()
   getDiffContext.mockReset()
   readWorkingFile.mockReset()
+  saveWorkingFile.mockReset()
   readWorkingFile.mockResolvedValue(reply())
 })
 
@@ -55,6 +59,18 @@ function panel(overrides: Record<string, unknown> = {}) {
   save.mockResolvedValue(null)
   const wrapper = mount(GcRepositoryDiffPanel, { props: { ...base, editable: true, save, ...overrides } })
   return { wrapper, save }
+}
+
+function panelWithStoreSave() {
+  const store = useRepositoryStore()
+  store.repoPath = base.repoPath
+  store.loadState = 'ready'
+  store.diffLoadState = 'ready'
+  store.diffFiles = structuredClone([diffFile])
+  return { wrapper: mount(GcRepositoryDiffPanel, { props: {
+    ...base, editable: true,
+    save: (path: string, content: string, version: WorkingFileVersion) => store.saveWorkingFile(path, content, version),
+  } }), store }
 }
 
 async function openEditor(wrapper: ReturnType<typeof panel>['wrapper']) {
@@ -88,17 +104,34 @@ describe('working file editing in the diff panel', () => {
     const tasks = useBackgroundTasksStore()
     const fail = vi.spyOn(tasks, 'fail')
     const settle = vi.spyOn(tasks, 'settle')
+    const read = vi.spyOn(useWorkingFileDraftsStore(), 'read')
     const { wrapper } = panel()
     await wrapper.get(EDIT).trigger('click')
     const taskId = tasks.tasks.find(task => task.subject === SOURCE_EDIT_COPY.loading)?.id
     expect(taskId).toBeDefined()
     finish({ status: 'error', error: { code: 'git', message: 'File unavailable' } })
     await flushPromises()
-    expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null, true, undefined)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(readWorkingFile).toHaveBeenCalledWith(base.repoPath, base.path)
+    expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null, false, undefined)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'File unavailable')).toBe(true)
     expect(wrapper.find(ERROR).exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === 'File unavailable')).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe('File unavailable')
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+  })
+
+  it('publishes one message for each repeated editor read failure', async () => {
+    readWorkingFile.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'File unavailable' } })
+    const { wrapper } = panel()
+    await openEditor(wrapper)
+    await wrapper.get(CANCEL).trigger('click')
+    await openEditor(wrapper)
+
+    expect(readWorkingFile).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(2)
   })
 
   it('marks a non-editable comparison read-only and offers no edit action', () => {
@@ -137,9 +170,13 @@ describe('working file editing in the diff panel', () => {
     await openEditor(wrapper)
     await wrapper.get(INPUT).setValue(EDITED)
     await wrapper.get(INPUT).setValue('é'.repeat(SOURCE_EDIT.maximumBytes / 2 + 1))
+    await wrapper.get(INPUT).setValue(EDITED)
+    await wrapper.get(INPUT).setValue('é'.repeat(SOURCE_EDIT.maximumBytes / 2 + 1))
 
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
-    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.tooLarge)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === SOURCE_EDIT_COPY.tooLarge)).toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === SOURCE_EDIT_COPY.tooLarge)?.count).toBe(2)
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(readDraft(draftKey('/repo', 'after.ts'))?.content).toBe(EDITED)
 
     await wrapper.setProps({ path: 'another.ts' })
@@ -147,8 +184,8 @@ describe('working file editing in the diff panel', () => {
   })
 
   it('keeps the draft visible and names the stale reason when the save is refused', async () => {
-    const { wrapper, save } = panel()
-    save.mockResolvedValue(STALE)
+    saveWorkingFile.mockResolvedValue({ status: 'error', error: STALE })
+    const { wrapper } = panelWithStoreSave()
     expect(wrapper.find(RELOAD).exists()).toBe(false)
     await openEditor(wrapper)
     await wrapper.get(INPUT).setValue(EDITED)
@@ -156,10 +193,71 @@ describe('working file editing in the diff panel', () => {
     await flushPromises()
 
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
-    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.stale)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === STALE.message && item.count === 1)).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(wrapper.get(SAVE).attributes('disabled')).toBeUndefined()
     expect(wrapper.get(RELOAD).text()).toBe(SOURCE_EDIT_COPY.reload)
     expect(wrapper.get(RELOAD).attributes('title')).toBe(SOURCE_EDIT_COPY.reloadReason)
+  })
+
+  it('publishes a thrown save failure exactly once from the repository action', async () => {
+    saveWorkingFile.mockRejectedValue(new Error('save failed'))
+    const { wrapper } = panelWithStoreSave()
+    await openEditor(wrapper)
+    await wrapper.get(INPUT).setValue(EDITED)
+    await wrapper.get(SAVE).trigger('click')
+    await flushPromises()
+
+    expect(useMessagesStore().items.filter(item => item.text === 'save failed' && item.count === 1)).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+  })
+
+  it('publishes each repeated returned save failure once', async () => {
+    saveWorkingFile.mockResolvedValue({ status: 'error', error: STALE })
+    const { wrapper } = panelWithStoreSave()
+    await openEditor(wrapper)
+    await wrapper.get(INPUT).setValue(EDITED)
+    await wrapper.get(SAVE).trigger('click')
+    await flushPromises()
+    await wrapper.get(SAVE).trigger('click')
+    await flushPromises()
+
+    expect(saveWorkingFile).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(2)
+  })
+
+  it('publishes only the save failure when retaining its draft also fails', async () => {
+    saveWorkingFile.mockResolvedValue({ status: 'error', error: STALE })
+    const { wrapper } = panelWithStoreSave()
+    await openEditor(wrapper)
+    await wrapper.get(INPUT).setValue(EDITED)
+    discardDraft(draftKey(base.repoPath, base.path))
+    for (let index = 0; index < SOURCE_EDIT.maximumDrafts; index += 1) {
+      expect(writeDraft(draftKey(base.repoPath, `occupied-${index}.ts`), {
+        content: EDITED, original: ORIGINAL, version: VERSION,
+      })).toBe(true)
+    }
+    await wrapper.get(SAVE).trigger('click')
+    await flushPromises()
+
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe(STALE.message)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+  })
+
+  it('publishes an editor error after a failed save when editing resumes', async () => {
+    saveWorkingFile.mockRejectedValue(new Error('save failed'))
+    const { wrapper } = panelWithStoreSave()
+    await openEditor(wrapper)
+    await wrapper.get(INPUT).setValue(EDITED)
+    await wrapper.get(SAVE).trigger('click')
+    await flushPromises()
+    await wrapper.get(INPUT).setValue('é'.repeat(SOURCE_EDIT.maximumBytes / 2 + 1))
+
+    expect(useMessagesStore().items.filter(item => item.text === 'save failed')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.text === SOURCE_EDIT_COPY.tooLarge)).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(2)
   })
 
   it.each([
@@ -180,22 +278,22 @@ describe('working file editing in the diff panel', () => {
   })
 
   it('retains the editor and stale error while the same working comparison refreshes', async () => {
-    const { wrapper, save } = panel()
-    save.mockResolvedValue(STALE)
+    saveWorkingFile.mockResolvedValue({ status: 'error', error: STALE })
+    const { wrapper } = panelWithStoreSave()
     await openEditor(wrapper)
     await wrapper.get(INPUT).setValue(EDITED)
     await wrapper.get(SAVE).trigger('click')
     await flushPromises()
     await wrapper.setProps({ editPending: true })
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
-    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.stale)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === STALE.message)).toBe(true)
     expect(wrapper.get(SAVE).attributes('disabled')).toBeDefined()
     expect(wrapper.get(RELOAD).attributes('disabled')).toBeDefined()
     await wrapper.setProps({ editPending: false })
-    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.stale)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === STALE.message)).toBe(true)
     expect(wrapper.get(SAVE).attributes('disabled')).toBeUndefined()
     expect(readWorkingFile).toHaveBeenCalledTimes(1)
-    expect(save).toHaveBeenCalledTimes(1)
+    expect(saveWorkingFile).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the caret at an edit inside a CRLF file', async () => {
@@ -216,8 +314,8 @@ describe('working file editing in the diff panel', () => {
   })
 
   it('keeps the authored text after a stale save, a navigation and a reopen against newer disk content', async () => {
-    const { wrapper, save } = panel()
-    save.mockResolvedValue(STALE)
+    saveWorkingFile.mockResolvedValue({ status: 'error', error: STALE })
+    const { wrapper } = panelWithStoreSave()
     await openEditor(wrapper)
     await wrapper.get(INPUT).setValue(EDITED)
     await wrapper.get(SAVE).trigger('click')
@@ -230,14 +328,14 @@ describe('working file editing in the diff panel', () => {
     await openEditor(wrapper)
 
     expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
-    expect(useMessagesStore().items.some(item => item.text === SOURCE_EDIT_COPY.stale)).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === STALE.message)).toBe(true)
     expect(wrapper.find(RELOAD).exists()).toBe(true)
     expect(readDraft(draftKey('/repo', 'after.ts'))?.content).toBe(EDITED)
   })
 
   it('replaces the draft with the file on disk only when reload is pressed', async () => {
-    const { wrapper, save } = panel()
-    save.mockResolvedValue(STALE)
+    saveWorkingFile.mockResolvedValue({ status: 'error', error: STALE })
+    const { wrapper } = panelWithStoreSave()
     await openEditor(wrapper)
     await wrapper.get(INPUT).setValue(EDITED)
     await wrapper.get(SAVE).trigger('click')

@@ -10,7 +10,7 @@ import { ref } from 'vue'
 
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
-import { DESTRUCTIVE_CONFIRMATION_COPY, LOCAL_DELETE_COPY, MAINLINE_PICKER_MINIMUM } from '@/constants/destructiveConfirmation'
+import { DESTRUCTIVE_CONFIRMATION_COPY, DESTRUCTIVE_CONFIRMATION_FAILURE_KEY, LOCAL_DELETE_COPY, MAINLINE_PICKER_MINIMUM } from '@/constants/destructiveConfirmation'
 import type { ConfirmationOperation, DestructiveConfirmationFailure, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { DestructiveOperation, IpcError, OperationConsequence, Result } from '@/types/generated/bindings'
 import { childCommit, commitSha, parentSha, rootCommit } from './repositoryFixtures'
@@ -195,7 +195,7 @@ describe('GcDestructiveConfirmation', () => {
     expect(wrapper.emitted('cancel')).toHaveLength(1)
   })
 
-  it('says the consequence list was capped and surfaces a refusal message', () => {
+  it('says the consequence list was capped without publishing an error prop', () => {
     const wrapper = mountConfirmation(OPERATIONS.resetHard, {
       consequence: makeConsequence(OPERATIONS.resetHard, { discardedCommits: [childCommit], truncated: true }),
       error: { code: 'reset_refused', message: 'the branch moved' },
@@ -203,7 +203,7 @@ describe('GcDestructiveConfirmation', () => {
     expect(wrapper.find('[data-ui="destructive-confirmation.truncated"]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.truncated)).toBe(true)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === 'the branch moved')).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === 'the branch moved')).toBe(false)
 
     const complete = mountConfirmation(OPERATIONS.resetHard, { consequence: CONSEQUENCES.resetHard })
     expect(complete.find('[data-ui="destructive-confirmation.truncated"]').exists()).toBe(false)
@@ -311,6 +311,10 @@ describe('useDestructiveConfirmation', () => {
     expect(confirmation.state.value?.error).toEqual(refusal)
     expect(confirmation.state.value?.consequence).toBeNull()
     expect(confirmation.state.value?.pending).toBe(false)
+    const entries = useMessagesStore().items.filter(item => item.text === refusal.message)
+    expect(previewDestructiveOperation.mock.calls.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
   })
 
   it('keeps the modal open and shows the failure when the mutation is refused', async () => {
@@ -324,6 +328,27 @@ describe('useDestructiveConfirmation', () => {
     expect(confirmation.state.value?.error).toEqual({ code: 'history_edit_refused', message: 'the branch moved' })
     expect(confirmation.state.value?.pending).toBe(false)
     expect(confirmation.state.value?.consequence).toEqual(CONSEQUENCES.dropCommit)
+    const entries = useMessagesStore().items.filter(item => item.text === 'the branch moved')
+    expect(previewDestructiveOperation.mock.calls.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+  })
+
+  it('publishes one failure from a handler that did not report it', async () => {
+    const message = 'The mutation failed before publication'
+    previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: CONSEQUENCES.dropCommit })
+    const confirmation = useDestructiveConfirmation(ref(REPO_PATH))
+    confirmation.onConfirmed(() => Promise.reject(new Error(message)))
+
+    confirmation.request(OPERATIONS.dropCommit)
+    await flushPromises()
+    await confirmation.confirm()
+
+    expect(confirmation.state.value?.error?.message).toBe(message)
+    const failures = useMessagesStore().items.filter(item => item.severity === 'error')
+    expect(failures.length).toBeGreaterThan(0)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ key: `${DESTRUCTIVE_CONFIRMATION_FAILURE_KEY}:dropCommit:ipc`, text: message, count: 1 })
   })
 
   it('does not trust a published marker on an external refusal', async () => {

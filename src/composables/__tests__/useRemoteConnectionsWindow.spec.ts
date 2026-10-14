@@ -8,8 +8,12 @@ import { REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { REMOTE_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
+import { REMOTE_CONNECT_COPY, REMOTE_REPOSITORY_LISTENER_TASK_KEY } from '@/constants/remoteConnect'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
+import { REMOTE_CLONE_COPY, REMOTE_CLONE_LISTENER_TASK_KEY } from '@/constants/remoteClone'
 
 vi.mock('@/composables/useRemoteWorkerOutput', () => ({ useRemoteWorkerOutput: vi.fn() }))
 
@@ -41,7 +45,7 @@ function setup() {
   const store = useRemoteConnectionsStore(pinia)
   const clones = useRemoteCloneStore(pinia)
   wrapper = mount(defineComponent({ setup() { useRemoteConnectionsWindow(); return () => null } }), { global: { plugins: [pinia] } })
-  return { store, clones }
+  return { store, clones, pinia }
 }
 
 function seedCloneJob(clones: ReturnType<typeof useRemoteCloneStore>): void {
@@ -128,6 +132,42 @@ describe('useRemoteConnectionsWindow', () => {
     expect(job?.status).toBe('running')
     expect(job?.stage).toBe('counting')
     expect(job?.completedUnits).toBe(5)
+  })
+
+  it('publishes a clone listener failure once and records the failed Background job', async () => {
+    mocks.listen.mockImplementation((name, handler) => {
+      callbacks.set(name, handler)
+      return name === REMOTE_CLONE_PROGRESS_EVENT
+        ? Promise.reject(new Error('listener unavailable')) : Promise.resolve(mocks.unlisten)
+    })
+    const { pinia } = setup()
+    await flushPromises()
+    const messages = useMessagesStore(pinia).items.filter(item => item.text === REMOTE_CLONE_COPY.notificationsUnavailable)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(1)
+    const tasks = useBackgroundTasksStore(pinia)
+    expect(tasks.completed.filter(item => item.identityKey === REMOTE_CLONE_LISTENER_TASK_KEY && item.outcome === 'failed')).toHaveLength(1)
+    const failed = tasks.failures.filter(item => item.identityKey === REMOTE_CLONE_LISTENER_TASK_KEY)
+    expect(failed).toHaveLength(1)
+    expect(failed[0]?.message).toBe(REMOTE_CLONE_COPY.notificationsUnavailable)
+  })
+
+  it('publishes a repository listener failure once and records the failed Background job', async () => {
+    mocks.listen.mockImplementation((name, handler) => {
+      callbacks.set(name, handler)
+      return name === REMOTE_EVENT_NAME
+        ? Promise.reject(new Error('listener unavailable')) : Promise.resolve(mocks.unlisten)
+    })
+    const { pinia } = setup()
+    await flushPromises()
+    const messages = useMessagesStore(pinia).items.filter(item => item.text === REMOTE_CONNECT_COPY.notificationsUnavailable)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(1)
+    const tasks = useBackgroundTasksStore(pinia)
+    const failures = tasks.failures.filter(item => item.identityKey === REMOTE_REPOSITORY_LISTENER_TASK_KEY)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.message).toBe(REMOTE_CONNECT_COPY.notificationsUnavailable)
+    expect(tasks.completed.filter(item => item.identityKey === REMOTE_REPOSITORY_LISTENER_TASK_KEY && item.outcome === 'failed')).toHaveLength(1)
   })
 
   it('applies a terminal clone frame from daemon protocol version 17', async () => {

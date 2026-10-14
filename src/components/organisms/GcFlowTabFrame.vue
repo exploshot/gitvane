@@ -20,7 +20,7 @@ function toggleInspector(): void { inspectorOpenByTab.value[tab.value] = !inspec
     </GcToolbar>
     <div class="flow-tab-body">
       <main class="flow-tab-main"><slot name="main" /></main>
-      <aside v-if="inspector" class="flow-tab-inspector" :class="{ collapsed: !inspectorOpen }"><header class="flow-tab-inspector-header"><GcSectionHeader v-if="inspectorOpen" variant="panel" as="h3" :title="title" /><div class="flow-tab-inspector-actions"><slot v-if="inspectorOpen" name="inspector-actions" /><GcIconButton :label="inspectorOpen ? FLOW_COPY.collapseInspector : FLOW_COPY.expandInspector" :icon="inspectorOpen ? 'panelRightClose' : 'panelRightOpen'" :aria-expanded="inspectorOpen" data-ui="flow.inspector-toggle" @click="toggleInspector" /></div></header><div v-if="inspectorOpen" class="flow-tab-inspector-content"><slot name="inspector" /></div></aside>
+      <aside v-if="inspector" class="flow-tab-inspector" :class="{ collapsed: !inspectorOpen }"><header class="flow-tab-inspector-header"><GcSectionHeader v-if="inspectorOpen" variant="panel" as="h3" :title="title" /><div class="flow-tab-inspector-actions"><slot v-if="inspectorOpen" name="inspector-actions" /><GcIconButton :label="inspectorOpen ? FLOW_COPY.collapseInspector : FLOW_COPY.expandInspector" :icon="inspectorOpen ? 'panelRightClose' : 'panelRightOpen'" :aria-expanded="inspectorOpen" data-ui="flow.inspector-toggle" @click="toggleInspector" @keydown.enter.prevent="toggleInspector" @keydown.space.prevent="toggleInspector" /></div></header><div v-if="inspectorOpen" class="flow-tab-inspector-content"><slot name="inspector" /></div></aside>
     </div>
   </section>
 </template>

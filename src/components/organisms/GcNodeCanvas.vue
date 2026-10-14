@@ -19,6 +19,7 @@ import { canvasPixelRatio, interfaceCoordinateScale } from '@/composables/interf
 import type { CanvasFitInsets, CanvasRect } from '@/composables/useCanvasViewport'
 import { CANVAS_ARROW, CANVAS_KEYBOARD, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { FLOW_CANVAS, FLOW_COPY, FLOW_GROUPS, FLOW_NODE_TYPES } from '@/constants/flows'
+import { MAX_UI_FONT_SIZE_PX } from '@/constants/settings'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 import { flowEntryNode, flowNodeHeight, flowPortOffset, flowRoutePath, routeFlow } from '@/composables/flowLayout'
 import type { FlowLabel } from '@/composables/flowLayout'
@@ -91,14 +92,7 @@ const routed = computed(() => routeFlow({ nodes: props.graph.nodes.map(node => (
 const routes = computed(() => new Map(routed.value.routes.map(route => [route.id, route])))
 const sceneWidth = computed(() => routed.value.width)
 const sceneHeight = computed(() => routed.value.height)
-const fitBounds = computed(() => {
-  if (props.graph.nodes.length === 0) return routed.value.bounds
-  const left = Math.min(...props.graph.nodes.map(node => position(node).x))
-  const top = Math.min(...props.graph.nodes.map(node => position(node).y))
-  const right = Math.max(...props.graph.nodes.map(node => position(node).x + FLOW_CANVAS.nodeWidth))
-  const bottom = Math.max(...props.graph.nodes.map(node => position(node).y + flowNodeHeight(node)))
-  return { left, top, width: right - left, height: bottom - top }
-})
+const fitBounds = computed(() => routed.value.bounds)
 function fitInsets(): CanvasFitInsets {
   const padding = FLOW_CANVAS.fitPadding
   const minimap = minimapOpen.value ? CANVAS_OVERLAY_INSET : 0
@@ -130,6 +124,8 @@ const canvasViewport = useCanvasViewport(() => ({ width: sceneWidth.value, heigh
   event => props.mode === 'view' || event.altKey, FLOW_CANVAS.minZoom, fitInsets,
   () => fitBounds.value, () => canvasViewport.interactionRevision.value === fittedRevision,
   () => { const entry = flowEntryNode(props.graph); return entry === undefined ? undefined : position(entry).x })
+const portLabelsFit = computed(() => FLOW_CANVAS.nodeOutputPitch * canvasViewport.zoom.value
+  >= Math.max(FLOW_CANVAS.minPortLabelSize, MAX_UI_FONT_SIZE_PX * canvasViewport.zoom.value))
 const stageOffset = computed(() => {
   const ratio = canvasPixelRatio()
   return {
@@ -410,11 +406,11 @@ function keydown(event: KeyboardEvent): void {
   }
 }
 
-function fit(): void {
+function fit(collapseInspector = false): void {
   const host = canvasViewport.hostSize.value
   if (host.width <= 0 || host.height <= 0) return
   const naturalZoom = calculateCanvasFit(fitBounds.value, host, fitInsets()).zoom
-  if (naturalZoom < FLOW_CANVAS.minZoom && props.inspectorOpen) {
+  if (collapseInspector && naturalZoom < FLOW_CANVAS.minZoom && props.inspectorOpen) {
     emit('collapseInspector')
     return
   }
@@ -450,7 +446,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
     @dragover.prevent
     @drop="dropType"
   >
-    <div class="node-canvas-stage" :style="{ transform: `translate(${stageOffset.x}px, ${stageOffset.y}px) scale(${canvasViewport.zoom.value})`, width: `${sceneWidth}px`, height: `${sceneHeight}px` }">
+    <div class="node-canvas-stage" :style="{ transform: `translate(${stageOffset.x}px, ${stageOffset.y}px) scale(${canvasViewport.zoom.value})`, width: `${sceneWidth}px`, height: `${sceneHeight}px`, '--flow-port-label-min-font-size': `${FLOW_CANVAS.minPortLabelSize / canvasViewport.zoom.value}px` }">
       <svg class="node-canvas-wires" :width="sceneWidth" :height="sceneHeight" @pointerdown="startBackground">
         <defs><marker id="flow-canvas-arrow" :viewBox="CANVAS_ARROW.viewBox" :refX="CANVAS_ARROW.refX" :refY="CANVAS_ARROW.refY" :markerWidth="CANVAS_ARROW.size" :markerHeight="CANVAS_ARROW.size" orient="auto-start-reverse"><path :d="CANVAS_ARROW.path" class="node-canvas-arrow" /></marker></defs>
         <template v-for="edge in graph.edges" :key="edge.id">
@@ -514,10 +510,12 @@ function centerFromMinimap(point: { x: number; y: number }): void {
             @dragover.prevent
             @drop="dropOnPort($event, node.id, output.id)"
             @click.stop="openCreator(node.id, output.id)"
-          ><span>{{ output.label }}</span></GcCanvasPort>
+          ><span v-if="node.outputs.length < 2 || portLabelsFit">{{ output.label }}</span></GcCanvasPort>
         </template>
-        <span v-for="(output, index) in mode === 'view' ? node.outputs : []" :key="output.id"
-          class="node-canvas-output-label" :style="{ top: `${flowNodeHeight(node) / 2 + flowPortOffset(node, index)}px` }">{{ output.label }}</span>
+        <template v-if="mode === 'view' && (node.outputs.length < 2 || portLabelsFit)">
+          <span v-for="(output, index) in node.outputs" :key="output.id"
+            class="node-canvas-output-label" :style="{ top: `${flowNodeHeight(node) / 2 + flowPortOffset(node, index)}px` }">{{ output.label }}</span>
+        </template>
       </article>
       <GcCanvasEdgeLabel v-for="edge in graph.edges.filter(item => edgeLabel(item.id) !== undefined)" :key="edge.id"
         :text="edge.label" :x="edgeLabel(edge.id)!.x" :y="edgeLabel(edge.id)!.y"
@@ -540,7 +538,7 @@ function centerFromMinimap(point: { x: number; y: number }): void {
       :add-node="mode === 'edit'" :add-node-label="FLOW_COPY.creator"
       :auto-layout="mode === 'edit'" :auto-layout-label="FLOW_COPY.autoLayout"
       :minimap="graph.nodes.length > 0" :minimap-open="minimapOpen"
-      @zoom-out="changeZoom(-1)" @zoom-in="changeZoom(1)" @fit="fit" @layout="emit('layout')" @add-node="openCreator()" @toggle-minimap="toggleMinimap" />
+      @zoom-out="changeZoom(-1)" @zoom-in="changeZoom(1)" @fit="fit(true)" @layout="emit('layout')" @add-node="openCreator()" @toggle-minimap="toggleMinimap" />
     <GcCanvasMinimap v-if="minimapOpen" class="node-canvas-minimap"
       :nodes="minimapNodes" :content-width="sceneWidth" :content-height="sceneHeight"
       :visible-rect="canvasViewport.visibleRect.value" @center="centerFromMinimap" />
@@ -584,8 +582,9 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 .node-canvas-port { position: absolute; top: 50%; display: grid; place-items: center; width: var(--flow-port-size); height: var(--flow-port-size); border: var(--gc-size-2) solid var(--gc-ac); border-radius: 50%; background: var(--gc-elev); transform: translateY(-50%); }
 .node-canvas-port.input { left: calc(-1 * var(--flow-port-size) / 2); }
 .node-canvas-port.output { right: calc(-1 * var(--flow-port-size) / 2); }
-.node-canvas-port.output span { position: absolute; right: calc(100% + var(--gc-size-8)); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: nowrap; }
-.node-canvas-output-label { position: absolute; right: var(--gc-size-12); transform: translateY(-50%); padding: var(--gc-size-2) var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx2); font-size: var(--gc-size-11); white-space: nowrap; pointer-events: none; }
+.node-canvas-port.output span, .node-canvas-output-label { position: absolute; padding: 0 var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx); font-size: max(var(--gc-ui-font-size), var(--flow-port-label-min-font-size)); line-height: 1; white-space: nowrap; }
+.node-canvas-port.output span { right: calc(100% + var(--gc-size-8)); background: var(--gc-elev); }
+.node-canvas-output-label { right: var(--gc-size-12); transform: translateY(-50%); pointer-events: none; }
 .node-canvas-minimap { position: absolute; right: var(--gc-size-12); bottom: var(--gc-size-12); z-index: 2; }
 .node-canvas-tools { position: absolute; left: var(--gc-size-12); bottom: var(--gc-size-12); }
 .node-canvas-creator { width: var(--gc-size-260); max-height: calc(100vh - 2 * var(--gc-size-12)); overflow: auto; padding: var(--gc-size-12); }

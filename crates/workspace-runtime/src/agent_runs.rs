@@ -2977,7 +2977,7 @@ impl RunServices {
         let plan = match head.as_deref() {
             Some(head) => runtime_environment_plan(
                 worktree_path,
-                &head,
+                head,
                 &prepared.run.repository_id,
                 &crate::app_data::app_data_dir()?,
             )?,

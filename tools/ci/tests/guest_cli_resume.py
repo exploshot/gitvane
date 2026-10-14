@@ -55,6 +55,7 @@ def check_guest_cli_resume(test_case):
         '#define MAX_PROCESS_CAP 4096',
         '#define PROCESS_CAP_OFFSET 17',
         '#define PREVIEW_FLAG_OFFSET 19',
+        section(source, '#define WORKSPACE_PREVIEW', '#define PREVIEW_ROOT'),
         '#define MAX_RESUME_SESSION_BYTES 256',
         '#define RESUME_ARGUMENTS 2',
         '#define MAX_OUTPUT_UPDATES 256',

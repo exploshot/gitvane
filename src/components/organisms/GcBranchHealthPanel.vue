@@ -6,7 +6,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { computed, ref, watch } from 'vue'
 
-import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_COPY as copy, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -20,6 +20,7 @@ import type { StatusTone } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { commands } from '@/api/ipcCommands'
 import type { BranchHealthRow, BranchHygieneEntry, BranchHygieneReport } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
@@ -38,10 +39,21 @@ const staleAfterDays = ref(DEFAULT_STALE_AFTER_DAYS)
 const staleDraft = ref(String(DEFAULT_STALE_AFTER_DAYS))
 const report = ref<BranchHygieneReport | null>(null)
 const state = ref<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
+const classificationFailure = ref<string | null>(null)
+const requestKey = ref<string | null>(null)
 const selected = ref(new Set<string>())
 const confirming = ref(false)
 const deleting = ref(false)
 let requestId = 0
+
+useBackgroundStatusTask({ kind: 'component-progress',
+  status: () => {
+    const currentKey = JSON.stringify([props.repoPath, baseRef.value, staleAfterDays.value])
+    const current = props.active && requestKey.value === currentKey && state.value === 'loading'
+    return { state: current, error: classificationFailure.value,
+      cancelled: !props.active || requestKey.value !== currentKey }
+  }, repoPath: () => props.repoPath, subject: () => copy.heading,
+  identityKey: () => JSON.stringify([baseRef.value, staleAfterDays.value]) })
 
 const entries = computed(() => new Map(report.value?.entries.map(entry => [entry.branchName, entry]) ?? []))
 const rows = computed(() => report.value?.health?.rows ?? [])
@@ -118,6 +130,7 @@ async function load(): Promise<void> {
   selected.value = new Set()
   confirming.value = false
   report.value = null
+  classificationFailure.value = null
   const path = props.repoPath
   const base = baseRef.value
   const days = staleAfterDays.value
@@ -126,13 +139,13 @@ async function load(): Promise<void> {
     state.value = 'unavailable'
     return
   }
+  requestKey.value = JSON.stringify([path, base, days])
   state.value = 'loading'
   try {
     const result = await commands.classifyBranchHygiene(path, base, days)
     if (id !== requestId) return
     if (result.status === 'error' || result.data.health === null || result.data.health === undefined) {
-      backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path, subject: copy.heading,
-        identityKey: base }, result.status === 'error' ? result.error.message : copy.unavailable, null)
+      classificationFailure.value = result.status === 'error' ? result.error.message : copy.unavailable
       state.value = 'unavailable'
       return
     }
@@ -140,8 +153,7 @@ async function load(): Promise<void> {
     state.value = 'ready'
   } catch (reason) {
     if (id !== requestId) return
-    backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: path, subject: copy.heading,
-      identityKey: base }, errorMessage(reason, copy.unavailable), null)
+    classificationFailure.value = errorMessage(reason, copy.unavailable)
     state.value = 'unavailable'
   }
 }
@@ -211,10 +223,7 @@ async function deleteSelected(): Promise<void> {
         </template>
       </GcToolbar>
     </header>
-    <div v-if="state === 'loading'" role="status" :aria-label="copy.loading" class="branch-health-skeleton">
-      <div v-for="index in BRANCH_HEALTH_SKELETON_ROWS" :key="index" class="branch-health-skeleton-row"><span /><span /><span /><span /></div>
-    </div>
-    <div v-else-if="state === 'unavailable'" />
+    <div v-if="state === 'unavailable'" />
     <template v-else-if="state === 'ready'">
       <GcSurface variant="island" class="overflow-hidden" data-ui="branch-health.queue">
         <div class="flex flex-wrap items-center gap-gc-8 border-b border-bd2 px-gc-16 py-gc-12">
@@ -272,7 +281,4 @@ async function deleteSelected(): Promise<void> {
 .branch-health-row:not(.branch-health-head):hover { background: var(--gc-elev); }
 .branch-health-head { color: var(--gc-tx3); background: var(--gc-panel); font-size: var(--gc-size-11); }
 .branch-health-row button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.branch-health-skeleton { display: grid; gap: var(--gc-size-1); overflow: hidden; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); }
-.branch-health-skeleton-row { display: grid; grid-template-columns: 2fr 1fr repeat(2, var(--gc-size-56)); gap: var(--gc-size-16); align-items: center; min-height: var(--gc-size-36); padding: 0 var(--gc-size-14); background: var(--gc-panel); }
-.branch-health-skeleton-row span { height: var(--gc-size-10); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
 </style>

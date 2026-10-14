@@ -274,5 +274,6 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
 </template>
 
 <style scoped>
-.workspace-tab-strip { scrollbar-width: thin; scrollbar-color: var(--gc-bd2) transparent; }
+.scrollbar-hidden { scrollbar-width: none; }
+.scrollbar-hidden::-webkit-scrollbar { display: none; }
 </style>

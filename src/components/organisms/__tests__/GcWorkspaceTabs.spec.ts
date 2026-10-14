@@ -31,6 +31,7 @@ import { commands } from '@/types/generated/bindings'
 const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
 const THIRD_REPO = '/Volumes/repos/store'
+const OVERFLOW_REPOSITORIES = ['/Volumes/repos/renderer', '/Volumes/repos/providers', '/Volumes/repos/agents']
 
 const PICKED_REPO = '/Volumes/repos/gitvane'
 const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
@@ -70,6 +71,8 @@ const MINIMUM_DASHBOARD_LABEL_WIDTH_PX = 48
 const DASHBOARD_BORDER_COUNT = 2
 const DASHBOARD_PADDING_SIDE_COUNT = 2
 const NAVIGATION_GAP_COUNT = 3
+const MIN_OVERFLOW_TAB_COUNT = 6
+const VISIBLE_TAB_COUNT = 2
 const TOKENS_STYLESHEET = parseCss(readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8'))
 
 enableAutoUnmount(afterEach)
@@ -159,6 +162,7 @@ describe('GcWorkspaceTabs', () => {
     const stripClasses = WORKSPACE_TAB_STRIP_CLASSES.split(CLASS_SEPARATOR)
     expect(stripClasses.some((name) => name.startsWith('min-w-gc-'))).toBe(true)
     expect(stripClasses).toContain('overflow-x-auto')
+    expect(stripClasses).toContain('scrollbar-hidden')
     expect(stripClasses).not.toContain('min-w-0')
     for (const name of stripClasses) expect(strip.classes()).toContain(name)
     expect(wrapper.classes()).not.toContain('min-w-0')
@@ -195,7 +199,27 @@ describe('GcWorkspaceTabs', () => {
 
   it('lists every open tab by full name in a menu and activates a hidden tab', async () => {
     const { wrapper, workspace, shell } = setup()
-    expect(workspace.tabCount).toBeGreaterThan(0)
+    for (const repoPath of OVERFLOW_REPOSITORIES) workspace.openRepositoryTab(repoPath)
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThanOrEqual(MIN_OVERFLOW_TAB_COUNT)
+    const strip = wrapper.get('.workspace-tab-strip')
+    const tabSurfaces = strip.findAll(SURFACE_SELECTOR)
+    expect(tabSurfaces.length).toBeGreaterThan(0)
+    const firstTab = tabSurfaces[0]
+    if (firstTab === undefined) throw new Error('Missing overflow fixture tab')
+    const tabWidth = tokenPixels(classToken(firstTab.classes(), MIN_WIDTH_CLASS_PREFIX))
+    Object.defineProperty(strip.element, 'clientWidth', { value: tabWidth * VISIBLE_TAB_COUNT })
+    Object.defineProperty(strip.element, 'scrollWidth', { value: tabWidth * tabSurfaces.length })
+    for (const [index, tab] of tabSurfaces.entries()) {
+      Object.defineProperty(tab.element, 'offsetLeft', { value: index * tabWidth })
+    }
+    expect(strip.element.scrollWidth).toBeGreaterThan(strip.element.clientWidth)
+    const hiddenTabs = tabSurfaces.filter((tab) => (tab.element as HTMLElement).offsetLeft >= strip.element.clientWidth)
+    expect(hiddenTabs.length).toBeGreaterThan(0)
+    expect(hiddenTabs).toHaveLength(workspace.tabCount - VISIBLE_TAB_COUNT)
+    expect(strip.classes()).toContain('scrollbar-hidden')
+    expect(strip.classes()).toContain('overflow-x-auto')
+    for (const tab of hiddenTabs) expect(tab.classes()).toContain('h-full')
     shell.activeView = 'home'
     const trigger = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
     expect(trigger.attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.tabMenuLabel)
@@ -208,6 +232,10 @@ describe('GcWorkspaceTabs', () => {
     expect(items).toHaveLength(workspace.tabCount)
     expect(items.map((item) => item.textContent?.trim())).toEqual(workspace.tabs.map((tab) => tab.label))
     for (const [index, item] of items.entries()) expect(item.title).toBe(workspace.tabs[index]?.label)
+    for (const hiddenTab of hiddenTabs) {
+      const hiddenId = hiddenTab.attributes('data-tab-id')
+      expect(items.some((item) => item.dataset.tabId === hiddenId)).toBe(true)
+    }
     const target = workspace.tabs.at(-1)
     if (target === undefined) throw new Error('Missing fixture tab')
     const menuItem = items.at(-1)

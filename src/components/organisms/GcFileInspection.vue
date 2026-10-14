@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { ref, watch } from 'vue'
 import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
-import { FILE_INSPECTION_COPY as COPY, SECONDS_TO_MILLISECONDS } from '@/constants/fileInspection'
+import { FILE_INSPECTION_COPY as COPY } from '@/constants/fileInspection'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry } from '@/types/generated/bindings'
@@ -112,7 +113,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
       <div v-for="entry in history" :key="entry.sha" class="flex gap-gc-8 py-gc-4 text-gc-12">
         <GcButton size="text" variant="link" type="button" class="font-mono" @click="emit('navigate', entry.sha)"><GcOidToken :oid="entry.sha" mode="short" /></GcButton>
         <GcButton unstyled type="button" class="min-w-0 flex-1 truncate text-left text-tx" :title="COPY.openDiff" @click="openDiff(entry)">{{ entry.summary }}</GcButton>
-        <time class="text-tx3">{{ new Date(entry.timestamp * SECONDS_TO_MILLISECONDS).toLocaleDateString() }}</time>
+        <time class="text-tx3">{{ new Date(entry.timestamp * MILLISECONDS_PER_SECOND).toLocaleDateString() }}</time>
       </div>
     </div>
     <GcCommitDiffPreview v-if="diff !== null && diffPath !== null && diffTarget !== null && repoPath !== null && mode === 'history'"
@@ -122,7 +123,7 @@ async function openDiff(entry: FileHistoryEntry): Promise<void> {
       <div v-for="line in blame?.lines ?? []" :key="line.number" class="flex gap-gc-8 font-mono text-gc-11_5 whitespace-pre">
         <span class="text-tx3">{{ line.number }}</span>
         <GcButton size="text" variant="link" type="button" @click="emit('navigate', line.sha)"><GcOidToken :oid="line.sha" mode="short" /></GcButton>
-        <time class="text-tx3">{{ new Date(line.timestamp * SECONDS_TO_MILLISECONDS).toLocaleDateString() }}</time>
+        <time class="text-tx3">{{ new Date(line.timestamp * MILLISECONDS_PER_SECOND).toLocaleDateString() }}</time>
         <span class="text-tx2">{{ line.summary }}</span>
         <span class="text-tx">{{ line.content }}</span>
         <GcButton size="text" variant="link" v-if="line.parentSha !== null && line.parentPath !== null" type="button" class="text-accent underline" :title="COPY.before"

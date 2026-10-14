@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { NUMERIC_SETTING_COPY, NUMERIC_SETTING_GROUPING_LOCALE, NUMERIC_SETTING_UNITS } from '@/constants/settings'
 
 export type NumericSettingUnit = 'count' | 'cores' | 'bytes' | 'seconds' | 'milliseconds'
@@ -10,7 +11,6 @@ const MINUTES_PER_HOUR = 60
 const HOURS_PER_DAY = 24
 const SECONDS_PER_HOUR = SECONDS_PER_MINUTE * MINUTES_PER_HOUR
 const SECONDS_PER_DAY = SECONDS_PER_HOUR * HOURS_PER_DAY
-const MILLISECONDS_PER_SECOND = 1000
 const DECIMAL_VALUE = /^(?:\d+)(?:\.\d+)?$/
 type UnitLabel = keyof typeof NUMERIC_SETTING_UNITS
 

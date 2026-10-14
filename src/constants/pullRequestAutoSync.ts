@@ -3,7 +3,6 @@ import { PROVIDER_POLL } from '@/constants/providerPoll'
 export const PR_AUTO_SYNC = {
   minimumIntervalMs: PROVIDER_POLL.floorMs,
   failureBackoffMs: PROVIDER_POLL.backoffMs,
-  millisecondsPerSecond: PROVIDER_POLL.millisecondsPerSecond,
   maximumTimerDelayMs: PROVIDER_POLL.maximumTimerDelayMs,
   initialDelayMs: 0,
 } as const

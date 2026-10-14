@@ -1,7 +1,8 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { type Ref } from 'vue';
 import { commands } from '@/api/ipcCommands';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
-import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
+import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { useMessagesStore } from '@/stores/messages';
@@ -11,7 +12,7 @@ import { isRemoteRepository } from '@/composables/remoteRepositoryEvents';
 import { parseBranchIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences';
 import { isRepositoryAuthorizationError, isUnavailableRemoteSessionError, isUnavailableRepositoryError, trackerFailureDetail } from '@/composables/issueErrors';
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors';
-import { REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_RATE_LIMIT_MS_PER_SECOND } from '@/constants/reviewTabs';
+import { REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN } from '@/constants/reviewTabs';
 import { ipcErrorCode } from '@/utils/ipcError';
 import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings';
 import type { IssueIntakeState, IssueDetailState } from '@/composables/useIssueIntake';
@@ -78,7 +79,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     if (typeof reason !== 'object' || reason === null || !('message' in reason) || typeof reason.message !== 'string'
       || !REVIEW_RATE_LIMIT_PATTERN.test(reason.message)) return { kind: 'unavailable' }
     const retry = REVIEW_RATE_LIMIT_RETRY_PATTERN.exec(reason.message)
-    return { kind: 'rateLimited', retryAt: retry === null ? null : Date.now() + Number(retry[1]) * REVIEW_RATE_LIMIT_MS_PER_SECOND }
+    return { kind: 'rateLimited', retryAt: retry === null ? null : Date.now() + Number(retry[1]) * MILLISECONDS_PER_SECOND }
   }
   function providerFailureDetail(reason: unknown): string {
     const failure = providerIssueFailure(reason)
@@ -145,7 +146,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
   function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure, automatic = false): void {
     trackerError.value = reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason)
     if (typeof reason === 'object' && 'rateLimited' in reason) {
-      nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + reason.rateLimited.retryAfterSeconds * ISSUE_TIME_UNIT_MS)
+      nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + reason.rateLimited.retryAfterSeconds * MILLISECONDS_PER_SECOND)
     } else nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
     scheduleSync()
     if (automatic) background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues, identityKey: path }, copy.trackerFailed, null)

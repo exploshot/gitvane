@@ -1364,12 +1364,13 @@ describe('GcRepositoryView', () => {
   })
 
   it('uses the inspector owner for file history diffs and permits nested wheel chaining', async () => {
-    const { store, wrapper, pinia } = mountView()
+    const { store, wrapper } = mountView()
     const historyPath = 'package.json'
     const historyFile: DiffFile = { ...diffFile, oldPath: historyPath, newPath: historyPath, status: 'modified' }
     commands.analyzeDependencies.mockImplementation((_target: unknown, scope: DependencyAnalysisScope) => Promise.resolve({
       status: 'ok', data: { schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [], provenance: [], truncated: false },
     }))
+    await flushPromises()
     store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
       selectedSha: childCommit.sha, selectedPath: historyPath,
       commitDiffFileSummaries: summaries([historyFile]) })
@@ -1388,24 +1389,20 @@ describe('GcRepositoryView', () => {
     const preview = fileInspection.getComponent(GcCommitDiffPreview)
     expect(preview.props('file').hunks.length).toBeGreaterThan(0)
     expect(preview.props('repoPath')).toBe('/repo')
-    const renderedPreview = mount(GcCommitDiffPreview, {
-      props: { file: preview.props('file'), path: preview.props('path'), repoPath: preview.props('repoPath'),
-        target: preview.props('target'), scrollContainer: owner },
-      global: { plugins: [pinia] },
-    })
-    await flushPromises()
-    expect(renderedPreview.getComponent(GcDependencyDiffInsights).exists()).toBe(true)
+    expect(preview.getComponent(GcDependencyDiffInsights).exists()).toBe(true)
     expect(commands.analyzeDependencies).toHaveBeenCalledWith(
       { repoPath: '/repo', review: null },
       expect.objectContaining({ headRevision: childCommit.sha, baseRevision: childCommit.parents[0] }),
     )
-    const diffs = renderedPreview.findAllComponents(GcVirtualDiff)
+    const viewport = fileInspection.get('.diff-viewport')
+    const diffs = wrapper.findAllComponents(GcVirtualDiff).filter(diff => fileInspection.element.contains(diff.element))
     expect(diffs.length).toBeGreaterThan(0)
     expect(diffs).toHaveLength(1)
+    expect(diffs[0]!.element).toBe(viewport.element)
     expect(preview.props('scrollContainer')).toBe(owner)
     expect(diffs[0]!.props('scrollContainer')).toBe(owner)
     expect(diffs[0]!.props('bounded')).toBe(false)
-    expect(diffs[0]!.get('.diff-viewport').classes()).toContain('external')
+    expect(viewport.classes()).toContain('external')
     const universalRules = tokensCss.match(/\*\s*\{[^}]*\}/g) ?? []
     expect(universalRules.length).toBeGreaterThan(0)
     expect(universalRules.filter(rule => rule.includes('overscroll-behavior'))).toHaveLength(0)

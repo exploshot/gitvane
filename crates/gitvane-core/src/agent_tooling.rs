@@ -4,7 +4,7 @@ use agent_mcp::{
     WorkspaceToolReadSource,
 };
 use agents::microvm::session::McpHostChannel;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::agent_tooling::{AgentRole, RunToolGrant};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
@@ -20,6 +20,16 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
 pub type SharedToolingService = AgentToolingService<WorkspaceToolingSource>;
+
+pub fn redact_agent_tooling_error(error: Error) -> Error {
+    match error {
+        Error::AgentTooling { .. }
+        | Error::RepositoryNotInSession { .. }
+        | Error::RepositoryPathUnavailable { .. }
+        | Error::RepositoryNotFound { .. } => error,
+        _ => Error::AgentTooling { reason: shared_errors::AgentToolingRejection::Denied },
+    }
+}
 
 pub fn tooling_service(scope: Arc<RepositoryScope>, store: Arc<SqlStore>) -> SharedToolingService {
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));

@@ -14,7 +14,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import type { BackgroundTaskNotice } from '@/stores/backgroundTasks';
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
-import { SANDBOX_FALLBACK_REASONS } from '@/constants/settings';
+import { SANDBOX_FALLBACK_REASONS, SANDBOX_GUEST_IMAGE_PROBE_FAILURES } from '@/constants/settings';
 import { useSettingsStore } from '@/stores/settings';
 import { useShellStore } from '@/stores/shell';
 import { commands } from '@/api/ipcCommands';
@@ -94,7 +94,7 @@ const runIsolationReason = computed(() => {
   return reason === null ? FLOW_COPY.isolationUnavailable
     : typeof reason === 'string'
       ? SANDBOX_FALLBACK_REASONS[reason] ?? FLOW_COPY.isolationUnavailable
-      : SANDBOX_FALLBACK_REASONS.guestImageUnreadable
+      : SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
 })
 const showOsSandboxOptIn = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
   && !!props.repositoryPath && repositoryOptInPath.value === props.repositoryPath

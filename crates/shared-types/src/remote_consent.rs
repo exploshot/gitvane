@@ -310,7 +310,6 @@ pub struct RemoteDeploymentConsentRequest {
     remote_runtime_path: Option<String>,
     artifacts: Vec<RemoteConsentArtifact>,
     resources: Vec<RemoteConsentResource>,
-    #[serde(default)]
     resource_bundle_status: ResourceBundleStatus,
     runs_as_invoking_ssh_user: bool,
     staging_removed_after_launch: bool,

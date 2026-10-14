@@ -216,6 +216,17 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   guestImageUnreadable: 'The packaged guest image cannot be read.',
 }
 
+export const SANDBOX_GUEST_IMAGE_PROBE_FAILURES = {
+  permissionDenied: 'Permission denied while reading the packaged guest image.',
+  notADirectory: 'A packaged guest image path is not a directory.',
+  invalidInput: 'The packaged guest image path is invalid.',
+  interrupted: 'Reading the packaged guest image was interrupted.',
+  timedOut: 'Reading the packaged guest image timed out.',
+  unsupported: 'Reading the packaged guest image is unsupported on this host.',
+  outOfMemory: 'The host ran out of memory while reading the packaged guest image.',
+  other: 'Reading the packaged guest image failed.',
+}
+
 export const GUEST_LAYER_ROWS = [
   { name: 'base', label: 'Base image' },
   { name: 'codex', label: 'Codex' },

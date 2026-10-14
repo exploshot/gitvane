@@ -162,6 +162,25 @@ describe('GcFlowsView', () => {
     expect(mocks.startFlowExecution).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['permissionDenied', 'Permission denied while reading the packaged guest image.'],
+    ['timedOut', 'Reading the packaged guest image timed out.'],
+  ])('shows the guest image failure cause for %s', async (failure, message) => {
+    trackerIpc.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: { guestImageUnreadable: failure }, mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="flow.isolation-unavailable"]').text()).toContain(message)
+  })
+
   it('allows Run flow with OS sandbox isolation', async () => {
     trackerIpc.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'osSandbox',

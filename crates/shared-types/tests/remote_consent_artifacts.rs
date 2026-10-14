@@ -30,6 +30,23 @@ fn consent_accepts_every_catalog_target_and_rejects_duplicate_target() {
 }
 
 #[test]
+fn consent_status_is_required_on_the_wire() {
+    let target = RemoteDeploymentTarget::new("fixture.example.test".to_owned(), None, 22).unwrap();
+    let artifact = RemoteConsentArtifact {
+        target: DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+        binary_version: "0.1.0".to_owned(),
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        sha256: "a".repeat(64),
+        byte_length: 1,
+    };
+    let request = RemoteDeploymentConsentRequest::new(target, vec![artifact]).unwrap();
+    let mut wire = serde_json::to_value(request).unwrap();
+    assert_eq!(wire["resourceBundleStatus"], serde_json::json!("unknown"));
+    wire.as_object_mut().unwrap().remove("resourceBundleStatus");
+    assert!(serde_json::from_value::<RemoteDeploymentConsentRequest>(wire).is_err());
+}
+
+#[test]
 fn discovered_runtime_path_matches_only_the_validated_host_target() {
     let linux = DaemonArtifactTarget::X86_64UnknownLinuxMusl;
     let linux_arm = DaemonArtifactTarget::Aarch64UnknownLinuxMusl;

@@ -1,6 +1,6 @@
 import { shortOid } from '@/constants/oid'
 import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
-import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -260,7 +260,7 @@ describe('GcPullRequestList', () => {
     expect(rows.length).toBe(expectedRows)
     expect(rows[0]?.text()).toContain(shortOid(headOid, 'compact'))
     expect(rows[0]?.text()).toContain(shortOid(baseOid, 'compact'))
-    const rowTooltips = (index: number) => rows[index]?.findAllComponents(GcTooltip).map((tooltip: VueWrapper) => tooltip.props('text')) ?? []
+    const rowTooltips = (index: number) => rows[index]?.findAllComponents<typeof GcTooltip>(GcTooltip).map(tooltip => tooltip.props('text')) ?? []
     expect(rowTooltips(0)).toContain(headOid)
     expect(rowTooltips(0)).toContain(baseOid)
     expect(rows[0]?.find('code[title]').exists()).toBe(false)

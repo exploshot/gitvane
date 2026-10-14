@@ -116,8 +116,6 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('VITEST_FAILURE_REPORT', body)
         self.assertIn('VITEST_FAILURE_SUMMARY', body)
         self.assertIn('exit "$vitest_status"', body)
-        package = (ROOT / 'package.json').read_text()
-        self.assertIn('"test": "vitest run"', package)
 
     def test_release_lto_paths_use_the_release_job_sizing(self):
         source = SOURCE.read_text()

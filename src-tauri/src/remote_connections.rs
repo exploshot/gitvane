@@ -1597,6 +1597,16 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_environment_setup_unsupported" => Ok(IpcErrorCode::AgentEnvironmentSetupUnsupported),
         "agent_environment_setup_failed" => Ok(IpcErrorCode::AgentEnvironmentSetupFailed),
         "agent_environment_setup_timed_out" => Ok(IpcErrorCode::AgentEnvironmentSetupTimedOut),
+        "agent_environment_network_unavailable" => {
+            Ok(IpcErrorCode::AgentEnvironmentNetworkUnavailable)
+        }
+        "agent_environment_layer_unavailable" => Ok(IpcErrorCode::AgentEnvironmentLayerUnavailable),
+        "agent_environment_restore_unavailable" => {
+            Ok(IpcErrorCode::AgentEnvironmentRestoreUnavailable)
+        }
+        "agent_environment_overlay_unavailable" => {
+            Ok(IpcErrorCode::AgentEnvironmentOverlayUnavailable)
+        }
         "microvm_failed" => Ok(IpcErrorCode::MicroVmFailed),
         "microvm_teardown" => Ok(IpcErrorCode::MicroVmTeardown),
         "agent_bus_unknown_principal" => Ok(IpcErrorCode::AgentBusUnknownPrincipal),

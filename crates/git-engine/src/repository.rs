@@ -35,6 +35,22 @@ const INDEX_OPERATION: &str = "open_index";
 const STATUS_CONFIG_OPERATION: &str = "read_status_relative_paths";
 const STATUS_RELATIVE_PATHS: &str = "status.relativePaths";
 const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
+
+pub(crate) enum FirstParentTreeError {
+    Parent(git2::Error),
+    Tree(git2::Error),
+}
+
+pub(crate) fn first_parent_tree<'repo>(
+    commit: &git2::Commit<'repo>,
+) -> std::result::Result<Option<git2::Tree<'repo>>, FirstParentTreeError> {
+    if commit.parent_count() == 0 {
+        return Ok(None);
+    }
+    let parent = commit.parent(0).map_err(FirstParentTreeError::Parent)?;
+    parent.tree().map(Some).map_err(FirstParentTreeError::Tree)
+}
+
 #[derive(Debug, Clone, Copy)]
 enum MetadataCause {
     #[cfg(unix)]

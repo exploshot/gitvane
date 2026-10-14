@@ -8,7 +8,7 @@ use git2::{
 use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 use crate::validation::{
     canonical_git_directories, nearest_existing_ancestor, validated_oid, validated_repo_path,
 };
@@ -47,17 +47,11 @@ pub fn create_patch_from_commit(repo_path: &str, commit_oid: &str) -> Result<Str
         return Err(Error::Validation { reason: MERGE_PATCH_UNSUPPORTED.into() });
     }
     let tree = commit.tree().map_err(|err| git_err(CREATE_PATCH, err))?;
-    let parent_tree = if commit.parent_count() == 0 {
-        None
-    } else {
-        Some(
-            commit
-                .parent(0)
-                .map_err(|err| git_err(CREATE_PATCH, err))?
-                .tree()
-                .map_err(|err| git_err(CREATE_PATCH, err))?,
-        )
-    };
+    let parent_tree = first_parent_tree(&commit).map_err(|error| match error {
+        FirstParentTreeError::Parent(error) | FirstParentTreeError::Tree(error) => {
+            git_err(CREATE_PATCH, error)
+        }
+    })?;
     let diff = repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
         .map_err(|err| git_err(CREATE_PATCH, err))?;

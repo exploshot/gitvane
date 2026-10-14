@@ -713,12 +713,11 @@ impl StackMergeDetector {
         let commit = self.find_commit(oid)?;
         let message = commit.message().map_err(|err| git_err(OPERATION, err))?.to_string();
         let commit_tree = commit.tree().map_err(|err| git_err(OPERATION, err))?;
-        let parent_tree = if commit.parent_count() == 0 {
-            None
-        } else {
-            let parent_id = commit.parent_id(0).map_err(|err| git_err(OPERATION, err))?;
-            Some(self.tree_of(parent_id)?)
-        };
+        let parent_tree =
+            crate::repository::first_parent_tree(&commit).map_err(|error| match error {
+                crate::repository::FirstParentTreeError::Parent(error)
+                | crate::repository::FirstParentTreeError::Tree(error) => git_err(OPERATION, error),
+            })?;
         let diff = self
             .repository
             .diff_tree_to_tree(parent_tree.as_ref(), Some(&commit_tree), None)

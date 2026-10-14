@@ -296,30 +296,37 @@ async fn serve(
             }
         }
         HostRequest::CommitIndexProgress { repository, snapshot } => {
-            let progress = scheduler
-                .run(
-                    GitOperationKind::IndexedRead,
-                    Some(repository.clone()),
-                    None,
-                    move |context| {
-                        context.checkpoint()?;
-                        let request =
-                            ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() };
-                        request.validate_indexed_history()?;
-                        let admission = Arc::new(scope.admit(&repository)?);
-                        let history_admission = HistoryAdmission::new(
-                            Arc::clone(&scope),
-                            admission,
-                            HistoryOwner::in_process(),
-                        )?;
-                        let status = history.progress(&history_admission, &snapshot)?;
-                        ReadResult::CommitIndexProgress(status.clone())
-                            .validate_indexed_history(&request)?;
-                        context.checkpoint()?;
-                        Ok(status)
-                    },
-                )
-                .await;
+            let progress = async {
+                let request = ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() };
+                let job = workspace_runtime::jobs::named_job_for_request(
+                    "commit-index-progress",
+                    &repository,
+                    &request,
+                )?;
+                scheduler
+                    .run(
+                        GitOperationKind::IndexedRead,
+                        Some(repository.clone()),
+                        Some(job),
+                        move |context| {
+                            context.checkpoint()?;
+                            request.validate_indexed_history()?;
+                            let admission = Arc::new(scope.admit(&repository)?);
+                            let history_admission = HistoryAdmission::new(
+                                Arc::clone(&scope),
+                                admission,
+                                HistoryOwner::in_process(),
+                            )?;
+                            let status = history.progress(&history_admission, &snapshot)?;
+                            ReadResult::CommitIndexProgress(status.clone())
+                                .validate_indexed_history(&request)?;
+                            context.checkpoint()?;
+                            Ok(status)
+                        },
+                    )
+                    .await
+            }
+            .await;
             match progress {
                 Ok(status) => HostResponse::CommitIndexProgress(status),
                 Err(error) => HostResponse::Failed(error.into()),

@@ -74,6 +74,12 @@ describe('review expansion batch', () => {
 })
 
 describe('review progress channel', () => {
+  it('accepts immediate precompute admission without a manifest', async () => {
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(null))
+    await expect(analyzePullRequest(review, vi.fn())).resolves.toBeNull()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledOnce()
+  })
+
   it('maps rejected analysis, manifest, and page IPC requests to typed errors', async () => {
     vi.useFakeTimers()
     try {

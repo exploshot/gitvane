@@ -211,10 +211,7 @@ fn conflicts_list_refuses_aggregate_conflict_content_above_limit() {
     assert!(expected_conflicts * (ours.len() + theirs.len()) > CONFLICT_LIST_CONTENT_LIMIT_BYTES);
 
     let output = gv_in(&fixture.path, ["--json", "conflicts", "list"]);
-    for line in String::from_utf8_lossy(&output.stderr).lines() {
-        let event: serde_json::Value = serde_json::from_str(line).unwrap();
-        assert_eq!(event["event"], "slowGitJob");
-    }
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("slowGitJob"));
     let exit = output.status.code().unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(exit, 4);

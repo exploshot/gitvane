@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import {
   REVIEW_ANALYSIS_COPY,
@@ -53,6 +54,7 @@ const mockCommands = vi.hoisted(() => ({
   listProviderAccounts: vi.fn(),
   rankPullRequestInbox: vi.fn(),
   getReviewFileDiff: vi.fn(),
+  getJobProgress: vi.fn(),
   issueJobSequence: vi.fn(),
   listProviderAccounts: vi.fn(),
 }))
@@ -274,6 +276,33 @@ it('retries review analysis and clears resolved messages when a pending credenti
 })
 
 describe('review analysis store', () => {
+  it('keys file diffs by operation, repository, review scope, and file', async () => {
+    const plan = visibleDiffAnalysis()
+    const otherReview = { ...review, number: review.number + 1 }
+    const otherRepositoryReview = { ...review, number: review.number + 2 }
+    const otherScope = { ...plan, scope: { ...plan.scope, pullRequestId: 'pr-2' } }
+    const otherRepositoryScope = { ...plan, scope: { ...plan.scope, providerRepositoryId: 'repository-2' } }
+    mockCommands.fixtureAnalysis
+      .mockResolvedValueOnce(ok(plan))
+      .mockResolvedValueOnce(ok(otherScope))
+      .mockResolvedValueOnce(ok(otherRepositoryScope))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.ensureFileDiff('a')
+    await store.ensureFileDiff('b')
+    await store.ensureFileDiff('a', true)
+    await store.load(otherReview, headOid)
+    await store.ensureFileDiff('a')
+    await store.load(otherRepositoryReview, headOid)
+    await store.ensureFileDiff('a')
+    const keys = mockCommands.getReviewFileDiff.mock.calls.map((call) => call[2].queryKey as string)
+    expect(keys).toHaveLength(5)
+    expect(keys[0]).toBe(keys[2])
+    expect(new Set(keys).size).toBe(4)
+    expect(keys.every(key => key.startsWith('review-card-diff:'))).toBe(true)
+  })
+
   it('reports precompute detail and percentage on the existing analysis task', () => {
     mockCommands.fixtureAnalysis.mockImplementation(() => new Promise(() => {}))
     const store = useReviewAnalysisStore()
@@ -544,6 +573,31 @@ describe('review analysis store', () => {
       await flushPromises()
       expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first-stack', 'second-stack'])
       expect(store.active.analyzing).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('polls the manifest after analysis admission returns before precompute finishes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      mockCommands.analyzePullRequest.mockResolvedValue(ok(null))
+      mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce(ok(null))
+        .mockResolvedValueOnce(ok(paged(analysis())))
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValueOnce(ok({
+        phase: 'analyzing', filesDone: 1, filesTotal: 3,
+        stacksDone: 0, stacksTotal: 1, stacksPersisted: 0,
+      })).mockResolvedValue(ok(null))
+      const store = useReviewAnalysisStore()
+      const pending = store.analyze(review, headOid)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.active.analyzing).toBe(true)
+      expect(store.active.error).toBeNull()
+      expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await pending
+      expect(store.active.manifest?.scope.headOid).toBe(headOid)
+      expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(2)
     } finally {
       vi.useRealTimers()
     }
@@ -1211,6 +1265,31 @@ describe('review analysis store', () => {
     expect(messages.length).toBe(1)
     expect(messages[0]?.source).toContain('runtime')
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
+  })
+
+  it('polls selected file diff progress before the diff request completes', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    let finishDiff!: (value: unknown) => void
+    mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finishDiff = resolve }))
+    mockCommands.getJobProgress
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'job_not_found', message: 'Pending' } })
+      .mockImplementation(async job => ok({
+        job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+      }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const selected = store.selectAnchor(anchor(), 'runtime')
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    const task = tasks.tasks.find(candidate => candidate.kind === 'review-file-diff')
+    expect(task?.job).toEqual(mockCommands.getReviewFileDiff.mock.calls[0]?.[2])
+    await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS * 3))
+    expect(mockCommands.getJobProgress).toHaveBeenCalledWith(task?.job)
+    expect(tasks.tasks.find(candidate => candidate.id === task?.id)?.progress).toEqual({ completed: 1, total: 2 })
+    expect(tasks.failures.filter(candidate => candidate.kind === 'review-file-diff')).toHaveLength(0)
+    finishDiff(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    await selected
+    expect(tasks.tasks.some(candidate => candidate.id === task?.id)).toBe(false)
   })
 
   it('states a returned diff that does not match the analyzed revision', async () => {

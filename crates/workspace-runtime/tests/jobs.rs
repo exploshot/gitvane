@@ -1,6 +1,6 @@
 use serde::ser::{Serialize, Serializer};
 use std::future::{Future, poll_fn};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Waker};
@@ -11,9 +11,190 @@ use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase,
 };
 use workspace_runtime::jobs::{
-    BACKGROUND_STARVATION_LIMIT, GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET,
-    MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE, SchedulerLimits,
+    BACKGROUND_STARVATION_LIMIT, GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET, JobLane,
+    MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE, SchedulerLimits, named_job,
+    named_job_for_request, named_job_for_scope,
 };
+
+#[tokio::test]
+async fn scheduler_rejects_missing_and_reserved_job_identities() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let missing = scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await;
+    assert!(matches!(missing, Err(Error::Validation { .. })));
+    let reserved = JobId { query_key: "gitvane:anonymous".to_owned(), sequence: 1 };
+    let rejected = scheduler.run(GitOperationKind::Read, None, Some(reserved), |_| Ok(())).await;
+    assert!(matches!(rejected, Err(Error::Validation { .. })));
+}
+
+#[test]
+fn request_job_keys_separate_operations_repositories_and_parameters() {
+    let owner = Path::new("/repository/owner");
+    let other = Path::new("/repository/other");
+    let request = serde_json::json!({ "target": "working" });
+    let changed = serde_json::json!({ "target": "staged" });
+    let first = named_job_for_request("get_diff", owner, &request).unwrap();
+    let repeated = named_job_for_request("get_diff", owner, &request).unwrap();
+    let operation = named_job_for_request("get_repository_status", owner, &request).unwrap();
+    let repository = named_job_for_request("get_diff", other, &request).unwrap();
+    let parameters = named_job_for_request("get_diff", owner, &changed).unwrap();
+    assert_eq!(first.query_key, repeated.query_key);
+    assert_ne!(first.query_key, operation.query_key);
+    assert_ne!(first.query_key, repository.query_key);
+    assert_ne!(first.query_key, parameters.query_key);
+}
+
+#[tokio::test]
+async fn matching_reads_on_different_lanes_do_not_join() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 2, ..SchedulerLimits::default() }).unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let occupant_scheduler = scheduler.clone();
+    let occupant = tokio::spawn(async move {
+        occupant_scheduler
+            .run_read_in_lane(
+                GitOperationKind::Read,
+                JobLane::Background,
+                None,
+                Some(named_job("lane-occupant").unwrap()),
+                move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
+            .await
+    });
+    started.await.unwrap();
+    let background_id = named_job("lane-matched-read").unwrap();
+    let interactive_id = named_job("lane-matched-read").unwrap();
+    let queued_id = background_id.clone();
+    let queued_scheduler = scheduler.clone();
+    let queued = tokio::spawn(async move {
+        queued_scheduler
+            .run_read_in_lane(
+                GitOperationKind::Read,
+                JobLane::Background,
+                None,
+                Some(background_id),
+                |_| Ok("background"),
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&queued_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let result = tokio::time::timeout(
+        INTERACTIVE_READ_BUDGET,
+        scheduler.run_read_in_lane(
+            GitOperationKind::Read,
+            JobLane::Interactive,
+            None,
+            Some(interactive_id),
+            |_| Ok("interactive"),
+        ),
+    )
+    .await
+    .expect("interactive read must not join queued background work")
+    .unwrap();
+    assert_eq!(result, "interactive");
+    release.send(()).unwrap();
+    assert_eq!(occupant.await.unwrap().unwrap(), ());
+    assert_eq!(queued.await.unwrap().unwrap(), "background");
+}
+
+#[test]
+fn background_kinds_and_named_identities_have_explicit_contracts() {
+    let cases = [
+        ("review-repository-analysis", GitOperationKind::BackgroundRead),
+        ("history-index", GitOperationKind::BackgroundRead),
+        ("review-commit-fetch", GitOperationKind::BackgroundTransportMutation),
+    ];
+    let population = cases.iter().count();
+    assert!(population >= 2);
+    for (name, kind) in cases {
+        let job = named_job(name).unwrap();
+        assert_eq!(job.query_key, format!("gitvane:{name}"));
+        assert!(job.sequence > 0);
+        assert_eq!(kind.lane(), JobLane::Background);
+    }
+}
+
+#[tokio::test]
+async fn repeated_scoped_submissions_join_queued_scheduler_work() {
+    const OPERATION: &str = "get_diff";
+    const OTHER_OPERATION: &str = "get_repository_status";
+    const REPOSITORY: &str = "/repository/owner";
+    const OTHER_REPOSITORY: &str = "/repository/other";
+    let repository = Path::new(REPOSITORY);
+    let first = named_job_for_scope(OPERATION, repository).unwrap();
+    let repeated = named_job_for_scope(OPERATION, repository).unwrap();
+    let other_operation = named_job_for_scope(OTHER_OPERATION, repository).unwrap();
+    let other_repository = named_job_for_scope(OPERATION, Path::new(OTHER_REPOSITORY)).unwrap();
+    assert_eq!(first.query_key, repeated.query_key);
+    assert!(first.sequence < repeated.sequence);
+    assert_ne!(first.query_key, other_operation.query_key);
+    assert_ne!(first.query_key, other_repository.query_key);
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let (held, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, REPOSITORY, "scoped-occupant");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let first_id = first.clone();
+    let repeated_id = repeated.clone();
+    let executions = Arc::new(AtomicUsize::new(0));
+    let queued_scheduler = scheduler.clone();
+    let first_executions = Arc::clone(&executions);
+    let queued = tokio::spawn(async move {
+        queued_scheduler
+            .run(
+                GitOperationKind::Read,
+                Some(PathBuf::from(REPOSITORY)),
+                Some(first.clone()),
+                move |_| {
+                    first_executions.fetch_add(1, Ordering::SeqCst);
+                    Ok("shared")
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&first_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    let replacement_scheduler = scheduler.clone();
+    let replacement_executions = Arc::clone(&executions);
+    let replacement = tokio::spawn(async move {
+        replacement_scheduler
+            .run(
+                GitOperationKind::Read,
+                Some(PathBuf::from(REPOSITORY)),
+                Some(repeated),
+                move |_| {
+                    replacement_executions.fetch_add(1, Ordering::SeqCst);
+                    Ok("replacement")
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&repeated_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert_eq!(queued.await.unwrap().unwrap(), "shared");
+    assert_eq!(replacement.await.unwrap().unwrap(), "shared");
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+    assert_eq!(scheduler.poll(&first_id).unwrap().phase, JobPhase::Succeeded);
+    assert_eq!(scheduler.poll(&repeated_id).unwrap().phase, JobPhase::Succeeded);
+    assert_eq!(scheduler.submitted_job_count(), 3);
+}
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const SAFE_POINT_INTERVAL: Duration = Duration::from_millis(1);
@@ -38,7 +219,7 @@ const BOUNDED_LANE_WAITERS: usize = 4;
 const FIFO_RECORD_CAPACITY: usize = 5;
 const REFRESH_EXCLUSION_STRESS_CASES: usize = 16;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct PanickingResult;
 
 impl Serialize for PanickingResult {
@@ -593,8 +774,18 @@ async fn background_read_keeps_foreground_lanes_available_and_observes_shutdown(
     });
     let started = tokio::time::timeout(DEADLINE, started).await;
     let foreground = tokio::time::timeout(DEADLINE, async {
-        let read = scheduler.run(GitOperationKind::Read, None, None, |_| Ok(()));
-        let heavy = scheduler.run(GitOperationKind::HeavyRead, None, None, |_| Ok(()));
+        let read = scheduler.run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            |_| Ok(()),
+        );
+        let heavy = scheduler.run(
+            GitOperationKind::HeavyRead,
+            None,
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            |_| Ok(()),
+        );
         tokio::join!(read, heavy)
     })
     .await;
@@ -619,10 +810,15 @@ fn missing_runtime_returns_a_typed_error_before_executing() {
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let called = Arc::new(AtomicBool::new(false));
     let operation_called = Arc::clone(&called);
-    let mut operation = Box::pin(scheduler.run(GitOperationKind::Read, None, None, move |_| {
-        operation_called.store(true, Ordering::SeqCst);
-        Ok(())
-    }));
+    let mut operation = Box::pin(scheduler.run(
+        GitOperationKind::Read,
+        None,
+        Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+        move |_| {
+            operation_called.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+    ));
     let mut context = Context::from_waker(Waker::noop());
     assert!(matches!(operation.as_mut().poll(&mut context), Poll::Ready(Err(Error::Ipc { .. }))));
     assert!(!called.load(Ordering::SeqCst));
@@ -744,7 +940,15 @@ async fn shutdown_drains_a_running_headless_mutation_without_blocking_tokio() {
     })
     .await;
     assert!(matches!(scheduler.poll(&mutation).unwrap().phase, JobPhase::Running));
-    let refused = scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap_err();
+    let refused = scheduler
+        .run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap_err();
     assert!(matches!(refused, Error::Ipc { .. }));
     tokio::time::timeout(DEADLINE, tokio::task::yield_now()).await.unwrap();
     release.send(()).unwrap();
@@ -784,7 +988,12 @@ async fn indexed_read_keeps_ordinary_reads_available_and_observes_shutdown() {
     let started = tokio::time::timeout(DEADLINE, started).await;
     let ordinary = tokio::time::timeout(
         DEADLINE,
-        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(17_u32)),
+        scheduler.run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            |_| Ok(17_u32),
+        ),
     )
     .await;
     let shutdown = scheduler.shutdown();
@@ -809,11 +1018,16 @@ async fn indexed_reads_wait_for_global_admission() {
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Read, None, None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE * 3).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Read,
+                None,
+                Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE * 3).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     let started = tokio::time::timeout(DEADLINE, started).await;
@@ -822,10 +1036,15 @@ async fn indexed_reads_wait_for_global_admission() {
     let waiting_scheduler = scheduler.clone();
     let indexed = tokio::spawn(async move {
         waiting_scheduler
-            .run(GitOperationKind::IndexedRead, None, None, move |_| {
-                executed.store(true, Ordering::SeqCst);
-                Ok(())
-            })
+            .run(
+                GitOperationKind::IndexedRead,
+                None,
+                Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+                move |_| {
+                    executed.store(true, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
             .await
     });
     assert_eq!(scheduler.admitted_count(), 1);
@@ -933,7 +1152,14 @@ async fn background_admission_progresses_during_a_steady_interactive_stream() {
     let stream_scheduler = scheduler.clone();
     let stream = tokio::spawn(async move {
         for _ in 0..STREAM_JOBS {
-            stream_scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await?;
+            stream_scheduler
+                .run(
+                    GitOperationKind::Read,
+                    None,
+                    Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+                    |_| Ok(()),
+                )
+                .await?;
         }
         Ok::<(), Error>(())
     });
@@ -1061,7 +1287,12 @@ async fn background_admission_reserves_capacity_for_interactive_work() {
     .unwrap();
     tokio::time::timeout(
         INTERACTIVE_READ_BUDGET,
-        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())),
+        scheduler.run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            |_| Ok(()),
+        ),
     )
     .await
     .unwrap()
@@ -1174,7 +1405,12 @@ async fn one_repository_cannot_reserve_both_read_or_heavy_lanes_with_queued_work
         assert_eq!(queued.len(), 3);
         let other = tokio::time::timeout(
             DEADLINE,
-            scheduler.run(kind, Some(PathBuf::from("b")), None, |_| Ok(7)),
+            scheduler.run(
+                kind,
+                Some(PathBuf::from("b")),
+                Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+                |_| Ok(7),
+            ),
         )
         .await;
         for (id, future) in queued {
@@ -1234,14 +1470,24 @@ async fn heavy_global_limit_and_repository_limit_survive_running_future_abort() 
     second.await.unwrap().unwrap();
     tokio::time::timeout(
         DEADLINE,
-        scheduler.run(GitOperationKind::HeavyRead, Some(PathBuf::from("a")), None, |_| Ok(())),
+        scheduler.run(
+            GitOperationKind::HeavyRead,
+            Some(PathBuf::from("a")),
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            |_| Ok(()),
+        ),
     )
     .await
     .unwrap()
     .unwrap();
     tokio::time::timeout(
         DEADLINE,
-        scheduler.run(GitOperationKind::HeavyRead, Some(PathBuf::from("c")), None, |_| Ok(())),
+        scheduler.run(
+            GitOperationKind::HeavyRead,
+            Some(PathBuf::from("c")),
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            |_| Ok(()),
+        ),
     )
     .await
     .unwrap()
@@ -1279,7 +1525,12 @@ async fn refresh_keeps_mutation_exclusion_without_reserving_global_reads_while_q
         assert!(!refreshed.load(Ordering::SeqCst));
         tokio::time::timeout(
             DEADLINE,
-            scheduler.run(GitOperationKind::Read, Some(PathBuf::from("b")), None, |_| Ok(())),
+            scheduler.run(
+                GitOperationKind::Read,
+                Some(PathBuf::from("b")),
+                Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+                |_| Ok(()),
+            ),
         )
         .await
         .unwrap()
@@ -1305,13 +1556,13 @@ async fn shutdown_cancels_both_repository_and_global_read_waiters() {
     let mut same = Box::pin(scheduler.run(
         GitOperationKind::HeavyRead,
         Some(PathBuf::from("a")),
-        None,
+        Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
         |_| -> Result<(), Error> { panic!("shutdown repository waiter executed") },
     ));
     let mut third = Box::pin(scheduler.run(
         GitOperationKind::HeavyRead,
         Some(PathBuf::from("c")),
-        None,
+        Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
         |_| -> Result<(), Error> { panic!("shutdown global waiter executed") },
     ));
     assert_pending(same.as_mut()).await;
@@ -1651,10 +1902,15 @@ async fn a_mutation_without_a_safe_point_cannot_declare_one() {
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (report, refusals) = mpsc::channel();
     scheduler
-        .run(GitOperationKind::Mutation, Some(PathBuf::from("opaque")), None, move |context| {
-            report.send(context.complete_safe_point_cancellation().unwrap_err()).unwrap();
-            Ok(())
-        })
+        .run(
+            GitOperationKind::Mutation,
+            Some(PathBuf::from("opaque")),
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            move |context| {
+                report.send(context.complete_safe_point_cancellation().unwrap_err()).unwrap();
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     let refused = refusals.recv_timeout(DEADLINE).unwrap();
@@ -1906,7 +2162,15 @@ fn abandoned_job_waiting_for_blocking_pool_never_executes_and_releases_permits()
         .unwrap();
         assert!(!executed.load(Ordering::SeqCst));
         assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Cancelled { .. }));
-        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap();
+        scheduler
+            .run(
+                GitOperationKind::Read,
+                None,
+                Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+                |_| Ok(()),
+            )
+            .await
+            .unwrap();
         assert_eq!(scheduler.admitted_count(), 0);
     });
 }
@@ -1945,31 +2209,369 @@ async fn cancelling_running_blocking_read_discards_result_and_releases_permit_on
 }
 
 #[tokio::test]
-async fn newer_query_sequence_does_not_cancel_running_read() {
+async fn newer_query_sequence_joins_running_read_result() {
+    const REPOSITORY: &str = "/repository/shared-read";
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let first_id = JobId { query_key: "executing-superseded-read".to_owned(), sequence: 1 };
     let second_id = JobId { query_key: first_id.query_key.clone(), sequence: NEWER_SEQUENCE };
     let (entered, started) = tokio::sync::oneshot::channel();
+    let alias_id = second_id.clone();
     let (release, waiting) = mpsc::channel();
+    let executions = Arc::new(AtomicUsize::new(0));
     let runner = scheduler.clone();
+    let first_executions = Arc::clone(&executions);
     let first = tokio::spawn(async move {
         runner
-            .run(GitOperationKind::Read, None, Some(first_id), move |_| {
+            .run(
+                GitOperationKind::Read,
+                Some(PathBuf::from(REPOSITORY)),
+                Some(first_id),
+                move |_| {
+                    first_executions.fetch_add(1, Ordering::SeqCst);
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(DEADLINE).unwrap();
+                    Ok("stale")
+                },
+            )
+            .await
+    });
+    started.await.unwrap();
+    let repeated = scheduler.clone();
+    let repeated_executions = Arc::clone(&executions);
+    let second = tokio::spawn(async move {
+        repeated
+            .run(
+                GitOperationKind::Read,
+                Some(PathBuf::from(REPOSITORY)),
+                Some(second_id),
+                move |_| {
+                    repeated_executions.fetch_add(1, Ordering::SeqCst);
+                    Ok("current")
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.submitted_job_count() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let alias_progress = scheduler.poll(&alias_id).unwrap();
+    assert_eq!(alias_progress.job, alias_id);
+    assert_eq!(alias_progress.phase, JobPhase::Running);
+    assert_eq!(
+        scheduler.poll_for_repository(&alias_id, Path::new(REPOSITORY)).unwrap().job,
+        alias_id
+    );
+    release.send(()).unwrap();
+    assert_eq!(first.await.unwrap().unwrap(), "stale");
+    assert_eq!(second.await.unwrap().unwrap(), "stale");
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+    assert_eq!(scheduler.admitted_count(), 0);
+}
+
+#[tokio::test]
+async fn cancelling_a_joined_read_detaches_only_that_submitter() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let first_id = job("shared-cancel-first");
+    let alias_id = JobId { query_key: first_id.query_key.clone(), sequence: NEWER_SEQUENCE };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let runner = scheduler.clone();
+    let original_id = first_id.clone();
+    let first = tokio::spawn(async move {
+        runner
+            .run(GitOperationKind::Read, None, Some(original_id), move |_| {
                 entered.send(()).unwrap();
                 waiting.recv_timeout(DEADLINE).unwrap();
-                Ok("stale")
+                Ok("shared")
             })
             .await
     });
     started.await.unwrap();
-    assert_eq!(
+    let runner = scheduler.clone();
+    let joined_id = alias_id.clone();
+    let joined = tokio::spawn(async move {
+        runner.run(GitOperationKind::Read, None, Some(joined_id), |_| Ok("duplicate")).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.poll(&alias_id).is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(scheduler.poll(&alias_id).unwrap().phase, JobPhase::Running);
+    assert!(matches!(
         scheduler
-            .run(GitOperationKind::Read, None, Some(second_id), |_| Ok("current"))
-            .await
-            .unwrap(),
-        "current"
-    );
+            .cancel(&JobCancelRequest {
+                job: alias_id.clone(),
+                reason: JobCancellationReason::RequestedByUser,
+            })
+            .unwrap()
+            .phase,
+        JobPhase::Cancelled { .. }
+    ));
+    assert!(matches!(scheduler.poll(&alias_id).unwrap().phase, JobPhase::Cancelled { .. }));
+    assert_eq!(scheduler.poll(&first_id).unwrap().phase, JobPhase::Running);
+    assert!(matches!(joined.await.unwrap(), Err(Error::JobCancelled { .. })));
     release.send(()).unwrap();
-    assert_eq!(first.await.unwrap().unwrap(), "stale");
-    assert_eq!(scheduler.admitted_count(), 0);
+    assert_eq!(first.await.unwrap().unwrap(), "shared");
+    assert_eq!(scheduler.poll(&first_id).unwrap().phase, JobPhase::Succeeded);
+}
+
+#[tokio::test]
+async fn shared_read_stops_when_its_last_submitter_cancels() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let first_id = job("shared-last-cancel");
+    let alias_id = JobId { query_key: first_id.query_key.clone(), sequence: NEWER_SEQUENCE };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let runner = scheduler.clone();
+    let original_id = first_id.clone();
+    let first = tokio::spawn(async move {
+        runner
+            .run(GitOperationKind::Read, None, Some(original_id), move |_| {
+                entered.send(()).unwrap();
+                waiting.recv_timeout(DEADLINE).unwrap();
+                Ok("shared")
+            })
+            .await
+    });
+    started.await.unwrap();
+    let runner = scheduler.clone();
+    let joined_id = alias_id.clone();
+    let joined = tokio::spawn(async move {
+        runner.run(GitOperationKind::Read, None, Some(joined_id), |_| Ok("duplicate")).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.poll(&alias_id).is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    scheduler
+        .cancel(&JobCancelRequest {
+            job: first_id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    assert!(matches!(scheduler.poll(&first_id).unwrap().phase, JobPhase::Cancelled { .. }));
+    assert_eq!(scheduler.poll(&alias_id).unwrap().phase, JobPhase::Running);
+    scheduler
+        .cancel(&JobCancelRequest {
+            job: alias_id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    assert!(matches!(scheduler.poll(&alias_id).unwrap().phase, JobPhase::Cancelled { .. }));
+    release.send(()).unwrap();
+    assert!(matches!(first.await.unwrap(), Err(Error::JobCancelled { .. })));
+    assert!(matches!(joined.await.unwrap(), Err(Error::JobCancelled { .. })));
+}
+
+#[tokio::test]
+async fn joined_running_read_survives_original_waiter_drop() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let original_id = job("shared-running-drop");
+    let alias_id = JobId { query_key: original_id.query_key.clone(), sequence: NEWER_SEQUENCE };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let runner = scheduler.clone();
+    let id = original_id.clone();
+    let original = tokio::spawn(async move {
+        runner
+            .run(GitOperationKind::Read, None, Some(id), move |_| {
+                entered.send(()).unwrap();
+                waiting.recv_timeout(DEADLINE).unwrap();
+                Ok("shared")
+            })
+            .await
+    });
+    started.await.unwrap();
+    let runner = scheduler.clone();
+    let id = alias_id.clone();
+    let joined = tokio::spawn(async move {
+        runner.run(GitOperationKind::Read, None, Some(id), |_| Ok("duplicate")).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.poll(&alias_id).is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    original.abort();
+    assert!(original.await.unwrap_err().is_cancelled());
+    assert_eq!(scheduler.poll(&alias_id).unwrap().phase, JobPhase::Running);
+    release.send(()).unwrap();
+    assert_eq!(joined.await.unwrap().unwrap(), "shared");
+}
+
+#[tokio::test]
+async fn joined_queued_read_survives_original_waiter_drop() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: 1,
+        records: FIFO_RECORD_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let (held, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Read, "held-shared-drop", "held");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let original_id = job("shared-queued-drop");
+    let alias_id = JobId { query_key: original_id.query_key.clone(), sequence: NEWER_SEQUENCE };
+    let runner = scheduler.clone();
+    let id = original_id.clone();
+    let original = tokio::spawn(async move {
+        runner.run(GitOperationKind::Read, None, Some(id), |_| Ok("shared")).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while !matches!(scheduler.poll(&original_id), Ok(progress) if progress.phase == JobPhase::Queued) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    let runner = scheduler.clone();
+    let id = alias_id.clone();
+    let joined = tokio::spawn(async move {
+        runner.run(GitOperationKind::Read, None, Some(id), |_| Ok("duplicate")).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.poll(&alias_id).is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    original.abort();
+    assert!(original.await.unwrap_err().is_cancelled());
+    assert_eq!(scheduler.poll(&alias_id).unwrap().phase, JobPhase::Queued);
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert_eq!(joined.await.unwrap().unwrap(), "shared");
+}
+
+#[tokio::test]
+async fn dropped_joined_waiter_allows_last_submitter_to_cancel() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let original_id = job("shared-joined-drop");
+    let alias_id = JobId { query_key: original_id.query_key.clone(), sequence: NEWER_SEQUENCE };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let runner = scheduler.clone();
+    let id = original_id.clone();
+    let original = tokio::spawn(async move {
+        runner
+            .run(GitOperationKind::Read, None, Some(id), move |_| {
+                entered.send(()).unwrap();
+                waiting.recv_timeout(DEADLINE).unwrap();
+                Ok("shared")
+            })
+            .await
+    });
+    started.await.unwrap();
+    let runner = scheduler.clone();
+    let id = alias_id.clone();
+    let joined = tokio::spawn(async move {
+        runner.run(GitOperationKind::Read, None, Some(id), |_| Ok("duplicate")).await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.poll(&alias_id).is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    joined.abort();
+    assert!(joined.await.unwrap_err().is_cancelled());
+    assert!(matches!(
+        scheduler
+            .cancel(&JobCancelRequest {
+                job: alias_id.clone(),
+                reason: JobCancellationReason::RequestedByUser,
+            })
+            .unwrap()
+            .phase,
+        JobPhase::Cancelled { .. }
+    ));
+    assert_eq!(scheduler.poll(&original_id).unwrap().phase, JobPhase::Running);
+    assert!(matches!(
+        scheduler
+            .cancel(&JobCancelRequest {
+                job: original_id.clone(),
+                reason: JobCancellationReason::RequestedByUser,
+            })
+            .unwrap()
+            .phase,
+        JobPhase::Cancelled { .. }
+    ));
+    release.send(()).unwrap();
+    assert!(matches!(original.await.unwrap(), Err(Error::JobCancelled { .. })));
+}
+
+#[tokio::test]
+async fn joined_async_read_survives_original_waiter_drop() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let original_id = job("shared-async-drop");
+    let alias_id = JobId { query_key: original_id.query_key.clone(), sequence: NEWER_SEQUENCE };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = tokio::sync::oneshot::channel();
+    let runner = scheduler.clone();
+    let id = original_id.clone();
+    let original = tokio::spawn(async move {
+        runner
+            .run_read_async(id, move |_| async move {
+                entered.send(()).unwrap();
+                waiting.await.unwrap();
+                Ok("shared")
+            })
+            .await
+    });
+    started.await.unwrap();
+    let runner = scheduler.clone();
+    let id = alias_id.clone();
+    let joined =
+        tokio::spawn(async move { runner.run_read_async(id, |_| async { Ok("duplicate") }).await });
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.poll(&alias_id).is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    original.abort();
+    assert!(original.await.unwrap_err().is_cancelled());
+    assert_eq!(scheduler.poll(&alias_id).unwrap().phase, JobPhase::Running);
+    release.send(()).unwrap();
+    assert_eq!(joined.await.unwrap().unwrap(), "shared");
+}
+
+#[tokio::test]
+async fn scoped_async_read_exposes_progress_only_to_its_repository() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let owner = PathBuf::from("/repository/review-owner");
+    let other = PathBuf::from("/repository/other");
+    let id = job("review-file-scope");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = tokio::sync::oneshot::channel();
+    let runner = scheduler.clone();
+    let task_id = id.clone();
+    let repository = owner.clone();
+    let pending = tokio::spawn(async move {
+        runner
+            .run_read_async_scoped(task_id, repository, |_| async move {
+                entered.send(()).unwrap();
+                waiting.await.unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    assert_eq!(scheduler.poll_for_repository(&id, &owner).unwrap().phase, JobPhase::Running);
+    assert!(matches!(scheduler.poll_for_repository(&id, &other), Err(Error::JobNotFound { .. })));
+    release.send(()).unwrap();
+    pending.await.unwrap().unwrap();
 }

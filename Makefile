@@ -233,6 +233,11 @@ test-review-integration: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) review-integration-tests --source=. --run-id="$(LANE_RUN_ID)"
 
+.PHONY: test-review-scale
+test-review-scale: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) review-scale-tests --source=. --run-id="$(LANE_RUN_ID)"
+
 .PHONY: test-tauri-wdio
 test-tauri-wdio: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \

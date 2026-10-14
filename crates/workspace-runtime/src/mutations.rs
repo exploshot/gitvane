@@ -1,4 +1,4 @@
-use crate::jobs::{GitScheduler, MutationInterruption};
+use crate::jobs::{GitScheduler, MutationInterruption, named_job_for_request};
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
 };
@@ -751,6 +751,14 @@ where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
     let AdmittedMutationRequest { operation, job, environment, submodule_source } = request;
+    let job = Some(match job {
+        Some(job) => job,
+        None => crate::jobs::mutation_submission_job(named_job_for_request(
+            operation.command_name(),
+            admission.common(),
+            &operation,
+        )?)?,
+    });
     let common = admission.common().to_path_buf();
     let interruption = if matches!(&operation, MutationOperation::PurgeHistory { .. }) {
         MutationInterruption::ResumableAtSafePoint

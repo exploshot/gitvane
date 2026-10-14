@@ -10,7 +10,7 @@ const OPEN_OPERATION: &str = "open_repository";
 const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const LOCK_POISONED: &str = "repository grant lock is poisoned";
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryGrantView {
     pub identity: String,
@@ -20,7 +20,7 @@ pub struct RepositoryGrantView {
     pub identity_changed: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryGrantList {
     pub grants: Vec<RepositoryGrantView>,

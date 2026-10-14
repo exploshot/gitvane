@@ -159,7 +159,10 @@ pub async fn hunks(
     let paths = normalized.into_iter().filter(|path| !path.is_empty()).collect::<Vec<_>>();
     let mut requested = paths.into_iter();
     let (files, filtered) = match (requested.next(), requested.next()) {
-        (None, _) => match target.read(ReadOperation::Diff { target: diff_target }).await? {
+        (None, _) => match target
+            .read_diff_with_progress(ReadOperation::Diff { target: diff_target })
+            .await?
+        {
             ReadResult::Diff(files) => (files, false),
             _ => return Err(result_mismatch(COMMAND)),
         },
@@ -353,7 +356,8 @@ async fn full(
     diff_target: DiffTarget,
     show_empty_message: bool,
 ) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::Diff { target: diff_target.clone() }).await?;
+    let result =
+        target.read_diff_with_progress(ReadOperation::Diff { target: diff_target.clone() }).await?;
     let ReadResult::Diff(mut files) = result else {
         return Err(result_mismatch(COMMAND));
     };

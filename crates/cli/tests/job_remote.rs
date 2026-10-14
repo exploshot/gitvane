@@ -529,3 +529,65 @@ async fn another_gv_process_resolves_a_real_daemon_job_after_its_session_closes(
     }
     serving.abort();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_diff_prints_file_progress_to_stderr() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(common::TRACKED), "remote diff\n").unwrap();
+    let runtime = fixture.temp.path().join("remote-diff-runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
+        .unwrap();
+    std::fs::write(runtime.join("token"), TOKEN).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&fixture.path).unwrap(),
+            &fixture.path,
+            GrantSource::HostConfiguration,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&fixture.path).unwrap());
+    let binding = DaemonReadBinding::with_repositories(
+        scope,
+        GitScheduler::new(Default::default()).unwrap(),
+        ReadServices::default(),
+        Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap()),
+        vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
+    )
+    .unwrap();
+    let server = Arc::new(
+        RemoteServer::new(
+            binding,
+            AuthSecret::from_bytes(TOKEN),
+            RemoteIncarnationId::try_from(INSTANCE.to_owned()).unwrap(),
+            ProtocolText::try_from("fixture-version".to_owned()).unwrap(),
+            TransportLimits::default(),
+        )
+        .unwrap(),
+    );
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).unwrap();
+    let serving = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let server = Arc::clone(&server);
+            tokio::spawn(async move {
+                let _result = server.serve_private_stream(stream).await;
+            });
+        }
+    });
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .arg("--grant")
+            .arg(LABEL)
+            .arg("diff")
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(String::from_utf8(output.stderr).unwrap().contains("Diff progress: 1/1"));
+    serving.abort();
+}

@@ -225,6 +225,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       const current = currentPoll(id, sequence)
       if (current === undefined) return
       if (result.status === 'error') {
+        if ((current.kind === 'diff' || current.kind === 'review-file-diff') && result.error.code === 'job_not_found') return
         failJobPoll(id, sequence, result.error, result.error.code)
         return
       }

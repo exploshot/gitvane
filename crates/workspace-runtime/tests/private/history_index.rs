@@ -1928,7 +1928,14 @@ mod dispatch {
         T: serde::Serialize + Send + 'static,
         F: FnOnce() -> Result<T> + Send + 'static,
     {
-        scheduler().run(kind, None, None, move |_| operation()).await
+        scheduler()
+            .run(
+                kind,
+                None,
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| operation(),
+            )
+            .await
     }
 }
 

@@ -51,6 +51,7 @@ import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, 
 
 const STATUS_JOB_PREFIX = 'repository-status:'
 const DIFF_JOB_PREFIX = 'repository-diff:'
+const WORKTREE_WIP_DIFF_JOB_PREFIX = 'worktree-wip-diff:'
 
 async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<Result<WorktreeRow[], IpcError>> {
   if (worktrees.length === 0) return { status: 'ok', data: [] }
@@ -729,15 +730,32 @@ export const useRepositoryStore = defineStore('repository', {
   },
   actions: {
     async listDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
-      return commandsForOwner(this).listDiffFiles(repoPath, target, null)
+      const tasks = useBackgroundTasksStore()
+      const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target])
+      const task = tasks.begin({ kind: 'diff', repoPath, job })
+      try {
+        const pending = commandsForOwner(this).listDiffFiles(repoPath, target, job)
+        tasks.submitted(task, job)
+        const result = await pending
+        if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
+        else tasks.settle(task)
+        return result
+      } catch (reason: unknown) {
+        const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+        tasks.fail(task, error.message, null, true, error.code)
+        return { status: 'error', error }
+      }
     },
     async getWorktreeWipDiff(worktreePath: string, target: string,
       current: () => boolean = () => true): Promise<Result<DiffFile[], IpcError>> {
       const tasks = useBackgroundTasksStore()
-      const task = tasks.begin({ kind: 'component-progress', repoPath: this.repoPath,
-        subject: WORKTREE_COPY.compareLoading, identityKey: worktreePath })
+      const job = await ephemeralJobId(WORKTREE_WIP_DIFF_JOB_PREFIX, [worktreePath, target])
+      const task = tasks.begin({ kind: 'diff', repoPath: worktreePath,
+        subject: WORKTREE_COPY.compareLoading, identityKey: worktreePath, job })
       try {
-        const result = await commands.getWorktreeWipDiff(worktreePath, target)
+        const pending = commands.getWorktreeWipDiff(worktreePath, target, job)
+        tasks.submitted(task, job)
+        const result = await pending
         if (!current()) tasks.abandon(task)
         else if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
         else tasks.settle(task)
@@ -1123,15 +1141,16 @@ export const useRepositoryStore = defineStore('repository', {
           operationFailed = true
           return false
         }
-        if (!waitForRefresh) live.state.status = null
-        const refreshed = Promise.all([this.refreshStagingStatus(scope), this.loadDiff(false, scope)])
-        if (waitForRefresh) await refreshed
-        else void refreshed.catch((reason: unknown) => {
+        const statusRefresh = this.refreshStagingStatus(scope)
+        const refreshFailed = (reason: unknown): void => {
           const settled = this.resolveTab(scope)
           if (settled !== null && generation === settled.handles.loadGeneration && repoPath === settled.state.repoPath) {
             settled.state.stagingError = toIpcError(reason, STAGING_COPY.failed)
           }
-        })
+        }
+        void this.loadDiff(false, scope).catch(refreshFailed)
+        if (waitForRefresh) await statusRefresh
+        else void statusRefresh.catch(refreshFailed)
         return true
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
@@ -1291,7 +1310,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
       }
       const completed = await this.mutateStaging(stagingKey('file', path), () => verb === 'stage'
-        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, true, publishFailure)
+        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, false, publishFailure)
       if (!completed) {
         const live = this.resolveTab(scope)
         if (live !== null && previousStatus !== null
@@ -2025,10 +2044,11 @@ export const useRepositoryStore = defineStore('repository', {
       if (current() === null) return
       const task = tasks.begin({ kind: 'diff', repoPath, detail: commit.sha, job })
       try {
-        const result = await fetchDiffFiles(repoPath, commitDiffTarget(commit), job, toRaw(this))
+        const pending = fetchDiffFiles(repoPath, commitDiffTarget(commit), job, toRaw(this))
+        tasks.submitted(task, job)
+        const result = await pending
         const live = current()
         if (live === null) return
-        if (result.status === 'ok' && !isSuperseded(result)) tasks.submitted(task, job)
         if (isSuperseded(result)) { live.state.commitDiffLoadState = 'idle'; return }
         if (result.status === 'error') {
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = result.error; return
@@ -2117,10 +2137,11 @@ export const useRepositoryStore = defineStore('repository', {
       const pendingHydration: { promise: Promise<void> | null } = { promise: null }
       const read = async (): Promise<void> => {
         try {
-          const result = await fetchDiffFiles(repoPath, target, job, toRaw(this))
+          const pending = fetchDiffFiles(repoPath, target, job, toRaw(this))
+          tasks.submitted(task, job)
+          const result = await pending
           const live = current()
           if (live === null) return
-          if (result.status === 'ok' && !isSuperseded(result)) tasks.submitted(task, job)
           if (isSuperseded(result)) { live.state.diffLoadState = 'idle'; return }
           live.state.diffLoadedFor = loadedFor
           if (result.status === 'error') {

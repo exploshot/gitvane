@@ -32,7 +32,10 @@ use workspace_runtime::{
     credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
     history_index::HistoryIndexService,
-    jobs::{GitScheduler, JobContext, MutationInterruption},
+    jobs::{
+        GitScheduler, JobContext, MutationInterruption, mutation_submission_job,
+        named_job_for_request, named_job_for_scope,
+    },
     lease_gate::LeaseMutationAdmission,
     mutations::{
         MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
@@ -40,7 +43,9 @@ use workspace_runtime::{
     },
     reads::{ReadOperation, ReadResult, ReadServices, execute_read},
     repository_leases::RepositoryLeaseHandoff,
-    repository_operation::{REMOTE_JOB_KEY_PREFIX, RepositoryOperation, RepositoryResult},
+    repository_operation::{
+        REMOTE_JOB_KEY_PREFIX, RepositoryOperation, RepositoryResult, remote_job_id,
+    },
     repository_scope::{
         GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
     },
@@ -73,6 +78,7 @@ const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
 const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
 const JOB_PROGRESS_COMMAND: &str = "job.progress";
+const JOB_NOT_FOUND_CODE: &str = "job_not_found";
 const JOB_CANCEL_COMMAND: &str = "job.cancel";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
@@ -102,6 +108,9 @@ const HISTORY_FILTER_UNSUPPORTED: &str =
 const HISTORY_SERVICE_MISSING: &str = "local history index service is unavailable";
 const HISTORY_SHUTDOWN_OPERATION: &str = "cli_history_shutdown";
 const HISTORY_PROGRESS_POLL: Duration = Duration::from_millis(25);
+const DIFF_PROGRESS_POLL: Duration = Duration::from_millis(25);
+const DIFF_QUERY_OPERATION: &str = "get_diff";
+const DIFF_PROGRESS_LABEL: &str = "Diff progress";
 const HISTORY_INDEX_STATE: &str = "commit index progress";
 const GUI_PROCESS: &str = "the GitVane GUI process";
 const JOB_STATE: &str = "live job registry";
@@ -113,6 +122,26 @@ const PROVIDER_CREDENTIAL_STATE_UNAVAILABLE: &str =
     "provider credential resolution state is unavailable";
 
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+
+fn print_diff_progress(displayed: &mut Option<(u32, u32)>, progress: &JobProgress) {
+    if let Some(total) = progress.total_units {
+        let current = (progress.completed_units, total);
+        if *displayed != Some(current) {
+            eprintln!("{DIFF_PROGRESS_LABEL}: {}/{}", current.0, current.1);
+            *displayed = Some(current);
+        }
+    }
+}
+
+fn settle_remote_read(
+    result: RepositoryResult,
+    operation: &ReadOperation,
+) -> Result<ReadResult, Failure> {
+    match result {
+        RepositoryResult::Read(value) => Ok(value.settle_remote_history(operation)?),
+        _ => Err(result_mismatch(READ_COMMAND)),
+    }
+}
 
 pub enum Target {
     Local(Box<Local>),
@@ -516,12 +545,63 @@ impl Target {
             Self::Local(local) => local.read(operation).await,
             Self::Remote(remote) => {
                 let request = operation.remote_history_request()?;
-                match remote.request(RepositoryOperation::Read(request)).await? {
-                    RepositoryResult::Read(result) => Ok(result.settle_remote_history(&operation)?),
-                    _ => Err(result_mismatch(READ_COMMAND)),
+                settle_remote_read(
+                    remote.request(RepositoryOperation::Read(request)).await?,
+                    &operation,
+                )
+            }
+        }
+    }
+
+    pub async fn read_diff_with_progress(
+        &self,
+        operation: ReadOperation,
+    ) -> Result<ReadResult, Failure> {
+        match self {
+            Self::Local(local) => local.read_diff_with_progress(operation).await,
+            Self::Remote(remote) => {
+                let request = operation.remote_history_request()?;
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                let read = remote.request_with_id(RepositoryOperation::Read(request), sender);
+                tokio::pin!(read);
+                let job = tokio::select! {
+                    id = receiver => match id {
+                        Ok(id) => remote_job_id(
+                            &remote.client.welcome().session_id,
+                            &id.value().to_string(),
+                        ),
+                        Err(_) => return settle_remote_read((&mut read).await?, &operation),
+                    },
+                    result = &mut read => return settle_remote_read(result?, &operation),
+                };
+                let mut interval = tokio::time::interval(DIFF_PROGRESS_POLL);
+                let mut displayed = None;
+                loop {
+                    tokio::select! {
+                        result = &mut read => {
+                            self.report_remote_diff_progress(&job, &mut displayed).await?;
+                            return settle_remote_read(result?, &operation);
+                        }
+                        _ = interval.tick() => {
+                            self.report_remote_diff_progress(&job, &mut displayed).await?;
+                        }
+                    }
                 }
             }
         }
+    }
+
+    async fn report_remote_diff_progress(
+        &self,
+        job: &JobId,
+        displayed: &mut Option<(u32, u32)>,
+    ) -> Result<(), Failure> {
+        match self.job_progress(job).await {
+            Ok(progress) => print_diff_progress(displayed, &progress),
+            Err(error) if error.code() == JOB_NOT_FOUND_CODE => {}
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     pub async fn repository_settings(
@@ -1118,6 +1198,49 @@ impl Local {
         .await?)
     }
 
+    async fn read_diff_with_progress(
+        &self,
+        operation: ReadOperation,
+    ) -> Result<ReadResult, Failure> {
+        let job = named_job_for_request(DIFF_QUERY_OPERATION, &self.path, &operation)?;
+        let read = execute_read(
+            self.scope(),
+            &self.scheduler,
+            self.services.clone(),
+            self.path.clone(),
+            operation,
+            Some(job.clone()),
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        );
+        tokio::pin!(read);
+        let mut interval = tokio::time::interval(DIFF_PROGRESS_POLL);
+        let mut displayed = None;
+        loop {
+            tokio::select! {
+                result = &mut read => {
+                    match self.scheduler.poll(&job) {
+                        Ok(progress) => print_diff_progress(&mut displayed, &progress),
+                        Err(error @ Error::JobNotFound { .. }) => {
+                            return match result {
+                                Err(original) => Err(original.into()),
+                                Ok(_) => Err(error.into()),
+                            };
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                    return result.map_err(Failure::from);
+                }
+                _ = interval.tick() => {
+                    match self.scheduler.poll(&job) {
+                        Ok(progress) => print_diff_progress(&mut displayed, &progress),
+                        Err(Error::JobNotFound { .. }) => {},
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            }
+        }
+    }
+
     async fn indexed_read(
         &self,
         operation: ReadOperation,
@@ -1242,22 +1365,28 @@ impl Local {
         .await?)
     }
 
+    #[track_caller]
     pub async fn stack_mutation<T, F>(
         &self,
         interruption: MutationInterruption,
         operation: F,
     ) -> Result<T, Failure>
     where
-        T: serde::Serialize + Send + 'static,
+        T: serde::Serialize + Clone + Send + 'static,
         F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
     {
+        let caller = std::panic::Location::caller();
+        let job = mutation_submission_job(named_job_for_scope(
+            &format!("stack-mutation:{}:{}", caller.file(), caller.line()),
+            &self.common_directory,
+        )?)?;
         Ok(execute_guarded_stack_mutation(
             &self.scheduler,
             self.scope(),
             self.admission()?,
             Arc::clone(&self.gate),
             interruption,
-            None,
+            Some(job),
             operation,
         )
         .await?)
@@ -1612,14 +1741,28 @@ impl Remote {
     }
 
     async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
-        let response = self.client.request(self.grant.clone(), operation).await.map_err(
-            |error| match error {
-                Error::RemoteProtocol { reason: RemoteProtocolRefusal::FrameTooLarge } => {
-                    Error::Validation { reason: REMOTE_REQUEST_EXCEEDS_LIMIT.to_owned() }
-                }
-                error => error,
-            },
-        )?;
+        Self::settle_response(self.client.request(self.grant.clone(), operation).await)
+    }
+
+    async fn request_with_id(
+        &self,
+        operation: RepositoryOperation,
+        sender: tokio::sync::oneshot::Sender<RequestId>,
+    ) -> Result<RepositoryResult, Failure> {
+        Self::settle_response(
+            self.client.request_with_id(self.grant.clone(), operation, sender).await,
+        )
+    }
+
+    fn settle_response(
+        response: Result<RpcResponse<RepositoryResult>, Error>,
+    ) -> Result<RepositoryResult, Failure> {
+        let response = response.map_err(|error| match error {
+            Error::RemoteProtocol { reason: RemoteProtocolRefusal::FrameTooLarge } => {
+                Error::Validation { reason: REMOTE_REQUEST_EXCEEDS_LIMIT.to_owned() }
+            }
+            error => error,
+        })?;
         match response {
             RpcResponse::Success(success) => Ok(success.result),
             RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),

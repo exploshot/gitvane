@@ -597,7 +597,7 @@ pub fn list_remote_push_urls(repo_path: &str) -> Result<Vec<RemotePushUrl>, Erro
     Ok(entries)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ReviewCommitFetch {
     pub remote_name: String,
     pub source_ref: String,

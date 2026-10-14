@@ -1,3 +1,5 @@
+#[path = "../admitted_worktree_lookup.rs"]
+mod admitted_worktree_lookup;
 #[path = "../agent_bus_commands.rs"]
 mod agent_bus_commands;
 #[path = "../agent_leases.rs"]
@@ -50,6 +52,8 @@ mod dependency_insights_ipc;
 mod dependency_insights_unit;
 #[path = "../desktop_git_config_credentials.rs"]
 mod desktop_git_config_credentials;
+#[path = "../desktop_mutations.rs"]
+mod desktop_mutations;
 #[path = "../desktop_transport.rs"]
 mod desktop_transport;
 #[path = "../desktop_workers_uninitialized.rs"]
@@ -66,6 +70,10 @@ mod enum_field_bindings;
 mod flow_commands;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
+#[path = "../history_status_dispatch.rs"]
+mod history_status_dispatch;
+#[path = "../indexed_read_dispatch.rs"]
+mod indexed_read_dispatch;
 #[path = "../ipc_command_signatures.rs"]
 mod ipc_command_signatures;
 #[path = "../ipc_dispatch.rs"]
@@ -80,6 +88,8 @@ mod ipc_request_limits;
 mod issue_tracker_bindings;
 #[path = "../issue_tracker_commands.rs"]
 mod issue_tracker_commands;
+#[path = "../job_query_identity.rs"]
+mod job_query_identity;
 #[path = "../jobs.rs"]
 mod jobs;
 #[path = "../lease_settlement_error.rs"]

@@ -191,6 +191,7 @@ const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_POPULATION_HEADERS = 'headers'
 const LANE_POPULATION_EXPECTED_TEST_COUNT = 'expected-test-count'
+const REVIEW_SCALE_TEST_COUNT = '1'
 const LANE_POPULATION_GATED = 'gated'
 const LANE_POPULATION_PLATFORM = 'platform'
 const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
@@ -946,6 +947,16 @@ export class Ci {
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'ngg_integration', '--no-fail-fast', '--', 'repository_scope_coverage::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store', '--test', 'store_integration', '--no-fail-fast', '--', 'sql_migration_login_case::', 'sql_migration_pull_request_inbox::', 'sql_migration_stack_operation_collapse::', 'sql_migration_stack_persistence::', 'sql_migration_stack_step_resolution::', 'sql_migration_stack_submission_actions::', 'sql_saved_pr_view_scope::', 'sql_review_analysis::', 'sql_migration_review_analysis::'])
+      .stdout()
+  }
+
+  @func()
+  async reviewScaleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    await this.fetchCargoRegistry(source)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
+      .withExec([...LANE_POPULATION, LANE_POPULATION_EXPECTED_TEST_COUNT, REVIEW_SCALE_TEST_COUNT,
+        '--locked', '-p', 'review-analysis', '--test', 'analysis_scale', '--',
+        'records_authoritative_diff_for_bounded_review_inventory'])
       .stdout()
   }
 

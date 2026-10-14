@@ -54,6 +54,7 @@ fn missing(table: &'static str, detail: &str) -> Error {
     Error::RecordNotFound { table, detail: detail.to_owned() }
 }
 
+#[derive(Clone)]
 pub struct LinkedAccount {
     pub profile: ProviderProfile,
     pub account: ProviderAccountRecord,

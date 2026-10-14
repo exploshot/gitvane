@@ -24,6 +24,7 @@ import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useShellStore } from '@/stores/shell'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
   DiffFile, ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail,
@@ -718,6 +719,29 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
+  it('releases recovery controls while background analysis remains pending', async () => {
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+    const id = openReviewWorkspace()
+    useReviewTabsStore().records[id]!.detail = review()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const reviews = useReviewTabsStore()
+    const analysisStore = useReviewAnalysisStore()
+    analysisStore.active.recovery = 'syncAndRetry'
+    vi.spyOn(reviews, 'sync').mockResolvedValue(true)
+    vi.spyOn(reviews, 'load').mockResolvedValue(true)
+    let finishAnalysis!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
+    commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finishAnalysis = resolve }))
+    wrapper.findComponent({ name: 'GcReviewHeader' }).vm.$emit('recover')
+    await flushPromises()
+    expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
+    expect(wrapper.findComponent({ name: 'GcReviewHeader' }).props('recovering')).toBe(false)
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(1)
+    finishAnalysis({ status: 'ok', data: paged(analysis()) })
+    await flushPromises()
+    wrapper.unmount()
+  })
+
   it('stops PR recovery after sync when its tab is no longer active', async () => {
     const first = openReviewWorkspace()
     const workspace = useWorkspaceStore()
@@ -1001,6 +1025,35 @@ describe('GcReviewWorkspaceView', () => {
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/other', account.connectionId, repository.remoteId)
     expect(commands.resolveRepositoryProviderLink).not.toHaveBeenCalled()
     expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
+    wrapper.unmount()
+  })
+
+  it('releases the repository picker while linked analysis remains pending in Background jobs', async () => {
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: null })
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    let finishDraftRefresh!: () => void
+    vi.spyOn(useReviewDraftsStore(), 'refreshRepository').mockReturnValue(new Promise<void>(resolve => { finishDraftRefresh = resolve }))
+    commands.getReviewAnalysisManifest.mockClear()
+    let finishManifest!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
+    commands.getReviewAnalysisManifest.mockReturnValue(new Promise(resolve => { finishManifest = resolve }))
+
+    await wrapper.get('.review-draft-warning button').trigger('click')
+    await vi.waitFor(() => expect(commands.getReviewAnalysisManifest).toHaveBeenCalled())
+    await flushPromises()
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
+    expect(useWorkspaceStore().activeTabId).toBe(id)
+    expect(useReviewAnalysisStore().active.loading).toBe(true)
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(1)
+    expect(useShellStore().repositoryPickerOpen).toBe(false)
+
+    finishDraftRefresh()
+    finishManifest({ status: 'ok', data: paged(analysis()) })
+    await flushPromises()
     wrapper.unmount()
   })
 

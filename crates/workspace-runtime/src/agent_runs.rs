@@ -1570,62 +1570,71 @@ impl RunServices {
         let serial = Arc::clone(&self.admission);
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         self.scheduler
-            .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
-                let _serial = serial.lock().map_err(|_| persistence())?;
-                if let Some(existing) =
-                    existing_run(&runtime, store.as_ref(), &request, &repository_id)?
-                {
-                    job.checkpoint()?;
+            .run_mutation(
+                MutationInterruption::Unsupported,
+                Some(common.clone()),
+                Some(crate::jobs::named_job_for_scope(
+                    &format!("agent-run-start-{}", request.run_id),
+                    &common,
+                )?),
+                move |job| {
+                    let _serial = serial.lock().map_err(|_| persistence())?;
+                    if let Some(existing) =
+                        existing_run(&runtime, store.as_ref(), &request, &repository_id)?
+                    {
+                        job.checkpoint()?;
+                        scope.admit(&path)?;
+                        return Ok(existing);
+                    }
                     scope.admit(&path)?;
-                    return Ok(existing);
-                }
-                scope.admit(&path)?;
-                job.checkpoint()?;
-                let run_id = request.run_id;
-                let now = now_ms()?;
-                let record = AgentRunRecord {
-                    run: AgentRun {
-                        run_id,
-                        run_group_id: RunGroupId::new(run_id.to_hex())?,
-                        repository_id: repository_id.clone(),
-                        display_name: request.display_name.clone(),
-                        provider: request.provider.clone(),
-                        ticket_ref: request.ticket_ref.clone(),
-                        worktree_id: None,
-                        worktree_path: None,
-                        kind: request.kind,
-                        state: RunState::Queued,
-                        required_isolation: required,
-                        actual_isolation: None,
-                        attempt: RunAttempt::new(FIRST_ATTEMPT),
-                        revision: FIRST_REVISION,
-                        disposition: WorktreeDisposition::None,
-                        failure: None,
-                        waiting_reset_at_ms: None,
-                        created_at_ms: now,
-                        updated_at_ms: now,
-                    },
-                    resume_session_id: None,
-                    source_worktree_path: Some(request.repository_path.clone()),
-                    task_ref: request.task_ref.clone(),
-                    input: Some(request.input.clone()),
-                    worktree_admin_identity: None,
-                    lease_id: None,
-                    lease_fence: None,
-                    owner_instance_id: None,
-                    ended_at_ms: None,
-                };
-                record.run.validate()?;
-                match runtime.block_on(store.insert_agent_run(record.clone())) {
-                    Ok(()) => Ok(record.run),
-                    Err(error) => {
-                        match existing_run(&runtime, store.as_ref(), &request, &repository_id)? {
-                            Some(existing) => Ok(existing),
-                            None => Err(error),
+                    job.checkpoint()?;
+                    let run_id = request.run_id;
+                    let now = now_ms()?;
+                    let record = AgentRunRecord {
+                        run: AgentRun {
+                            run_id,
+                            run_group_id: RunGroupId::new(run_id.to_hex())?,
+                            repository_id: repository_id.clone(),
+                            display_name: request.display_name.clone(),
+                            provider: request.provider.clone(),
+                            ticket_ref: request.ticket_ref.clone(),
+                            worktree_id: None,
+                            worktree_path: None,
+                            kind: request.kind,
+                            state: RunState::Queued,
+                            required_isolation: required,
+                            actual_isolation: None,
+                            attempt: RunAttempt::new(FIRST_ATTEMPT),
+                            revision: FIRST_REVISION,
+                            disposition: WorktreeDisposition::None,
+                            failure: None,
+                            waiting_reset_at_ms: None,
+                            created_at_ms: now,
+                            updated_at_ms: now,
+                        },
+                        resume_session_id: None,
+                        source_worktree_path: Some(request.repository_path.clone()),
+                        task_ref: request.task_ref.clone(),
+                        input: Some(request.input.clone()),
+                        worktree_admin_identity: None,
+                        lease_id: None,
+                        lease_fence: None,
+                        owner_instance_id: None,
+                        ended_at_ms: None,
+                    };
+                    record.run.validate()?;
+                    match runtime.block_on(store.insert_agent_run(record.clone())) {
+                        Ok(()) => Ok(record.run),
+                        Err(error) => {
+                            match existing_run(&runtime, store.as_ref(), &request, &repository_id)?
+                            {
+                                Some(existing) => Ok(existing),
+                                None => Err(error),
+                            }
                         }
                     }
-                }
-            })
+                },
+            )
             .await
     }
 
@@ -4708,34 +4717,48 @@ impl RunServices {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         let controlled = self
             .scheduler
-            .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
-                let admission = Arc::new(scope.admit(&path)?);
-                job.checkpoint()?;
-                let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
-                let repository_path = path.to_str().ok_or_else(persistence)?;
-                let worktree_path = agent_worktree_path(repository_path, run_id)?;
-                let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
-                let permit = gate
-                    .acquire_run_lease(Arc::clone(&admission), &owner, &task_ref, &worktree_path)
-                    .map_err(map_lease_conflict)?;
-                let publication = permit
-                    .enter_publication()
-                    .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
-                publication
-                    .checkpoint()
-                    .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
-                job.checkpoint()?;
-                let controlled = apply_control(&runtime, store.as_ref(), run_id, revision, action)?;
-                job.checkpoint()?;
-                publication
-                    .checkpoint()
-                    .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
-                publication
-                    .release()
-                    .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
-                permit.release().map_err(|error| map_lease_error(&admission, error))?;
-                Ok(controlled)
-            })
+            .run_mutation(
+                MutationInterruption::Unsupported,
+                Some(common.clone()),
+                Some(crate::jobs::named_job_for_scope(
+                    &format!("agent-run-control-{run_id}"),
+                    &common,
+                )?),
+                move |job| {
+                    let admission = Arc::new(scope.admit(&path)?);
+                    job.checkpoint()?;
+                    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+                    let repository_path = path.to_str().ok_or_else(persistence)?;
+                    let worktree_path = agent_worktree_path(repository_path, run_id)?;
+                    let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
+                    let permit = gate
+                        .acquire_run_lease(
+                            Arc::clone(&admission),
+                            &owner,
+                            &task_ref,
+                            &worktree_path,
+                        )
+                        .map_err(map_lease_conflict)?;
+                    let publication = permit
+                        .enter_publication()
+                        .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
+                    publication
+                        .checkpoint()
+                        .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
+                    job.checkpoint()?;
+                    let controlled =
+                        apply_control(&runtime, store.as_ref(), run_id, revision, action)?;
+                    job.checkpoint()?;
+                    publication
+                        .checkpoint()
+                        .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
+                    publication
+                        .release()
+                        .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
+                    permit.release().map_err(|error| map_lease_error(&admission, error))?;
+                    Ok(controlled)
+                },
+            )
             .await?;
         if matches!(action, Control::Cancel)
             && record.run.state == RunState::WaitingForAccount

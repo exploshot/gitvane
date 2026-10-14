@@ -96,6 +96,8 @@ mod diff_context_missing_subtree;
 mod diff_lazy_files;
 #[path = "../diff_parser.rs"]
 mod diff_parser;
+#[path = "../diff_progress.rs"]
+mod diff_progress;
 #[path = "../diff_renames.rs"]
 mod diff_renames;
 #[path = "../diff_root_commit.rs"]

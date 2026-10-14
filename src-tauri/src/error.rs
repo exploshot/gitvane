@@ -597,7 +597,7 @@ define_ipc_error_codes! {
     shared_errors::Error::ModelProviderLoginBusy => ModelProviderLoginBusy,
 }
 
-#[derive(Debug, Serialize, Type)]
+#[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IpcError {
     pub code: IpcErrorCode,

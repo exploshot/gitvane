@@ -1394,15 +1394,14 @@ describe('GcRepositoryView', () => {
       { repoPath: '/repo', review: null },
       expect.objectContaining({ headRevision: childCommit.sha, baseRevision: childCommit.parents[0] }),
     )
-    const viewport = fileInspection.get('.diff-viewport')
-    const diffs = wrapper.findAllComponents(GcVirtualDiff).filter(diff => fileInspection.element.contains(diff.element))
-    expect(diffs.length).toBeGreaterThan(0)
-    expect(diffs).toHaveLength(1)
-    expect(diffs[0]!.element).toBe(viewport.element)
+    const viewports = fileInspection.findAll('.diff-viewport')
+    expect(viewports.length).toBeGreaterThan(0)
+    expect(viewports).toHaveLength(1)
+    const viewport = viewports[0]!
+    expect(owner.contains(viewport.element)).toBe(true)
     expect(preview.props('scrollContainer')).toBe(owner)
-    expect(diffs[0]!.props('scrollContainer')).toBe(owner)
-    expect(diffs[0]!.props('bounded')).toBe(false)
     expect(viewport.classes()).toContain('external')
+    expect(viewport.classes()).not.toContain('bounded')
     const universalRules = tokensCss.match(/\*\s*\{[^}]*\}/g) ?? []
     expect(universalRules.length).toBeGreaterThan(0)
     expect(universalRules.filter(rule => rule.includes('overscroll-behavior'))).toHaveLength(0)

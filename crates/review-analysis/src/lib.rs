@@ -1,5 +1,4 @@
 use sha2::{Digest, Sha256};
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -42,6 +41,7 @@ use shared_types::{
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNodeId, ReviewOrderRuleTable,
     ReviewPriority, ReviewScoreComponent, ReviewSection, ReviewSectionTree, ReviewStack,
     ReviewStackCohesion, ReviewStackTree, ReviewTree, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
+    compare_ranked_inbox_rows,
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -1869,31 +1869,6 @@ fn diff_value(additions: Option<u32>, deletions: Option<u32>) -> Result<InboxSig
     }
 }
 
-fn compare_ranked(left: &RankedInboxRow, right: &RankedInboxRow) -> Ordering {
-    right
-        .rank_score
-        .cmp(&left.rank_score)
-        .then_with(|| {
-            match (
-                left.row.pull_request.provider_updated_at,
-                right.row.pull_request.provider_updated_at,
-            ) {
-                (Some(left), Some(right)) => right.cmp(&left),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-        })
-        .then_with(|| left.row.provider_account_id.cmp(&right.row.provider_account_id))
-        .then_with(|| left.row.repository_remote_id.cmp(&right.row.repository_remote_id))
-        .then_with(|| {
-            left.row
-                .pull_request
-                .remote_pull_request_id
-                .cmp(&right.row.pull_request.remote_pull_request_id)
-        })
-}
-
 pub fn rank_pull_request_inbox(
     inputs: &[InboxRankingInput],
     context: &InboxRankingContext,
@@ -1949,7 +1924,7 @@ pub fn rank_pull_request_inbox(
         })?;
         rows.push(RankedInboxRow { row: input.row.clone(), rank_score, score_breakdown });
     }
-    rows.sort_by(compare_ranked);
+    rows.sort_by(compare_ranked_inbox_rows);
     let ranking = InboxRanking {
         policy_version: INBOX_RANKING_POLICY_VERSION,
         evaluated_at: context.evaluated_at,

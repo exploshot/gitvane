@@ -18,7 +18,7 @@ use std::fs::File;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const MAX_SUGGESTIONS: usize = 64;
 const MAX_AUDIT_BYTES: usize = 4096;
@@ -302,10 +302,7 @@ fn pinned_pull_request(
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
-        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::Persistence }
-    })?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| shared_errors::Error::AgentRun {
+    crate::unix_millis::now().map_err(|_| shared_errors::Error::AgentRun {
         reason: shared_errors::AgentRunError::Persistence,
     })
 }

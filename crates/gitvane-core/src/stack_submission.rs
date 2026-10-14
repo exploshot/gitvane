@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::stack_submission_sources::stale;
 use providers::contract::capability::CapabilityOutcome;
@@ -77,11 +76,14 @@ fn rejected(reason: StackRejection) -> Error {
 }
 
 pub fn now_unix_ms() -> shared_errors::Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?;
-    i64::try_from(elapsed.as_millis())
-        .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
+    workspace_runtime::unix_millis::now().map_err(|error| match error {
+        workspace_runtime::unix_millis::UnixMillisError::Clock(error) => {
+            Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") }
+        }
+        workspace_runtime::unix_millis::UnixMillisError::Overflow(_) => {
+            Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() }
+        }
+    })
 }
 
 fn repository_identity(stack: &Stack, identity: &str, command: &str) -> shared_errors::Result<()> {

@@ -7,7 +7,7 @@ use shared_types::agent_tooling::{
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
 use workspace_runtime::history_index::HistoryOwner;
@@ -34,10 +34,7 @@ fn tool_name(input: &ToolCallInput) -> GitVaneTool {
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(AgentToolingRejection::StaleGrant))
+    workspace_runtime::unix_millis::now().map_err(|_| rejected(AgentToolingRejection::StaleGrant))
 }
 
 #[derive(Clone)]

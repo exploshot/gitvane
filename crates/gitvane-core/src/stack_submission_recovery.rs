@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use providers::contract::dto::ChangeRequestState;
 use providers::transport::pagination::PageCursor;
@@ -37,10 +36,7 @@ pub fn classify_submission_tip(
 }
 
 fn now_unix_ms() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: RECOVERY_CLOCK_FAILURE.to_string() })?;
-    i64::try_from(elapsed.as_millis())
+    workspace_runtime::unix_millis::now()
         .map_err(|_| Error::Validation { reason: RECOVERY_CLOCK_FAILURE.to_string() })
 }
 

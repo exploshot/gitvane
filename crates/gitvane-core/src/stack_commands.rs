@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::Error;
 use shared_types::{
@@ -220,11 +219,14 @@ pub fn path_to_utf8_owned(path: &Path) -> shared_errors::Result<String> {
 }
 
 fn now_unix_ms() -> shared_errors::Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?;
-    i64::try_from(elapsed.as_millis())
-        .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
+    workspace_runtime::unix_millis::now().map_err(|error| match error {
+        workspace_runtime::unix_millis::UnixMillisError::Clock(error) => {
+            Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") }
+        }
+        workspace_runtime::unix_millis::UnixMillisError::Overflow(_) => {
+            Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() }
+        }
+    })
 }
 
 fn generate_stack_operation_id() -> shared_errors::Result<StackOperationId> {

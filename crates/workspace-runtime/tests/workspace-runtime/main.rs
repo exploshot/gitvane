@@ -156,6 +156,8 @@ mod source_registry;
 mod stack_mutation;
 #[path = "../transport.rs"]
 mod transport;
+#[path = "../unix_millis.rs"]
+mod unix_millis;
 #[path = "../worker_control.rs"]
 mod worker_control;
 #[path = "../worktree_placement.rs"]

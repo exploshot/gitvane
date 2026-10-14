@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_PATH_SEPARATOR, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewStack } from '@/types/generated/bindings'
@@ -72,6 +73,25 @@ describe('GcReviewStackRail', () => {
     const rows = wrapper.findAll('[data-review-stack]')
     expect(rows.length).toBeGreaterThan(0)
     expect(rows.every(row => row.attributes('data-review-stack') !== 'all')).toBe(true)
+  })
+
+  it('reports stack review coverage to background tasks without inline progress bars', () => {
+    const fixture = analysis(2)
+    const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: null } })
+    const tasks = useBackgroundTasksStore()
+    expect(wrapper.findAll('progress')).toHaveLength(0)
+    expect(wrapper.get('[data-review-progress]').text()).toBe('0 of 1 reviewed')
+    expect(tasks.tasks.map(task => task.progress)).toEqual([
+      { completed: 0, total: 1 }, { completed: 0, total: 1 },
+    ])
+    useReviewMarksStore().marks.current = [{
+      headOid: fixture.scope.headOid,
+      nodeId: { kind: 'file', fileId: 'stack-0' },
+      contentAnchor: null,
+    }]
+    expect(tasks.tasks.map(task => task.progress)).toEqual([{ completed: 0, total: 1 }])
+    wrapper.unmount()
+    expect(tasks.tasks).toHaveLength(0)
   })
 })
 

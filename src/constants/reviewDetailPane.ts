@@ -53,6 +53,7 @@ export const REVIEW_DETAIL_PANE_COPY = {
   newSinceReview: 'Not reviewed on the prior head',
   persistenceFailed: 'Review pane settings could not be saved.',
   reviewProgress: (reviewed: number, total: number) => `${reviewed} of ${total} reviewed`,
+  reviewingStack: (title: string) => `Reviewing ${title}`,
   markFailed: 'Could not update reviewed mark.',
   openFullDiff: 'Open full diff',
   retry: 'Retry',

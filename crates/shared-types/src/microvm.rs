@@ -250,6 +250,20 @@ pub enum SessionEvent {
     },
 }
 
+impl SessionEvent {
+    pub fn sequence(&self) -> u64 {
+        match self {
+            Self::Stdout { sequence, .. }
+            | Self::Stderr { sequence, .. }
+            | Self::OutputTruncated { sequence, .. }
+            | Self::OutputFrameLimitExceeded { sequence }
+            | Self::EgressDenied { sequence, .. }
+            | Self::EgressAllowed { sequence, .. }
+            | Self::Exited { sequence, .. } => *sequence,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TeardownReport {

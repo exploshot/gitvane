@@ -1,4 +1,5 @@
 use crate::microvm::task_protocol::FRAME_DRAIN;
+use crate::session_event_sequence::is_valid_next_session_event;
 use crate::worker::{
     OwnedWorker, ShutdownPolicy, Supervision, WorkerContext, WorkerSpec, WorkerStartChecks,
     WorkerTiming, spawn_owned,
@@ -750,19 +751,10 @@ fn contained_events(
         });
         let Some(event) = event else { continue };
         let event = event.map_err(WorkerError::Operation)?.ok_or_else(protocol_refusal)?;
-        let sequence = match &event {
-            SessionEvent::Stdout { sequence, .. }
-            | SessionEvent::Stderr { sequence, .. }
-            | SessionEvent::OutputTruncated { sequence, .. }
-            | SessionEvent::OutputFrameLimitExceeded { sequence }
-            | SessionEvent::EgressDenied { sequence, .. }
-            | SessionEvent::EgressAllowed { sequence, .. }
-            | SessionEvent::Exited { sequence, .. } => *sequence,
-        };
-        if sequence == 0 || last_sequence.is_some_and(|previous| sequence <= previous) {
+        if !is_valid_next_session_event(last_sequence, &event) {
             return Err(protocol_refusal());
         }
-        last_sequence = Some(sequence);
+        last_sequence = Some(event.sequence());
         match event {
             SessionEvent::Stdout { bytes, .. } => {
                 contained_output(

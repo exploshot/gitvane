@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { computed, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
@@ -9,10 +8,8 @@ import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffIns
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import type { CanvasRect } from '@/composables/useCanvasViewport'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
-import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
+import GcReviewLineComment from '@/components/organisms/GcReviewLineComment.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
-import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
@@ -87,7 +84,6 @@ const {
   draftRecord,
   draftsSaving,
   commentActionsDisabled,
-  lineKey,
   commentLineLabel,
   commentAffordanceLabel,
   commentsFor,
@@ -134,9 +130,6 @@ function activeComposerMatches(line: DiffLine): boolean {
 }
 function saveReply(line: DiffLine, body: string): void {
   void lineComments.saveLineComment(props.path, line, body)
-}
-function publishedResolved(line: DiffLine): boolean {
-  return publishedThreadFor(props.path, line).some((comment) => comment.resolved === true)
 }
 </script>
 
@@ -200,79 +193,37 @@ function publishedResolved(line: DiffLine): boolean {
           v-if="commentingEnabled"
           #line-actions="{ line }"
         >
-          <div
+          <GcReviewLineComment
             v-if="line && lineHasExpandedContent(path, line)"
-            class="rv-line-actions rv-line-actions--expanded"
-          >
-            <GcPrCommentThread
-              v-if="publishedThreadFor(path, line).length > 0"
-              :comments="publishedThreadFor(path, line).map(toReviewThreadComment)"
-              :pr-author="prAuthor"
-              :resolved="publishedResolved(line)"
-              resolve-disabled
-              :reply-disabled="commentActionsDisabled"
-              :replying="replyingKey === lineKey(line)"
-              @start-reply="openReply(line)"
-              @cancel-reply="closeReply"
-              @reply="body => saveReply(line, body)"
-            />
-            <ul
-              v-if="commentsFor(path, line).length > 0"
-              class="rv-line-comments"
-            >
-              <li
-                v-for="comment in commentsFor(path, line)"
-                :key="comment.id"
-              >
-                <GcPrCommentComposer
-                  v-if="editingCommentId === comment.id"
-                  :initial-body="comment.body"
-                  :saved-body="comment.body"
-                  :saving="draftsSaving"
-                  :save-label="draftCopy.saveDraft"
-                  :disabled="commentActionsDisabled"
-                  @save="body => saveEditComment(comment.id, body)"
-                  @cancel="cancelEditComment"
-                />
-                <template v-else>
-                  <GcStatusPill tone="accent" :label="draftCopy.pending" />
-                  <div
-                    class="rv-line-comment-body"
-                    v-html="renderSafeMarkdown(comment.body)"
-                  />
-                  <GcButton size="content" variant="ghost"
-                    type="button"
-                    :disabled="commentActionsDisabled"
-                    @click="startEditComment(comment.id)"
-                  >
-                    {{ draftCopy.editComment }}
-                  </GcButton>
-                  <GcButton size="content" variant="ghost"
-                    type="button"
-                    :disabled="commentActionsDisabled"
-                    @click="void removeLineComment(comment.id)"
-                  >
-                    {{ draftCopy.removeDraftComment }}
-                  </GcButton>
-                </template>
-              </li>
-            </ul>
-            <GcPrCommentComposer
-              v-if="activeComposerMatches(line)"
-              :ref="setLineComposerRef"
-              inline flush-inline-margin
-              :initial-body="composerBody(path, line)"
-              :context-label="commentLineLabel(line)"
-              :context-path="path"
-              :status-label="composerStatusLabel"
-              :saving="draftsSaving"
-              :save-label="draftCopy.addComment"
-              :disabled="commentActionsDisabled"
-              @save="saveActiveComposerComment"
-              @update:body="setComposerBody(path, line, $event)"
-              @cancel="discardComposer"
-            />
-          </div>
+            :ref="activeComposerMatches(line) ? setLineComposerRef : undefined"
+            :path="path"
+            :line="line"
+            :thread="publishedThreadFor(path, line).map(toReviewThreadComment)"
+            :drafts="commentsFor(path, line)"
+            :pr-author="prAuthor"
+            :resolved="publishedThreadFor(path, line).some(comment => comment.resolved === true)"
+            :replying="replyingKey === lineComments.lineKey(line)"
+            :editing-comment-id="editingCommentId"
+            :active-composer="activeComposerMatches(line)"
+            :composer-body="composerBody(path, line)"
+            :context-label="commentLineLabel(line)"
+            :status-label="composerStatusLabel"
+            :saving="draftsSaving"
+            :disabled="commentActionsDisabled"
+            button-size="content"
+            button-variant="ghost"
+            :flush-inline-margin="true"
+            @start-reply="openReply(line)"
+            @cancel-reply="closeReply"
+            @reply="body => saveReply(line, body)"
+            @save-edit="saveEditComment"
+            @cancel-edit="cancelEditComment"
+            @start-edit="startEditComment"
+            @remove="commentId => void removeLineComment(commentId)"
+            @save="saveActiveComposerComment"
+            @update-body="setComposerBody(path, line, $event)"
+            @cancel="discardComposer"
+          />
         </template>
       </GcVirtualDiff>
       </template>
@@ -290,22 +241,4 @@ function publishedResolved(line: DiffLine): boolean {
   color: var(--gc-tx3);
   font-size: var(--gc-size-11);
 }
-.rv-line-actions { font-size: var(--gc-size-12); }
-.rv-line-actions--expanded {
-  display: grid;
-  gap: var(--gc-size-4);
-  padding: var(--gc-size-4) 0 var(--gc-size-6) var(--gc-review-gutter-width);
-}
-.rv-line-comments { display: grid; gap: var(--gc-size-4); }
-.rv-line-comments li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gc-size-8);
-  border: var(--gc-size-1) solid var(--gc-bd);
-  border-radius: var(--gc-size-6);
-  padding: var(--gc-size-4) var(--gc-size-8);
-}
-.rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.rv-line-comments button { text-decoration: underline; }
 </style>

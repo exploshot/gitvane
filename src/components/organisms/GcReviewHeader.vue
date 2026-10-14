@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
@@ -17,7 +18,7 @@ import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_TITLE_ISSUE_SUFFIX_PATTERN } from '@/constants/issueTracker'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
-import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT, REVIEW_DRAFT_TIMESTAMP_MS } from '@/constants/reviewDrafts'
+import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT } from '@/constants/reviewDrafts'
 import { UI_LOCALE } from '@/constants/locale'
 import type { LocalPullRequestRecord, ProviderReviewDetail, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -78,7 +79,7 @@ const titleText = computed(() => {
   return match === null ? title.value : title.value.slice(0, -match[0].length)
 })
 const savedLabel = computed(() => props.draftNotice === REVIEW_DRAFT_COPY.persisted && props.draftSavedAt !== null
-  ? REVIEW_DRAFT_COPY.savedAt(new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(props.draftSavedAt * REVIEW_DRAFT_TIMESTAMP_MS)))
+  ? REVIEW_DRAFT_COPY.savedAt(new Intl.DateTimeFormat(UI_LOCALE, REVIEW_DRAFT_SAVED_TIME_FORMAT).format(new Date(props.draftSavedAt * MILLISECONDS_PER_SECOND)))
   : props.draftNotice === REVIEW_DRAFT_COPY.persisted ? REVIEW_DRAFT_COPY.saved : REVIEW_DRAFT_COPY.sessionOnly)
 const selectedIssueRepository = computed({
   get: () => issueRepository?.reviewRepository.value ?? '',

@@ -10,6 +10,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useProvidersStore } from '@/stores/providers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile, ProviderSignInState, ProviderTokenKind } from '@/types/generated/bindings'
@@ -56,7 +57,7 @@ const now = ref(Date.now())
 const deadlineAt = ref<number | null>(null)
 let countdownTimer: ReturnType<typeof setInterval> | undefined
 const remainingSeconds = computed(() => (
-  deadlineAt.value === null ? null : Math.max(0, Math.ceil((deadlineAt.value - now.value) / 1000))
+  deadlineAt.value === null ? null : Math.max(0, Math.ceil((deadlineAt.value - now.value) / MILLISECONDS_PER_SECOND))
 ))
 
 function stopCountdown(): void {
@@ -66,7 +67,7 @@ function stopCountdown(): void {
 
 function startCountdown(seconds: number): void {
   now.value = Date.now()
-  deadlineAt.value = now.value + seconds * 1000
+  deadlineAt.value = now.value + seconds * MILLISECONDS_PER_SECOND
   if (countdownTimer === undefined) {
     countdownTimer = setInterval(() => { now.value = Date.now() }, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS)
   }

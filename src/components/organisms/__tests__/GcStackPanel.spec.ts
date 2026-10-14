@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { shortOid } from '@/constants/oid'
 import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -50,7 +51,7 @@ import {
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
 import { STACK_COLUMN_HEADER_CLASSES, STACK_OUTCOME_LABELS, STACK_RESTORE_POINT_PREVIEW_LIMIT, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
 import { relativeShort } from '@/composables/useRelativeTime'
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
+
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'

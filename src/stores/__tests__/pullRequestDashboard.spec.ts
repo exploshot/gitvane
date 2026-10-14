@@ -9,6 +9,7 @@ import { useToastStore } from '@/stores/toasts'
 import { MESSAGE_COPY } from '@/constants/messages'
 import { PR_DASHBOARD_COPY, PR_PAGE_SIZE } from '@/constants/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
 import type { IpcError, NormalizedPullRequest, PrPageResponse, PrQuery, ProviderRepository } from '@/types/generated/bindings'
@@ -735,7 +736,7 @@ describe('pull request dashboard store', () => {
     try {
       vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
       api.listCachedPullRequests
-        .mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) } }))
+        .mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND) } }))
         .mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'rateLimited' } }))
       const store = usePullRequestDashboardStore()
       store.setProviderPollIntervalMs(repository.connectionId, LONG_PROVIDER_INTERVAL_MS)
@@ -796,7 +797,7 @@ describe('pull request dashboard store', () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
-      api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) } }))
+      api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND) } }))
       api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'stale', fetchedAt: null, reason: 'rateLimited' } }))
       const store = usePullRequestDashboardStore()
       store.setRepository(repository)

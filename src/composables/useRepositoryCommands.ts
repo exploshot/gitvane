@@ -1,8 +1,9 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { pushWarningMessages } from '@/composables/pushWarnings'
@@ -191,7 +192,7 @@ export function useRepositoryCommands() {
     if (!message.trim() || !name.trim() || !email.trim() || (!amend && stagedCount.value === 0) || amend && !repository.status?.headSha) return invalid()
     commitOutput.value = []
     const date = new Date()
-    const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / SIGNATURE_MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() }, authorDate: null, committerDate: null, noVerify: false }
+    const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() }, authorDate: null, committerDate: null, noVerify: false }
     return execute(async path => {
       const result = await (amend ? commands.amendCommit(path, request) : commands.createCommit(path, request))
       if (result.status === 'ok' && record(result.data) && validOid(result.data.commitOid)) onCommitted?.(result.data.commitOid)

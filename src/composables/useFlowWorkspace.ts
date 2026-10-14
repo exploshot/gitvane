@@ -13,6 +13,10 @@ import type { NodeCanvasGraph } from '@/types/nodeCanvas';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
+import { SANDBOX_FALLBACK_REASONS } from '@/constants/settings';
+import { useSettingsStore } from '@/stores/settings';
+import { useShellStore } from '@/stores/shell';
+import { commands } from '@/api/ipcCommands';
 
 
 type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
@@ -43,6 +47,76 @@ export function useFlowWorkspace(props: FlowViewProps, emit: FlowViewEmit) {
 const workspaceReceipts = computed(() => props.workspaceReceipts?.filter(row => row.delivery !== null || row.receipts.length > 0) ?? [])
 
 const backgroundTasks = useBackgroundTasksStore()
+const settings = useSettingsStore()
+const shell = useShellStore()
+const repositoryOptIn = ref<'loading' | 'enabled' | 'disabled' | 'unavailable'>('loading')
+const repositoryOptInPath = ref<string | null>(null)
+const repositoryOptInPending = ref(false)
+let repositorySettingsGeneration = 0
+function loadRepositoryOptIn(path: string): void {
+  const generation = ++repositorySettingsGeneration
+  repositoryOptInPath.value = path
+  repositoryOptIn.value = 'loading'
+  void commands.getRepositorySettings(path).then(result => {
+    if (generation !== repositorySettingsGeneration) return
+    repositoryOptIn.value = result.status === 'ok'
+      ? result.data.osSandboxAgentsEnabled ? 'enabled' : 'disabled'
+      : 'unavailable'
+  }).catch(() => {
+    if (generation === repositorySettingsGeneration) repositoryOptIn.value = 'unavailable'
+  })
+}
+watch(() => props.repositoryPath, path => {
+  repositorySettingsGeneration += 1
+  repositoryOptInPath.value = null
+  repositoryOptIn.value = 'loading'
+  repositoryOptInPending.value = false
+  if (path) loadRepositoryOptIn(path)
+}, { immediate: true })
+const runIsolationUnavailable = computed(() => {
+  const backend = settings.agentStatus?.effectiveBackend
+  return backend == null || (backend === 'osSandbox'
+    && (repositoryOptInPath.value !== props.repositoryPath || repositoryOptIn.value !== 'enabled'))
+})
+const runIsolationReason = computed(() => {
+  const status = settings.agentStatus
+  if (status === null) return FLOW_COPY.isolationStatusUnavailable
+  if (status.effectiveBackend === 'osSandbox') {
+    if (!props.repositoryPath) return FLOW_COPY.repositoryRequired
+    if (repositoryOptInPath.value !== props.repositoryPath || repositoryOptIn.value === 'loading') {
+      return FLOW_COPY.osSandboxOptInLoading
+    }
+    if (repositoryOptIn.value === 'unavailable') return FLOW_COPY.osSandboxOptInUnavailable
+    if (repositoryOptIn.value === 'disabled') return FLOW_COPY.osSandboxOptInRequired
+  }
+  const reason = status.fallbackReason
+  return reason === null ? FLOW_COPY.isolationUnavailable
+    : SANDBOX_FALLBACK_REASONS[reason] ?? FLOW_COPY.isolationUnavailable
+})
+const showOsSandboxOptIn = computed(() => settings.agentStatus?.effectiveBackend === 'osSandbox'
+  && !!props.repositoryPath && repositoryOptInPath.value === props.repositoryPath
+  && (repositoryOptIn.value === 'disabled' || repositoryOptIn.value === 'unavailable'))
+function enableOsSandbox(): void {
+  const path = props.repositoryPath
+  if (!path || repositoryOptInPath.value !== path || repositoryOptInPending.value) return
+  if (repositoryOptIn.value === 'unavailable') {
+    loadRepositoryOptIn(path)
+    return
+  }
+  if (repositoryOptIn.value !== 'disabled') return
+  const generation = repositorySettingsGeneration
+  repositoryOptInPending.value = true
+  void commands.setOsSandboxAgentsEnabled(path, true).then(result => {
+    if (generation !== repositorySettingsGeneration) return
+    repositoryOptIn.value = result.status === 'ok' && result.data.osSandboxAgentsEnabled
+      ? 'enabled' : 'unavailable'
+  }).catch(() => {
+    if (generation === repositorySettingsGeneration) repositoryOptIn.value = 'unavailable'
+  }).finally(() => {
+    if (generation === repositorySettingsGeneration) repositoryOptInPending.value = false
+  })
+}
+function openIsolationSettings(): void { shell.openSettings('sandboxing') }
 
 const phase = ref<Phase>('loading')
 const summaries = ref<FlowSummary[]>([])
@@ -101,7 +175,7 @@ const packageBrief = ref('')
 const issueFlowDraft = useIssueFlowDraftStore()
 function applyIssueFlowDraft(): void {
   const repositoryPath = props.repositoryPath
-  if (repositoryPath === null || repositoryPath === undefined || record.value === null) return
+  if (repositoryPath === null || repositoryPath === undefined || record.value === null || runIsolationUnavailable.value) return
   const prepared = issueFlowDraft.take(repositoryPath)
   if (prepared === null) return
   packageTitle.value = prepared.title
@@ -109,6 +183,7 @@ function applyIssueFlowDraft(): void {
   runModalOpen.value = true
 }
 watch(() => issueFlowDraft.draft, applyIssueFlowDraft)
+watch(runIsolationUnavailable, unavailable => { if (!unavailable) applyIssueFlowDraft() })
 const packagePlan = ref('')
 const packageTargetBranch = ref(props.targetBranch ?? '')
 watch(() => props.targetBranch, branch => { if (!runModalOpen.value) packageTargetBranch.value = branch ?? '' })
@@ -193,7 +268,9 @@ watch(availableExecutions, executions => {
   for (const execution of executions) {
     if (execution.state === 'unavailable') {
       const failed = [...execution.events].reverse().find(event => event.state === 'failed')
-      const reason = failed?.outcome ?? FLOW_COPY.operationFailed
+      const outcome = failed?.outcome
+      const reason = outcome?.startsWith(FLOW_COPY.isolationRefusalPrefix)
+        ? FLOW_COPY.isolationUnavailable : outcome ?? FLOW_COPY.operationFailed
       const subject = failed === undefined ? FLOW_COPY.execution : `${FLOW_COPY.execution} · ${failed.nodeId}`
       backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: execution.package.repositoryPath,
         subject, identityKey: execution.id }, reason, null)
@@ -337,7 +414,7 @@ function startExecution(): void {
   const title = packageTitle.value.trim()
   const brief = packageBrief.value.trim()
   if (flow === null || version === undefined || repositoryPath === null || repositoryPath === undefined
-    || !targetBranch || !title || checkpointPending.value) return
+    || !targetBranch || !title || checkpointPending.value || runIsolationUnavailable.value) return
   const plan = packagePlan.value.split('\n').map(line => line.trim()).filter(Boolean)
   checkpointPending.value = true
   operationError.value = null
@@ -345,7 +422,7 @@ function startExecution(): void {
   void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: repositoryPath, subject: flow.summary.name },
     () => startFlowExecution(flow.summary.id, version, {
       repositoryPath, targetBranch, title, brief, plan: plan.length > 0 ? plan : null,
-    })).then(execution => {
+    }), { publishMessage: false }).then(execution => {
       selectedExecutionId.value = execution.id
       runModalOpen.value = false
       tab.value = 'runs'
@@ -527,6 +604,7 @@ async function saveVersion(): Promise<void> {
 
 
 onMounted(() => {
+  void settings.loadAgentStatus()
   void (async () => {
     await refresh()
     if (!props.executionId && (!props.showRun || !props.runId)) return
@@ -565,6 +643,8 @@ onBeforeUnmount(() => {
     nameDialog, newName, importOpen, importText, yamlText, yamlErrorLine, pending,
     versionYaml, choices, simulation, selectedExecutionId,
     packageTitle, runModalOpen, packageBrief, packagePlan, packageTargetBranch, checkpointPending, simulationStep,
+    runIsolationUnavailable, runIsolationReason, showOsSandboxOptIn, repositoryOptIn,
+    repositoryOptInPending, enableOsSandbox, openIsolationSettings,
     past, future, dirty, busReceipts, busReceiptsPhase, recordedRun,
     runUnavailable, filteredSummaries, selectedNode, nodeType, branchingNodes, canSaveVersion,
     simulationEvents, currentEvent, availableExecutions, filteredExecutions, selectedExecution,

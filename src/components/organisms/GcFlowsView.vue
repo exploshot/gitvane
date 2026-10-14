@@ -26,7 +26,8 @@ provide(flowWorkspaceKey, workspace)
 const { phase, record, draft, query, tab, nameDialog, newName, importOpen, importText,
   pending, filteredSummaries, dirty, runModalOpen, packageTitle, packageBrief, packagePlan, packageTargetBranch,
   checkpointPending, refresh, create, importYaml, readImportFile, openFlow, duplicate,
-  setArchived, back, startExecution } = workspace
+  setArchived, back, startExecution, runIsolationUnavailable, runIsolationReason, showOsSandboxOptIn,
+  repositoryOptIn, repositoryOptInPending, enableOsSandbox, openIsolationSettings } = workspace
 const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.tab.${id}` }))
 </script>
 
@@ -73,7 +74,16 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
           <GcButton size="content" variant="ghost" type="button" @click="back">{{ FLOW_COPY.back }}</GcButton><span>/</span><h2>{{ draft.name }}</h2>
           <small v-if="dirty">{{ FLOW_COPY.changesUnsaved }}</small>
         </div><p>{{ FLOW_COPY.subtitle }}</p></div>
-        <GcButton variant="primary" :disabled="!record.versions.length" data-ui="flow.run" @click="runModalOpen = true">{{ FLOW_COPY.runFlow }}</GcButton>
+        <div class="flow-run-availability">
+          <GcButton variant="primary" :disabled="!record.versions.length || runIsolationUnavailable" data-ui="flow.run" @click="runModalOpen = true">{{ FLOW_COPY.runFlow }}</GcButton>
+          <div v-if="runIsolationUnavailable" data-ui="flow.isolation-unavailable">
+            <p>{{ runIsolationReason }}</p>
+            <GcButton v-if="showOsSandboxOptIn" size="content" variant="ghost" data-ui="flow.os-sandbox-opt-in"
+              :disabled="repositoryOptInPending" @click="enableOsSandbox">{{ repositoryOptIn === 'unavailable' ? FLOW_COPY.retry : FLOW_COPY.enableOsSandbox }}</GcButton>
+            <GcButton v-else size="content" variant="ghost"
+              data-ui="flow.isolation-settings" @click="openIsolationSettings">{{ FLOW_COPY.isolationSettings }}</GcButton>
+          </div>
+        </div>
       </header>
       <GcTabs v-model="tab" class="flows-tabs" variant="underline" :label="FLOW_COPY.title" :tabs="flowTabs" />
 
@@ -85,7 +95,7 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
       <GcModal :open="runModalOpen" :title="FLOW_COPY.runFlow" @close="runModalOpen = false">
         <GcFlowStartExecution v-model:title="packageTitle" v-model:brief="packageBrief" v-model:plan="packagePlan"
           v-model:target-branch="packageTargetBranch"
-          :open="runModalOpen" :unavailable="!record.versions.length || !props.repositoryPath || checkpointPending"
+          :open="runModalOpen" :unavailable="!record.versions.length || !props.repositoryPath || checkpointPending || runIsolationUnavailable"
           @cancel="runModalOpen = false" @start="startExecution" />
       </GcModal>
     </template>
@@ -97,6 +107,8 @@ const flowTabs = FLOW_TABS.map(id => ({ id, label: FLOW_COPY[id], dataUi: `flow.
 .flows-head { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .flows-head h2 { font-size: var(--gc-size-18); font-weight: 650; }
 .flows-head p, .flows-breadcrumb small { color: var(--gc-tx3); font-size: var(--gc-size-12); }
+.flow-run-availability { display: grid; justify-items: end; gap: var(--gc-size-4); }
+.flow-run-availability > div { display: flex; align-items: center; gap: var(--gc-size-8); }
 .flows-title { display: grid; gap: var(--gc-size-4); min-width: 0; }
 .flows-breadcrumb, .flows-actions { display: flex; align-items: center; gap: var(--gc-size-8); }
 .flows-breadcrumb button { color: var(--gc-ac2); }

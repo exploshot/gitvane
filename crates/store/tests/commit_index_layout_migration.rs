@@ -1,8 +1,11 @@
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
-const CURRENT_SCHEMA_VERSION: u32 = 21;
+const CURRENT_SCHEMA_VERSION: u32 = 25;
+const V22: u32 = 22;
+const V23: u32 = 23;
 const V20: u32 = 20;
+const V21: u32 = 21;
 const V14: u32 = 14;
 const V15: u32 = 15;
 const V16: u32 = 16;
@@ -13,6 +16,14 @@ const ACTIVITY_META_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_meta_v1");
 const ACTIVITY_LINE_META_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_line_meta_v1");
+const ACTIVITY_LINE_STATS_TABLE: TableDefinition<(&[u8], &str), &[u8]> =
+    TableDefinition::new("repository_activity_line_stats_v1");
+const ROW_ORIGIN_TABLE: TableDefinition<&[u8], u64> =
+    TableDefinition::new("commit_index_row_origin_v1");
+const ROW_ORDER_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("commit_index_row_order_v1");
+const ACTIVITY_RANK_TABLE: TableDefinition<(&[u8], &[u8]), &[u8]> =
+    TableDefinition::new("repository_activity_rank_v1");
 const BRANCH_HEALTH_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("branch_health_cache_v1");
 const COUPLING_CACHE_ENTRY_LIMIT: usize = 32;
@@ -27,6 +38,240 @@ const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_pin_layout_v1",
     "commit_index_pin_coverage_v1",
 ];
+
+#[test]
+fn v24_migrates_row_order_and_activity_rank_without_rebuilding_history() {
+    use shared_types::repository_insights::ActivityCommit;
+    use shared_types::{CommitNode, GraphLayoutRow, Signature};
+
+    const V24: u32 = 24;
+    const COMMIT_COUNT: usize = 2;
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = store::open_or_create(&path).expect("store");
+    let nodes = (1..=COMMIT_COUNT)
+        .map(|index| {
+            let signature = Signature {
+                name: "Author".into(),
+                email: "author@example.test".into(),
+                timestamp: index as i64,
+                offset_minutes: 0,
+            };
+            CommitNode {
+                sha: format!("{index:040x}"),
+                parents: Vec::new(),
+                author: signature.clone(),
+                committer: signature,
+                summary: format!("commit {index}"),
+                body: None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let layouts = nodes
+        .iter()
+        .enumerate()
+        .map(|(row, node)| GraphLayoutRow {
+            sha: node.sha.clone(),
+            row,
+            lane: 0,
+            edges: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    store::begin_commit_index(&db, "repo", "before").expect("begin history");
+    store::append_indexed_commits(&db, "repo", "before", 0, &nodes, &layouts, &[])
+        .expect("append history");
+    store::finish_commit_index(&db, "repo", "before").expect("finish history");
+    let activity = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| ActivityCommit {
+            sha: node.sha.clone(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            timestamp: node.committer.timestamp,
+            additions: (COMMIT_COUNT - index) as u64,
+            deletions: 0,
+        })
+        .collect::<Vec<_>>();
+    let membership = nodes.iter().map(|node| node.sha.clone()).collect();
+    store::begin_repository_activity(&db, "repo", "before", 0).expect("begin activity");
+    store::append_repository_activity(&db, "repo", "before", 0, activity.len(), &activity)
+        .expect("append activity");
+    store::finish_repository_activity(&db, "repo", "before", activity.len() as u64, &membership)
+        .expect("finish activity");
+    store::begin_repository_activity_lines(&db, "repo", "before", activity.len() as u64)
+        .expect("begin lines");
+    store::append_repository_activity_lines(&db, "repo", "before", 0, &activity)
+        .expect("append lines");
+    store::finish_repository_activity_lines(
+        &db,
+        "repo",
+        "before",
+        activity.len() as u64,
+        || Ok(()),
+    )
+    .expect("finish lines");
+    drop(db);
+    let raw = Database::create(&path).expect("raw store");
+    let write = raw.begin_write().expect("write");
+    write.delete_table(ROW_ORDER_TABLE).expect("old schema row order");
+    write.delete_table(ACTIVITY_RANK_TABLE).expect("old schema activity rank");
+    write
+        .open_table(store::META_TABLE)
+        .expect("schema metadata")
+        .insert(store::SCHEMA_VERSION_KEY, V24)
+        .expect("old version");
+    write.commit().expect("commit old schema");
+    drop(raw);
+    let upgraded = store::open_or_create(&path).expect("upgrade");
+    assert_eq!(schema_version(&upgraded), CURRENT_SCHEMA_VERSION);
+    let order = store::get_commit_index_order(&upgraded, "repo", "before").expect("retained order");
+    assert!(!order.is_empty());
+    assert_eq!(order.len(), COMMIT_COUNT);
+    assert_eq!(order, nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>());
+    let delta = store::replace_repository_activity_prefix(
+        &upgraded,
+        "repo",
+        "before",
+        "after",
+        activity.len() as u64,
+        std::slice::from_ref(&nodes[0]),
+        &[],
+    )
+    .expect("remove ranked commit");
+    assert!(delta.commit_reads <= COMMIT_COUNT + 1);
+    let (_, days) = store::get_repository_activity_days(&upgraded, "repo", "after", 0, 0)
+        .expect("activity days")
+        .expect("activity cache");
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].largest.len(), 1);
+    assert_eq!(days[0].largest[0].sha, nodes[1].sha);
+}
+
+#[test]
+fn v23_adds_row_origin_without_dropping_durable_state() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("database");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("schema metadata")
+        .insert(store::SCHEMA_VERSION_KEY, V23)
+        .expect("version");
+    write
+        .open_table(store::APP_SETTINGS_TABLE)
+        .expect("settings")
+        .insert("retained", b"value".as_slice())
+        .expect("setting");
+    write.commit().expect("commit");
+    drop(db);
+    let upgraded = store::open_or_create(&path).expect("upgrade");
+    assert_eq!(schema_version(&upgraded), CURRENT_SCHEMA_VERSION);
+    let read = upgraded.begin_read().expect("read");
+    let settings = read.open_table(store::APP_SETTINGS_TABLE).expect("settings");
+    assert!(settings.len().expect("settings population") >= 1);
+    assert_eq!(
+        settings.get("retained").expect("setting").expect("retained setting").value(),
+        b"value"
+    );
+    assert_eq!(read.open_table(ROW_ORIGIN_TABLE).expect("row origins").len().expect("origins"), 0);
+}
+
+#[test]
+fn v22_adds_oid_line_statistics_without_dropping_activity() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("database");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("schema metadata")
+        .insert(store::SCHEMA_VERSION_KEY, V22)
+        .expect("version");
+    write
+        .open_table(ACTIVITY_META_TABLE)
+        .expect("activity metadata")
+        .insert(b"repo".as_slice(), b"retained".as_slice())
+        .expect("activity row");
+    write
+        .open_table(ACTIVITY_LINE_META_TABLE)
+        .expect("line metadata")
+        .insert(b"repo".as_slice(), b"stale".as_slice())
+        .expect("line row");
+    write.commit().expect("commit");
+    drop(db);
+
+    let upgraded = store::open_or_create(&path).expect("upgrade");
+    assert_eq!(schema_version(&upgraded), CURRENT_SCHEMA_VERSION);
+    let read = upgraded.begin_read().expect("read");
+    let activity = read.open_table(ACTIVITY_META_TABLE).expect("activity table");
+    assert_eq!(activity.len().expect("activity population"), 1);
+    assert_eq!(
+        activity.get(b"repo".as_slice()).expect("activity row").expect("retained row").value(),
+        b"retained"
+    );
+    assert_eq!(
+        read.open_table(ACTIVITY_LINE_STATS_TABLE)
+            .expect("statistics table")
+            .len()
+            .expect("statistics population"),
+        0
+    );
+    assert_eq!(
+        read.open_table(ACTIVITY_LINE_META_TABLE)
+            .expect("line metadata")
+            .len()
+            .expect("invalidated line population"),
+        0
+    );
+}
+
+#[test]
+fn v21_commit_index_cache_is_rebuilt_without_touching_durable_state() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("database");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("metadata")
+        .insert(store::SCHEMA_VERSION_KEY, V21)
+        .expect("version");
+    write
+        .open_table(store::APP_SETTINGS_TABLE)
+        .expect("durable settings")
+        .insert("retained", b"value".as_slice())
+        .expect("durable row");
+    write
+        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new(AFFECTED_TABLES[0]))
+        .expect("old rows")
+        .insert((b"repo".as_slice(), 0), b"old".as_slice())
+        .expect("old row");
+    let seeded = write
+        .list_tables()
+        .expect("tables")
+        .filter(|table| AFFECTED_TABLES.contains(&table.name()))
+        .count();
+    assert!(seeded > 0);
+    write.commit().expect("commit");
+    drop(db);
+
+    let upgraded = store::open_or_create(&path).expect("upgrade");
+    assert_eq!(schema_version(&upgraded), CURRENT_SCHEMA_VERSION);
+    assert_eq!(affected_tables(&upgraded), 0);
+    let read = upgraded.begin_read().expect("read");
+    let settings = read.open_table(store::APP_SETTINGS_TABLE).expect("durable settings");
+    assert_eq!(settings.get("retained").expect("row").expect("value").value(), b"value");
+    drop(settings);
+    drop(read);
+    store::begin_commit_index(&upgraded, "repo", "fresh").expect("rebuild");
+    assert!(
+        store::get_repository_indexed_commit_nodes(&upgraded, "repo")
+            .expect("indexed nodes")
+            .is_empty()
+    );
+}
 
 #[test]
 fn v20_cache_adds_line_metadata_without_dropping_count_metadata() {
@@ -335,11 +580,11 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
     store::begin_commit_index(&db, "repo", "new").expect("rebuild");
     let read = db.begin_read().expect("read");
     let rebuilt = read
-        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v1"))
+        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v2"))
         .expect("layout table");
     assert_eq!(rebuilt.len().expect("layout rows"), 0);
     let pinned = read
-        .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v1"))
+        .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v2"))
         .expect("pinned layout table");
     assert_eq!(pinned.len().expect("pinned layout rows"), 0);
 }

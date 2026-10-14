@@ -20,3 +20,4 @@ export const INDEX_COPY = {
   loadedSearch: 'Search covers loaded commits',
   loadingStatus: 'Loading working tree status…',
 } as const
+export const INDEX_BACKGROUND_MIN_NEW_COMMITS = 200

@@ -19,6 +19,7 @@ const INVALID_ORDER: &str = "history topology could not be ordered completely";
 const INVALID_COMMITTER: &str = "history commit has an invalid committer timestamp";
 const UNDATED_TIMESTAMP: i64 = 0;
 const OVERSIZED_COMMIT: &str = "history commit exceeds the bounded batch payload";
+const MAX_TIP_REACHABILITY_CHECKS: usize = 4_096;
 
 #[derive(Debug, Clone)]
 pub struct CommitHistorySnapshot {
@@ -36,6 +37,104 @@ impl CommitHistorySnapshot {
     pub fn refs(&self) -> &CommitGraphRefSnapshot {
         &self.selected
     }
+}
+
+pub fn cached_history_matches(
+    snapshot: &CommitHistorySnapshot,
+    cached_nodes: &[CommitNode],
+    previous_members: &HashSet<String>,
+) -> bool {
+    let nodes =
+        cached_nodes.iter().map(|node| (node.sha.as_str(), node)).collect::<HashMap<_, _>>();
+    let shallow = snapshot.selected.shallow_boundaries().collect::<HashSet<_>>();
+    let mut pending =
+        snapshot.selected.tips().iter().map(|tip| tip.target_oid()).collect::<Vec<_>>();
+    let mut reachable = HashSet::new();
+    while let Some(oid) = pending.pop() {
+        if !reachable.insert(oid) {
+            continue;
+        }
+        let Some(node) = nodes.get(oid) else {
+            return false;
+        };
+        if !shallow.contains(oid) {
+            pending.extend(node.parents.iter().map(String::as_str));
+        }
+    }
+    reachable.len() == previous_members.len()
+        && reachable.into_iter().all(|oid| previous_members.contains(oid))
+}
+
+pub fn preserved_tip_history(
+    snapshot: &CommitHistorySnapshot,
+    previous_tips: &[String],
+    previous_shallow: &[String],
+) -> Result<bool, Error> {
+    let current_shallow = snapshot.selected.shallow_boundaries().collect::<HashSet<_>>();
+    if current_shallow.len() != previous_shallow.len()
+        || previous_shallow.iter().any(|oid| !current_shallow.contains(oid.as_str()))
+    {
+        return Ok(false);
+    }
+    let old = previous_tips
+        .iter()
+        .map(|oid| Oid::from_str(oid).map_err(|error| git_err(OPERATION, error)))
+        .collect::<Result<HashSet<_>, _>>()?;
+    let current = snapshot
+        .selected
+        .tips()
+        .iter()
+        .map(|tip| Oid::from_str(tip.target_oid()).map_err(|error| git_err(OPERATION, error)))
+        .collect::<Result<HashSet<_>, _>>()?;
+    if !current.is_subset(&old) {
+        return Ok(false);
+    }
+    if !current_shallow.is_empty() && current != old {
+        return Ok(false);
+    }
+    let repository = open_captured_repository(snapshot.repository_id(), OPERATION)?;
+    let mut checks = 0;
+    let head = snapshot
+        .selected
+        .tips()
+        .iter()
+        .find(|tip| tip.name() == "HEAD")
+        .map(|tip| Oid::from_str(tip.target_oid()).map_err(|error| git_err(OPERATION, error)))
+        .transpose()?;
+    for removed in old.difference(&current) {
+        checks += 1;
+        if checks > MAX_TIP_REACHABILITY_CHECKS {
+            return Ok(false);
+        }
+        if let Some(head) = head
+            && repository
+                .graph_descendant_of(head, *removed)
+                .map_err(|error| git_err(OPERATION, error))?
+        {
+            continue;
+        }
+        let mut reachable = false;
+        for tip in &current {
+            if Some(*tip) == head {
+                continue;
+            }
+            checks += 1;
+            if checks > MAX_TIP_REACHABILITY_CHECKS {
+                return Ok(false);
+            }
+            if repository
+                .graph_descendant_of(*tip, *removed)
+                .map_err(|error| git_err(OPERATION, error))?
+            {
+                reachable = true;
+                break;
+            }
+        }
+        if !reachable {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub fn capture_commit_history_snapshot<F>(
@@ -235,7 +334,41 @@ where
     P: FnMut(u64) -> Result<(), Error>,
     E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
 {
-    stream_commit_history_inner(snapshot, batch_size, checkpoint, population_ready, None, emit)
+    stream_commit_history_inner(
+        snapshot,
+        batch_size,
+        checkpoint,
+        population_ready,
+        None,
+        None,
+        emit,
+    )
+}
+
+pub fn stream_commit_history_from_cache<C, P, M, E>(
+    snapshot: &CommitHistorySnapshot,
+    cached_nodes: &[CommitNode],
+    batch_size: usize,
+    checkpoint: C,
+    population_ready: P,
+    mut membership_ready: M,
+    emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    P: FnMut(u64) -> Result<(), Error>,
+    M: FnMut(HashSet<String>) -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
+{
+    stream_commit_history_inner(
+        snapshot,
+        batch_size,
+        checkpoint,
+        population_ready,
+        Some(&mut membership_ready),
+        Some(cached_nodes),
+        emit,
+    )
 }
 
 pub fn stream_commit_history_with_membership_ready<C, P, M, E>(
@@ -258,6 +391,7 @@ where
         checkpoint,
         population_ready,
         Some(&mut membership_ready),
+        None,
         emit,
     )
 }
@@ -268,6 +402,7 @@ fn stream_commit_history_inner<C, P, E>(
     mut checkpoint: C,
     mut population_ready: P,
     mut membership_ready: Option<&mut dyn FnMut(HashSet<String>) -> Result<(), Error>>,
+    cached_nodes: Option<&[CommitNode]>,
     mut emit: E,
 ) -> Result<u64, Error>
 where
@@ -294,8 +429,15 @@ where
         .map(|tip| Oid::from_str(tip.target_oid()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(OPERATION, error))?;
-    let mut metadata =
-        match accelerated_metadata(&repository, &pending, !shallow.is_empty(), &mut checkpoint)? {
+    let (mut metadata, mut node_cache) = if let Some(cached_nodes) = cached_nodes {
+        cached_metadata(&repository, &pending, &shallow, cached_nodes, &mut checkpoint)?
+    } else {
+        let metadata = match accelerated_metadata(
+            &repository,
+            &pending,
+            !shallow.is_empty(),
+            &mut checkpoint,
+        )? {
             Some(metadata) => metadata,
             None => {
                 let mut metadata = HashMap::<Oid, Metadata>::new();
@@ -345,6 +487,8 @@ where
                 metadata
             }
         };
+        (metadata, HashMap::new())
+    };
     let population = metadata.len();
     checkpoint()?;
     if let Some(ready) = membership_ready.as_mut() {
@@ -364,26 +508,32 @@ where
     let mut emitted = 0u64;
     while let Some((_, oid)) = ready.pop() {
         checkpoint()?;
-        let mut node = commit_node(&repository, oid)?;
-        let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
-        if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
-            return Err(invalid(OVERSIZED_COMMIT));
-        }
-        let parents = parents_from_bytes(object.data())?;
-        #[cfg(unix)]
-        if let Some(entry) = metadata.get(&oid)
-            && let Some(expected) = entry.expected_parents
-        {
-            crate::history_topology::validate_object(
-                oid,
-                object.data(),
-                immutable_timestamp(object.data())?,
-                &parents,
-                entry.timestamp,
-                expected,
-            )?;
-        }
-        node.parents = parents.iter().map(Oid::to_string).collect();
+        let node = match node_cache.remove(&oid) {
+            Some(node) => node,
+            None => {
+                let mut node = commit_node(&repository, oid)?;
+                let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+                if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
+                    return Err(invalid(OVERSIZED_COMMIT));
+                }
+                let parents = parents_from_bytes(object.data())?;
+                #[cfg(unix)]
+                if let Some(entry) = metadata.get(&oid)
+                    && let Some(expected) = entry.expected_parents
+                {
+                    crate::history_topology::validate_object(
+                        oid,
+                        object.data(),
+                        immutable_timestamp(object.data())?,
+                        &parents,
+                        entry.timestamp,
+                        expected,
+                    )?;
+                }
+                node.parents = parents.iter().map(Oid::to_string).collect();
+                node
+            }
+        };
         let encoded_size =
             serde_json::to_vec(&node).map_err(|error| invalid(&error.to_string()))?.len();
         if encoded_size > MAX_NODE_JSON_BYTES {
@@ -425,6 +575,81 @@ where
     }
     checkpoint()?;
     Ok(emitted)
+}
+
+fn cached_metadata<C>(
+    repository: &Repository,
+    tips: &[Oid],
+    shallow: &HashSet<Oid>,
+    cached_nodes: &[CommitNode],
+    checkpoint: &mut C,
+) -> Result<(HashMap<Oid, Metadata>, HashMap<Oid, CommitNode>), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    let mut cached = HashMap::with_capacity(cached_nodes.len());
+    for node in cached_nodes {
+        let oid = Oid::from_str(&node.sha).map_err(|error| git_err(OPERATION, error))?;
+        if oid.to_string() != node.sha || cached.insert(oid, node).is_some() {
+            return Err(invalid("cached history has duplicate or invalid commit identity"));
+        }
+    }
+    let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;
+    let mut pending = tips.to_vec();
+    let mut metadata = HashMap::<Oid, Metadata>::new();
+    let mut nodes = HashMap::new();
+    let mut boundary_parents = Vec::new();
+    while let Some(oid) = pending.pop() {
+        checkpoint()?;
+        if metadata.get(&oid).is_some_and(|entry| entry.timestamp.is_some()) {
+            continue;
+        }
+        let (node, timestamp) = match cached.get(&oid) {
+            Some(node) => ((**node).clone(), node.committer.timestamp),
+            None => {
+                let (bytes, kind) =
+                    odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
+                if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
+                    return Err(invalid(OVERSIZED_COMMIT));
+                }
+                let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+                if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
+                    return Err(invalid(OVERSIZED_COMMIT));
+                }
+                let timestamp = immutable_timestamp(object.data())?;
+                let node = commit_node(repository, oid)?;
+                (node, timestamp)
+            }
+        };
+        metadata
+            .entry(oid)
+            .or_insert(Metadata { timestamp: None, children: 0, expected_parents: None })
+            .timestamp = Some(timestamp);
+        for parent in &node.parents {
+            let parent = Oid::from_str(parent).map_err(|error| git_err(OPERATION, error))?;
+            if shallow.contains(&oid) {
+                boundary_parents.push(parent);
+                continue;
+            }
+            let entry = metadata.entry(parent).or_insert(Metadata {
+                timestamp: None,
+                children: 0,
+                expected_parents: None,
+            });
+            entry.children = entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+            if entry.timestamp.is_none() {
+                pending.push(parent);
+            }
+        }
+        nodes.insert(oid, node);
+    }
+    for parent in boundary_parents {
+        checkpoint()?;
+        if let Some(entry) = metadata.get_mut(&parent) {
+            entry.children = entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+        }
+    }
+    Ok((metadata, nodes))
 }
 
 #[cfg(unix)]

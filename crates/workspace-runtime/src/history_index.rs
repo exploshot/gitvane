@@ -14,7 +14,7 @@ use shared_types::repository_insights::{
     ActivityCommit, ActivityQuery, ActivityUnavailableReason, RepositoryActivity,
 };
 use shared_types::{
-    CommitIndexStatus, CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric,
+    CommitIndexStatus, CommitNode, CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric,
     GraphHeatPoint, GraphHeatRange, GraphPageRef, GraphSeedFilter, HistoryIndexStatus,
     RepositoryStatus,
 };
@@ -335,6 +335,45 @@ fn reclaim_history_tail(
     }
 }
 
+fn activity_line_statistics<F>(
+    db: &store::StoreHandle,
+    repository: &str,
+    nodes: &[CommitNode],
+    compute: F,
+) -> Result<Vec<(u64, u64)>>
+where
+    F: FnOnce(&[CommitNode]) -> Result<Vec<(u64, u64)>>,
+{
+    let cached = store::get_repository_activity_line_statistics(db, repository, nodes)?;
+    if cached.len() != nodes.len() {
+        return Err(invalid("activity line cache length differs from requested commits"));
+    }
+    let missing = nodes
+        .iter()
+        .zip(&cached)
+        .filter(|(_, value)| value.is_none())
+        .map(|(node, _)| node.clone())
+        .collect::<Vec<_>>();
+    let computed = if missing.is_empty() { Vec::new() } else { compute(&missing)? };
+    if computed.len() != missing.len() {
+        return Err(invalid("computed activity line count differs from missing commits"));
+    }
+    let mut computed = computed.into_iter();
+    let result = cached
+        .into_iter()
+        .map(|value| match value {
+            Some(value) => Ok(value),
+            None => {
+                computed.next().ok_or_else(|| invalid("computed activity line record is missing"))
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if computed.next().is_some() {
+        return Err(invalid("computed activity line records exceed requested commits"));
+    }
+    Ok(result)
+}
+
 struct IndexWork {
     snapshot: Arc<git_engine::CommitHistorySnapshot>,
     db: Arc<store::StoreHandle>,
@@ -349,6 +388,22 @@ struct IndexWork {
     total: Arc<AtomicU64>,
     preferred_pin: Option<String>,
     worker_failure: Arc<Mutex<Option<Error>>>,
+}
+
+fn captured_tip_overlay(snapshot: &git_engine::CommitHistorySnapshot) -> store::CommitIndexTips {
+    let mut tips = snapshot
+        .refs()
+        .tips()
+        .iter()
+        .map(|tip| tip.target_oid().to_owned())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    tips.sort_unstable();
+    let mut shallow = snapshot.refs().shallow_boundaries().map(str::to_owned).collect::<Vec<_>>();
+    shallow.sort_unstable();
+    shallow.dedup();
+    store::CommitIndexTips { snapshot: snapshot.identity().to_owned(), tips, shallow }
 }
 
 fn ensure_live(cancel: &AtomicBool) -> Result<()> {
@@ -624,7 +679,205 @@ fn index_snapshot(
     context.checkpoint()?;
     admission.checkpoint()?;
     ensure_live(&cancel)?;
-    if let Some(pin) = preferred_pin.as_deref() {
+    {
+        let _guard = worker_guard.lock().map_err(|_| invalid("pin eviction lock poisoned"))?;
+        ensure_live(&cancel)?;
+    }
+    let previous = store::get_commit_index_status(&db, &worker_key)?;
+    let tip_overlay = captured_tip_overlay(&snapshot);
+    let mut cached_nodes_for_update = None;
+    let reused_overlay = if let Some(previous) = previous.as_ref()
+        && previous.is_complete
+        && previous.snapshot != token
+    {
+        let preserved = match store::get_commit_index_tips(&db, &worker_key)? {
+            Some(tips) if tips.snapshot == previous.snapshot => {
+                git_engine::preserved_tip_history(&snapshot, &tips.tips, &tips.shallow)?
+            }
+            _ => false,
+        };
+        let members = store::get_commit_index_membership(&db, &worker_key, &previous.snapshot)?;
+        let matches = if preserved {
+            true
+        } else {
+            let cached = store::get_repository_indexed_commit_nodes(&db, &worker_key)?;
+            let matches = git_engine::cached_history_matches(&snapshot, &cached, &members);
+            cached_nodes_for_update = Some(cached);
+            matches
+        };
+        if matches
+            && store::rebind_repository_activity_snapshot(
+                &db,
+                &worker_key,
+                &previous.snapshot,
+                &token,
+                previous.indexed_count,
+            )?
+        {
+            store::rebind_commit_index_snapshot(&db, &worker_key, &previous.snapshot, &token)?;
+            store::put_commit_index_tips(&db, &worker_key, &tip_overlay)?;
+            let mut slot = worker_membership
+                .lock()
+                .map_err(|_| invalid("history membership lock poisoned"))?;
+            *slot = Some(Arc::new(members));
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !reused_overlay
+        && let Some(previous) = previous.as_ref()
+        && previous.is_complete
+        && previous.snapshot != token
+        && store::get_commit_index_row_origin(&db, &worker_key)?.is_some()
+        && store::repository_activity_ready(
+            &db,
+            &worker_key,
+            &previous.snapshot,
+            previous.indexed_count,
+        )?
+    {
+        let old_order = store::get_commit_index_order(&db, &worker_key, &previous.snapshot)?;
+        let cached_nodes = match cached_nodes_for_update.take() {
+            Some(cached) => cached,
+            None => store::get_repository_indexed_commit_nodes(&db, &worker_key)?,
+        };
+        let mut nodes = Vec::new();
+        let mut rows = Vec::new();
+        let mut resolved_edges = Vec::new();
+        let mut graph = git_engine::IncrementalGraphLayout::default();
+        let mut membership = None;
+        let population = git_engine::stream_commit_history_from_cache(
+            &snapshot,
+            &cached_nodes,
+            BATCH_SIZE,
+            || {
+                context.checkpoint()?;
+                admission.checkpoint()?;
+                ensure_live(&cancel)
+            },
+            |count| {
+                total.store(count, Ordering::Release);
+                Ok(())
+            },
+            |members| {
+                membership = Some(members);
+                Ok(())
+            },
+            |start, batch, contains| {
+                let (batch_rows, batch_edges) = graph.push_batch(start, batch, contains)?;
+                nodes.extend_from_slice(batch);
+                rows.extend(batch_rows);
+                resolved_edges.extend(batch_edges);
+                Ok(())
+            },
+        )?;
+        if population != nodes.len() as u64 || rows.len() != nodes.len() {
+            return Err(invalid("incremental history population differs"));
+        }
+        for (child, edge) in resolved_edges {
+            let index =
+                usize::try_from(child).map_err(|_| invalid("history child row overflow"))?;
+            let row = rows.get_mut(index).ok_or_else(|| invalid("history child row is missing"))?;
+            row.edges.push(edge);
+        }
+        for (node, row) in nodes.iter().zip(&mut rows) {
+            row.edges.sort_by_key(|edge| {
+                node.parents.iter().position(|parent| parent == &edge.parent_sha)
+            });
+        }
+        if old_order.len() as u64 != previous.indexed_count {
+            return Err(invalid("incremental history old order population differs"));
+        }
+        let old_ids = old_order.iter().map(String::as_str).collect::<HashSet<_>>();
+        let new_ids = nodes.iter().map(|node| node.sha.as_str()).collect::<HashSet<_>>();
+        if new_ids.len() != nodes.len() {
+            return Err(invalid("incremental history has duplicate commits"));
+        }
+        let mut removed = Vec::new();
+        for (ordinal, oid) in old_order.iter().enumerate() {
+            if new_ids.contains(oid.as_str()) {
+                continue;
+            }
+            let range =
+                store::get_commit_range(&db, &worker_key, &previous.snapshot, ordinal as u64, 1)?;
+            let node = range
+                .nodes
+                .into_iter()
+                .next()
+                .ok_or_else(|| invalid("incremental history removed row is incomplete"))?;
+            if node.sha != *oid {
+                return Err(invalid("incremental history removed row differs"));
+            }
+            removed.push(node);
+        }
+        let fresh = nodes
+            .iter()
+            .filter(|node| !old_ids.contains(node.sha.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        let churn = activity_line_statistics(&db, &worker_key, &fresh, |missing| {
+            git_engine::commit_churn(&snapshot, missing, || {
+                context.checkpoint()?;
+                admission.checkpoint()?;
+                ensure_live(&cancel)
+            })
+        })?;
+        let activity = fresh
+            .iter()
+            .zip(churn)
+            .map(|(node, (additions, deletions))| ActivityCommit {
+                sha: node.sha.clone(),
+                summary: node.summary.clone(),
+                author: node.author.name.clone(),
+                timestamp: node.committer.timestamp,
+                additions,
+                deletions,
+            })
+            .collect::<Vec<_>>();
+        context.checkpoint()?;
+        admission.checkpoint()?;
+        ensure_live(&cancel)?;
+        let update = store::replace_commit_index_order(
+            &db,
+            &worker_key,
+            &previous.snapshot,
+            &token,
+            &nodes,
+            &rows,
+        )?;
+        store::replace_repository_activity_prefix(
+            &db,
+            &worker_key,
+            &previous.snapshot,
+            &token,
+            previous.indexed_count,
+            &removed,
+            &activity,
+        )?;
+        store::put_commit_index_tips(&db, &worker_key, &tip_overlay)?;
+        let membership =
+            membership.ok_or_else(|| invalid("history membership was not captured"))?;
+        let mut slot =
+            worker_membership.lock().map_err(|_| invalid("history membership lock poisoned"))?;
+        *slot = Some(Arc::new(membership));
+        progress(IndexProgress {
+            repo_path: event_repo,
+            snapshot: token,
+            indexed_count: update.status.indexed_count,
+            is_complete: true,
+            total_count: Some(update.status.indexed_count),
+            activity_indexed_count: update.status.indexed_count,
+            line_indexed_count: update.status.indexed_count,
+            activity_complete: true,
+            activity_cancelled: false,
+            activity_failure: None,
+        })?;
+        return Ok(());
+    }
+    if !reused_overlay && let Some(pin) = preferred_pin.as_deref() {
         let cleanup = PinLayoutJob {
             db: Arc::clone(&db),
             entries: Arc::clone(&worker_entries),
@@ -639,9 +892,6 @@ fn index_snapshot(
             maintenance_only: true,
         };
         evict_unrequested_pins(&cleanup, admission)?;
-    } else {
-        let _guard = worker_guard.lock().map_err(|_| invalid("pin eviction lock poisoned"))?;
-        ensure_live(&cancel)?;
     }
     let initialized = store::begin_commit_index_with_checkpoint(&db, &worker_key, &token, || {
         context.checkpoint()?;
@@ -662,11 +912,12 @@ fn index_snapshot(
         None => initialized.indexed_count,
     };
     if initialized.is_complete
-        && preferred_coverage == initialized.indexed_count
+        && (reused_overlay || preferred_coverage == initialized.indexed_count)
         && activity_coverage == initialized.indexed_count
         && activity_ready
         && lines_ready
     {
+        store::put_commit_index_tips(&db, &worker_key, &tip_overlay)?;
         progress(IndexProgress {
             repo_path: event_repo.clone(),
             snapshot: token.clone(),
@@ -679,16 +930,20 @@ fn index_snapshot(
             activity_cancelled: false,
             activity_failure: None,
         })?;
-        reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
+        if !reused_overlay {
+            reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
+        }
         return Ok(());
     }
     let resumed = initialized.indexed_count;
+    let cached_nodes = store::get_repository_indexed_commit_nodes(&db, &worker_key)?;
     let initial_activity_coverage = activity_coverage;
     let mut layout = git_engine::IncrementalGraphLayout::default();
     let mut pinned_layout =
         preferred_pin.as_deref().map(|pin| git_engine::IncrementalGraphLayout::with_pin(Some(pin)));
-    let streamed_count = git_engine::stream_commit_history_with_membership_ready(
+    let streamed_count = git_engine::stream_commit_history_from_cache(
         &snapshot,
+        &cached_nodes,
         BATCH_SIZE,
         || {
             context.checkpoint()?;
@@ -876,10 +1131,12 @@ fn index_snapshot(
             if range.nodes.is_empty() || range.indexed_count != streamed_count {
                 return Err(invalid("activity line range is incomplete"));
             }
-            let churn = git_engine::commit_churn(&snapshot, &range.nodes, || {
-                context.checkpoint()?;
-                admission.checkpoint()?;
-                ensure_live(&cancel)
+            let churn = activity_line_statistics(&db, &worker_key, &range.nodes, |missing| {
+                git_engine::commit_churn(&snapshot, missing, || {
+                    context.checkpoint()?;
+                    admission.checkpoint()?;
+                    ensure_live(&cancel)
+                })
             })?;
             let commits = range
                 .nodes
@@ -934,6 +1191,7 @@ fn index_snapshot(
     } else {
         store::finish_commit_index(&db, &worker_key, &token)?
     };
+    store::put_commit_index_tips(&db, &worker_key, &tip_overlay)?;
     let finished_units =
         streamed_count.checked_mul(2).ok_or_else(|| invalid("activity progress overflow"))?;
     report_activity_progress(context, finished_units, streamed_count)?;
@@ -1374,6 +1632,11 @@ impl HistoryIndexService {
         let has_retirees = entries.contains_key(&live) || victim.is_some();
         let status = match store::get_commit_index_status(&self.db, &store_key)? {
             Some(status) if status.snapshot == token => status,
+            Some(status) if status.is_complete => CommitIndexStatus {
+                snapshot: token.clone(),
+                indexed_count: status.indexed_count,
+                is_complete: false,
+            },
             _ => {
                 CommitIndexStatus { snapshot: token.clone(), indexed_count: 0, is_complete: false }
             }

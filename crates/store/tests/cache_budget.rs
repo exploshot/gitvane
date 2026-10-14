@@ -26,9 +26,9 @@ fn append_indexed_commits(
 }
 
 const INDEX_BYTES_TABLE: TableDefinition<&[u8], u64> =
-    TableDefinition::new("commit_index_bytes_v2");
+    TableDefinition::new("commit_index_bytes_v3");
 const INDEX_META_TABLE: TableDefinition<&[u8], &[u8]> =
-    TableDefinition::new("commit_repo_index_meta_v2");
+    TableDefinition::new("commit_repo_index_meta_v3");
 
 const NEAR_BUDGET_BYTES: u64 = store::COMMIT_INDEX_MAX_BYTES;
 const FINISHED_REPOSITORIES: [&str; 3] = ["alpha", "gamma", "epsilon"];

@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { computed } from 'vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
-import { FLOW_COPY, FLOW_DAY_MS, FLOW_HOUR_MS, FLOW_MINUTE_MS, FLOW_MILLIS_PER_SECOND } from '@/constants/flows'
+import { FLOW_COPY, FLOW_DAY_MS, FLOW_HOUR_MS, FLOW_MINUTE_MS } from '@/constants/flows'
 import { FLOW_FAILURE_STATES } from '@/constants/flows'
 import type { StatusTone } from '@/constants/shell'
 import type { FlowExecution } from '@/types/generated/bindings'
@@ -17,7 +18,7 @@ const durationMillis = computed(() => Math.max(0, (props.execution.state === 'co
   ? props.execution.updatedAtMs : props.now) - props.execution.createdAtMs))
 const duration = computed(() => durationMillis.value >= FLOW_MINUTE_MS
   ? FLOW_COPY.durationMinutes(Math.floor(durationMillis.value / FLOW_MINUTE_MS))
-  : FLOW_COPY.durationSeconds(Math.floor(durationMillis.value / FLOW_MILLIS_PER_SECOND)))
+  : FLOW_COPY.durationSeconds(Math.floor(durationMillis.value / MILLISECONDS_PER_SECOND)))
 const nodeLabel = computed(() => props.execution.definition.nodes.find(node => node.id === props.execution.currentNodeId)?.label ?? props.execution.currentNodeId)
 const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.state) ? 'danger'
   : props.execution.state === 'completed' ? 'success' : props.execution.state === 'stopped' ? 'neutral' : 'warning')

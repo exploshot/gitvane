@@ -51,7 +51,6 @@ export const DIFF_STAT_BAR_TONES = {
 } as const satisfies Record<DiffLineOrigin, string>
 
 export const DIFF_STAT_BAR_SEGMENTS = 5
-export const MILLISECONDS_PER_SECOND = 1000
 export const RELATIVE_TIME_NOW_SECONDS = 45
 export const REMOTE_NAME_SEPARATOR = '/'
 export const FIRST_PARENT_INDEX = 0

@@ -4,13 +4,14 @@ import { onBeforeUnmount, onMounted, watch } from 'vue'
 
 import { isPrInboxChangedEvent, pollPullRequestInbox, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
 import { PR_INBOX_COPY, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import type { PrInboxChangedRepository } from '@/types/generated/bindings'
 
 function pollDelayMs(nextPollAfterSeconds: number): number {
-  return Math.max(nextPollAfterSeconds * PR_INBOX_POLL.millisecondsPerSecond, PR_INBOX_POLL.floorMs)
+  return Math.max(nextPollAfterSeconds * MILLISECONDS_PER_SECOND, PR_INBOX_POLL.floorMs)
 }
 
 export function usePullRequestInboxAutoRefresh(): void {

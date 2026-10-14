@@ -178,6 +178,9 @@ pub struct HistoryIndexService {
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    validated_layouts: Arc<Mutex<HashSet<String>>>,
+    #[cfg(feature = "test-support")]
+    layout_validation_reads: Arc<AtomicUsize>,
     retirement_failures: Mutex<Vec<(HistoryOwner, Error)>>,
     retiring: Mutex<HashMap<String, usize>>,
     retiring_pin_workers: AtomicUsize,
@@ -392,6 +395,9 @@ struct IndexWork {
     worker_entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     worker_guard: Arc<Mutex<()>>,
     worker_key: String,
+    validated_layouts: Arc<Mutex<HashSet<String>>>,
+    #[cfg(feature = "test-support")]
+    layout_validation_reads: Arc<AtomicUsize>,
     token: String,
     cancel: Arc<AtomicBool>,
     total: Arc<AtomicU64>,
@@ -678,6 +684,9 @@ fn index_snapshot(
         worker_entries,
         worker_guard,
         worker_key,
+        validated_layouts,
+        #[cfg(feature = "test-support")]
+        layout_validation_reads,
         token,
         cancel,
         total,
@@ -692,11 +701,29 @@ fn index_snapshot(
         let _guard = worker_guard.lock().map_err(|_| invalid("pin eviction lock poisoned"))?;
         ensure_live(&cancel)?;
         let mut previous = store::get_commit_index_status(&db, &worker_key)?;
-        if let Some(status) = previous.as_ref()
-            && !store::commit_index_layout_is_complete(&db, &worker_key, &status.snapshot)?
-        {
-            store::invalidate_commit_index(&db, &worker_key, &status.snapshot)?;
-            previous = None;
+        if let Some(status) = previous.as_ref() {
+            let validated = validated_layouts
+                .lock()
+                .map_err(|_| invalid("history layout validation lock poisoned"))?
+                .contains(&worker_key);
+            if !validated {
+                let (complete, _reads) = store::commit_index_layout_is_complete_with_reads(
+                    &db,
+                    &worker_key,
+                    &status.snapshot,
+                )?;
+                #[cfg(feature = "test-support")]
+                layout_validation_reads.fetch_add(_reads, Ordering::AcqRel);
+                if complete {
+                    validated_layouts
+                        .lock()
+                        .map_err(|_| invalid("history layout validation lock poisoned"))?
+                        .insert(worker_key.clone());
+                } else {
+                    store::invalidate_commit_index(&db, &worker_key, &status.snapshot)?;
+                    previous = None;
+                }
+            }
         }
         previous
     };
@@ -949,6 +976,10 @@ fn index_snapshot(
         if !reused_overlay {
             reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
         }
+        validated_layouts
+            .lock()
+            .map_err(|_| invalid("history layout validation lock poisoned"))?
+            .insert(worker_key);
         return Ok(());
     }
     let resumed = initialized.indexed_count;
@@ -1226,6 +1257,10 @@ fn index_snapshot(
         activity_failure: None,
     })?;
     reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
+    validated_layouts
+        .lock()
+        .map_err(|_| invalid("history layout validation lock poisoned"))?
+        .insert(worker_key);
     Ok(())
 }
 
@@ -1534,6 +1569,9 @@ impl HistoryIndexService {
             progress,
             entries: Arc::new(Mutex::new(HashMap::new())),
             pin_guards: Mutex::new(HashMap::new()),
+            validated_layouts: Arc::new(Mutex::new(HashSet::new())),
+            #[cfg(feature = "test-support")]
+            layout_validation_reads: Arc::new(AtomicUsize::new(0)),
             retirement_failures: Mutex::new(Vec::new()),
             retiring: Mutex::new(HashMap::new()),
             retiring_pin_workers: AtomicUsize::new(0),
@@ -1548,6 +1586,11 @@ impl HistoryIndexService {
 
     pub fn scheduler(&self) -> GitScheduler {
         self.scheduler.clone()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn layout_validation_reads_for_test(&self) -> usize {
+        self.layout_validation_reads.load(Ordering::Acquire)
     }
 
     fn validate(&self, admission: &HistoryAdmission) -> Result<()> {
@@ -1698,6 +1741,9 @@ impl HistoryIndexService {
             let worker_entries = Arc::clone(&self.entries);
             let worker_guard = Arc::clone(&pin_guard);
             let worker_key = store_key;
+            let validated_layouts = Arc::clone(&self.validated_layouts);
+            #[cfg(feature = "test-support")]
+            let layout_validation_reads = Arc::clone(&self.layout_validation_reads);
             std::thread::Builder::new()
                 .name("history-index".into())
                 .spawn(move || {
@@ -1719,7 +1765,10 @@ impl HistoryIndexService {
                         worker_membership,
                         worker_entries,
                         worker_guard,
-                        worker_key,
+                        worker_key: worker_key.clone(),
+                        validated_layouts: Arc::clone(&validated_layouts),
+                        #[cfg(feature = "test-support")]
+                        layout_validation_reads,
                         token,
                         cancel,
                         total,
@@ -1737,11 +1786,21 @@ impl HistoryIndexService {
                             work,
                         ))
                     }));
-                    let error = match outcome {
+                    let mut error = match outcome {
                         Ok(Ok(())) => None,
                         Ok(Err(error)) => Some(error),
                         Err(_) => Some(invalid("history worker panicked")),
                     };
+                    if error.is_some()
+                        && let Err(validation_error) = validated_layouts
+                            .lock()
+                            .map_err(|_| invalid("history layout validation lock poisoned"))
+                            .map(|mut validated| {
+                                validated.remove(&worker_key);
+                            })
+                    {
+                        error = Some(validation_error);
+                    }
                     if let Some(error) = error {
                         let cancelled = worker_cancel.load(Ordering::Acquire);
                         let total_count = terminal_total.load(Ordering::Acquire);

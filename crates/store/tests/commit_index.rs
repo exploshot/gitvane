@@ -1479,7 +1479,7 @@ fn replaced_snapshot_physically_removes_stale_tail() {
 
 #[test]
 fn sequential_range_refuses_missing_middle_and_tail_rows() {
-    use redb::TableDefinition;
+    use redb::{ReadableTableMetadata, TableDefinition};
     use sha2::{Digest, Sha256};
     let directory = tempfile::tempdir().expect("directory");
     let db = redb::Database::create(directory.path().join("index.redb")).expect("db");

@@ -350,14 +350,16 @@ def populate(lane):
     if len(set(feature_names)) != len(feature_names):
         raise ValueError(f'{package}+{feature}: duplicate test names')
     feature_tests = (package, target, feature, len(feature_names))
-    digests[f'{package}+{feature}'] = digest(feature_names, package)
+    digests[f'{package}+{feature}'] = digest(
+        feature_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
     macos_feature_names = target_tests(
         feature_crate / 'tests/workspace-runtime/main.rs', 'aarch64-apple-darwin',
         dev_features(feature_crate) | {feature})
     if not macos_feature_names or len(set(macos_feature_names)) != len(macos_feature_names):
         raise ValueError(f'{package}+{feature}/macos: empty or duplicate test names')
     macos_feature_tests = {(package, feature): len(macos_feature_names)}
-    macos_digests[f'{package}+{feature}'] = digest(macos_feature_names, package)
+    macos_digests[f'{package}+{feature}'] = digest(
+        macos_feature_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
     filtered = {}
     for package, (skip, _) in lane.FILTERED_TESTS.items():
         names = [name for name in all_names[package] if skip not in name]

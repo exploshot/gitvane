@@ -3,14 +3,14 @@ import { onScopeDispose, watch } from 'vue'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { BackgroundTaskId } from '@/stores/backgroundTasks'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import type { BackgroundTaskId, BackgroundTaskRetry } from '@/stores/backgroundTasks'
 
 interface StatusTaskDetails {
   kind: BackgroundTaskKind
   repoPath?: () => string | null
   subject?: () => string | null
   identityKey?: () => string | null
+  retry?: () => BackgroundTaskRetry | null
 }
 
 type StatusTaskSource = StatusTaskDetails & ({
@@ -42,9 +42,9 @@ export function useBackgroundStatusTask(source: StatusTaskSource): void {
     if (status.state) {
       if (active === null) active = { id: tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: source.kind, repoPath, subject, identityKey }), key }
     } else if (active !== null) {
-      if (status.cancelled === true || status.code !== undefined && status.code !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(status.code)) tasks.abandon(active.id)
+      if (status.cancelled === true) tasks.abandon(active.id)
       else if (status.error === null) tasks.settle(active.id)
-      else tasks.fail(active.id, status.error, null, true, status.code ?? undefined)
+      else tasks.fail(active.id, status.error, source.retry?.() ?? null, true, status.code ?? undefined)
       active = null
     }
   }, { immediate: true, flush: 'sync' })

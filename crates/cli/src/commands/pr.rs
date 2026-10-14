@@ -363,13 +363,7 @@ impl PrCommand {
 }
 
 fn parse_payload<T: DeserializeOwned>(payload: &str) -> Result<T, Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(payload);
-    let value = serde_path_to_error::deserialize(&mut deserializer)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_PAYLOAD}: {error}") })?;
-    deserializer
-        .end()
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_PAYLOAD}: {error}") })?;
-    Ok(value)
+    crate::commands::json_payload::parse(payload, INVALID_PAYLOAD, None)
 }
 
 fn parse_query(query: &str) -> Result<PrQuery, Error> {

@@ -1,11 +1,11 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import type { AgentLeaseStatus } from '@/types/generated/bindings'
 import type { StatusTone } from '@/constants/shell'
 
-const MS_PER_SECOND = 1000
 const SECONDS_PER_MINUTE = 60
 
 export function formatLeaseRemaining(remainingMs: number): string {
-  const totalSeconds = Math.max(0, Math.floor(remainingMs / MS_PER_SECOND))
+  const totalSeconds = Math.max(0, Math.floor(remainingMs / MILLISECONDS_PER_SECOND))
   const minutes = Math.floor(totalSeconds / SECONDS_PER_MINUTE)
   const seconds = totalSeconds % SECONDS_PER_MINUTE
   return `${minutes}m ${seconds.toString().padStart(2, '0')}s`

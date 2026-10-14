@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import { ref } from 'vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
-import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_ENDPOINT_PREFIX, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_MS_PER_SECOND, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
+import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_ENDPOINT_PREFIX, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { AccountProfile, AccountToolKind } from '@/types/generated/bindings'
 
@@ -39,7 +40,7 @@ function add(): void {
   const credential: AccountProfile['credential'] = props.lane === 'apiKey'
     ? { lane: 'api_key', handle: credentialValue }
     : { lane: 'endpoint', url: credentialValue }
-  const now = Math.floor(Date.now() / MODEL_PROVIDER_MS_PER_SECOND)
+  const now = Math.floor(Date.now() / MILLISECONDS_PER_SECOND)
   emit('add', {
     id: crypto.randomUUID(), tool: tool.value, label: name, credential,
     enabled: true, concurrencyCap,

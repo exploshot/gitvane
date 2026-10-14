@@ -442,7 +442,8 @@ describe('GcCommitComposer', () => {
     composer()
     await flushPromises()
     expect(useMessagesStore().items.filter(item => item.text === 'Identity failed'))
-      .toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+      .toHaveLength(1)
+    expect(useMessagesStore().items.find(item => item.text === 'Identity failed')?.failure?.code).toBe(code)
   })
 })
 

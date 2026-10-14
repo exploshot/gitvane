@@ -9,6 +9,7 @@ import { defineComponent } from 'vue'
 
 import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { PR_INBOX_CHANGED_EVENT, PR_INBOX_COPY, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
@@ -64,12 +65,12 @@ beforeEach(() => {
     changedHandler = handler
     return tauri.unlisten
   })
-  mockCommands.pollPullRequestInbox.mockReset().mockResolvedValue(pollOutcome(false, PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond))
+  mockCommands.pollPullRequestInbox.mockReset().mockResolvedValue(pollOutcome(false, PR_INBOX_POLL.floorMs / MILLISECONDS_PER_SECOND))
   mockCommands.listPullRequestInbox.mockReset()
   mockCommands.rankPullRequestInbox.mockReset()
   dashboardApi.listCachedPullRequests.mockReset().mockResolvedValue({
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
-    freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_INBOX_POLL.millisecondsPerSecond) },
+    freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / MILLISECONDS_PER_SECOND) },
     providerAccountId: 'account-1', needsFactRefresh: false,
   })
   dashboardApi.syncPullRequests.mockReset().mockResolvedValue({ kind: 'unsupported' })
@@ -121,9 +122,9 @@ describe('pull request inbox auto refresh', () => {
     const { store, pinia } = await setup()
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
-    expect(store.pollIntervalMs).toBe(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
+    expect(store.pollIntervalMs).toBe(SECONDS_ABOVE_FLOOR * MILLISECONDS_PER_SECOND)
     expect(usePullRequestDashboardStore(pinia).pollIntervalMs(CONNECTION_ID)).toBe(store.pollIntervalMs)
-    await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond - 1)
+    await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * MILLISECONDS_PER_SECOND - 1)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
@@ -133,9 +134,9 @@ describe('pull request inbox auto refresh', () => {
     const otherConnectionId = 'github|account-2'
     const otherIntervalSeconds = 3_600
     mockCommands.pollPullRequestInbox.mockResolvedValue(ok({
-      changed: false, nextPollAfterSeconds: PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond,
+      changed: false, nextPollAfterSeconds: PR_INBOX_POLL.floorMs / MILLISECONDS_PER_SECOND,
       accountPollIntervals: [
-        { connectionId: CONNECTION_ID, seconds: PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond },
+        { connectionId: CONNECTION_ID, seconds: PR_INBOX_POLL.floorMs / MILLISECONDS_PER_SECOND },
         { connectionId: otherConnectionId, seconds: otherIntervalSeconds },
       ], changedConnectionIds: [], changedRepositories: [],
     }))
@@ -145,11 +146,11 @@ describe('pull request inbox auto refresh', () => {
       webUrl: 'https://github.com/group/project', canWrite: true })
     await flushPromises()
 
-    expect(dashboard.pollIntervalMs(otherConnectionId)).toBe(otherIntervalSeconds * PR_INBOX_POLL.millisecondsPerSecond)
+    expect(dashboard.pollIntervalMs(otherConnectionId)).toBe(otherIntervalSeconds * MILLISECONDS_PER_SECOND)
     const fetchedAt = dashboard.freshness?.kind === 'fresh' ? dashboard.freshness.fetchedAt : null
     expect(fetchedAt).not.toBeNull()
-    expect(dashboard.nextAutomaticSyncAt()).toBe(fetchedAt! * PR_INBOX_POLL.millisecondsPerSecond
-      + otherIntervalSeconds * PR_INBOX_POLL.millisecondsPerSecond)
+    expect(dashboard.nextAutomaticSyncAt()).toBe(fetchedAt! * MILLISECONDS_PER_SECOND
+      + otherIntervalSeconds * MILLISECONDS_PER_SECOND)
   })
 
   it('clamps a provider interval below the floor to sixty seconds', async () => {
@@ -157,7 +158,7 @@ describe('pull request inbox auto refresh', () => {
     await setup()
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(SECONDS_BELOW_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
+    await vi.advanceTimersByTimeAsync(SECONDS_BELOW_FLOOR * MILLISECONDS_PER_SECOND)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
@@ -237,7 +238,7 @@ describe('pull request inbox auto refresh', () => {
     expect(load).toHaveBeenCalledTimes(1)
     emitChanged({ connectionIds: [OTHER_CONNECTION_ID], repositories: [] })
     expect(load).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
+    await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * MILLISECONDS_PER_SECOND)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(load).toHaveBeenCalledTimes(3)
     emitChanged({ connectionIds: [7], repositories: [] })

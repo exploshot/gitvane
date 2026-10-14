@@ -20,6 +20,7 @@ pub mod insights;
 pub mod integrate;
 pub mod issue;
 pub mod job;
+pub mod json_payload;
 pub mod layer;
 pub mod lease;
 pub mod log;

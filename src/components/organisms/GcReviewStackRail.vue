@@ -2,11 +2,14 @@
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_LIST_MAX_HEIGHT_PX, REVIEW_STACK_PATH_SEPARATOR, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD, REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT, REVIEW_CHANGE_KIND_GROUPS, REVIEW_CHANGE_KIND_LABELS, REVIEW_KIND_TONES, REVIEW_PRIORITY_LABELS, REVIEW_PRIORITY_TONES } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
@@ -37,6 +40,7 @@ const props = withDefaults(defineProps<{
 }>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageLoading: () => ({}), pageRecoveries: () => ({}) })
 
 const marks = useReviewMarksStore()
+const backgroundTasks = useBackgroundTasksStore()
 
 const emit = defineEmits<{ select: [stack: ReviewStack]; selectFile: [file: ReviewFile]; requestOrdinal: [ordinal: number] }>()
 const scrollTop = ref(0)
@@ -146,6 +150,32 @@ const rows = computed<readonly StackRow[]>(() => {
     }
   })
 })
+const reviewTasks = new Map<string, BackgroundTaskId>()
+watch(rows, currentRows => {
+  const activeKeys = new Set<string>()
+  for (const row of currentRows) {
+    if (row.stack === null || row.total === 0 || row.reviewed >= row.total) continue
+    const identityKey = JSON.stringify([props.analysis.scope.providerKind, props.analysis.scope.providerAccountId,
+      props.analysis.scope.providerRepositoryId, props.analysis.scope.pullRequestId,
+      props.analysis.scope.headOid, row.id])
+    activeKeys.add(identityKey)
+    const id = reviewTasks.get(identityKey) ?? backgroundTasks.begin({
+      phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress',
+      subject: REVIEW_DETAIL_PANE_COPY.reviewingStack(row.stack.title), identityKey,
+    })
+    reviewTasks.set(identityKey, id)
+    backgroundTasks.report(id, row.reviewed, row.total)
+  }
+  for (const [identityKey, id] of reviewTasks) {
+    if (activeKeys.has(identityKey)) continue
+    backgroundTasks.settle(id)
+    reviewTasks.delete(identityKey)
+  }
+}, { immediate: true, flush: 'sync' })
+onScopeDispose(() => {
+  for (const id of reviewTasks.values()) backgroundTasks.abandon(id)
+  reviewTasks.clear()
+})
 const windowStart = computed(() => rows.value.length <= REVIEW_STACK_WINDOW_THRESHOLD ? 0
   : Math.max(0, Math.floor(scrollTop.value / REVIEW_STACK_ROW_HEIGHT_PX) - REVIEW_STACK_WINDOW_OVERSCAN))
 const windowEnd = computed(() => rows.value.length <= REVIEW_STACK_WINDOW_THRESHOLD ? rows.value.length
@@ -194,7 +224,6 @@ watch(() => props.selectedStackId, (id) => {
             <GcCountBadge :title="copy.stackCounts(row.fileCount, row.changedLineCount)" :count="copy.stackCounts(row.fileCount, row.changedLineCount)" />
             <GcCountBadge data-review-progress :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :count="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
           </span>
-          <progress v-if="row.stack" :value="row.reviewed" :max="Math.max(1, row.total)" :aria-label="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
         </span></template>
       </GcListRow>
       <div v-if="windowEnd < rows.length" :style="{ height: `${(rows.length - windowEnd) * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
@@ -217,7 +246,6 @@ watch(() => props.selectedStackId, (id) => {
 .review-stack-list--virtual { overflow-y: auto; }
 .review-stack-list > .review-stack-row { box-sizing: border-box; overflow: hidden; }
 .review-stack-row--unrelated { opacity: 0.6; }
-progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
 .review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); }
 .review-stack-files--virtual { overflow-y: auto; }
 .review-stack-file-copy { display: grid; min-width: 0; gap: var(--gc-size-4); }

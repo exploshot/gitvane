@@ -19,6 +19,9 @@ const HELPER: &str = "clone_process::clone_process_repository_helper";
 const DESTINATION_ENV: &str = "GITVANE_CLONE_DESTINATION";
 const MANIFEST_ENV: &str = "CARGO_MANIFEST_DIR";
 const DESTINATION_NAME: &str = "dest";
+const STAGING_PREFIX: &str = ".gitvane-clone-";
+const SYMLINK_NAME: &str = "outside-link";
+const OUTSIDE_MARKER: &str = "outside-marker";
 const FIXTURE_URL: &str = "ssh://fixture.example.test/srv/repo.git";
 const LOCAL_SOURCE_NAME: &str = "local-source";
 const LOCAL_TRACKED_FILE: &str = "tracked.txt";
@@ -107,6 +110,14 @@ impl Fixture {
 
     fn root_path(&self) -> PathBuf {
         self.root.path().to_path_buf()
+    }
+
+    fn staging_directories(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.file_name().unwrap().to_str().unwrap().starts_with(STAGING_PREFIX))
+            .collect()
     }
 
     fn process(&self) -> CloneProcess {
@@ -200,21 +211,21 @@ fn clone_process_spawns_an_argument_vector_with_a_scrubbed_environment() {
     let home = std::env::var("HOME").unwrap();
 
     let fixture = Fixture::new("success");
-    let destination = fixture.destination_path();
     fixture.process().run(|_update| {}).unwrap();
 
     let arguments = fixture.arguments();
     assert_eq!(arguments.len(), EXPECTED_ARGUMENT_COUNT);
     assert_eq!(
-        arguments,
+        &arguments[..EXPECTED_ARGUMENT_COUNT - 1],
         vec![
             CLONE_SUBCOMMAND.to_owned(),
             PROGRESS_FLAG.to_owned(),
             ARGUMENT_TERMINATOR.to_owned(),
             FIXTURE_URL.to_owned(),
-            destination.to_str().unwrap().to_owned(),
         ]
     );
+    assert!(arguments.last().unwrap().starts_with(STAGING_PREFIX));
+    assert!(fixture.staging_directories().is_empty());
 
     let environment = fixture.environment();
     assert_eq!(environment.len(), EXPECTED_ENVIRONMENT_LINES);
@@ -304,6 +315,7 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
     assert!(started.elapsed() < CANCEL_DEADLINE);
     assert!(stages.contains(&CloneStage::Counting));
     assert!(destination.symlink_metadata().is_err());
+    assert!(fixture.staging_directories().is_empty());
 }
 
 // see NGG-285 (F6)
@@ -388,22 +400,94 @@ fn clone_process_cancel_racing_a_fast_exit_never_hangs_or_deletes_a_finished_clo
 
 // see NGG-291
 #[test]
-fn clone_process_destination_conflict_never_deletes_the_winning_jobs_tree() {
-    let fixture = Fixture::new("collision");
+fn clone_process_refuses_a_destination_created_by_another_process_after_guarding() {
+    let fixture = Fixture::new("success");
     let destination = fixture.destination_path();
-    let completion = fixture.process().run(|_update| {}).unwrap();
-
-    match completion {
-        CloneCompletion::Failed { failure, .. } => {
-            assert_eq!(failure, CloneFailure::DestinationConflict);
-        }
-        other => panic!("unexpected completion {other:?}"),
-    }
-    assert!(destination.join("objects").join("pack").join("marker").is_file());
+    let foreign = destination.join("foreign.txt");
+    let result = fixture.process().run_with_parent_guard(
+        |_update| {},
+        |_, _| {
+            std::fs::create_dir(&destination).unwrap();
+            std::fs::write(&foreign, b"keep").unwrap();
+            Ok(())
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
+    ));
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
+    assert!(fixture.staging_directories().is_empty());
 }
 
 #[test]
-fn clone_process_refuses_an_unusable_destination_before_spawning() {
+fn clone_process_refuses_an_existing_destination_and_cleans_staging() {
+    let fixture = Fixture::new("success");
+    let destination = fixture.destination_path();
+    std::fs::create_dir(&destination).unwrap();
+    let foreign = destination.join("foreign.txt");
+    std::fs::write(&foreign, b"keep").unwrap();
+    let mut staging_observed = false;
+    let result = fixture.process().run(|update| {
+        if update.stage == CloneStage::Starting {
+            assert_eq!(fixture.staging_directories().len(), 1);
+            staging_observed = true;
+        }
+    });
+    assert!(matches!(
+        result,
+        Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
+    ));
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
+    assert!(staging_observed);
+    assert!(fixture.staging_directories().is_empty());
+}
+
+#[test]
+fn clone_process_cancel_preserves_a_foreign_destination() {
+    let fixture = Fixture::new("stall");
+    let destination = fixture.destination_path();
+    let foreign = destination.join("foreign.txt");
+    let process = fixture.process();
+    let cancel = process.cancel_handle();
+    let result = process.run(|update| {
+        if update.stage == CloneStage::Counting {
+            std::fs::create_dir(&destination).unwrap();
+            std::fs::write(&foreign, b"keep").unwrap();
+            cancel.cancel();
+        }
+    });
+    assert_eq!(result.unwrap(), CloneCompletion::Cancelled);
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
+    assert!(fixture.staging_directories().is_empty());
+}
+
+#[test]
+fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
+    let fixture = Fixture::new("stall");
+    let outside = tempfile::tempdir().unwrap();
+    let marker = outside.path().join(OUTSIDE_MARKER);
+    std::fs::write(&marker, b"keep").unwrap();
+    let process = fixture.process();
+    let cancel = process.cancel_handle();
+    let completion = process
+        .run(|update| {
+            if update.stage == CloneStage::Counting {
+                let staging = fixture.staging_directories();
+                assert_eq!(staging.len(), 1);
+                std::os::unix::fs::symlink(outside.path(), staging[0].join(SYMLINK_NAME)).unwrap();
+                cancel.cancel();
+            }
+        })
+        .unwrap();
+    assert_eq!(completion, CloneCompletion::Cancelled);
+    assert_eq!(std::fs::read(marker).unwrap(), b"keep");
+    assert!(fixture.staging_directories().is_empty());
+    assert!(!fixture.destination_path().exists());
+}
+
+#[test]
+fn clone_process_refuses_unusable_destinations() {
     let root = tempfile::tempdir().unwrap();
     let existing = root.path().join("existing");
     std::fs::create_dir(&existing).unwrap();

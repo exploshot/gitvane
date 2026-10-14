@@ -3,6 +3,7 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
+use shared_types::remote_clone::CloneFailure;
 use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
 use std::error::Error as StdError;
 
@@ -30,6 +31,8 @@ pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
 const INCOMPLETE_MESSAGE: &str = "command did not complete";
 const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
 const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
+const CLONE_FAILURE_CODE: &str = "remote_clone";
+const CLONE_CANCELLED_MESSAGE: &str = "local clone was cancelled";
 
 pub fn settle_live<T>(
     outcome: Result<T, Failure>,
@@ -72,6 +75,8 @@ pub enum Failure {
     Settlement { primary: Box<Failure>, cleanup: Error },
     PushUpstream { source: Box<Failure> },
     PartialActions { source: Box<Failure>, actions: String },
+    Clone { failure: CloneFailure, detail: Option<String> },
+    CloneCancelled,
 }
 
 impl From<Error> for Failure {
@@ -136,6 +141,7 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.code(),
             Self::PushUpstream { source } => source.code(),
             Self::PartialActions { source, .. } => source.code(),
+            Self::Clone { .. } | Self::CloneCancelled => CLONE_FAILURE_CODE,
         }
     }
 
@@ -149,6 +155,16 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.class(),
             Self::PushUpstream { source } => source.class(),
             Self::PartialActions { source, .. } => source.class(),
+            Self::Clone { failure, .. } => match failure {
+                CloneFailure::DestinationRefused | CloneFailure::DaemonRefused => {
+                    ErrorClass::Refused
+                }
+                CloneFailure::DestinationConflict => ErrorClass::Conflict,
+                CloneFailure::AuthenticationRejected => ErrorClass::Credential,
+                CloneFailure::HostUnreachable => ErrorClass::Transport,
+                CloneFailure::GitFailed => ErrorClass::Internal,
+            },
+            Self::CloneCancelled => ErrorClass::Refused,
         }
     }
 
@@ -168,6 +184,11 @@ impl Failure {
             Self::PartialActions { source, actions } => {
                 format!("{}; applied actions:\n{actions}", source.message())
             }
+            Self::Clone { failure, detail } => match detail {
+                Some(detail) => format!("local clone {failure:?}: {detail}"),
+                None => format!("local clone {failure:?}"),
+            },
+            Self::CloneCancelled => CLONE_CANCELLED_MESSAGE.to_owned(),
         }
     }
 
@@ -186,6 +207,7 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.exit_code(),
             Self::PushUpstream { source } => source.exit_code(),
             Self::PartialActions { source, .. } => source.exit_code(),
+            Self::Clone { .. } | Self::CloneCancelled => exit_code(self.class()),
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -204,6 +226,7 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.warning(),
             Self::PushUpstream { source } => source.warning(),
             Self::PartialActions { source, .. } => source.warning(),
+            Self::Clone { .. } | Self::CloneCancelled => None,
         }
     }
 
@@ -213,6 +236,7 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.git_output(),
             Self::PushUpstream { source } => source.git_output(),
             Self::PartialActions { source, .. } => source.git_output(),
+            Self::Clone { .. } | Self::CloneCancelled => None,
             _ => None,
         }
     }

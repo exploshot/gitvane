@@ -281,22 +281,6 @@ fn invalid_remote_directory_has_a_typed_json_failure() {
 }
 
 #[test]
-fn local_clone_requires_explicit_destination_approval() {
-    let fixture = common::repository();
-    let destination = fixture.temp.path().join("cloned");
-    let output = Process::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["clone", "local", &format!("file://{}", fixture.path.display())])
-        .arg(&destination)
-        .arg("--json")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "validation");
-    assert!(!destination.exists());
-}
-
-#[test]
 fn remote_clone_refuses_local_transport_before_connecting() {
     let root = tempfile::tempdir().unwrap();
     let destination = root.path().join("cloned");
@@ -322,25 +306,6 @@ fn clone_cancel_uses_only_the_live_job_id() {
             .unwrap();
     assert!(matches!(cli.command, Command::Clone { .. }));
     assert_eq!(cli.global.daemon, Some("/tmp/runtime".into()));
-}
-
-#[test]
-fn local_clone_requires_a_live_daemon_before_starting() {
-    let fixture = common::repository();
-    let destination = fixture.temp.path().join("cloned");
-    let data_dir = fixture.temp.path().join("app-data");
-    let output = Process::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["clone", "local", &format!("file://{}", fixture.path.display())])
-        .arg(&destination)
-        .args(["--yes", "--json"])
-        .env("GITVANE_DATA_DIR", &data_dir)
-        .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(9), "{}", String::from_utf8_lossy(&output.stdout));
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "process_state_unavailable");
-    assert!(!destination.exists());
 }
 
 #[test]

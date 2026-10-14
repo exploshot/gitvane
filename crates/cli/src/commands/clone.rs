@@ -6,16 +6,36 @@ use crate::reply::{Failure, Output, result_mismatch};
 use clap::Subcommand;
 use shared_errors::Error;
 use shared_types::remote_clone::{
-    CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
+    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
+    CloneProgressUpdate, CloneUrl, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
+use std::sync::Arc;
+use tokio::sync::mpsc;
+use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
+use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
+use workspace_runtime::repository_scope::RepositoryScope;
 
 const LOCAL_COMMAND: &str = "clone.local";
 const REMOTE_COMMAND: &str = "clone.remote";
-const PROGRESS_COMMAND: &str = "clone.progress";
+pub const PROGRESS_COMMAND: &str = "clone.progress";
 const CANCEL_COMMAND: &str = "clone.cancel";
 const CONSENT_REQUIRED: &str = "local clone requires --yes to approve the destination";
+const PROGRESS_CHANNEL_CLOSED: &str = "local clone progress ended before completion";
+const PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
+
+struct LocalProgressPublisher(mpsc::UnboundedSender<CloneJobUpdate>);
+
+pub fn controller_configured(global: &GlobalArgs) -> bool {
+    live_client::controller_configured(global)
+}
+
+impl CloneProgressPublisher for LocalProgressPublisher {
+    fn publish(&self, _: RemoteCloneJobId, update: CloneJobUpdate) -> shared_errors::Result<()> {
+        self.0.send(update).map_err(|_| Error::Ipc { detail: PROGRESS_DELIVERY_FAILED.to_owned() })
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum CloneCommand {
@@ -54,6 +74,9 @@ pub enum CloneCommand {
 pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match command {
         CloneCommand::Local { url, destination, yes } => {
+            if !live_client::controller_configured(global) {
+                return run_foreground_local(url, destination, yes, |_| Ok(())).await;
+            }
             if !yes {
                 return Err(Error::Validation { reason: CONSENT_REQUIRED.to_owned() }.into());
             }
@@ -124,6 +147,114 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             Ok(Output::new(CANCEL_COMMAND, &outcome, format!("{}\n", outcome.accepted))?
                 .with_warning(warning))
         }
+    }
+}
+
+pub async fn run_foreground_local(
+    url: String,
+    destination: String,
+    yes: bool,
+    mut emit: impl FnMut(&Output) -> Result<(), Failure>,
+) -> Result<Output, Failure> {
+    if !yes {
+        return Err(Error::Validation { reason: CONSENT_REQUIRED.to_owned() }.into());
+    }
+    let mut signal = Box::pin(tokio::signal::ctrl_c());
+    tokio::select! {
+        biased;
+        result = &mut signal => {
+            result.map_err(|error| Error::Ipc { detail: error.to_string() })?;
+            return Err(Failure::CloneCancelled);
+        }
+        _ = async {} => {}
+    }
+    let request = clone_request(url, destination)?;
+    let sql_store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let registry = LocalCloneRegistry::new(Arc::new(RepositoryScope::default()));
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let start = registry.start_with_store(
+        request,
+        Arc::new(LocalProgressPublisher(sender)),
+        LocalCloneConsent::Granted,
+        sql_store,
+        store::DurableGrantee::Cli,
+    )?;
+    let started = Output::new(
+        LOCAL_COMMAND,
+        &start,
+        format!("Job {}\nClone {}\n", start.job_id.as_str(), start.destination.as_str()),
+    )?;
+    if let Err(failure) = emit(&started) {
+        cancel_and_await(&registry, &mut receiver).await?;
+        return Err(failure);
+    }
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut signal => {
+                if let Err(error) = result {
+                    cancel_and_await(&registry, &mut receiver).await?;
+                    return Err(Error::Ipc { detail: error.to_string() }.into());
+                }
+                return completion_output(cancel_and_await(&registry, &mut receiver).await?);
+            }
+            update = receiver.recv() => {
+                match update.ok_or_else(progress_channel_closed)? {
+                    CloneJobUpdate::Progress(progress) => {
+                        let output = progress_output(&progress)?;
+                        if let Err(failure) = emit(&output) {
+                            cancel_and_await(&registry, &mut receiver).await?;
+                            return Err(failure);
+                        }
+                    }
+                    CloneJobUpdate::Finished(completion) => return completion_output(completion),
+                }
+            }
+        }
+    }
+}
+
+async fn cancel_and_await(
+    registry: &LocalCloneRegistry,
+    receiver: &mut mpsc::UnboundedReceiver<CloneJobUpdate>,
+) -> Result<CloneCompletion, Failure> {
+    registry.cancel_all_and_join()?;
+    await_completion(receiver).await
+}
+
+async fn await_completion(
+    receiver: &mut mpsc::UnboundedReceiver<CloneJobUpdate>,
+) -> Result<CloneCompletion, Failure> {
+    loop {
+        match receiver.recv().await.ok_or_else(progress_channel_closed)? {
+            CloneJobUpdate::Progress(_) => {}
+            CloneJobUpdate::Finished(completion) => return Ok(completion),
+        }
+    }
+}
+
+fn progress_channel_closed() -> Failure {
+    Error::Ipc { detail: PROGRESS_CHANNEL_CLOSED.to_owned() }.into()
+}
+
+fn progress_output(progress: &CloneProgressUpdate) -> Result<Output, Failure> {
+    let text = match progress.total_units {
+        Some(total) => format!("{:?}: {}/{}\n", progress.stage, progress.completed_units, total),
+        None => format!("{:?}: {}\n", progress.stage, progress.completed_units),
+    };
+    Output::new(PROGRESS_COMMAND, progress, text)
+}
+
+fn completion_output(completion: CloneCompletion) -> Result<Output, Failure> {
+    match &completion {
+        CloneCompletion::Succeeded { destination, .. } => {
+            Output::new(LOCAL_COMMAND, &completion, format!("Cloned {}\n", destination.as_str()))
+        }
+        CloneCompletion::Cancelled => Err(Failure::CloneCancelled),
+        CloneCompletion::Failed { failure, detail } => Err(Failure::Clone {
+            failure: *failure,
+            detail: detail.as_ref().map(|value| value.as_str().to_owned()),
+        }),
     }
 }
 

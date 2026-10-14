@@ -18,7 +18,7 @@ EXPECTED_MODULES = {
     'crates/providers': ('providers', 56),
     'crates/shared-types': ('shared-types', 63),
     'crates/workspace-runtime': ('workspace-runtime', 84),
-    'crates/cli': ('cli', 78),
+    'crates/cli': ('cli', 79),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500

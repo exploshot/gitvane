@@ -30,6 +30,10 @@ pub(crate) async fn request(
     exchange(client, operation, LiveTarget::DaemonSession).await
 }
 
+pub(crate) fn controller_configured(global: &GlobalArgs) -> bool {
+    controller_runtime(global).is_some()
+}
+
 pub(crate) async fn request_host_controller(
     global: &GlobalArgs,
     operation: LiveOperation,
@@ -81,16 +85,13 @@ fn session_unavailable(target: LiveTarget) -> Failure {
 }
 
 fn runtime_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
-    global
-        .daemon
-        .clone()
-        .or_else(|| global.remote.clone())
-        .or_else(|| {
-            std::env::var_os(DAEMON_RUNTIME_ENV)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        })
-        .ok_or_else(controller_unavailable)
+    controller_runtime(global).ok_or_else(controller_unavailable)
+}
+
+fn controller_runtime(global: &GlobalArgs) -> Option<PathBuf> {
+    global.daemon.clone().or_else(|| global.remote.clone()).or_else(|| {
+        std::env::var_os(DAEMON_RUNTIME_ENV).filter(|value| !value.is_empty()).map(PathBuf::from)
+    })
 }
 
 fn controller_unavailable() -> Failure {

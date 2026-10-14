@@ -24,8 +24,6 @@ mod gitlab_token_diagnostics;
 mod guest_layers;
 #[path = "../issue_preview_cache.rs"]
 mod issue_preview_cache;
-#[path = "../issue_retry_after.rs"]
-mod issue_retry_after;
 #[path = "../issue_tracker.rs"]
 mod issue_tracker;
 #[path = "../issue_tracker_https.rs"]
@@ -86,6 +84,8 @@ mod pull_request_start;
 mod release_backoff;
 #[path = "../release_metadata.rs"]
 mod release_metadata;
+#[path = "../retry_after.rs"]
+mod retry_after;
 #[path = "../review_capture.rs"]
 mod review_capture;
 #[path = "../review_repository.rs"]

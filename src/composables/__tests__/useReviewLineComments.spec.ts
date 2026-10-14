@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
+import { useMessagesStore } from '@/stores/messages'
 import type { DiffLine, WorkspaceReview } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -56,6 +57,7 @@ function addedLine(newLineno: number): DiffLine {
 function makeComments(overrides: Partial<Parameters<typeof useReviewLineComments>[0]> = {}) {
   return useReviewLineComments({
     reviewTabId: () => TAB_ID,
+    path: () => 'src/index.ts',
     baseOid: () => BASE_OID,
     headOid: () => HEAD_OID,
     comments: () => [],
@@ -94,7 +96,7 @@ describe('useReviewLineComments', () => {
       anchorHeadOid: HEAD_OID,
       body: 'a note',
     }))
-    expect(lineComments.actionError.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('keeps newer composer text when an earlier anchor lookup finishes', async () => {
@@ -127,7 +129,7 @@ describe('useReviewLineComments', () => {
 
     expect(commands.computeAnchorContextHash).not.toHaveBeenCalled()
     expect(upsertSpy).not.toHaveBeenCalled()
-    expect(lineComments.actionError.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('saves a session comment without resolving or fabricating an anchor hash', async () => {
@@ -152,7 +154,7 @@ describe('useReviewLineComments', () => {
       anchorHeadOid: HEAD_OID,
       body: 'session note',
     })
-    expect(lineComments.actionError.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('drops a durable anchor resolution that finishes after the review head changes', async () => {

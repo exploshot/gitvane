@@ -231,6 +231,15 @@ pub struct MicroVmBundle {
     app_data_dir: PathBuf,
 }
 
+struct BuilderSessionRun<'a> {
+    request: &'a UserLayerBuildRequest,
+    revision: &'a str,
+    record: &'a mut AgentRunRecord,
+    store: &'a SqlStore,
+    max_runtime: Duration,
+    publish: crate::user_layers::UserLayerProgressPublisher,
+}
+
 pub struct BuiltUserLayerOutput {
     _root: Arc<tempfile::TempDir>,
     pub layer: PathBuf,
@@ -335,12 +344,14 @@ impl MicroVmBundle {
             Self::run_builder_session(
                 spec,
                 services,
-                request,
-                revision,
-                &mut record,
-                store.as_ref(),
-                self.limits.runtime(),
-                Arc::clone(&publish),
+                BuilderSessionRun {
+                    request,
+                    revision,
+                    record: &mut record,
+                    store: store.as_ref(),
+                    max_runtime: self.limits.runtime(),
+                    publish: Arc::clone(&publish),
+                },
             )
             .await
         }
@@ -362,13 +373,9 @@ impl MicroVmBundle {
     async fn run_builder_session(
         spec: SessionSpec,
         services: SessionServices,
-        request: &UserLayerBuildRequest,
-        revision: &str,
-        record: &mut AgentRunRecord,
-        store: &SqlStore,
-        max_runtime: Duration,
-        publish: crate::user_layers::UserLayerProgressPublisher,
+        run: BuilderSessionRun<'_>,
     ) -> Result<()> {
+        let BuilderSessionRun { request, revision, record, store, max_runtime, publish } = run;
         let profile = WorkerProcessProfile::new(
             PathBuf::from(BUILDER_PROGRAM),
             builder_arguments(request, revision)?,
@@ -820,10 +827,15 @@ impl MicroVmBundle {
         )?;
         Ok(runner.with_layer_loader(Arc::new(move |name| {
             let root = app_data_dir.clone();
-            let name = name.to_owned();
+            let selector = name.to_owned();
             let scheduler = scheduler.clone();
             let fetcher = Arc::clone(&fetcher);
             Box::pin(async move {
+                let name = if selector.starts_with("sha256:") {
+                    crate::guest_layers::layer_name_for_digest(&root, &selector)?
+                } else {
+                    selector
+                };
                 let job = crate::jobs::named_job_for_scope(&format!("guest-layer-{name}"), &root)?;
                 let fetch_root = root.clone();
                 let fetch_name = name.clone();

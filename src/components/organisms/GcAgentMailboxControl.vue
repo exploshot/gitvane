@@ -14,12 +14,12 @@ import {
   AGENT_BUS_COPY, AGENT_BUS_INITIAL_SEQUENCE, AGENT_BUS_MAILBOX_POLL_MS, AGENT_BUS_PAGE_LIMIT, AGENT_BUS_UNAVAILABLE_CODES,
 } from '@/constants/agentBus'
 import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
-import { useMessagesStore } from '@/stores/messages'
+import { useAgentBusStore } from '@/stores/agentBus'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { AgentRunId, BusDeliveryId, BusMailbox, BusPage, MailboxMode } from '@/types/generated/bindings'
 
 const props = defineProps<{ runId: AgentRunId; runRevision: number }>()
-const messages = useMessagesStore()
+const agentBus = useAgentBusStore()
 const backgroundTasks = useBackgroundTasksStore()
 const mailboxes = ref<BusMailbox[]>([])
 const heldPages = ref<Record<string, BusPage>>({})
@@ -28,7 +28,7 @@ const refreshing = computed(() => backgroundTasks.tasks.some(task => task.kind =
   && task.identityKey === props.runId && task.outcome === null))
 const failure = ref<string | null>(null)
 watch(failure, message => {
-  if (message) messages.add({ key: `agent-mailbox:${props.runId}:${message}`, severity: 'error', source: AGENT_BUS_COPY.runMailboxes, text: message })
+  if (message) agentBus.reportMailboxFailure(props.runId, message)
 })
 const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 let generation = 0
@@ -204,8 +204,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
         failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      } else messages.add({ key: `agent-mailbox:mode:${runId}:${mailbox.principalId}`, severity: 'error',
-        source: AGENT_BUS_COPY.runMailboxes, text: failureText(reason) })
+      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'mode', mailbox.principalId)
     }
   } finally {
     if (writeRunId === runId) {
@@ -238,8 +237,7 @@ async function loadMoreHeld(mailbox: BusMailbox): Promise<void> {
         failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      } else messages.add({ key: `agent-mailbox:page:${runId}:${mailbox.principalId}`, severity: 'error',
-        source: AGENT_BUS_COPY.runMailboxes, text: failureText(reason) })
+      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'page', mailbox.principalId)
     }
   } finally {
     pending.value = null
@@ -261,8 +259,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
         failure.value = failureText(reason)
         mailboxes.value = []
         heldPages.value = {}
-      } else messages.add({ key: `agent-mailbox:release:${runId}:${mailbox.principalId}`, severity: 'error',
-        source: AGENT_BUS_COPY.runMailboxes, text: failureText(reason) })
+      } else agentBus.reportMailboxFailure(runId, failureText(reason), 'release', mailbox.principalId)
     }
   } finally {
     pending.value = null
@@ -276,7 +273,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
     <GcEmptyState v-if="mailboxes.length === 0 && failure === null && !refreshing" role="status" data-ui="agent-mailboxes.unavailable" icon="messageSquare" :line="AGENT_BUS_COPY.noRunMailbox" />
     <div v-for="mailbox in mailboxes" :key="mailbox.principalId" class="text-gc-12 text-tx2">
       <GcFormField class="block" :label="mailbox.kind === 'agentRun' ? AGENT_BUS_COPY.runMailbox : AGENT_BUS_COPY.sessionMailbox">
-        
+
         <GcSelect :value="mailbox.mode" :disabled="pending !== null || refreshing" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
           @change="changeMode(mailbox, $event)">
           <option v-for="mode in modes" :key="mode" :value="mode">{{ AGENT_BUS_COPY[mode] }}</option>

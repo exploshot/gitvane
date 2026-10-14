@@ -21,7 +21,6 @@ export const STACK_INITIAL_NODE_COUNT = 1
 export const STACK_CANDIDATE_MAX_ADOPT_OVERLAPS = 1
 export const STACK_NODE_INDENT_PX = 16
 export const STACK_OID_PATTERN = /^[0-9a-f]{40}$/
-export const STACK_SUBMISSION_RECOVERY_TOAST_PREFIX = 'stack-submission-recovery:'
 
 export const STACK_IMPORT_VERIFICATION_REASON_LABELS = {
   noRemote: 'No usable Git remote was found.',
@@ -466,6 +465,7 @@ export const STACK_COPY = {
   importOfferAction: 'Review import',
   importOfferDismiss: 'Not now',
   importBusy: (tool: string) => `${tool} is mid-operation. Try again once it finishes.`,
+  importUnsupportedVersion: (tool: string) => `This ${tool} version cannot be imported.`,
   importNothingImportable: (tool: string) => `A ${tool} stack was found, but nothing in it can be imported.`,
   importPreviewHeading: 'Import preview',
   importPreviewStacks: (count: number) => `${pluralize(count, 'stack')} to import`,

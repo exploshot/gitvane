@@ -17,6 +17,7 @@ import { ISSUE_HOVER } from '@/constants/issueHover'
 import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
+import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -213,29 +214,34 @@ describe('workspace issue integration', () => {
     expect(settle).toHaveBeenCalledWith(taskId)
     expect(tasks.tasks.filter(task => task.subject === ISSUE_HOVER_COPY.loading)).toHaveLength(0)
   })
-  it('toasts a failed detected tracker lookup without a verified issue binding', async () => {
+  it('publishes one store warning for a failed detected tracker lookup', async () => {
     ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [
       { connectionId: 'work', projectKey: 'NGG', reason: 'signInRequired' },
     ] } })
     const wrapper = render()
     await flushPromises()
+    expect(useIssueTrackerStore().lookupFailures.length).toBeGreaterThan(0)
     expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
-    expect(useToastStore().items).toContainEqual(expect.objectContaining({
-      message: REPOSITORY_ISSUES_COPY.trackerFailed,
-      details: REPOSITORY_ISSUES_COPY.signInRequired,
-    }))
+    const entries = useMessagesStore().items
+    expect(ipc.getIssueTrackerBindings.mock.calls.length).toBeGreaterThan(0)
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ severity: 'warning', text: ISSUE_TRACKER_COPY.failed,
+      detail: REPOSITORY_ISSUES_COPY.signInRequired, count: 1 })
   })
-  it('toasts an oversized tracker response while keeping its NGG issue chip', async () => {
+  it('publishes one store error for oversized tracker bindings while keeping the issue chip', async () => {
     ipc.getIssueTrackerBindings.mockImplementation((repositoryPath: string) => Promise.resolve({ status: 'ok', data: { bindings: [{
       repositoryPath, connectionId: 'work', prefixes: ['NGG', ...Array.from({ length: 16 }, (_, index) => `A${index}`)],
     }], lookupFailures: [] } }))
     const wrapper = render()
     await flushPromises()
+    expect(useIssueTrackerStore().bindings.length).toBeGreaterThan(0)
     expect(wrapper.findAll('.issue-pill')).toHaveLength(2)
-    expect(useToastStore().items).toContainEqual(expect.objectContaining({
-      message: REPOSITORY_ISSUES_COPY.trackerFailed,
-      details: REPOSITORY_ISSUES_COPY.invalidResponse,
-    }))
+    const entries = useMessagesStore().items
+    expect(ipc.getIssueTrackerBindings.mock.calls.length).toBeGreaterThan(0)
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ severity: 'error', text: ISSUE_TRACKER_COPY.invalidPrefixes, count: 1 })
   })
   it('associates a provider review with its matching repository automatically', async () => {
     ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: ['work', 'personal'].map(connectionId => (

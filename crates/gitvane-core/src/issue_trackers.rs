@@ -55,6 +55,7 @@ pub type JiraPreviewFactory =
     dyn Fn(&TrackerConnection) -> Result<Option<JiraClient>, Error> + Send + Sync;
 
 pub type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
+type PreviewClients = HashMap<(String, u64), Option<Arc<dyn PreviewFetcher>>>;
 
 pub fn matched_projects(
     prefixes: impl IntoIterator<Item = String>,
@@ -405,7 +406,7 @@ pub struct TrackerService {
     edits: Mutex<()>,
     cache: PreviewCache,
     preview_bindings: Mutex<HashMap<(String, String, u64), PreviewBinding>>,
-    preview_clients: Mutex<HashMap<(String, u64), Option<Arc<dyn PreviewFetcher>>>>,
+    preview_clients: Mutex<PreviewClients>,
     jira_preview_factory: Arc<JiraPreviewFactory>,
     preview_requests: StdMutex<PreviewRequests>,
     issue_lists: IssueListCache,

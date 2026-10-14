@@ -1,9 +1,9 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
     GitOperationKind, GitScheduler, GrantSource, SchedulerLimits, grant_repository_to_scope,
-    poll_job, repository_identity_from_directory, repository_scope, run_custom_repository_mutation,
-    run_git_operation, run_repository_job, run_repository_mutation, run_repository_operation,
-    run_repository_read, run_repository_stack_mutation,
+    poll_job, remove_repository_grant, repository_identity_from_directory, repository_scope,
+    run_custom_repository_mutation, run_git_operation, run_repository_job, run_repository_mutation,
+    run_repository_operation, run_repository_read, run_repository_stack_mutation,
 };
 use shared_types::{BranchRef, CheckoutOutcome, CheckoutRequest, JobId, JobPhase, WorktreeState};
 use std::future::{Future, poll_fn};

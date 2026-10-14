@@ -124,7 +124,17 @@ describe('GcRemoteConsentModal', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="remote-consent.contained-availability"]').text()).toContain('failed verification')
     expect(wrapper.get('[data-ui="remote-consent.approve"]').attributes('disabled')).toBeUndefined()
-    expect(useMessagesStore().items.at(-1)?.text).toContain('failed verification')
+    expect(useMessagesStore().items.filter(item => item.text === REMOTE_CONSENT_COPY.containedFailedVerification)).toHaveLength(1)
+  })
+
+  it('publishes one consent grant failure from the remote worker store', async () => {
+    const failure = 'Grant rejected'
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: failure } })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === `${REMOTE_CONSENT_COPY.grantFailedPrefix}${failure}`)).toHaveLength(1)
   })
 
   it('shows an inherited port as an SSH configuration choice', async () => {

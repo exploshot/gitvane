@@ -19,6 +19,11 @@ fn environment_refusals_keep_their_typed_codes() {
             AgentRunError::EnvironmentRepositoryUnavailable,
             IpcAgentRunRefusal::EnvironmentRepositoryUnavailable,
         ),
+        (AgentRunError::EnvironmentSetupTimedOut, IpcAgentRunRefusal::EnvironmentSetupTimedOut),
+        (
+            AgentRunError::EnvironmentOverlayUnavailable,
+            IpcAgentRunRefusal::EnvironmentOverlayUnavailable,
+        ),
     ];
     for (reason, expected) in cases {
         let error = Error::AgentRun { reason };

@@ -50,6 +50,15 @@ it('loads configured profiles with a missing bundle and reports a typed unavaila
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
 })
 
+it('publishes one invalid input failure without write-only launch error state', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', '')).toBe(false)
+  expect(useMessagesStore().items.filter(item => item.text === WORKER_COPY.inputInvalid)).toHaveLength(1)
+  expect(fixture.provision).not.toHaveBeenCalled()
+})
+
 it('requests fresh resource consent on first contained task and retries after approval', async () => {
   const store = useRemoteWorkersStore()
   store.subscriptionReady()

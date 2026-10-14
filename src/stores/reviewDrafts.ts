@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
-import { REVIEW_REPOSITORY_AUTHORIZATION, REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_AUTHORIZATION, REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 
 import { errorMessage } from '@/utils/ipcError'
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
+import { PROVIDER_COPY } from '@/constants/providers'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
@@ -59,6 +60,16 @@ function publishSubmitFailure(id: string, record: ReviewDraftTabState): void {
     identity: { kind: 'review-draft-submit', subject: id }, severity: 'error',
     source: REVIEW_DRAFT_COPY.finishReviewTitle, text: message,
     detail: record.receipt?.confirmed === false ? record.receipt.detail : undefined })
+}
+
+function publishDraftFailure(id: string, operation: string, message: string): void {
+  const messages = useMessagesStore()
+  const key = message === REVIEW_REPOSITORY_UNAVAILABLE
+    ? reviewRepositoryUnavailableMessageKey(id) : `review-draft:${operation}:${id}`
+  if (message === REVIEW_REPOSITORY_UNAVAILABLE
+    && messages.items.some(item => item.key === key && item.text === message)) return
+  messages.add({ key,
+    severity: 'error', source: PROVIDER_COPY.title, text: message })
 }
 
 export interface ReviewSessionComment {
@@ -215,10 +226,27 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     refreshGenerations: {} as Record<string, number>,
     pullRequestRetryStates: {} as Record<string, 'waiting' | 'attempted'>,
     orphanedAnchors: {} as Record<string, string[]>,
-    anchorErrors: {} as Record<string, string>,
     composerBodies: {} as Record<string, Record<string, ComposerDraft>>,
   }),
   actions: {
+    publishCommentFailure(id: string, path: string | null, failure: string): void {
+      useMessagesStore().add({ key: `${id}:${path}:${failure}`, severity: 'error',
+        source: REVIEW_DRAFT_COPY.addComment, text: failure, detail: path ?? undefined })
+    },
+    publishReanchorFailure(id: string, failure: string): void {
+      useMessagesStore().add({ key: `review-draft-reanchor:${id}`, severity: 'error',
+        source: REVIEW_DRAFT_COPY.reanchorFailed, text: failure })
+    },
+    prepareFinishDraft(id: string, baseOid: string, headOid: string): { draft: ReviewDraftDto | null; refusal: string | null } {
+      const draft = this.ensureDraft(id, baseOid, headOid)
+      if (draft !== null) return { draft, refusal: null }
+      const record = this.records[id]
+      const refusal = record === undefined || record.localRepositoryId === null
+        ? REVIEW_DRAFT_COPY.unavailable : REVIEW_DRAFT_COPY.pullRequestUnavailable
+      useMessagesStore().add({ key: `review:finish-unavailable:${id}`, severity: 'error',
+        source: PROVIDER_COPY.title, text: refusal })
+      return { draft: null, refusal }
+    },
     composerBody(id: string, baseOid: string, headOid: string, path: string, side: DiffSide, line: number): string {
       return this.composerBodies[id]?.[composerKey(baseOid, headOid, path, side, line)]?.body ?? ''
     },
@@ -277,6 +305,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         } else {
           record.syncState = authorization ? 'authorization' : 'unavailable'
           record.error = repoError ?? pullRequestError ?? REVIEW_DRAFT_COPY.unavailable
+          publishDraftFailure(id, 'register', record.error)
         }
         if (this.pullRequestRetryStates[id] === 'waiting' && record.pullRequestId === null) {
           void this.retryPullRequestIdAfterLoad(id)
@@ -328,6 +357,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       record.pullRequestId = pullRequestId
       record.syncState = authorization ? 'authorization' : unavailable ? 'unavailable' : 'unsynced'
       record.error = repoError ?? pullRequestError
+      if (record.error !== null) publishDraftFailure(id, 'refresh', record.error)
       if (record.draft !== null && localRepositoryId !== null && pullRequestId !== null
         && (bindingChanged || (wasUnavailable && record.draft.state === 'drafting'))) {
         void this.saveDraftNow(id)
@@ -349,7 +379,6 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       delete this.pullRequestRetryStates[id]
       delete this.composerBodies[id]
       delete this.orphanedAnchors[id]
-      delete this.anchorErrors[id]
     },
     async reconcileOnHeadMove(id: string, baseOid: string, headOid: string): Promise<boolean> {
       const record = this.records[id]
@@ -360,21 +389,17 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (this.records[id] !== record || draft === null || draft.comments.length === 0
         || draft.headOid === headOid) return false
       if (record.repoPath === null) {
-        this.anchorErrors[id] = REVIEW_DRAFT_COPY.reanchorFailed
+        this.publishReanchorFailure(id, REVIEW_DRAFT_COPY.reanchorFailed)
         return false
       }
       draft.baseOid = baseOid
       draft.headOid = headOid
       delete this.orphanedAnchors[id]
-      delete this.anchorErrors[id]
-      if (!await this.saveDraftNow(id)) {
-        this.anchorErrors[id] = record.error ?? REVIEW_DRAFT_COPY.reanchorFailed
-        return false
-      }
+      if (!await this.saveDraftNow(id)) return false
       try {
         const result = await commands.reconcileReviewDraftAnchors(record.repoPath, draft.id)
         if (this.records[id] !== record || record.draft?.headOid !== headOid) return false
-        if (result.status === 'error') { this.anchorErrors[id] = result.error.message; return false }
+        if (result.status === 'error') { this.publishReanchorFailure(id, result.error.message); return false }
         const orphaned = result.data.outcomes.filter(outcome => outcome.kind === 'orphaned').map(outcome => outcome.commentId)
         this.orphanedAnchors[id] = orphaned
         for (const outcome of result.data.outcomes) {
@@ -389,7 +414,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         }
         return true
       } catch (reason: unknown) {
-        if (this.records[id] === record) this.anchorErrors[id] = errorMessage(reason, REVIEW_DRAFT_COPY.reanchorFailed)
+        if (this.records[id] === record) this.publishReanchorFailure(id, errorMessage(reason, REVIEW_DRAFT_COPY.reanchorFailed))
         return false
       }
     },
@@ -428,10 +453,10 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const wantedPaths = new Set(stored.map((draft) => draft.path))
       const wantedAnchors = new Set(stored.map((draft) => composerKey(baseOid, headOid, draft.path, draft.side, draft.line)))
       const validAnchors = new Set<string>()
-      const unavailablePatches = new Set<string>()
+      const missingPatches = new Set<string>()
       for (const file of files) {
         if (!wantedPaths.has(file.path)) continue
-        if (file.patch === null) { unavailablePatches.add(file.path); continue }
+        if (file.patch === null) { missingPatches.add(file.path); continue }
         for (const hunk of parseProviderPatch(file.patch)) {
           for (const line of hunk.lines) {
             const lineNumber = resolveLineNumber(line)
@@ -444,7 +469,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const retained: Record<string, ComposerDraft> = {}
       for (const draft of stored) {
         const key = composerKey(baseOid, headOid, draft.path, draft.side, draft.line)
-        if (!validAnchors.has(key) && !unavailablePatches.has(draft.path)) continue
+        if (!validAnchors.has(key) && !missingPatches.has(draft.path)) continue
         if (retained[key] === undefined || (draft.baseOid === baseOid && draft.headOid === headOid)) {
           retained[key] = { ...draft, baseOid, headOid }
         }
@@ -509,17 +534,22 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (record === undefined || lineNumber <= 0) return null
       const repoPath = record.repoPath
       if (repoPath == null) return null
-      const result = await commands.computeAnchorContextHash({
-        repoPath,
-        filePath: path,
-        side,
-        lineStart: lineNumber,
-        lineEnd: lineNumber,
-        baseOid,
-        headOid,
-      })
-      if (result.status === 'error') throw new Error(result.error.message)
-      return result.data
+      try {
+        const result = await commands.computeAnchorContextHash({
+          repoPath,
+          filePath: path,
+          side,
+          lineStart: lineNumber,
+          lineEnd: lineNumber,
+          baseOid,
+          headOid,
+        })
+        if (result.status === 'error') throw new IpcApiError(result.error)
+        return result.data
+      } catch (reason) {
+        publishDraftFailure(id, `anchor:${path}`, errorMessage(reason, REVIEW_DRAFT_COPY.anchorCheckFailed))
+        throw reason
+      }
     },
     updateCommentBody(id: string, commentId: string, body: string): void {
       const sessionComment = this.records[id]?.sessionDraft?.comments.find((entry) => entry.id === commentId)
@@ -554,12 +584,18 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           if (this.records[id] !== record || record.draft?.id !== draft.id) return false
           if (result.status === 'error') {
             if (!isDraftUnavailable(record) && !markRepositoryUnavailable(record, result.error)) record.error = result.error.message
+            if (record.error !== null) publishDraftFailure(id, 'remove-comment', record.error)
             return false
           }
-          if (!result.data) return false
+          if (!result.data) {
+            record.error = REVIEW_DRAFT_COPY.deleteFailed
+            publishDraftFailure(id, 'remove-comment', record.error)
+            return false
+          }
         } catch (error) {
           if (this.records[id] === record && record.draft?.id === draft.id && !isDraftUnavailable(record)) {
             record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
+            publishDraftFailure(id, 'remove-comment', record.error)
           }
           return false
         }
@@ -586,7 +622,12 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const save = async (): Promise<boolean> => {
         if (preceding !== undefined) await preceding
         if (this.records[id] !== record || record.draft === null || isDraftUnavailable(record)) return false
-        if (record.localRepositoryId === null) { record.error = REVIEW_DRAFT_COPY.unavailable; record.syncState = 'unavailable'; return false }
+        if (record.localRepositoryId === null) {
+          record.error = REVIEW_DRAFT_COPY.unavailable
+          record.syncState = 'unavailable'
+          publishDraftFailure(id, 'save', record.error)
+          return false
+        }
         record.error = null
         record.syncState = 'saving'
         const generation = ++record.saveGeneration
@@ -602,6 +643,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
               record.error = result.error.message
               record.syncState = 'error'
             }
+            if (record.error !== null) publishDraftFailure(id, 'save', record.error)
             return false
           }
           const reconciled = reconcileDraft(currentDraft, request, result.data)
@@ -619,6 +661,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           if (record.saveGeneration !== generation) return false
           record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
           record.syncState = 'error'
+          publishDraftFailure(id, 'save', record.error)
           return false
         }
       }
@@ -646,6 +689,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           if (result.status === 'error') {
             if (isDraftUnavailable(record)) return false
             if (!markRepositoryUnavailable(record, result.error)) record.error = result.error.message
+            if (record.error !== null) publishDraftFailure(id, 'discard', record.error)
             return false
           }
           record.draft = null
@@ -657,6 +701,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         } catch (error) {
           if (this.records[id] === record && record.draft?.id === draft.id && !isDraftUnavailable(record)) {
             record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
+            publishDraftFailure(id, 'discard', record.error)
           }
           return false
         }
@@ -695,6 +740,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       draft.verdict = verdict
       draft.body = body
       let draftGeneration = record.draftGeneration
+      let savedDraft = false
       try {
         const saved = await this.saveDraftNow(id)
         if (!saved) {
@@ -703,6 +749,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           }
           return false
         }
+        savedDraft = true
         draftGeneration = record.draftGeneration
         const result = await commands.submitReviewDraft({
           reviewDraftId: draft.id,
@@ -742,7 +789,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         return false
       } finally {
         record.submitting = false
-        if (this.records[id] === record) publishSubmitFailure(id, record)
+        if (savedDraft && this.records[id] === record) publishSubmitFailure(id, record)
       }
     },
     // see NGG-232, NGG-348
@@ -756,7 +803,10 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         const currentDraft = record.draft
         if (this.records[id] !== record || currentDraft === null || currentDraft.id !== draft.id) return false
         if (result.status === 'error') {
-          if (record.draftGeneration === draftGeneration) record.error = result.error.message
+          if (record.draftGeneration === draftGeneration) {
+            record.error = result.error.message
+            publishDraftFailure(id, 'reopen', record.error)
+          }
           return false
         }
         record.draft = { ...currentDraft, state: 'drafting' }
@@ -767,6 +817,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       } catch (error) {
         if (this.records[id] === record && record.draft?.id === draft.id && record.draftGeneration === draftGeneration) {
           record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
+          publishDraftFailure(id, 'reopen', record.error)
         }
         return false
       }
@@ -841,7 +892,10 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         const result = await commands.confirmReviewDraftSubmission(draft.id)
         if (this.records[id] !== record || record.draft?.id !== draft.id) return false
         if (result.status === 'error') {
-          if (record.draftGeneration === draftGeneration) record.error = result.error.message
+          if (record.draftGeneration === draftGeneration) {
+            record.error = result.error.message
+            publishDraftFailure(id, 'confirm', record.error)
+          }
           return false
         }
         record.draft = null
@@ -855,6 +909,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       } catch (error) {
         if (this.records[id] === record && record.draft?.id === draft.id && record.draftGeneration === draftGeneration) {
           record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
+          publishDraftFailure(id, 'confirm', record.error)
         }
         return false
       }

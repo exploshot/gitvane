@@ -1,5 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -7,8 +7,9 @@ import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { commitSha, makeBranch, parentSha } from '@/components/molecules/__tests__/repositoryFixtures'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CARD_ROW_LIMIT, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { commands } from '@/types/generated/bindings'
@@ -16,16 +17,28 @@ import type { RepositoryGrantList } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import type { StatusEntry } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
-beforeEach(() => localStorage.removeItem(currentRecentRepositoriesKey()!))
+beforeEach(() => {
+  localStorage.removeItem(currentRecentRepositoriesKey()!)
+  vi.spyOn(commands, 'loadRecentRepositories').mockResolvedValue({ status: 'ok', data: [] })
+  vi.spyOn(commands, 'replaceRecentRepositories').mockResolvedValue({ status: 'ok', data: null })
+  vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+})
 afterEach(() => vi.restoreAllMocks())
 
 const DASHBOARD_ATTENTION_JOB = { queryKey: 'dashboard-attention', sequence: 1 }
 
-function attention(entries: StatusEntry[] = [], path = '/repo') {
+function createActivePinia() {
   const pinia = createPinia()
+  setActivePinia(pinia)
+  return pinia
+}
+
+function attention(entries: StatusEntry[] = [], path = '/repo') {
+  const pinia = createActivePinia()
   const repository = useRepositoryStore(pinia)
   useWorkspaceStore(pinia).openRepositoryTab(path)
   useRecentRepositories(pinia).recordRepository(path, 1)
@@ -36,6 +49,8 @@ function attention(entries: StatusEntry[] = [], path = '/repo') {
     const [status, branches] = await Promise.all([commands.getRepositoryStatus(path, DASHBOARD_ATTENTION_JOB), commands.listBranches(path)])
     if (status.status === 'error' || branches.status === 'error') {
       repository.refreshError = status.status === 'error' ? status.error : branches.status === 'error' ? branches.error : null
+      if (repository.refreshError !== null) useMessagesStore(pinia).add({ key: `refresh:${path}`,
+        severity: 'error', source: DASHBOARD_ATTENTION_COPY.refreshFailed, text: repository.refreshError.message })
       return false
     }
     repository.status = status.data
@@ -53,7 +68,7 @@ const conflict: StatusEntry = { path: 'conflict.rs', origPath: null, indexStatus
 
 describe('Dashboard attention', () => {
   it('caps each group and shows the total count before expanding it', async () => {
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     const dashboard = useDashboardRepositoriesStore(pinia)
     const paths = Array.from({ length: DASHBOARD_CARD_ROW_LIMIT + 2 }, (_, index) => `/attention-${index}`)
     expect(paths.length).toBeGreaterThan(DASHBOARD_CARD_ROW_LIMIT)
@@ -75,7 +90,7 @@ describe('Dashboard attention', () => {
   })
 
   it('separates the repository status link from the incomplete count', () => {
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     for (const path of ['/first', '/second']) {
       useRecentRepositories(pinia).recordRepository(path, 1)
       useDashboardRepositoriesStore(pinia).snapshots[path] = { phase: 'unavailable', status: null,
@@ -136,7 +151,7 @@ describe('Dashboard attention', () => {
 
   it('flags a deleted recent path even when it has no active repository grant', async () => {
     const path = '/deleted/repository'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
     vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: {
@@ -150,11 +165,12 @@ describe('Dashboard attention', () => {
     expect(probe).toHaveBeenCalledWith(path)
     expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
     expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(1)
   })
 
   it('keeps a changed repository identity distinct after refresh', async () => {
     const path = '/replaced/repository'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     const recent = useRecentRepositories(pinia)
     recent.recordRepository(path, 1)
     const entry = recent.repositories[0]
@@ -175,7 +191,7 @@ describe('Dashboard attention', () => {
 
   it('labels an existing path without a grant as access needed', async () => {
     const path = '/existing/ungranted'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
     vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: {
@@ -192,7 +208,7 @@ describe('Dashboard attention', () => {
 
   it('does not restore a snapshot when the recent repository is removed during its probe', async () => {
     const path = '/removed/during-probe'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     const recent = useRecentRepositories(pinia)
     recent.recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
@@ -321,7 +337,7 @@ describe('Dashboard attention', () => {
 
   it('shows the branch error and stays on Dashboard when View branches has no branches', async () => {
     const path = '/unopened-branches'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     useDashboardRepositoriesStore(pinia).snapshots[path] = { phase: 'ready',
       status: { head: null, headSha: commitSha, detached: true, entries: [] },
@@ -330,6 +346,8 @@ describe('Dashboard attention', () => {
     vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
       repository.$patch({ repoPath: path, loadState: 'ready', status: { head: null, headSha: commitSha, detached: true, entries: [] },
         branchLoadError: { code: 'ipc', message: 'Branches unreadable' } })
+      useMessagesStore(pinia).add({ key: `repository-load:${path}`, severity: 'error',
+        source: DASHBOARD_ATTENTION_COPY.openFailed, text: 'Branches unreadable' })
       return { status: 'ready' }
     })
     vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
@@ -343,7 +361,7 @@ describe('Dashboard attention', () => {
     expect(repository.loadRepository).toHaveBeenCalledWith(path, expect.any(String))
     expect(shell.activeView).toBe('home')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === 'Branches unreadable')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === 'Branches unreadable')).toHaveLength(1)
     expect(toasts.items[0]?.message).toBe('Branches unreadable')
     expect(toasts.items[0]?.kind).toBe('error')
   })
@@ -361,7 +379,7 @@ describe('Dashboard attention', () => {
 
     expect(shell.activeView).toBe('home')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === 'Disk unavailable')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === 'Disk unavailable')).toHaveLength(1)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
     expect(toasts.items[0]?.message).toBe('Disk unavailable')
@@ -379,7 +397,7 @@ describe('Dashboard attention', () => {
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(shell.activeView).toBe('home')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === 'Status read failed')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === 'Status read failed')).toHaveLength(1)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
     expect(toasts.items[0]?.message).toBe('Status read failed')
@@ -387,7 +405,7 @@ describe('Dashboard attention', () => {
 
   it('stays on the dashboard when opening fails', async () => {
     const path = '/unopened'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
     dashboard.snapshots[path] = { phase: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [changed] },
@@ -395,6 +413,8 @@ describe('Dashboard attention', () => {
     const repository = useRepositoryStore(pinia)
     vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
       repository.$patch({ repoPath: path, loadState: 'error' })
+      useMessagesStore(pinia).add({ key: `repository-load:${path}`, severity: 'error',
+        source: DASHBOARD_ATTENTION_COPY.openFailed, text: DASHBOARD_ATTENTION_COPY.openFailed })
       return { status: 'unavailable', error: null }
     })
     vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({
@@ -412,12 +432,12 @@ describe('Dashboard attention', () => {
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === DASHBOARD_ATTENTION_COPY.openFailed)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === DASHBOARD_ATTENTION_COPY.openFailed)).toHaveLength(1)
   })
 
   it('shows the load status error even when repository loading reports ready', async () => {
     const path = '/unopened-status'
-    const pinia = createPinia()
+    const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     const dashboard = useDashboardRepositoriesStore(pinia)
     dashboard.snapshots[path] = { phase: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [changed] },
@@ -425,6 +445,8 @@ describe('Dashboard attention', () => {
     const repository = useRepositoryStore(pinia)
     vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
       repository.$patch({ repoPath: path, loadState: 'ready', stagingError: { code: 'ipc', message: 'Working tree unreadable' } })
+      useMessagesStore(pinia).add({ key: `repository-load:${path}`, severity: 'error',
+        source: DASHBOARD_ATTENTION_COPY.openFailed, text: 'Working tree unreadable' })
       return { status: 'ready' }
     })
     vi.spyOn(repository, 'refreshRepository').mockResolvedValue(false)
@@ -442,7 +464,7 @@ describe('Dashboard attention', () => {
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.message).toBe('Working tree unreadable')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === 'Working tree unreadable')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === 'Working tree unreadable')).toHaveLength(1)
   })
 
   it('makes a detached HEAD inspectable without changing the selected commit', async () => {

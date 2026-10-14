@@ -13,7 +13,6 @@ import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
-import { trackerFailureDetail } from '@/composables/issueErrors'
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -111,20 +110,6 @@ const hoverBindings = computed(() => {
 })
 const providerPath = computed(() => providerReview.value === null ? path.value : null)
 watch(path, value => tracker.setRepository(value), { immediate: true, flush: 'sync' })
-watch(() => tracker.bindingFailure, failure => {
-  if (failure !== null && path.value !== null) {
-    sourceFailure('tracker', 'bindings', REPOSITORY_ISSUES_COPY.invalidResponse)
-  }
-})
-watch(() => tracker.lookupFailures, failures => {
-  if (path.value === null) return
-  const reported = new Set<string>()
-  for (const failure of failures) {
-    if (reported.has(failure.connectionId)) continue
-    reported.add(failure.connectionId)
-    sourceFailure('tracker', failure.connectionId, trackerFailureDetail(failure.reason))
-  }
-})
 let providerRequest = 0
 watch([providerPath, providerReview, reviewIdentity], async ([value, review]) => {
   const request = ++providerRequest
@@ -223,7 +208,6 @@ const hover = useIssueHovercard(context, async (reference, signal) => {
     if (connectionId === undefined) continue
     if (result.status === 'rejected') {
       failed = true
-      reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
       continue
     }
     const outcome = result.value.data
@@ -357,7 +341,7 @@ function register(owner: symbol, references: readonly IssueHoverReference[] | nu
   schedulePrefetch()
 }
 onMounted(() => {
-  if (content.value === null) return
+  if (content.value === null || typeof IntersectionObserver !== 'function') return
   visibilityObserver = new IntersectionObserver(entries => {
     let changed = false
     for (const entry of entries) {
@@ -389,11 +373,11 @@ provide(ISSUE_HOVER_CONTEXT, {
 useBackgroundStatusTask({ kind: 'component-progress', active: () => hover.loading.value,
   repoPath: () => path.value, subject: () => ISSUE_HOVER_COPY.loading,
   identityKey: () => JSON.stringify([context.value, hover.target.value?.reference]) })
-watch(() => hover.outcome.value, outcome => {
-  if (outcome?.kind !== 'notFound' && outcome?.kind !== 'signInRequired') return
-  backgroundTasks.warn({ kind: 'component-progress', repoPath: path.value,
+backgroundTasks.observeNotices(() => hover.outcome.value, outcome => {
+  if (outcome?.kind !== 'notFound' && outcome?.kind !== 'signInRequired') return []
+  return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: path.value,
     subject: ISSUE_HOVER_COPY.loading, identityKey: JSON.stringify([context.value, outcome.connectionId, outcome.issueId]) },
-  outcome.kind === 'notFound' ? ISSUE_HOVER_COPY.notFound : ISSUE_HOVER_COPY.signInRequired)
+  message: outcome.kind === 'notFound' ? ISSUE_HOVER_COPY.notFound : ISSUE_HOVER_COPY.signInRequired }]
 })
 provide(REVIEW_ISSUE_REPOSITORY_CONTEXT, { reviewing, repositoryTabs, reviewRepository })
 async function open(reference: IssueHoverReference): Promise<void> {

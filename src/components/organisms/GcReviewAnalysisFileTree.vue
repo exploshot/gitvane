@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
-import GcReviewPlanFileRow from '@/components/molecules/GcReviewPlanFileRow.vue'
+import GcReviewPlanFileRow from '@/components/organisms/GcReviewPlanFileRow.vue'
 import GcReviewNodeCard from '@/components/organisms/GcReviewNodeCard.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { expansionNodeKey } from '@/composables/useReviewDensity'

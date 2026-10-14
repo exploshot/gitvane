@@ -15,14 +15,12 @@ import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { useRepositoryStore } from '@/stores/repository'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useShellStore } from '@/stores/shell'
-import { useMessagesStore } from '@/stores/messages'
 import { errorMessage } from '@/utils/ipcError'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 const repository = useRepositoryStore()
 const dashboard = useDashboardRepositoriesStore()
 const shell = useShellStore()
-const messages = useMessagesStore()
 const { repoPath, loadState } = storeToRefs(repository)
 const { groups, valid, empty, checking, incomplete } = useDashboardAttention()
 const { openPath } = useRepositoryNavigation()
@@ -46,7 +44,6 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       const message = errorMessage(repository.error ?? repository.graphLoadError ?? repository.stagingError,
         DASHBOARD_ATTENTION_COPY.openFailed)
       actionError.value = message
-      messages.add({ key: `${path}:${message}`, severity: 'error', source: WORKSPACE_COPY.attention, text: message })
       return
     }
     const refreshed = await repository.refreshRepository()
@@ -56,7 +53,6 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       const message = errorMessage(repository.refreshError ?? repository.branchLoadError ?? repository.graphLoadError
         ?? repository.stagingError ?? repository.error, DASHBOARD_ATTENTION_COPY.refreshFailed)
       actionError.value = message
-      messages.add({ key: `${path}:${message}`, severity: 'error', source: WORKSPACE_COPY.attention, text: message })
       return
     }
     if (shell.navigationRevision !== navigationRevision) return
@@ -69,7 +65,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
   } catch (reason: unknown) {
     const message = errorMessage(reason, DASHBOARD_ATTENTION_COPY.openFailed)
     actionError.value = message
-    messages.add({ key: `${path}:${message}`, severity: 'error', source: WORKSPACE_COPY.attention, text: message })
+    dashboard.reportAttentionOpenFailure(path, message)
   } finally {
     pendingPath.value = null
     pendingAction.value = null

@@ -23,6 +23,7 @@ export const PR_INBOX_COUNT_ERROR_TOAST_KEY = 'pr-inbox-hidden-count'
 export const PR_INBOX_LOAD_ERROR_TOAST_KEY = 'pr-inbox-load'
 export const PR_INBOX_SYNC_ERROR_TOAST_KEY = 'pr-inbox-sync'
 export const PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY = 'pr-inbox-save-filter'
+export const PR_INBOX_SELECT_FILTER_ERROR_KEY = 'pr-inbox-select-filter'
 export const PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY = 'pr-inbox-delete-filter'
 export const PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY = 'pr-inbox-last-used-filter'
 export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRequested']

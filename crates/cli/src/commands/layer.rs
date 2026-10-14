@@ -298,7 +298,7 @@ fn user_layer_line(
         None => VALUE_UNAVAILABLE.to_owned(),
     };
     let state = if status.incompatible { INCOMPATIBLE_LABEL } else { state };
-    format!("{}\t{state}\t{verification}\t{digest}\t{bytes}\n", status.name)
+    format!("{name}\t{state}\t{verification}\t{digest}\t{bytes}\n", name = status.name)
 }
 
 fn resource_unavailable() -> Error {

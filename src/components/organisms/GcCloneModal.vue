@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, ref, useId } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
-import { commands } from '@/api/ipcCommands'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -11,11 +9,9 @@ import GcTabs from '@/components/molecules/GcTabs.vue'
 import { CLONE_MODAL_COPY, CLONE_TAB_LABELS, CLONE_TABS, localCloneDestination, localCloneDirectoryName } from '@/constants/clone'
 import {
   isCloneDestinationCandidate, isCloneUrlCandidate, REMOTE_CLONE_COPY as remoteCopy,
-  remoteCloneErrorMessage,
 } from '@/constants/remoteClone'
 import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import { useLocalCloneStore } from '@/stores/localClone'
-import { useMessagesStore } from '@/stores/messages'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { CloneTab } from '@/constants/clone'
@@ -25,10 +21,6 @@ const emit = defineEmits<{ 'connect-remote': [] }>()
 const clones = useRemoteCloneStore()
 const localClones = useLocalCloneStore()
 const connections = useRemoteConnectionsStore()
-const messages = useMessagesStore()
-watch(() => localClones.listenerError, failure => {
-  if (failure) messages.add({ key: 'clone:local-listener', severity: 'error', source: CLONE_MODAL_COPY.title, text: failure })
-})
 
 const open = ref(false)
 const tab = ref<CloneTab>('local')
@@ -50,20 +42,6 @@ const activeConnection = computed(() => {
 
 const job = computed(() => (jobId.value === null ? null : clones.jobFor(jobId.value)))
 const localJob = computed(() => (localJobId.value === null ? null : localClones.jobFor(localJobId.value)))
-watch(() => localClones.startError, error => {
-  if (error !== null) messages.add({ key: 'clone:local-start', severity: 'error', source: CLONE_MODAL_COPY.title,
-    text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
-})
-watch(() => clones.startError, error => {
-  if (error !== null) messages.add({ key: 'clone:remote-start', severity: 'error', source: CLONE_MODAL_COPY.title,
-    text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
-})
-watch(() => localJob.value?.status, status => {
-  if (status === 'succeeded' || status === 'cancelled' || status === 'failed') resetForm()
-})
-watch(() => job.value?.status, status => {
-  if (status === 'succeeded' || status === 'cancelled' || status === 'failed') resetForm()
-})
 const urlValid = computed(() => isCloneUrlCandidate(url.value))
 const destinationValid = computed(() => isCloneDestinationCandidate(destination.value))
 const localDirectoryName = computed(() => localCloneDirectoryName(url.value))
@@ -77,8 +55,6 @@ function resetForm(): void {
   destination.value = ''
   jobId.value = null
   localJobId.value = null
-  clones.startError = null
-  localClones.startError = null
 }
 
 function show(): void {
@@ -108,20 +84,11 @@ async function browseLocalDestination(): Promise<void> {
   const requestGeneration = dialogGeneration
   browsing.value = true
   try {
-    const result = await commands.pickCloneDestination()
+    const parent = await localClones.pickDestination(() => requestGeneration === dialogGeneration && tab.value === 'local')
     if (requestGeneration !== dialogGeneration || tab.value !== 'local') return
-    if (result.status === 'error') {
-      messages.add({ key: 'clone:browse', severity: 'error', source: CLONE_MODAL_COPY.title, text: result.error.message })
-      return
-    }
-    if (result.data !== null) {
+    if (parent !== null) {
       const name = localDirectoryName.value
-      if (name !== null) destination.value = localCloneDestination(result.data, name)
-    }
-  } catch (reason: unknown) {
-    if (requestGeneration === dialogGeneration && tab.value === 'local') {
-      messages.add({ key: 'clone:browse', severity: 'error', source: CLONE_MODAL_COPY.title,
-        text: errorMessage(reason, CLONE_MODAL_COPY.browseFailed) })
+      if (name !== null) destination.value = localCloneDestination(parent, name)
     }
   } finally {
     browsing.value = false

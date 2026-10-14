@@ -845,6 +845,13 @@ pub enum Error {
         primary: Box<Error>,
         cleanup: Box<Error>,
     },
+
+    #[error("operation failed ({primary}); cleanup also failed ({cleanup})")]
+    PrimaryCleanup {
+        #[source]
+        primary: Box<Error>,
+        cleanup: Box<Error>,
+    },
 }
 
 impl Error {
@@ -857,15 +864,30 @@ impl Error {
 
     pub fn primary(&self) -> Option<&Error> {
         match self {
-            Self::LeaseSettlement { primary, .. } => Some(primary),
+            Self::LeaseSettlement { primary, .. } | Self::PrimaryCleanup { primary, .. } => {
+                Some(primary)
+            }
             _ => None,
         }
     }
 
     pub fn cleanup(&self) -> Option<&Error> {
         match self {
-            Self::LeaseSettlement { cleanup, .. } => Some(cleanup),
+            Self::LeaseSettlement { cleanup, .. } | Self::PrimaryCleanup { cleanup, .. } => {
+                Some(cleanup)
+            }
             _ => None,
+        }
+    }
+
+    pub fn with_cleanup(self, cleanup: Error) -> Self {
+        Self::PrimaryCleanup { primary: Box::new(self), cleanup: Box::new(cleanup) }
+    }
+
+    pub fn root_cause(&self) -> &Error {
+        match self {
+            Self::PrimaryCleanup { primary, .. } => primary.root_cause(),
+            _ => self,
         }
     }
 }

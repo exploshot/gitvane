@@ -77,6 +77,13 @@ pub enum IpcErrorCode {
     AgentEnvironmentConfigurationInvalid,
     AgentEnvironmentConfigurationVersion,
     AgentEnvironmentRepositoryUnavailable,
+    AgentEnvironmentSetupUnsupported,
+    AgentEnvironmentSetupFailed,
+    AgentEnvironmentSetupTimedOut,
+    AgentEnvironmentNetworkUnavailable,
+    AgentEnvironmentLayerUnavailable,
+    AgentEnvironmentRestoreUnavailable,
+    AgentEnvironmentOverlayUnavailable,
     AgentRunInvalidRequest,
     AgentRunNotFound,
     AgentRunInvalidTransition,
@@ -296,6 +303,7 @@ macro_rules! define_ipc_error_codes {
         fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
             match err {
                 shared_errors::Error::Dispatch { source, .. } => ipc_error_code(source),
+                shared_errors::Error::PrimaryCleanup { primary, .. } => ipc_error_code(primary),
                 $($pattern => IpcErrorCode::$ipc,)+
             }
         }
@@ -371,6 +379,13 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentConfigurationInvalid } => AgentEnvironmentConfigurationInvalid,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentConfigurationVersion } => AgentEnvironmentConfigurationVersion,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable } => AgentEnvironmentRepositoryUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupUnsupported } => AgentEnvironmentSetupUnsupported,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupFailed } => AgentEnvironmentSetupFailed,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupTimedOut } => AgentEnvironmentSetupTimedOut,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentNetworkUnavailable } => AgentEnvironmentNetworkUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentLayerUnavailable } => AgentEnvironmentLayerUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRestoreUnavailable } => AgentEnvironmentRestoreUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentOverlayUnavailable } => AgentEnvironmentOverlayUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidTransition { .. } } => AgentRunInvalidTransition,

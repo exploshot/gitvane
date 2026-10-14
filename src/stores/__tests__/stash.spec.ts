@@ -14,6 +14,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const { useStashStore } = await import('@/stores/stash')
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useWorkspaceStore } = await import('@/stores/workspace')
+const { useMessagesStore } = await import('@/stores/messages')
 
 const REPO_PATH = '/tmp/next-git-gui'
 
@@ -83,6 +84,9 @@ describe('useStashStore load', () => {
     await store.load(REPO_PATH)
     expect(store.stateFor(REPO_PATH).loadState).toBe('error')
     expect(store.stateFor(REPO_PATH).loadError).toEqual({ code: 'git', message: 'stash list failed' })
+    expect(useMessagesStore().items.filter(item => item.key === `stash:${REPO_PATH}:load:git`)).toMatchObject([
+      { text: 'stash list failed', count: 1 },
+    ])
   })
 
   it('surfaces a rejected IPC promise as a typed IpcError', async () => {
@@ -91,6 +95,9 @@ describe('useStashStore load', () => {
     await store.load(REPO_PATH)
     expect(store.stateFor(REPO_PATH).loadState).toBe('error')
     expect(store.stateFor(REPO_PATH).loadError?.message).toBe('bridge down')
+    expect(useMessagesStore().items.filter(item => item.key === `stash:${REPO_PATH}:load:ipc`)).toMatchObject([
+      { text: 'bridge down', count: 1 },
+    ])
   })
 
   it('discards a stale in-flight load when a newer load for the same repository resolves first', async () => {
@@ -131,6 +138,9 @@ describe('useStashStore save', () => {
     expect(ok).toBe(false)
     expect(commands.saveStash).toHaveBeenCalledWith(REPO_PATH, { message: 'checkpoint', includeUntracked: false, keepIndex: false })
     expect(store.stateFor(REPO_PATH).mutationError?.message).toBe('stash save refused: no local changes to stash')
+    expect(useMessagesStore().items.filter(item => item.key === `stash:${REPO_PATH}:save:git`)).toMatchObject([
+      { text: 'stash save refused: no local changes to stash', count: 1 },
+    ])
     expect(commands.listStashes).not.toHaveBeenCalled()
     expect(useRepositoryStore().refreshRepository).not.toHaveBeenCalled()
   })

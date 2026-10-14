@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "899f29b7692cc32b1f88dea7dcd34c755db400ca",
-  "commandCount": 411,
+  "commandCount": 414,
   "commands": [
     "get_guest_layer_status",
     "fetch_guest_layer",
@@ -64,6 +64,9 @@
     "build_user_layer",
     "activate_user_layer",
     "remove_user_layer",
+    "get_agent_environment_status",
+    "rebuild_agent_environment",
+    "prune_agent_environments",
     "begin_model_provider_login",
     "poll_model_provider_login",
     "cancel_model_provider_login",
@@ -415,6 +418,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 284657,
-  "sha256": "9d1f86615b95b8ff70b0d6215a31d6fa87084073b23110e09577d374b08cd80e"
+  "byteLength": 287716,
+  "sha256": "a3b076423bdc78c82be8e3865d3a6e61cf9d43c28c35e4fb1f80b161b37efd02"
 }

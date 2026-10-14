@@ -1,12 +1,13 @@
 import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, flushPromises, mount, shallowMount, type VueWrapper } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { useMessagesStore } from '@/stores/messages'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
@@ -17,6 +18,7 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
+import { commands } from '@/types/generated/bindings'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed,
@@ -66,6 +68,7 @@ const SCROLL_HOST_WIDTH_PX = 400
 const SCROLLBAR_WIDTH_PX = 15
 
 beforeEach(() => {
+  vi.spyOn(commands, 'listRemotes').mockResolvedValue({ status: 'ok', data: [] })
   vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'available', since: 0,
     codeownersPath: 'CODEOWNERS', files: [], directories: [] })
   fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: graphData([]) })
@@ -85,6 +88,10 @@ afterEach(() => {
 
 function mountPanel() {
   const pinia = createPinia()
+  setActivePinia(pinia)
+  const recents = useRecentRepositories(pinia)
+  vi.spyOn(recents, 'load').mockResolvedValue()
+  vi.spyOn(recents, 'recordRepository').mockImplementation(() => {})
   const store = useRepositoryStore(pinia)
   const messages = useMessagesStore(pinia)
   store.registerTab('status-panel-test-tab')

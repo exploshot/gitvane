@@ -61,9 +61,12 @@ describe('branch integration moved commit pages', () => {
 
     await store.loadMoreCommits()
 
-    const message = useMessagesStore().items.find(item => item.text === `${BRANCH_INTEGRATION_COPY.commitListFailed} ${failure.message}`)
+    const published = useMessagesStore().items.filter(item => item.text === `${BRANCH_INTEGRATION_COPY.commitListFailed} ${failure.message}`)
     expect(store.error).toBe(`${BRANCH_INTEGRATION_COPY.commitListFailed} ${failure.message}`)
-    expect(message?.severity).toBe('error')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.severity).toBe('error')
+    expect(published[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(useBackgroundTasksStore().failures[0]?.retry?.available()).toBe(true)
   })
 

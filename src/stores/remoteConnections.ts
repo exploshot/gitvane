@@ -5,13 +5,14 @@ import { errorMessage } from '@/utils/ipcError'
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECTION_BANNER_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
-  REMOTE_HOST_SPECS_SCHEMA_VERSION, SSH_CONFIG_PORT,
+  REMOTE_HOST_SPECS_SCHEMA_VERSION, REMOTE_REPOSITORY_LISTENER_TASK_KEY, SSH_CONFIG_PORT,
   remoteConnectFailureDetails,
 } from '@/constants/remoteConnect'
 import { isRemoteRepository, remoteInvalidationAllowed } from '@/composables/remoteRepositoryEvents'
 import { remoteLossDetails } from '@/composables/remoteConnectionPresentation'
 import { REMOTE_CONSENT_COPY, remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
@@ -50,6 +51,8 @@ export interface RemoteConnectionRecord {
 }
 
 const RESOURCE_BUNDLE_STATUSES = new Set<ResourceBundleStatus>(['unknown', 'missing', 'failedVerification', 'available'])
+const REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY = 'remote-window-registration'
+const REMOTE_WINDOW_CLOSE_MESSAGE_KEY = 'remote-window-close'
 
 function catalogResourceBundleStatus(catalog: RemoteConnectionCatalog): ResourceBundleStatus | null {
   const status = (catalog as RemoteConnectionCatalog & { resourceBundleStatus?: ResourceBundleStatus }).resourceBundleStatus
@@ -143,7 +146,6 @@ interface RemoteConnectionsState {
   windowRegistrationGeneration: number
   validationFailure: RemoteConnectValidationFailure | null
   connectFailure: RemoteConnectFailure | null
-  connectError: string | null
 }
 
 export const useRemoteConnectionsStore = defineStore('remoteConnections', {
@@ -155,7 +157,6 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     windowRegistrationGeneration: 0,
     validationFailure: null,
     connectFailure: null,
-    connectError: null,
   }),
   getters: {
     recordFor(state) {
@@ -183,6 +184,12 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     },
   },
   actions: {
+    reportListenerFailure(): void {
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ kind: 'component-progress', phase: 'running',
+        subject: REMOTE_CONNECT_COPY.notificationsUnavailable, identityKey: REMOTE_REPOSITORY_LISTENER_TASK_KEY })
+      tasks.finishClone(taskId, 'failed', REMOTE_CONNECT_COPY.notificationsUnavailable)
+    },
     async ensureWindowRegistered(): Promise<boolean> {
       if (this.windowRegistered) return true
       const pending = windowRegistrations.get(toRaw(this))
@@ -195,13 +202,17 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           if (generation !== this.windowRegistrationGeneration) return false
           const result = await commands.registerWindow()
           if (generation !== this.windowRegistrationGeneration) return false
-          if (result.status === 'error') { this.connectError = result.error.message; return false }
+          if (result.status === 'error') {
+            useMessagesStore().add({ key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error',
+              source: REMOTE_CONNECT_COPY.registrationFailed, text: result.error.message })
+            return false
+          }
           this.windowRegistered = true
           return true
         } catch (reason: unknown) {
-          if (generation === this.windowRegistrationGeneration) {
-            this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
-          }
+          if (generation === this.windowRegistrationGeneration) useMessagesStore().add({
+            key: REMOTE_WINDOW_REGISTRATION_MESSAGE_KEY, severity: 'error', source: REMOTE_CONNECT_COPY.registrationFailed,
+            text: errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed) })
           return false
         }
       })()
@@ -214,7 +225,6 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     async connect(draft: RemoteConnectDraft): Promise<RemoteConnectionCatalog | null> {
       this.validationFailure = null
       this.connectFailure = null
-      this.connectError = null
       const failure = validateDraft(draft)
       if (failure !== null) {
         this.validationFailure = failure
@@ -239,8 +249,6 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           this.connectFailure = result.error.remoteConnect ?? null
           const message = this.connectFailure === null
             ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
-          this.connectError = this.connectFailure?.code === 'protocolVersionMismatch'
-            ? message : result.error.message
           publishConnectFailure(draft, message)
           return null
         }
@@ -278,8 +286,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         return catalog
       } catch (reason: unknown) {
-        this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
-        publishConnectFailure(draft, this.connectError)
+        publishConnectFailure(draft, errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed))
         return null
       } finally {
         this.connecting = false
@@ -363,6 +370,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     async loadHostSpecs(endpoint: string): Promise<void> {
       const record = this.connections[endpoint]
       if (record === undefined) return
+      const messages = useMessagesStore()
       const key = hostSpecsKey(record.host, record.user, record.port)
       if (this.hostSpecs[key]?.status === 'loading') return
       this.hostSpecs[key] = { status: 'loading' }
@@ -376,11 +384,16 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         this.hostSpecs[key] = result.status === 'error'
           ? { status: 'failed', message: result.error.message }
           : { status: 'loaded', specs: result.data }
+        if (result.status === 'error') messages.add({ key: `remote-host-specs:${key}`,
+          severity: 'error', source: REMOTE_CONNECT_COPY.connectFailed, text: result.error.message })
       } catch (reason: unknown) {
+        const message = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
         this.hostSpecs[key] = {
           status: 'failed',
-          message: errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed),
+          message,
         }
+        messages.add({ key: `remote-host-specs:${key}`, severity: 'error',
+          source: REMOTE_CONNECT_COPY.connectFailed, text: message })
       }
     },
     forget(endpoint: string): void {
@@ -428,9 +441,11 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           if (previousClose !== undefined) await previousClose
           if (pending !== undefined) await pending
           const result = await commands.closeWindow()
-          if (result.status === 'error') this.connectError = result.error.message
+          if (result.status === 'error') useMessagesStore().add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY,
+            severity: 'error', source: REMOTE_CONNECT_COPY.connectFailed, text: result.error.message })
         } catch (reason: unknown) {
-          this.connectError = errorMessage(reason, this.connectError)
+          useMessagesStore().add({ key: REMOTE_WINDOW_CLOSE_MESSAGE_KEY, severity: 'error',
+            source: REMOTE_CONNECT_COPY.connectFailed, text: errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed) })
         } finally {
           this.connections = {}
           this.windowRegistered = false

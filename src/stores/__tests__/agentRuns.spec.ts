@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_TEST_REPOSITORY, agentEvent, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
 import { AgentRunApiError } from '@/api/agentRuns'
-import { AGENT_RUN_ALREADY_ADMITTED_CODE } from '@/constants/agentRuns'
+import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useAgentRunsStore } from '@/stores/agentRuns'
+import { useMessagesStore } from '@/stores/messages'
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunDetail: vi.fn(), getAgentRunReplay: vi.fn(),
@@ -32,6 +33,32 @@ beforeEach(() => {
 })
 
 describe('agent runs store', () => {
+  it('publishes a loaded unsupported setup refusal with code and copy to Messages', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({
+      state: 'failed', failure: 'environmentSetupUnsupported' as ReturnType<typeof agentRun>['failure'],
+    })], nextCursor: null })
+    await useAgentRunsStore().open(AGENT_TEST_REPOSITORY)
+    expect(useMessagesStore().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ severity: 'error', text: AGENT_RUN_COPY.environmentSetupUnsupported,
+        failure: { kind: 'agent-run', code: 'environmentSetupUnsupported' } }),
+    ]))
+  })
+
+  it('publishes a live environment refusal to Messages', async () => {
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({
+      state: 'failed', revision: 5,
+      failure: 'environmentLayerUnavailable' as ReturnType<typeof agentRun>['failure'],
+    }) })
+    const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+    await flushPromises()
+    expect(useMessagesStore().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ severity: 'error', text: AGENT_RUN_COPY.environmentLayerUnavailable }),
+    ]))
+  })
+
   it.each(['repository_not_found', 'repository_path_unavailable', 'agent_environment_repository_unavailable', 'repository_endpoint_unsupported'])('clears cached runs when %s makes the repository unavailable', async code => {
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)
@@ -40,6 +67,8 @@ describe('agent runs store', () => {
     await store.act(agentRun(), 'pause')
     expect(store.phase).toBe('repositoryUnavailable')
     expect(store.runs).toEqual({})
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Repository unavailable', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
   it('classifies an ungranted repository separately from a missing repository', async () => {
     const store = useAgentRunsStore()
@@ -67,6 +96,8 @@ describe('agent runs store', () => {
     expect(store.phase).toBe('repositoryUnavailable')
     expect(store.groupedRuns.running).toHaveLength(0)
     expect(store.runs[agentRun().runId]).toBeDefined()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ count: 1 })
   })
 
   it('refreshes an already admitted run so a second cancel uses its running revision', async () => {

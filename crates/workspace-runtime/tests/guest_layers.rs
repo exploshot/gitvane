@@ -1,11 +1,12 @@
 use sha2::{Digest, Sha256};
+use shared_errors::{AgentRunError, Error};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::JobPhase;
 use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture};
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use std::future::Future;
-use std::sync::{Arc, Barrier, Mutex, mpsc};
+use std::sync::{Arc, Barrier, Mutex, layer_name_for_digest_against_pin, mpsc};
 use std::task::Poll;
 use std::time::Duration;
 use store::guest_layer_cache::{
@@ -991,6 +992,23 @@ fn fixture_view(
 }
 
 #[tokio::test]
+fn declared_layer_digest_resolves_only_from_verified_base_manifest() {
+    let root = tempfile::tempdir().expect("root");
+    let architecture = host_architecture().expect("architecture");
+    let (_cache, pin) = fixture_view(root.path(), architecture);
+    let known = format!("sha256:{}", digest(LAYER_BYTES));
+    assert_eq!(
+        layer_name_for_digest_against_pin(root.path(), architecture, &pin, &known)
+            .expect("declared layer"),
+        "codex"
+    );
+    let unknown = format!("sha256:{}", digest(b"not a guest layer"));
+    assert!(matches!(
+        layer_name_for_digest_against_pin(root.path(), architecture, &pin, &unknown),
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable })
+    ));
+}
+#[test]
 async fn status_reports_corrupt_indexed_layer() {
     let root = tempfile::tempdir().expect("temporary directory");
     let cache = GuestLayerCache::new(root.path()).expect("cache");

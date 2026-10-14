@@ -23,8 +23,7 @@ import {
   INSIGHTS_CHART_MIN_WIDTH, INSIGHTS_DIAMETER_FACTOR, INSIGHTS_CALENDAR_MAX_CELL,
   INSIGHTS_CALENDAR_SIDE_BY_SIDE_MAX_WEEKS, INSIGHTS_CALENDAR_GAP, INSIGHTS_CALENDAR_LABEL_WIDTH,
 } from '@/constants/repositoryInsights'
-import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { UI_LOCALE } from '@/constants/locale'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { commands } from '@/types/generated/bindings'
@@ -36,7 +35,6 @@ const props = defineProps<{ repoPath: string | null }>()
 const emit = defineEmits<{ openCommit: [sha: string] }>()
 type InsightFailure = { code: string; message: string }
 
-const messages = useMessagesStore()
 const number = new Intl.NumberFormat(UI_LOCALE)
 const month = new Intl.DateTimeFormat(UI_LOCALE, { month: 'short', timeZone: 'UTC' })
 const today = Math.floor(Date.now() / INSIGHTS_DAY_MS)
@@ -181,8 +179,6 @@ function failed(error: InsightFailure): void {
   clearTimer()
   taskFailure.value = error
   hasError.value = true
-  messages.add({ key: `repository-insights:${props.repoPath ?? 'none'}`, severity: 'error', source: copy.heading,
-    text: `${error.code}: ${error.message}` })
   activity.value = null
   loading.value = false
   refreshing.value = false
@@ -196,10 +192,10 @@ function handleError(error: IpcError): void {
   else if (REMOTE_SESSION_ERROR_CODES.has(error.code)) unavailable('remoteSession')
   else failed(error)
 }
-useBackgroundStatusTask({ kind: 'refresh', publishMessage: false, repoPath: () => props.repoPath,
+useStoreStatusTask({ kind: 'refresh', repoPath: () => props.repoPath,
   active: () => loading.value || refreshing.value
     || activity.value?.state === 'building' || activity.value?.state === 'ready' && !activity.value.isComplete,
-  failure: () => taskFailure.value?.message ?? null,
+  failure: () => taskFailure.value === null ? null : `${taskFailure.value.code}: ${taskFailure.value.message}`,
   failureCode: () => taskFailure.value?.code ?? null })
 function clearTimer(): void {
   if (timer !== null) clearTimeout(timer)
@@ -414,9 +410,9 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         <GcEmptyState v-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="insights-largest-list">
           <li v-for="commit in visibleLargest" :key="commit.sha">
-            <GcListRow :full-title="commit.summary" density="compact" @click="emit('openCommit', commit.sha)">
+            <GcListRow :full-title="commit.summary" :native-title="false" density="compact" @click="emit('openCommit', commit.sha)">
               <template #leading><GcOidToken :oid="commit.sha" mode="short" /></template>
-              <template #title>{{ commit.summary }}</template>
+              <template #title><span :title="commit.summary">{{ commit.summary }}</span></template>
               <template #subtitle>{{ commit.author }} · {{ relativeShort(commit.timestamp, Date.now()) }}</template>
               <template #meta><span class="insights-line-count text-green">+{{ number.format(commit.additions) }}</span><span class="insights-line-count text-red">−{{ number.format(commit.deletions) }}</span></template>
             </GcListRow>

@@ -33,7 +33,7 @@ test('Vitest summaries deduplicate failed tests and include failed files and tot
         status: 'failed',
         message: '',
         assertionResults: [
-          { status: 'failed', fullName: 'suite first test' },
+          { status: 'failed', fullName: 'suite first test', failureMessages: ['\n\u001b[31mAssertionError: expected 1 to be 2\u001b[39m\n    at stack'] },
           { status: 'failed', fullName: 'suite first test' },
           { status: 'passed', fullName: 'suite passing test' },
           { status: 'skipped', fullName: 'suite skipped test' },
@@ -51,6 +51,7 @@ test('Vitest summaries deduplicate failed tests and include failed files and tot
   assert.ok(summary.length > 0)
   assert.equal(summary, [
     'FAILED src/example.test.ts > suite first test',
+    'REASON AssertionError: expected 1 to be 2',
     'FILEFAIL /src/src/broken.test.ts: SyntaxError: unexpected token',
     'TOTAL 2 4',
   ].join('\n'))

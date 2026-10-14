@@ -58,6 +58,7 @@ const {
 const showAllRestorePoints = ref(false)
 const expandedRestorePoints = ref<string[]>([])
 const visibleRestorePoints = computed(() => showAllRestorePoints.value ? restorePoints.value : restorePoints.value.slice(0, STACK_RESTORE_POINT_PREVIEW_LIMIT))
+const showRestoreAside = computed(() => stack.value === null && (restorePoints.value.length > 0 || state.value.restorePointLoadState === 'error'))
 const latestUndoableRestackId = computed(() => timeline.value.find((entry) => entry.kind === 'restack' && entry.state.kind === 'completed' && state.value.restoresByStack[entry.stackId]?.operationId !== entry.id)?.id ?? null)
 const previewActionLabel = computed(() => {
   if (state.value.previewState === 'loading') return STACK_COPY.buildingPreview
@@ -82,7 +83,7 @@ function toggleRestorePoint(operationId: string) {
 </script>
 
 <template>
-  <section :aria-label="STACK_COPY.heading" class="sp-shell" :class="{ 'sp-shell--with-inspector': repositoryReady && state.loadState === 'ready' && stack !== null }">
+  <section :aria-label="STACK_COPY.heading" class="sp-shell" :class="{ 'sp-shell--with-inspector': repositoryReady && state.loadState === 'ready' && stack !== null, 'sp-shell--with-restores': repositoryReady && state.loadState === 'ready' && showRestoreAside }">
     <GcRepositoryUnavailableState v-if="pathUnavailable" reason="repository" />
     <GcRepositoryUnavailableState v-else-if="loadFailed" reason="loadFailure" data-stack-load-error />
     <template v-else>
@@ -349,7 +350,7 @@ function toggleRestorePoint(operationId: string) {
 
       </div>
     </GcSurface>
-    <GcSurface variant="island" v-if="repositoryReady && state.loadState === 'ready' && stack !== null" as="aside" class="sp-inspector">
+    <GcSurface variant="island" v-if="repositoryReady && state.loadState === 'ready' && (stack !== null || showRestoreAside)" as="aside" :class="stack === null ? 'sp-restores-aside' : 'sp-inspector'">
 
         <GcSurface variant="island" v-if="stack !== null && stack.nodes.length > 0" as="section" class="sp-detail" data-stack-selected-detail>
           <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.details" />
@@ -375,7 +376,7 @@ function toggleRestorePoint(operationId: string) {
           </template>
           <GcEmptyState v-else icon="branch" :line="STACK_VIEW_COPY.noSelection" layout="stage" />
         </GcSurface>
-        <GcSurface variant="island" as="section" class="sp-detail sp-timeline-section" data-stack-timeline>
+        <GcSurface v-if="stack !== null" variant="island" as="section" class="sp-detail sp-timeline-section" data-stack-timeline>
           <GcSectionHeader variant="eyebrow" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.timeline" />
           <ol class="sp-timeline">
             <li v-for="entry in timeline" :key="entry.id" :data-stack-timeline-operation="entry.id">
@@ -457,13 +458,13 @@ function toggleRestorePoint(operationId: string) {
 
 <style scoped>
 .sp-shell { display: grid; grid-template-columns: var(--gc-size-260) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; flex: 1; min-height: 0; min-width: 0; gap: var(--gc-island-gap); padding: var(--gc-island-gap); font-size: var(--gc-size-12); }
-.sp-shell--with-inspector { grid-template-columns: var(--gc-size-260) minmax(0, 1fr) var(--gc-size-360); }
+.sp-shell--with-inspector, .sp-shell--with-restores { grid-template-columns: var(--gc-size-260) minmax(0, 1fr) var(--gc-size-360); }
 .sp-shell > [data-repository-unavailable] { grid-column: 1 / -1; }
-.sp-rail, .sp-main, .sp-inspector { min-width: 0; overflow: auto; }
+.sp-rail, .sp-main, .sp-inspector, .sp-restores-aside { min-width: 0; overflow: auto; }
 .sp-rail { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; padding: 0; }
 .sp-main { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; padding: 0; }
 .sp-main-content { display: flex; flex: 1; flex-direction: column; }
-.sp-inspector { grid-column: 3; grid-row: 1; padding: 0; }
+.sp-inspector, .sp-restores-aside { grid-column: 3; grid-row: 1; padding: 0; }
 .sp-import { max-height: var(--gc-size-238); overflow: auto; }
 .sp-title { padding: var(--gc-size-20) var(--gc-size-22) var(--gc-size-18); border: 0; border-bottom: 1px solid var(--gc-bd); border-radius: 0; box-shadow: none; }
 .sp-title-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
@@ -534,8 +535,8 @@ function toggleRestorePoint(operationId: string) {
 .sp-table th, .sp-table td { padding: 8px 6px; border-bottom: 1px solid var(--gc-bd); }
 .sp-pause { padding: 12px; border: 1px solid var(--gc-amber); border-radius: 8px; background: var(--gc-review-primary-bg); overflow-wrap: anywhere; }
 @media (max-width: 1150px) {
-  .sp-shell--with-inspector { grid-template-columns: var(--gc-size-260) minmax(0, 1fr); }
-  .sp-inspector { grid-column: 2; grid-row: 2; max-height: var(--gc-size-392); }
+  .sp-shell--with-inspector, .sp-shell--with-restores { grid-template-columns: var(--gc-size-260) minmax(0, 1fr); }
+  .sp-inspector, .sp-restores-aside { grid-column: 2; grid-row: 2; max-height: var(--gc-size-392); }
   .sp-empty-hero { padding: var(--gc-size-24); }
 }
 @media (hover: none) {

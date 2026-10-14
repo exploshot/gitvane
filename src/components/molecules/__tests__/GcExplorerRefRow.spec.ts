@@ -726,8 +726,24 @@ describe('GcExplorerRefRow', () => {
     commands.renameBranch.mockResolvedValue({ status: 'error', error: { code: 'branch_rename_refused', message: 'name taken' } })
     const wrapper = await chooseFromMenu(localBranch, labels.renameRef(localBranch.name))
     await submitPrompt(wrapper, 'taken')
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('name taken')
+    const published = useMessagesStore().items.filter(item => item.text === 'name taken')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
+  })
+
+  it('does not publish a branch failure after its row unmounts', async () => {
+    let finishRename: ((result: { status: 'error'; error: { code: 'branch_rename_refused'; message: string } }) => void) | undefined
+    commands.renameBranch.mockReturnValueOnce(new Promise(resolve => { finishRename = resolve }))
+    const wrapper = await chooseFromMenu(localBranch, labels.renameRef(localBranch.name))
+    await wrapper.get('[data-ui="branch-action.value"]').setValue('taken')
+    await wrapper.get('[data-ui="branch-action.form"]').trigger('submit')
+    expect(commands.renameBranch).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    if (finishRename === undefined) throw new Error('Missing rename completion')
+    finishRename({ status: 'error', error: { code: 'branch_rename_refused', message: 'name taken' } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === 'name taken')).toHaveLength(0)
   })
 
   it('disables every mutation entry while a confirmation is open', async () => {
@@ -902,7 +918,9 @@ describe('Remote branch actions', () => {
     await flushPromises()
     await itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName)).trigger('click')
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Default branch disappeared')
+    const published = useMessagesStore().items.filter(item => item.text === 'Default branch disappeared')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   async function readyMenu() {
@@ -1066,8 +1084,12 @@ describe('Remote branch actions', () => {
     vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'warning').at(-1)?.text ?? '')).toBe(PUSH_WARNING_COPY.ignoredHook(hookPath))
-    expect((useMessagesStore().items.filter(item => item.severity === 'info').at(-1)?.text ?? '')).toBe(REMOTE_DELETE_COPY.deleted('origin', 'topic'))
+    const warnings = useMessagesStore().items.filter(item => item.text === PUSH_WARNING_COPY.ignoredHook(hookPath))
+    const notices = useMessagesStore().items.filter(item => item.text === REMOTE_DELETE_COPY.deleted('origin', 'topic'))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.count).toBe(1)
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.count).toBe(1)
   })
 
   it('surfaces a typed remote deletion refusal without refreshing', async () => {
@@ -1131,8 +1153,23 @@ describe('Remote branch actions', () => {
     } })
     await itemFor(wrapper.findAll('[role="menuitem"]'), labels.openPullRequestInBrowser).trigger('click')
     await flushPromises()
-    expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toBe('Pull request URL host does not match the connection')
+    const published = useMessagesStore().items.filter(item => item.text === 'Pull request URL host does not match the connection')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
+  })
+
+  it('does not publish a browser refusal after its row unmounts', async () => {
+    const wrapper = await readyMenu()
+    let finishOpen: ((result: { status: 'error'; error: { code: 'provider'; message: string } }) => void) | undefined
+    commands.openChangeRequestInBrowser.mockReturnValueOnce(new Promise(resolve => { finishOpen = resolve }))
+    await itemFor(wrapper.findAll('[role="menuitem"]'), labels.openPullRequestInBrowser).trigger('click')
+    expect(commands.openChangeRequestInBrowser).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    if (finishOpen === undefined) throw new Error('Missing browser completion')
+    finishOpen({ status: 'error', error: { code: 'provider', message: 'Pull request URL host does not match the connection' } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === 'Pull request URL host does not match the connection')).toHaveLength(0)
   })
 
   it('disables remote deletion while another destructive confirmation is open', async () => {

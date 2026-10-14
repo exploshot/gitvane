@@ -2,7 +2,6 @@ import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import {
-  openChangeRequestInBrowser,
   resolveRemoteBranchReview,
 } from '@/api/remoteBranchReview'
 import { REMOTE_BRANCH_REVIEW_COPY, REMOTE_BRANCH_REVIEW_UNAVAILABLE_COPY } from '@/constants/remoteBranchReview'
@@ -38,6 +37,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
   const review = ref<WorkspaceReview | null>(null)
   let token = 0
   let scope: RemoteBranchReviewScope | null = null
+  let disposed = false
 
   function snapshot(): RemoteBranchReviewScope | null {
     if (branch.value.kind !== 'remoteBranch' || repository.repoPath === null) return null
@@ -127,7 +127,9 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
   async function openBrowser(): Promise<void> {
     const target = currentReview()
     if (target === null) return
-    await openChangeRequestInBrowser(target.connectionId, target.remoteId, target.number)
+    const captured = scope
+    await providers.openRemoteBranchReviewInBrowser(target,
+      () => !disposed && captured !== null && current(captured))
   }
 
   watch([
@@ -137,7 +139,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     () => branch.value.targetSha,
     () => accountPopulation(),
   ], () => clear())
-  onScopeDispose(close)
+  onScopeDispose(() => { disposed = true; close() })
 
   return {
     state: computed(() => state.value),

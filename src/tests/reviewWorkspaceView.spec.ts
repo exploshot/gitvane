@@ -957,7 +957,7 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.analysis).toBeNull()
-    expect(useMessagesStore().items.some(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toHaveLength(1)
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length
     const loads = fixtureAnalysis.mock.calls.length
@@ -967,6 +967,55 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
     expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(resolutions)
     expect(fixtureAnalysis).toHaveBeenCalledTimes(loads)
+    wrapper.unmount()
+  })
+
+  it('publishes a rejected coupling repository lookup from the review store', async () => {
+    openReviewWorkspace()
+    const failure = REVIEW_REPOSITORY_LINK_COPY.resolveFailed
+    commands.resolveReviewTabRepository.mockRejectedValue(new Error('Private repository detail'))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    const entries = useMessagesStore().items.filter(item => item.text === failure)
+    expect(commands.resolveReviewTabRepository.mock.calls.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+    expect(wrapper.text()).not.toContain('Private repository detail')
+    wrapper.unmount()
+  })
+
+  it('does not publish an old coupling lookup failure after switching reviews', async () => {
+    const first = openReviewWorkspace()
+    const workspace = useWorkspaceStore()
+    const reviews = useReviewTabsStore()
+    const resolveLookup = reviews.resolveCouplingRepositoryPath
+    let finish!: (value: { status: 'error'; error: { code: 'internal'; message: string } }) => void
+    const pending = new Promise<{ status: 'error'; error: { code: 'internal'; message: string } }>(resolve => { finish = resolve })
+    let firstLookup = true
+    const lookup = vi.spyOn(reviews, 'resolveCouplingRepositoryPath').mockImplementation((connectionId, remoteId, current) => {
+      if (firstLookup) {
+        firstLookup = false
+        commands.resolveReviewTabRepository.mockReturnValueOnce(pending)
+      }
+      return resolveLookup(connectionId, remoteId, current)
+    })
+    const wrapper = mountWorkspace()
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalled())
+
+    const second = workspace.openReviewTab(
+      { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 8 },
+      '#8 Review 8',
+    )
+    workspace.activateTab(second)
+    await flushPromises()
+    finish({ status: 'error', error: { code: 'internal', message: 'Old review failure' } })
+    await flushPromises()
+
+    expect(workspace.tabs).toHaveLength(2)
+    expect(workspace.activeTabId).toBe(second)
+    expect(first).not.toBe(second)
+    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_LINK_COPY.resolveFailed)).toHaveLength(0)
     wrapper.unmount()
   })
 
@@ -1005,9 +1054,9 @@ describe('GcReviewWorkspaceView', () => {
     await wrapper.get('.review-draft-warning button').trigger('click')
     await flushPromises()
 
-    expect(useToastStore().items[0]?.message).toBe(expected)
+    expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).toBe(expected)
     expect(wrapper.text()).not.toContain(rawMessage)
-    expect(useToastStore().items[0]?.message).not.toContain(rawMessage)
+    expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).not.toContain(rawMessage)
     wrapper.unmount()
   })
 
@@ -1024,7 +1073,7 @@ describe('GcReviewWorkspaceView', () => {
 
     expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/other', account.connectionId, repository.remoteId)
     expect(commands.resolveRepositoryProviderLink).not.toHaveBeenCalled()
-    expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
+    expect(useToastStore().items.find(item => item.key === REVIEW_REPOSITORY_LINK_COPY.toastKey)?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
     wrapper.unmount()
   })
 

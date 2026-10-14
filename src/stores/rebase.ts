@@ -56,6 +56,17 @@ function invalidError(): IpcError {
   return { code: 'validation', message: REBASE_COPY.invalid }
 }
 
+function clearRebaseError(session: RebaseSession): void {
+  session.error = null
+}
+
+function publishRebaseFailure(repoPath: string, error: IpcError, source: string): void {
+  useMessagesStore().add({ key: `rebase:${repoPath}:${source}:${error.code}`,
+    identity: { kind: 'message', subject: JSON.stringify([repoPath, source, error.code]) },
+    failure: { kind: 'rebase', code: error.code, repository: repoPath },
+    severity: 'error', source, text: error.message, detail: error.code })
+}
+
 function editable(session: RebaseSession): boolean {
   return !session.busy && session.execution === null && !session.executionFailed
 }
@@ -108,11 +119,13 @@ export const useRebaseStore = defineStore('rebase', {
         if (result.status === 'error') {
           session.recoveryError = result.error
           session.recoveryState = 'error'
+          publishRebaseFailure(repoPath, result.error, REBASE_COPY.discovering)
         } else {
           const listing = partitionRebaseRecoveryListing(result.data)
           if (listing === null) {
             session.recoveryError = invalidError()
             session.recoveryState = 'error'
+            publishRebaseFailure(repoPath, session.recoveryError, REBASE_COPY.discovering)
           } else {
             session.recoveries = listing.available
             session.unavailableRecoveries = listing.unavailable
@@ -135,6 +148,7 @@ export const useRebaseStore = defineStore('rebase', {
         if (generation === session.recoveryGeneration && operationGeneration === session.generation) {
           session.recoveryError = rejectedError(reason)
           session.recoveryState = 'error'
+          publishRebaseFailure(repoPath, session.recoveryError, REBASE_COPY.discovering)
         }
       }
     },
@@ -142,7 +156,11 @@ export const useRebaseStore = defineStore('rebase', {
       const session = this.sessionFor(repoPath)
       if (session.busy || session.recoveryState !== 'ready') return
       const recovery = session.recoveries.find(item => item.execution.pause?.sequencerPath === sequencerPath)
-      if (recovery === undefined) { session.error = invalidError(); return }
+      if (recovery === undefined) {
+        session.error = invalidError()
+        publishRebaseFailure(repoPath, session.error, REBASE_COPY.heading)
+        return
+      }
       session.recovery = recovery
       session.plan = recovery.plan
       session.execution = recovery.execution
@@ -202,7 +220,7 @@ export const useRebaseStore = defineStore('rebase', {
       ++session.generation
       session.plan = null
       session.execution = null
-      session.error = null
+      clearRebaseError(session)
     },
     closeAbortedRecovery(repoPath: string): void {
       const session = this.sessionFor(repoPath)
@@ -212,7 +230,7 @@ export const useRebaseStore = defineStore('rebase', {
       session.plan = null
       session.execution = null
       session.executionFailed = false
-      session.error = null
+      clearRebaseError(session)
       session.abortConfirmation = null
       void this.loadRecoveries(repoPath)
     },
@@ -239,8 +257,12 @@ export const useRebaseStore = defineStore('rebase', {
           session.execution = result.data.execution
           session.executionFailed = false
         }
+        if (session.error !== null) publishRebaseFailure(repoPath, session.error, REBASE_COPY.abort)
       } catch (reason: unknown) {
-        if (generation === session.generation) session.error = rejectedError(reason)
+        if (generation === session.generation) {
+          session.error = rejectedError(reason)
+          publishRebaseFailure(repoPath, session.error, REBASE_COPY.abort)
+        }
       } finally {
         if (generation === session.generation) session.busy = false
       }
@@ -251,6 +273,7 @@ export const useRebaseStore = defineStore('rebase', {
       const step = session.plan?.steps[index]
       if (!step || !isRebaseAction(action)) {
         session.error = invalidError()
+        publishRebaseFailure(repoPath, session.error, REBASE_COPY.heading)
         return
       }
       step.action = action
@@ -262,6 +285,7 @@ export const useRebaseStore = defineStore('rebase', {
       const step = session.plan?.steps[index]
       if (!step || step.action !== 'reword') {
         session.error = invalidError()
+        publishRebaseFailure(repoPath, session.error, REBASE_COPY.heading)
         return
       }
       step.message = message
@@ -274,6 +298,7 @@ export const useRebaseStore = defineStore('rebase', {
       if (!steps || !Number.isInteger(index) || !Number.isInteger(destination) ||
         !steps[index] || !steps[destination]) {
         session.error = invalidError()
+        publishRebaseFailure(repoPath, session.error, REBASE_COPY.heading)
         return
       }
       const [step] = steps.splice(index, 1)
@@ -295,8 +320,12 @@ export const useRebaseStore = defineStore('rebase', {
           session.execution = null
           session.recovery = null
         }
+        if (session.error !== null) publishRebaseFailure(repoPath, session.error, REBASE_COPY.build)
       } catch (reason: unknown) {
-        if (generation === session.generation) session.error = rejectedError(reason)
+        if (generation === session.generation) {
+          session.error = rejectedError(reason)
+          publishRebaseFailure(repoPath, session.error, REBASE_COPY.build)
+        }
       } finally {
         if (generation === session.generation) session.busy = false
       }
@@ -306,6 +335,7 @@ export const useRebaseStore = defineStore('rebase', {
       if (!editable(session) || !session.plan || session.recoveryState === 'loading') return
       if (session.recoveries.some(recovery => recovery.phase !== 'aborted')) {
         session.error = invalidError()
+        publishRebaseFailure(repoPath, session.error, REBASE_COPY.heading)
         return
       }
       const generation = ++session.generation
@@ -320,10 +350,12 @@ export const useRebaseStore = defineStore('rebase', {
         if (generation !== session.generation) return
         if (parsed.status === 'error') {
           session.error = parsed.error
+          publishRebaseFailure(repoPath, session.error, REBASE_COPY.busy)
           return
         }
         if (!isRebasePlan(parsed.data)) {
           session.error = invalidError()
+          publishRebaseFailure(repoPath, session.error, REBASE_COPY.busy)
           return
         }
         executing = true
@@ -339,10 +371,12 @@ export const useRebaseStore = defineStore('rebase', {
           session.execution = result.data
           await this.refreshCompletedRepository(repoPath, result.data, tabId)
         }
+        if (session.error !== null) publishRebaseFailure(repoPath, session.error, REBASE_COPY.busy)
       } catch (reason: unknown) {
         if (generation === session.generation) {
           session.error = rejectedError(reason)
           session.executionFailed = executing
+          publishRebaseFailure(repoPath, session.error, REBASE_COPY.busy)
         }
       } finally {
         if (generation === session.generation) session.busy = false
@@ -366,8 +400,12 @@ export const useRebaseStore = defineStore('rebase', {
           session.recovery = null
           await this.refreshCompletedRepository(repoPath, result.data, tabId)
         }
+        if (session.error !== null) publishRebaseFailure(repoPath, session.error, REBASE_COPY.busy)
       } catch (reason: unknown) {
-        if (generation === session.generation) session.error = rejectedError(reason)
+        if (generation === session.generation) {
+          session.error = rejectedError(reason)
+          publishRebaseFailure(repoPath, session.error, REBASE_COPY.busy)
+        }
       } finally {
         if (generation === session.generation) session.busy = false
       }

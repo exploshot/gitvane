@@ -9,6 +9,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { SHELL_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -95,6 +96,7 @@ describe('branch checkout store action', () => {
     if (failure === 'outcome refusal') commands.checkoutBranch.mockResolvedValue({ status: 'ok', data: { ...outcome, refusalReason: 'dirtyWorktree' } })
     expect(await store.checkoutBranch(topic.fullName)).toBe(false)
     expect(store.branchCheckoutError?.code).toBe(failure === 'rejection' ? 'ipc' : 'git')
+    expect(useMessagesStore().items.filter(item => item.key.includes('branch-checkout'))).toHaveLength(1)
     expect(store.selectedSha).toBe(rootCommit.sha)
     expect(store.selectedPath).toBe('after.ts')
     expect(store.commitGraph).toBe(graph)
@@ -103,6 +105,24 @@ describe('branch checkout store action', () => {
     expect(store.currentBranch?.name).toBe('main')
     expect(store.branchCheckoutPending).toBe(false)
     expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  })
+
+  it('publishes one failure when a graph ref checkout is refused', async () => {
+    const store = ready()
+    store.worktreeLoadState = 'ready'
+    const message = 'checkout_refused: dirty files'
+    commands.checkoutBranch.mockResolvedValue({ status: 'error', error: { code: 'git', message } })
+    const contextKey = 'graph-ref-checkout'
+    const request = { repositoryKey: repoPath, contextKey, sha: childCommit.sha,
+      fullName: topic.fullName, worktreePath: null }
+
+    expect(store.localBranches.length).toBeGreaterThan(0)
+    expect(await store.actOnGraphRef(request, 'switch', contextKey, vi.fn(), () => true))
+      .toEqual({ failure: message, selectedSha: null })
+    expect(commands.checkoutBranch).toHaveBeenCalledTimes(1)
+    const messages = useMessagesStore().items.filter(item => item.text === message)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(1)
   })
 
   it('reloads the changed checkout after a post-checkout hook failure', async () => {

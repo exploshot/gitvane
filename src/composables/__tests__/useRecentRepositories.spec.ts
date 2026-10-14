@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { readRecentRepositories, useRecentRepositories } from '@/composables/useRecentRepositories'
+import { readRecentRepositories, useRecentRepositories } from '@/stores/recentRepositories'
 import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, recentRepositoriesKey } from '@/constants/shell'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -76,7 +76,8 @@ describe('useRecentRepositories', () => {
     const recent = useRecentRepositories()
     await recent.load()
     expect(recent.storageUnavailable).toBe(true)
-    expect(useMessagesStore().items).toMatchObject([{ text: 'Grant list failed',
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Grant list failed', count: 1,
       failure: { kind: 'grant-list', code: 'repository_identity_changed' } }])
     expect(useToastStore().items).toHaveLength(1)
   })
@@ -85,7 +86,8 @@ describe('useRecentRepositories', () => {
     const recent = useRecentRepositories()
     await recent.load()
     expect(recent.storageUnavailable).toBe(true)
-    expect(useMessagesStore().items).toMatchObject([{ text: 'Transport failed',
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Transport failed', count: 1,
       failure: { kind: 'grant-list', code: 'repository_path_unavailable' } }])
     expect(useToastStore().items).toHaveLength(1)
   })
@@ -191,8 +193,9 @@ describe('useRecentRepositories', () => {
     recent.recordRepository('/changed', 1)
     await recent.flush()
     expect(recent.storageUnavailable).toBe(true)
-    expect(recent.pendingMutationCount).toBe(1)
-    expect(useMessagesStore().items).toMatchObject([{ text: 'Repository identity changed',
+    expect(recent.repositories).toContainEqual({ path: '/changed', openedAt: 1 })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Repository identity changed', count: 1,
       failure: { kind: 'persist', code: 'repository_identity_changed' } }])
     expect(useToastStore().items).toHaveLength(1)
   })
@@ -204,8 +207,9 @@ describe('useRecentRepositories', () => {
     recent.recordRepository('/pending', 1)
     await recent.flush()
     expect(recent.storageUnavailable).toBe(true)
-    expect(recent.pendingMutationCount).toBe(1)
-    expect(useMessagesStore().items).toMatchObject([{ text: 'Persistence transport failed',
+    expect(recent.repositories).toContainEqual({ path: '/pending', openedAt: 1 })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Persistence transport failed', count: 1,
       failure: { kind: 'persist', code: 'store' } }])
     expect(useToastStore().items).toHaveLength(1)
   })
@@ -218,15 +222,18 @@ describe('useRecentRepositories', () => {
     })
     Array.from({ length: RECENT_REPOSITORY_PENDING_LIMIT }, (_, index) => index)
       .forEach((openedAt) => recent.recordRepository('/repeated', openedAt))
-    expect(recent.pendingMutationCount).toBe(1)
+    expect(recent.repositories).toContainEqual({ path: '/repeated', openedAt: RECENT_REPOSITORY_PENDING_LIMIT - 1 })
     const paths = Array.from({ length: RECENT_REPOSITORY_PENDING_LIMIT * 3 }, (_, index) => `/repo-${index}`)
     expect(paths.length).toBeGreaterThan(RECENT_REPOSITORY_PENDING_LIMIT)
     paths.forEach((path, index) => recent.recordRepository(path, index))
     recent.recordRepository(paths[0]!, paths.length)
     await recent.flush()
-    expect(recent.pendingMutationCount).toBeGreaterThan(0)
-    expect(recent.pendingMutationCount).toBeLessThanOrEqual(RECENT_REPOSITORY_PENDING_LIMIT)
     expect(recent.repositories.length).toBeGreaterThan(0)
+    expect(recent.repositories.length).toBeLessThanOrEqual(RECENT_REPOSITORIES_LIMIT)
+    replaceRecentRepositories.mockResolvedValue({ status: 'ok', data: null })
+    await recent.flush()
+    expect(replaceRecentRepositories).toHaveBeenLastCalledWith('development', recent.repositories)
+    expect(recent.storageUnavailable).toBe(false)
   })
 
   it('rejects malformed legacy input without writing it', async () => {

@@ -8,6 +8,7 @@ import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures
 import { DIFF_COPY } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
@@ -61,6 +62,8 @@ describe('repository diff slice', () => {
     expect(store.diffError).toEqual(saturated)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
   })
 
   it('shows per-file diff progress before the listing completes', async () => {
@@ -183,6 +186,8 @@ describe('repository diff slice', () => {
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(store.diffLoadState).toBe('error')
     expect(store.diffError).toEqual({ code: 'ipc', message: 'Disconnected' })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
   })
 
   it.each([
@@ -196,6 +201,27 @@ describe('repository diff slice', () => {
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(store.diffLoadState).toBe('error')
     expect(store.diffError?.code).toBe('validation')
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+  })
+
+  it('publishes a failed diff listing response once', async () => {
+    listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'diff', message: 'Unavailable' } })
+    const store = useRepositoryStore()
+    store.repoPath = '/repo'
+    await store.loadDiff()
+    expect(store.diffError).toEqual({ code: 'diff', message: 'Unavailable' })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+  })
+
+  it('publishes an unknown selected-file failure once', async () => {
+    const store = useRepositoryStore()
+    store.repoPath = '/repo'
+    await store.selectDiffPath('missing.ts')
+    expect(store.diffError).toEqual({ code: 'validation', message: expect.any(String) })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
   })
 
   it('rejects a comparison without a repository', async () => {
@@ -204,6 +230,8 @@ describe('repository diff slice', () => {
     expect(store.diffLoadState).toBe('error')
     expect(store.diffError?.message).toBe(DIFF_COPY.noRepository)
     expect(listDiffFiles).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
   })
 
   it('rejects blank commit SHA inputs without invoking IPC', async () => {
@@ -214,5 +242,7 @@ describe('repository diff slice', () => {
     expect(store.diffLoadState).toBe('error')
     expect(store.diffError?.message).toBe(DIFF_COPY.invalidTarget)
     expect(listDiffFiles).not.toHaveBeenCalled()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
   })
 })

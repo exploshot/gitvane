@@ -4,15 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
 import { openRepositorySurface, registerRepositoryCommandAvailability, registerRepositorySurface, RepositorySurfaceFailure, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
-const { loadRecentRepositories, replaceRecentRepositories, issueJobSequence } = vi.hoisted(() => ({
+const { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants, issueJobSequence } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
+  listRepositoryGrants: vi.fn(),
   issueJobSequence: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
-  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories, issueJobSequence } }
+  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants, issueJobSequence } }
 })
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ vi.mock('@/composables/useRepository', () => ({
 
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useShellStore } = await import('@/stores/shell')
+const { useMessagesStore } = await import('@/stores/messages')
 
 const TEST_TAB_ID = 'repository-test-tab'
 const TEST_REPOSITORY_PATH = '/repo'
@@ -55,6 +57,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn() })
   loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
   jobSequence = 0
   issueJobSequence.mockReset().mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
 })
@@ -89,6 +92,7 @@ describe('useShellStore', () => {
     shell.navigate({ view: 'settings', surface: shell.repositorySurface })
     expect(await pending).toBe(false)
     expect(requests).toBe(0)
+    expect(useMessagesStore().items).toHaveLength(0)
     stop()
     stopSurface()
   })
@@ -101,6 +105,7 @@ describe('useShellStore', () => {
     const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'branch') requests += 1 })
     expect(await shell.requestRepositoryAction('branch')).toBe(false)
     expect(requests).toBe(0)
+    expect(useMessagesStore().items.filter(item => item.key.includes('repository-surface'))).toHaveLength(1)
     stop()
   })
 
@@ -203,7 +208,7 @@ describe('useShellStore', () => {
     resolveGraph({ status: 'ok', data: graphData([]) })
     await loading
     expect(repository.loadState).toBe('ready')
-    const recent = (await import('@/composables/useRecentRepositories')).useRecentRepositories()
+    const recent = (await import('@/stores/recentRepositories')).useRecentRepositories()
     await recent.flush()
     expect(replaceRecentRepositories).toHaveBeenCalledWith('development', [{ path, openedAt }])
     expect(localStorage.setItem).not.toHaveBeenCalled()

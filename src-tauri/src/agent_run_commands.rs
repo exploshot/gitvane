@@ -1,6 +1,7 @@
 use crate::desktop_workers;
 use crate::error::IpcError;
 use crate::ipc::dispatch;
+use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
 use agents::microvm::session::MicroVmRunner;
 use gitvane_core::model_providers::{ModelProviderLoginStatus, ModelProviderSnapshot};
 use shared_errors::{AgentRunError, MicroVmRefusal};
@@ -39,6 +40,89 @@ const CODEX_PROGRAM: &str = "codex";
 const CLAUDE_PROGRAM: &str = "claude";
 const PATH_ENVIRONMENT: &str = "PATH";
 const EXECUTABLE_BITS: u32 = 0o111;
+
+#[derive(Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentEnvironmentStatus {
+    configured: bool,
+    snapshot_key: Option<String>,
+    cached: bool,
+    entries: usize,
+    bytes: u64,
+    budget_bytes: u64,
+}
+
+fn environment_plan(
+    repository: &Path,
+    data_dir: &Path,
+) -> Result<Option<workspace_runtime::agent_environment::AgentEnvironmentPlan>> {
+    let repository_path = repository.to_str().ok_or(Error::AgentRun {
+        reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable,
+    })?;
+    let status = git_engine::get_repository_status(repository_path)?;
+    let revision = status.head_sha.ok_or(Error::AgentRun {
+        reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable,
+    })?;
+    let repository_id =
+        workspace_runtime::repository_scope::repository_identity_from_directory(repository)?;
+    workspace_runtime::agent_environment::runtime_environment_plan(
+        repository_path,
+        &revision,
+        repository_id.as_str(),
+        data_dir,
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_environment_status(
+    repo_path: String,
+) -> std::result::Result<AgentEnvironmentStatus, IpcError> {
+    run_repository_workdir_operation(repo_path, GitOperationKind::Read, |repository| {
+        let data_dir = workspace_runtime::app_data::app_data_dir()?;
+        let cache = store::AgentEnvironmentCache::open(&data_dir)?;
+        let plan = environment_plan(&repository, &data_dir)?;
+        let cached = match plan.as_ref() {
+            Some(plan) => cache.contains(&plan.snapshot_key)?,
+            None => false,
+        };
+        let status = cache.status()?;
+        Ok(AgentEnvironmentStatus {
+            configured: plan.is_some(),
+            snapshot_key: plan.map(|plan| plan.snapshot_key),
+            cached,
+            entries: status.entries,
+            bytes: status.bytes,
+            budget_bytes: status.budget_bytes,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn rebuild_agent_environment(repo_path: String) -> std::result::Result<String, IpcError> {
+    run_repository_workdir_operation(repo_path, GitOperationKind::Read, |repository| {
+        let data_dir = workspace_runtime::app_data::app_data_dir()?;
+        let plan = environment_plan(&repository, &data_dir)?.ok_or(Error::AgentRun {
+            reason: shared_errors::AgentRunError::EnvironmentConfigurationInvalid,
+        })?;
+        let cache = store::AgentEnvironmentCache::open(&data_dir)?;
+        cache.rebuild(&plan.snapshot_key)?;
+        Ok(plan.snapshot_key)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn prune_agent_environments() -> std::result::Result<usize, IpcError> {
+    let cache = store::AgentEnvironmentCache::open(
+        &workspace_runtime::app_data::app_data_dir().map_err(IpcError::from)?,
+    )
+    .map_err(IpcError::from)?;
+    cache.prune().map_err(IpcError::from)
+}
 
 fn cli_installed(program: &str) -> bool {
     std::env::var_os(PATH_ENVIRONMENT).is_some_and(|paths| {

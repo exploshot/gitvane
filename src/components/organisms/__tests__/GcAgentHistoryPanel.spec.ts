@@ -363,6 +363,7 @@ describe('GcAgentHistoryPanel', () => {
     expect(wrapper.get('[data-ui="agent-history.error"]').text()).not.toContain(AGENT_RUN_COPY.historyFailed)
     expect(tasks.failures.filter(failure => failure.subject === AGENT_RUN_COPY.historyLoading)).toHaveLength(1)
     expect(tasks.failures.find(failure => failure.subject === AGENT_RUN_COPY.historyLoading)?.message).toBe('History load failed')
+    expect(useMessagesStore().items.filter(item => item.text === 'History load failed')).toHaveLength(1)
   })
 
   it('renders durable steps for a removed worktree', async () => {
@@ -370,7 +371,7 @@ describe('GcAgentHistoryPanel', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.steps"]').text()).toContain('admission')
     expect(wrapper.find('[data-ui="agent-history.worktree-removed"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.worktreeRemoved)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === AGENT_RUN_COPY.worktreeRemoved)).toHaveLength(1)
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(AGENT_TEST_RUN_ID, null, null)
   })
 
@@ -409,6 +410,6 @@ describe('GcAgentHistoryPanel', () => {
     await wrapper.get('[data-ui="agent-history.artifacts"] button').trigger('click')
     await flushPromises()
     expect(mocks.readAgentArtifactChunk).toHaveBeenCalledWith('a'.repeat(32), 0, AGENT_HISTORY_CHUNK_MAX_BYTES)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(AGENT_RUN_COPY.downloadFailed)
+    expect(useMessagesStore().items.filter(item => item.text === AGENT_RUN_COPY.downloadFailed)).toHaveLength(1)
   })
 })

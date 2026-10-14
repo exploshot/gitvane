@@ -318,7 +318,9 @@ describe('branch integration copy', () => {
     expect(heading.text()).toBe(label)
     expect(list.attributes('aria-labelledby')).toBe(heading.attributes('id'))
     if (operation === 'rebase') {
-      expect(useMessagesStore().items.at(-1)?.text).toBe('Rebase completed on feature; 2 commits replayed.')
+      const published = useMessagesStore().items.filter(item => item.text === 'Rebase completed on feature; 2 commits replayed.')
+      expect(published).toHaveLength(1)
+      expect(published[0]?.count).toBe(1)
     }
 
     await dialog.get('[data-integration-undo-action]').trigger('click')
@@ -342,13 +344,36 @@ describe('branch integration copy', () => {
     const expected = 'Fast-forward is not possible: main is not a strict ancestor of feature.'
     expect(integration.error).toBe(expected)
     expect(dialog.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === expected)).toBe(true)
+    const published = useMessagesStore().items.filter(item => item.text === expected)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(commands.integrateBranches).not.toHaveBeenCalled()
     expect(useRepositoryStore().refreshRepository).not.toHaveBeenCalled()
     expect(integration.pending).toBe(false)
     expect(integration.outcome).toBeNull()
+    expect(dialog.getComponent(GcModal).props('open')).toBe(showMenu)
     if (showMenu) expect(integration.choice?.candidate.targetRef).toBe(main.fullName)
     else expect(integration.choice).toBeNull()
+  })
+
+  it.each([true, false])('keeps an operation failure in the message centre when showMenu is %s', async showMenu => {
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.choose(source, main.fullName, 'merge')
+    integration.showMenu = showMenu
+    commands.integrateBranches.mockResolvedValue({ status: 'error', error: { code: 'merge', message: 'Merge unavailable' } })
+
+    await integration.run('merge')
+    await flushPromises()
+
+    const failure = `${BRANCH_INTEGRATION_COPY.operationFailed} Merge unavailable`
+    expect(integration.error).toBe(failure)
+    expect(integration.outcome).toBeNull()
+    expect(dialog.getComponent(GcModal).props('open')).toBe(showMenu)
+    expect(dialog.find('[role="alert"]').exists()).toBe(false)
+    const published = useMessagesStore().items.filter(item => item.text === failure)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it.each(['merge', 'rebase'] as const)('shows a neutral fast-forward hint from the %s context action', async operation => {
@@ -376,14 +401,17 @@ describe('branch integration copy', () => {
   it('keeps the sequencer path out of the conflict announcement', async () => {
     const path = '/repo/.git/worktrees/integration/ngg-rebase-sequencer-secret'
     const integration = useBranchIntegrationStore()
-    integration.outcome = {
+    const dialog = mountDialog()
+    integration.recordOutcome({
       kind: 'conflicted', operation: 'rebase', worktreePath: path,
       sourceWorktreePath: '/repo', paths: ['file.txt'], pause: null,
-    }
-    const dialog = mountDialog()
+    })
+    await flushPromises()
     expect(dialog.text()).not.toContain(path)
     expect(dialog.get('[data-integration-inspect-conflicts]').text()).toBe(BRANCH_INTEGRATION_COPY.inspectConflicts)
-    expect(useMessagesStore().items.some(item => item.text === BRANCH_INTEGRATION_COPY.conflicted)).toBe(true)
+    const published = useMessagesStore().items.filter(item => item.text === BRANCH_INTEGRATION_COPY.conflicted)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('NGG-1656 puts every operation radio in one named group', async () => {

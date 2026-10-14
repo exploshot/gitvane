@@ -82,19 +82,17 @@ const providerCouplingPath = ref<string | null>(null)
 const providerCouplingPending = ref(false)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => providerCouplingPending.value,
   subject: () => COUPLING_COPY.working })
-watch(() => [providerTab.value?.review.connectionId, providerTab.value?.review.remoteId] as const,
-  async ([connectionId, remoteId], _, onCleanup) => {
+watch(() => [providerTab.value?.id, providerTab.value?.review.connectionId, providerTab.value?.review.remoteId] as const,
+  async ([reviewId, connectionId, remoteId], _, onCleanup) => {
     providerCouplingPath.value = null
     providerCouplingPending.value = false
-    if (connectionId === undefined || remoteId === undefined) return
+    if (reviewId === undefined || connectionId === undefined || remoteId === undefined) return
     let current = true
     onCleanup(() => { current = false })
     providerCouplingPending.value = true
     try {
-      const result = await commands.resolveReviewTabRepository(connectionId, remoteId)
-      if (current && result.status === 'ok') providerCouplingPath.value = result.data.repoPath
-    } catch {
-      if (current) providerCouplingPath.value = null
+      const path = await reviews.resolveCouplingRepositoryPath(connectionId, remoteId, () => current && providerTab.value?.id === reviewId)
+      if (current) providerCouplingPath.value = path
     } finally {
       if (current) providerCouplingPending.value = false
     }
@@ -459,13 +457,13 @@ useReviewKeyboard({
   composerOpen: (target) => reviewComposerOpen.value && isReviewKeyboardTargetEditable(target),
 })
 onMounted(() => {
-  analysis.updateFailureToast({ kind: 'mount' })
+  analysis.publishToastFailure({ kind: 'mount' })
   if (providerTab.value && !providers.accounts.length && !providers.accountsLoading
     && !providers.unavailable.some(account => account.connectionId === providerTab.value?.review.connectionId
       && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE)) void providers.loadAccounts()
   if (localTab.value && localReview.value?.record === null) load()
 })
-onUnmounted(() => analysis.updateFailureToast({ kind: 'unmount' }))
+onUnmounted(() => analysis.publishToastFailure({ kind: 'unmount' }))
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
   if (providers.accountsLoading || !record.value || !providerTab.value) return
   if (account.value === null && (providers.accountsLoaded || providers.error !== null)) return

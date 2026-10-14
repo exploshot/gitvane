@@ -301,7 +301,6 @@ impl ResolvedReviewRepository {
         }
     }
 
-    #[track_caller]
     pub(crate) async fn run<T: serde::Serialize + Clone + Send + 'static>(
         self: &Arc<Self>,
         request: &impl Serialize,
@@ -317,7 +316,6 @@ impl ResolvedReviewRepository {
         .await
     }
 
-    #[track_caller]
     pub(crate) async fn analyzed(
         self: &Arc<Self>,
         request: &impl Serialize,
@@ -342,7 +340,6 @@ impl ResolvedReviewRepository {
         .await
     }
 
-    #[track_caller]
     async fn run_checked<T: serde::Serialize + Clone + Send + 'static>(
         self: &Arc<Self>,
         kind: GitOperationKind,

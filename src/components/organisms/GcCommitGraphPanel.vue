@@ -39,7 +39,6 @@ import { graphMinimumWidth, useGraphColumns } from '@/composables/useGraphColumn
 import { collectGraphWorktrees } from '@/composables/useGraphWorktrees'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { useGraphPages } from '@/composables/useGraphPages'
-import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest } from '@/composables/useGraphRefMenu'
 import { useRepositoryModes } from '@/composables/useRepositoryModes'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -54,9 +53,9 @@ import { INDEX_COPY } from '@/constants/indexedHistory'
 import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useToastStore } from '@/stores/toasts'
-import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import { ReportedDestructiveFailure } from '@/stores/destructiveConfirmation'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
@@ -121,16 +120,17 @@ async function reorderCommit(drop: HistoryReorderDrop): Promise<void> {
   try {
     const checked = await prepareHistoryReorder(path, store.currentBranch, store.remoteBranches)
     if (epoch !== reorderEpoch || store.repoPath !== path) return
-    if (checked.ready === null) { commits.error.value = checked.reason; return }
-    if (!checked.ready.shas.has(drop.sourceSha) || !checked.ready.shas.has(drop.targetSha)) { commits.error.value = HISTORY_REORDER_COPY.boundary; return }
+    if (checked.ready === null) { commits.fail(checked.reason); return }
+    if (!checked.ready.shas.has(drop.sourceSha) || !checked.ready.shas.has(drop.targetSha)) { commits.fail(HISTORY_REORDER_COPY.boundary); return }
     const plan = reorderedHistoryPlan(checked.ready.plan, drop)
     if (plan === null) return
     await rebase.loadRecoveries(path)
     if (epoch !== reorderEpoch || store.repoPath !== path) return
     const session = rebase.sessionFor(path)
-    if (session.recoveryState !== 'ready' || session.recoveryError !== null || session.recoveries.some(recovery => recovery.phase !== 'aborted')
-      || session.busy || session.execution?.pause || session.executionFailed) { commits.error.value = HISTORY_REORDER_COPY.recovery; return }
-    if (session.plan !== null && session.execution === null) { commits.error.value = HISTORY_REORDER_COPY.draft; return }
+    if (session.recoveryError !== null) return
+    if (session.recoveryState !== 'ready' || session.recoveries.some(recovery => recovery.phase !== 'aborted')
+      || session.busy || session.execution?.pause || session.executionFailed) { commits.fail(HISTORY_REORDER_COPY.recovery); return }
+    if (session.plan !== null && session.execution === null) { commits.fail(HISTORY_REORDER_COPY.draft); return }
     session.upstreamOid = plan.upstreamOid
     session.headOid = plan.headOid
     session.plan = plan
@@ -140,10 +140,9 @@ async function reorderCommit(drop: HistoryReorderDrop): Promise<void> {
     await rebase.executePlan(path, store.activeTabId)
     if (epoch !== reorderEpoch || store.repoPath !== path) return
     const result = rebase.sessionFor(path)
-    if (result.error !== null) commits.error.value = result.error.message
     if (result.execution?.pause || result.error !== null) shell.navigate({ view: 'repository', surface: 'rebase' })
   } catch (reason: unknown) {
-    if (epoch === reorderEpoch && store.repoPath === path) commits.error.value = reason instanceof Error ? reason.message : HISTORY_REORDER_COPY.failed
+    if (epoch === reorderEpoch && store.repoPath === path) commits.fail(reason instanceof Error ? reason.message : HISTORY_REORDER_COPY.failed)
   } finally {
     reorderSubmitting.value = false
   }
@@ -153,13 +152,6 @@ const refActionPending = computed(() => refOperationPending.value || store.branc
   || store.worktreeMutationPending || Object.values(store.stagingPending).some(Boolean))
 const refActionError = computed(() => refOperationError.value ?? store.branchCheckoutError?.message ?? null)
 const commits = useCommitActions(computed(() => store.repoPath), async () => { await store.refreshRepository() })
-const messages = useMessagesStore()
-watch(commits.notice, notice => {
-  if (notice !== null) messages.add({ key: `commit-action:${notice}`, severity: 'info', source: COMMIT_ACTION_COPY.outcomeTitle, text: notice })
-})
-watch(() => commits.error.value, failure => {
-  if (failure) messages.add({ key: `${store.repoPath}:${failure}`, severity: 'error', source: COMMIT_ACTION_COPY.failed, text: failure })
-})
 const confirmation = useDestructiveConfirmation(computed(() => store.repoPath ?? ''))
 const prompt = ref<CommitActionPrompt | null>(null)
 const promptCopy = computed(() => prompt.value === null ? null : COMMIT_ACTION_COPY.prompts[prompt.value.kind])
@@ -174,24 +166,16 @@ watch([() => store.activeTabId, () => store.repoPath], () => {
 async function actOnRef(request: GraphRefRequest, action: 'switch' | 'openWorktree'): Promise<void> {
   if (refActionPending.value) return
   if (request.repositoryKey !== store.repoPath || request.contextKey !== refContextKey.value) return
-  if (store.worktreeLoadState !== 'ready') { refOperationError.value = GRAPH_REF_MENU_COPY.worktreesLoading; return }
-  const entry = resolveGraphRefEntry(request, store.refsBySha.get(request.sha) ?? [], refWorktrees.value)
-  if (entry === null || entry.action !== action) { refOperationError.value = GRAPH_REF_MENU_COPY.unavailable; return }
   const epoch = refScopeEpoch
   refOperationPending.value = true
   refOperationError.value = null
   try {
-    if (action === 'openWorktree' && entry.worktreePath !== null) {
-      const parentRepoPath = store.repoPath
-      if (parentRepoPath === null) { refOperationError.value = GRAPH_REF_MENU_COPY.unavailable; return }
-      const failure = await navigation.openWorktree(parentRepoPath, entry.worktreePath)
-      if (epoch === refScopeEpoch && failure !== null) refOperationError.value = failure.message
-    } else if (action === 'switch' && await store.checkoutBranch(entry.fullName)) {
-      if (epoch !== refScopeEpoch || store.currentBranch?.fullName !== entry.fullName) return
-      onSelect(store.currentBranch.targetSha)
+    const outcome = await store.actOnGraphRef(request, action, refContextKey.value,
+      navigation.openWorktree, () => epoch === refScopeEpoch)
+    if (epoch === refScopeEpoch) {
+      refOperationError.value = outcome.failure
+      if (outcome.selectedSha !== null) onSelect(outcome.selectedSha)
     }
-  } catch (reason: unknown) {
-    if (epoch === refScopeEpoch) refOperationError.value = errorMessage(reason, GRAPH_REF_MENU_COPY.failed)
   } finally {
     if (epoch === refScopeEpoch) refOperationPending.value = false
   }
@@ -250,14 +234,14 @@ function compareWithWorkingDirectory(sha: string): void {
 }
 async function resetCurrentBranch(sha: string, action: ResetActionId): Promise<void> {
   const branch = store.currentBranch
-  if (branch === undefined) { commits.error.value = HISTORY_ACTION_COPY.refusals.detachedHead; return }
+  if (branch === undefined) { commits.fail(HISTORY_ACTION_COPY.refusals.detachedHead); return }
   if (action === COMMIT_ACTION_IDS.resetHard) { confirmation.request({ kind: 'resetHard', branchName: branch.name, targetOid: sha }); return }
   await commits.resetBranchTo(branch.name, sha, RESET_MODE_BY_ACTION[action])
 }
 async function actOnCommit(request: CommitActionRequest): Promise<void> {
   if (request.repositoryKey !== store.repoPath || request.contextKey !== refContextKey.value) return
   const repo = store.repoPath
-  if (repo === null) { commits.error.value = HISTORY_ACTION_COPY.refusals.noRepository; return }
+  if (repo === null) { commits.fail(HISTORY_ACTION_COPY.refusals.noRepository); return }
   switch (request.action) {
     case COMMIT_ACTION_IDS.createBranch:
     case COMMIT_ACTION_IDS.createWorktree:
@@ -272,7 +256,7 @@ async function actOnCommit(request: CommitActionRequest): Promise<void> {
     case COMMIT_ACTION_IDS.drop: return confirmation.request({ kind: 'dropCommit', commitOid: request.sha })
     case COMMIT_ACTION_IDS.revert: {
       const candidates = mainlineCandidates(request.sha)
-      if (candidates.length === 0) { commits.error.value = HISTORY_ACTION_COPY.refusals.commitNotLoaded; return }
+      if (candidates.length === 0) { commits.fail(HISTORY_ACTION_COPY.refusals.commitNotLoaded); return }
       return confirmation.request({ kind: 'revertCommit', commitOid: request.sha, mainlineParentIndex: FIRST_MAINLINE_PARENT_INDEX }, candidates)
     }
     case COMMIT_ACTION_IDS.moveDown: { await commits.moveCommitDown(request.sha); return }
@@ -281,7 +265,7 @@ async function actOnCommit(request: CommitActionRequest): Promise<void> {
     case COMMIT_ACTION_IDS.createPatch: { await commits.copyPatch(request.sha); return }
     case COMMIT_ACTION_IDS.compare: return compareWithWorkingDirectory(request.sha)
     case COMMIT_ACTION_IDS.pin: {
-      if (request.fullName === null) { commits.error.value = COMMIT_ACTION_COPY.refusals.pinWithoutRef; return }
+      if (request.fullName === null) { commits.fail(COMMIT_ACTION_COPY.refusals.pinWithoutRef); return }
       return toggleGraphPin(repo, request.fullName)
     }
   }
@@ -295,7 +279,9 @@ confirmation.onConfirmed(async (operation) => {
       case 'removeWorktreeWithBranch': throw new Error(COMMIT_ACTION_COPY.refusals.unsupportedOperation)
     }
   })()
-  if (!succeeded) throw new Error(commits.error.value ?? COMMIT_ACTION_COPY.failed)
+  if (!succeeded && commits.error.value !== null) {
+    throw new ReportedDestructiveFailure({ code: 'ipc', message: commits.error.value })
+  }
 })
 function fieldValue(event: Event): string {
   const field = event.target
@@ -319,7 +305,7 @@ async function submitPrompt(): Promise<void> {
   const text = opened.text.trim()
   const annotation = opened.annotation.trim()
   if (text.length === 0 || (copy.annotationField !== null && annotation.length === 0)) {
-    commits.error.value = HISTORY_ACTION_COPY.refusals.incompleteInput
+    commits.fail(HISTORY_ACTION_COPY.refusals.incompleteInput)
     return
   }
   const succeeded = await (async () => {
@@ -452,10 +438,10 @@ async function onSelect(sha: string): Promise<void> {
           <GcTextInput v-else :value="prompt?.text" data-ui="commit-prompt.text" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptText" />
         </GcFormField>
         <GcFormField v-if="(promptCopy?.annotationField ?? null) !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx2" :label="promptCopy?.annotationField ?? ''">
-          
+
           <GcTextarea :value="prompt?.annotation" data-ui="commit-prompt.annotation" rows="3" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptAnnotation" />
         </GcFormField>
-        
+
       </div>
       <template #actions>
         <GcButton data-ui="commit-prompt.cancel" @click="prompt = null">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>

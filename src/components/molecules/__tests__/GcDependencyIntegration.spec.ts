@@ -168,7 +168,7 @@ describe('dependency integration', () => {
     expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
 
     const store = useDependencyInsightsStore()
-    store.failCorpusSync(new Error('background sync failed'))
+    store.publishCorpusSyncFailure(new Error('background sync failed'))
     await flushPromises()
     expect(store.corpus.status).toBe('failed')
     expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('failed')
@@ -186,7 +186,7 @@ describe('dependency integration', () => {
     const wrapper = history()
     await flushPromises()
     const store = useDependencyInsightsStore()
-    store.failCorpusSync({ code: 'dependency_insights_rejected', message: 'invalid advisory record',
+    store.publishCorpusSyncFailure({ code: 'dependency_insights_rejected', message: 'invalid advisory record',
       refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } })
     await flushPromises()
     expect(store.corpus.status).toBe('invalid')

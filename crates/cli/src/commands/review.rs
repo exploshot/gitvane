@@ -100,7 +100,7 @@ impl From<git_engine::LocalPullRequest> for LocalReviewRecord {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LocalReviewDetail {
     #[serde(flatten)]

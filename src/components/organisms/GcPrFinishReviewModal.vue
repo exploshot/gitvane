@@ -32,10 +32,10 @@ const pendingSummaryLabel = computed(() => (
 ))
 const summaryTooLong = computed(() => new TextEncoder().encode(summary.value).byteLength > MAX_REVIEW_SUMMARY_BYTES)
 const tasks = useBackgroundTasksStore()
-watch(summaryTooLong, invalid => {
-  if (invalid) tasks.recordFailure({ kind: 'component-progress', subject: copy.finishReviewTitle,
-    identityKey: 'summary' }, copy.summaryTooLong, null, true)
-})
+tasks.observeNotices(() => summaryTooLong.value, invalid => invalid ? [{
+  kind: 'failure', start: { kind: 'component-progress', subject: copy.finishReviewTitle,
+    identityKey: 'summary' }, message: copy.summaryTooLong,
+}] : [])
 const TRAILING_HIGH_SURROGATE = /[\uD800-\uDBFF]$/u
 
 function updateSummary(event: Event): void {

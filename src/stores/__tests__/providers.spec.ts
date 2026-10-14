@@ -32,6 +32,13 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('provider accounts', () => {
+  it.each(['returned', 'rejected'] as const)('publishes a %s connect failure once', async outcome => {
+    const diagnostic = 'Provider connection unavailable'
+    if (outcome === 'returned') commands.connectProvider.mockResolvedValue({ status: 'error', error: { code: 'provider', message: diagnostic } })
+    else commands.connectProvider.mockRejectedValue(new Error(diagnostic))
+    expect(await useProvidersStore().connect(connectRequest)).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:connect')).toHaveLength(1)
+  })
   it('reports a new pending credential after a resolved credential warning', async () => {
     const store = useProvidersStore()
     const messages = useMessagesStore()
@@ -320,6 +327,7 @@ describe('provider accounts', () => {
     expect(store.unavailable).toEqual([unavailable])
     expect(store.error).toBe(diagnostic)
     expect(store.busy).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.key === 'provider-account:disconnect')).toHaveLength(1)
   })
 
   it('keeps usable saved accounts visible alongside credential restoration failures', async () => {

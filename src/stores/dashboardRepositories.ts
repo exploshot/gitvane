@@ -8,7 +8,7 @@ import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryS
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { fetchBranches, fetchRepositoryStatus } from '@/composables/useRepository'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { isRecord } from '@/composables/validation'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_CODES, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
@@ -54,6 +54,11 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   const recent = useRecentRepositories()
   const connections = useRemoteConnectionsStore()
   const toasts = useToastStore()
+  const messages = useMessagesStore()
+  function reportAttentionOpenFailure(path: string, message: string): void {
+    messages.add({ key: `${path}:${message}`, severity: 'error',
+      source: WORKSPACE_COPY.attention, text: message })
+  }
   const snapshots = ref<Record<string, DashboardRepositorySnapshot>>({})
   const refreshing = ref(false)
   useBackgroundStatusTask({ kind: 'component-progress', active: () => refreshing.value,
@@ -75,16 +80,23 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
 
   function snapshotFor(path: string): DashboardRepositorySnapshot {
     const state = openState(path)
-    const activeFailure = state?.error ?? state?.stagingError ?? state?.refreshError ?? null
-    if (activeFailure !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(activeFailure.code)) {
-      return unavailable(WORKSPACE_COPY.unavailable, activeFailure.message)
+    const activeIssue = state?.error ?? state?.stagingError ?? state?.refreshError ?? null
+    if (activeIssue !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(activeIssue.code)) {
+      return unavailable(WORKSPACE_COPY.unavailable, activeIssue.message)
     }
     const saved = recent.repositories.find((entry) => entry.path === path)
     if (saved?.availability !== undefined && saved.availability !== 'available') {
       return unavailable(REPOSITORY_UNAVAILABLE_REASON_COPY[saved.availability])
     }
+    if (activeIssue !== null && state !== null && isDashboardRepositoryStatus(state.status)) {
+      return { phase: 'stale', status: state.status,
+        branches: state.branchLoadError === null && isDashboardBranches(state.branches) ? state.branches : null,
+        checkedAt: null, message: WORKSPACE_COPY.stale, detail: activeIssue.message }
+    }
     const snapshot = snapshots.value[path]
-    if (!isRemoteRepository(path) && snapshot !== undefined) {
+    if (!isRemoteRepository(path) && snapshot !== undefined
+      && !(snapshot.status === null && snapshot.message === WORKSPACE_COPY.notChecked
+        && state !== null && isDashboardRepositoryStatus(state.status))) {
       if (snapshot.phase === 'loading' && !refreshing.value) return snapshot.status === null ? unavailable(WORKSPACE_COPY.notChecked)
         : { ...snapshot, phase: 'stale', message: WORKSPACE_COPY.snapshot }
       return snapshot
@@ -92,12 +104,12 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (state === null) return unavailable(isRemoteRepository(path) ? WORKSPACE_COPY.remoteClosed : WORKSPACE_COPY.notChecked)
     const status = isDashboardRepositoryStatus(state.status) ? state.status : null
     const branches = state.branchLoadError === null && isDashboardBranches(state.branches) ? state.branches : null
-    const failure = state.error ?? state.stagingError ?? state.refreshError
+    const issue = state.error ?? state.stagingError ?? state.refreshError
     const remoteHealth = isRemoteRepository(path) ? connections.recordFor(path)?.health.status : 'connected'
     if (state.loadState === 'loading' || state.refreshState === 'loading' && status === null) return { phase: 'loading', status, branches, checkedAt: null, message: WORKSPACE_COPY.checking, detail: null }
-    if (failure !== null || remoteHealth !== 'connected') {
+    if (issue !== null || remoteHealth !== 'connected') {
       return { phase: status === null ? 'unavailable' : 'stale', status, branches, checkedAt: null,
-        message: status === null ? WORKSPACE_COPY.unavailable : WORKSPACE_COPY.stale, detail: failure?.message ?? null }
+        message: status === null ? WORKSPACE_COPY.unavailable : WORKSPACE_COPY.stale, detail: issue?.message ?? null }
     }
     if (state.loadState !== 'ready' || status === null) return unavailable(WORKSPACE_COPY.unavailable)
     return { phase: 'ready', status, branches, checkedAt: null,
@@ -110,33 +122,19 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     return { ...entry, ...snapshot, summary: dashboardRepositorySummary(snapshot), source }
   }))
   const statusIssues = computed(() => rows.value.filter((row) => row.phase === 'unavailable'))
-  watch(rows, (current) => {
-    const messages = useMessagesStore()
-    for (const row of current) {
-      if (row.phase !== 'unavailable' || row.message === null
-        || row.availability === undefined && row.detail === null) continue
-      const key = row.availability === 'identityChanged'
-        ? `repository-identity-changed:${row.path}` : `repository-status:${row.path}`
-      if (messages.items.some((item) => item.key === key)) continue
-      messages.add({ key, severity: 'error', source: WORKSPACE_COPY.identityChangedSource,
-        text: row.message, detail: row.detail ?? row.path,
-        ...(row.availability === 'identityChanged' ? {
-          identity: { kind: 'repository-open' as const, subject: row.path },
-          failure: { kind: 'repository-identity', code: 'repository_identity_changed', repository: row.path },
-        } : {}),
-      })
-    }
-  }, { immediate: true })
-
   function showStatusIssues(): void {
     statusIssueRequest.value += 1
   }
 
-  function fail(path: string, message: string, detail: string | null): void {
+  function publishDashboardFailure(path: string, message: string, detail: string | null): void {
     const previous = snapshots.value[path]
     snapshots.value[path] = previous?.status === undefined || previous.status === null
       ? unavailable(message, detail)
       : { ...previous, phase: 'stale', message: WORKSPACE_COPY.stale, detail }
+    if (messages.items.some(item => (item.failure?.repository === path || item.key.includes(path))
+      && (item.text === message || detail !== null && item.text === detail))) return
+    messages.add({ key: `repository-status:${path}`, severity: 'error',
+      source: WORKSPACE_COPY.identityChangedSource, text: message, detail: detail ?? path })
   }
 
   async function readSnapshot(path: string, generation: number): Promise<void> {
@@ -150,17 +148,18 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       const status = await retryRead(() => fetchRepositoryStatus(path, null, readOwner))
       if (!current()) return
       if (status === null) {
-        fail(path, WORKSPACE_COPY.notChecked, null)
+        publishDashboardFailure(path, WORKSPACE_COPY.notChecked, null)
         return
       }
       if (status.status === 'error') {
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(status.error.code)) {
+          publishDashboardFailure(path, WORKSPACE_COPY.unavailable, status.error.message)
           snapshots.value[path] = unavailable(WORKSPACE_COPY.unavailable, status.error.message)
-        } else fail(path, WORKSPACE_COPY.unavailable, status.error.message)
+        } else publishDashboardFailure(path, WORKSPACE_COPY.unavailable, status.error.message)
         return
       }
       if (!isDashboardRepositoryStatus(status.data)) {
-        fail(path, WORKSPACE_COPY.unavailable, WORKSPACE_COPY.invalidStatusResponse)
+        publishDashboardFailure(path, WORKSPACE_COPY.unavailable, WORKSPACE_COPY.invalidStatusResponse)
         return
       }
       const snapshot: DashboardRepositorySnapshot = { phase: 'ready', status: status.data, branches: null,
@@ -172,17 +171,25 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         if (branches === null) return
         if (branches.status === 'error') {
           snapshots.value[path] = { ...snapshot, detail: branches.error.message }
+          messages.add({ key: `repository-branches:${path}`, severity: 'error',
+            source: WORKSPACE_COPY.identityChangedSource, text: branches.error.message })
         } else if (!isDashboardBranches(branches.data)) {
           snapshots.value[path] = { ...snapshot, detail: WORKSPACE_COPY.invalidBranchesResponse }
+          messages.add({ key: `repository-branches:${path}`, severity: 'error',
+            source: WORKSPACE_COPY.identityChangedSource, text: WORKSPACE_COPY.invalidBranchesResponse })
         } else {
           snapshots.value[path] = { ...snapshot, branches: branches.data, message: null }
         }
       } catch (reason: unknown) {
-        if (current()) snapshots.value[path] = { ...snapshot,
-          detail: errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidBranchesResponse) }
+        if (current()) {
+          const detail = errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidBranchesResponse)
+          snapshots.value[path] = { ...snapshot, detail }
+          messages.add({ key: `repository-branches:${path}`, severity: 'error',
+            source: WORKSPACE_COPY.identityChangedSource, text: detail })
+        }
       }
     } catch (reason: unknown) {
-      if (current()) fail(path, WORKSPACE_COPY.unavailable,
+      if (current()) publishDashboardFailure(path, WORKSPACE_COPY.unavailable,
         errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidStatusResponse))
     }
   }
@@ -223,11 +230,12 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       if (disposed || !active.value || epoch !== generation
         || !recent.repositories.some((entry) => entry.path === path)) continue
       if (exists === false) {
+        publishDashboardFailure(path, WORKSPACE_COPY.missingPath, null)
         snapshots.value[path] = unavailable(WORKSPACE_COPY.missingPath)
         continue
       }
       if (exists === null) {
-        fail(path, WORKSPACE_COPY.accessUnavailable, probeError)
+        publishDashboardFailure(path, WORKSPACE_COPY.accessUnavailable, probeError)
         continue
       }
       const saved = recent.repositories.find((entry) => entry.path === path)
@@ -237,7 +245,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       }
       if (grants?.has(path)) queue.push(path)
       else if (openState(path) !== null) delete snapshots.value[path]
-      else fail(path, grants === null || unreadableGrants ? WORKSPACE_COPY.accessUnavailable : WORKSPACE_COPY.openToCheck, grantError)
+      else if (grants === null || unreadableGrants) publishDashboardFailure(path, WORKSPACE_COPY.accessUnavailable, grantError)
+      else snapshots.value[path] = unavailable(WORKSPACE_COPY.openToCheck)
     }
     async function worker(): Promise<void> {
       while (!disposed && active.value && epoch === generation) {
@@ -352,7 +361,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   disposeInstances.add(dispose)
   onScopeDispose(dispose)
 
-  return { snapshots, rows, statusIssues, statusIssueRequest, showStatusIssues, refreshing, active, activate, deactivate, refresh }
+  return { snapshots, rows, statusIssues, statusIssueRequest, showStatusIssues, refreshing,
+    active, activate, deactivate, refresh, reportAttentionOpenFailure }
 })
 
 if (import.meta.hot) {

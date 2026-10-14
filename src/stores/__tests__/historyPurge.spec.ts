@@ -26,6 +26,12 @@ const PREVIEW = {
 }
 const IPC_ERROR = { code: 'validation', message: 'IPC refused the operation' }
 
+function expectPublishedError(message: string): void {
+  const entries = useMessagesStore().items.filter(item => item.severity === 'error' && item.text === message)
+  expect(entries).toHaveLength(1)
+  expect(entries[0]?.count).toBe(1)
+}
+
 async function confirmedPurge() {
   commands.purgeHistory.mockResolvedValueOnce({ status: 'ok', data: PREVIEW })
   const store = useHistoryPurgeStore()
@@ -283,7 +289,7 @@ describe('history purge wizard state', () => {
     const store = useHistoryPurgeStore()
     store.open(REPO, ['.env'])
     expect(await store.preview()).toBe(false)
-    expect(store.error).toEqual(IPC_ERROR)
+    expectPublishedError(IPC_ERROR.message)
     expect(store.previewReport).toBeNull()
     expect(store.step).toBe('paths')
   })
@@ -292,19 +298,18 @@ describe('history purge wizard state', () => {
     const store = await confirmedPurge()
     commands.purgeHistory.mockResolvedValueOnce({ status: 'error', error: IPC_ERROR })
     expect(await store.purge()).toBe(false)
-    expect(store.error).toEqual(IPC_ERROR)
+    expectPublishedError(IPC_ERROR.message)
     expect(store.step).toBe('confirm')
     expect(store.report).toBeNull()
     expect(store.busy).toBe(false)
     expect(store.purgeJob).toBeNull()
-    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: IPC_ERROR.message, severity: 'error' }))
   })
 
   it('retains the rewritten report when undo IPC returns an error', async () => {
     const store = await completedPurge()
     commands.undoHistoryPurge.mockResolvedValue({ status: 'error', error: IPC_ERROR })
     expect(await store.undo()).toBe(false)
-    expect(store.error).toEqual(IPC_ERROR)
+    expectPublishedError(IPC_ERROR.message)
     expect(store.report).toEqual(PREVIEW)
     expect(store.repoPath).toBe(REPO)
     expect(useRepositoryStore().refreshRepository).toHaveBeenCalledTimes(1)
@@ -345,7 +350,7 @@ describe('history purge wizard state', () => {
     store.finalizeConfirmed = true
     commands.finalizeHistoryPurge.mockResolvedValue({ status: 'error', error: IPC_ERROR })
     expect(await store.finalize()).toBe(false)
-    expect(store.error).toEqual(IPC_ERROR)
+    expectPublishedError(IPC_ERROR.message)
     expect(store.report).toEqual(PREVIEW)
     expect(store.repoPath).toBe(REPO)
   })
@@ -374,7 +379,7 @@ describe('history purge wizard state', () => {
     }] }).mockResolvedValueOnce({ status: 'error', error: IPC_ERROR })
     expect(await store.list(REPO)).toBe(true)
     expect(await store.list(REPO)).toBe(false)
-    expect(store.error).toEqual(IPC_ERROR)
+    expectPublishedError(IPC_ERROR.message)
     expect(store.purges.map(purge => purge.purgeId)).toEqual(['saved'])
   })
 
@@ -390,7 +395,6 @@ describe('history purge wizard state', () => {
     if (task === undefined) throw new Error('history purge task missing')
     const messagesBefore = useMessagesStore().items.length
     expect(await store.cancelPurge(task.id)).toBe(false)
-    expect(store.error).toBeNull()
     expect(useMessagesStore().items.length).toBe(messagesBefore + 1)
     expect(store.cancelling).toBe(false)
     finish?.({ status: 'error', error: IPC_ERROR })
@@ -407,10 +411,43 @@ describe('history purge wizard state', () => {
       const running = store.purge()
       await vi.advanceTimersByTimeAsync(HISTORY_PURGE_POLL_INTERVAL_MS)
       expect(commands.getJobProgress).toHaveBeenCalledTimes(1)
-      expect(store.error).toEqual(IPC_ERROR)
+      expectPublishedError(IPC_ERROR.message)
       expect(store.purgeJob).not.toBeNull()
       finish?.({ status: 'error', error: IPC_ERROR })
       expect(await running).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('publishes each progress failure once until a successful poll resets it', async () => {
+    let finish: ((value: unknown) => void) | undefined
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const first = { code: 'ipc', message: 'Progress unavailable' }
+    const second = { code: 'validation', message: 'Progress invalid' }
+    const progress = { status: 'ok', data: { completedUnits: 2, totalUnits: 5 } }
+    commands.getJobProgress.mockResolvedValueOnce({ status: 'error', error: first })
+      .mockResolvedValueOnce({ status: 'error', error: first })
+      .mockResolvedValueOnce(progress)
+      .mockResolvedValueOnce({ status: 'error', error: first })
+      .mockResolvedValueOnce({ status: 'error', error: second })
+      .mockResolvedValueOnce({ status: 'error', error: first })
+      .mockRejectedValueOnce(new Error('Progress bridge closed'))
+      .mockRejectedValueOnce(new Error('Progress bridge closed'))
+    vi.useFakeTimers()
+    try {
+      const running = store.purge()
+      const counts = [1, 1, 1, 2, 3, 3, 4, 4]
+      for (const expected of counts) {
+        await vi.advanceTimersByTimeAsync(HISTORY_PURGE_POLL_INTERVAL_MS)
+        const messages = useMessagesStore().items.filter(item => item.key.startsWith('history-purge:progress:'))
+        expect(messages).toHaveLength(1)
+        expect(messages[0]?.count).toBe(expected)
+      }
+      expect(commands.getJobProgress).toHaveBeenCalledTimes(counts.length)
+      finish?.({ status: 'ok', data: PREVIEW })
+      expect(await running).toBe(true)
     } finally {
       vi.useRealTimers()
     }
@@ -448,12 +485,12 @@ describe('history purge wizard state', () => {
       const running = store.purge()
       await vi.advanceTimersByTimeAsync(HISTORY_PURGE_POLL_INTERVAL_MS)
       expect(commands.getJobProgress).toHaveBeenCalledWith(store.purgeJob)
-      expect(store.error).toBeNull()
+      expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
       expect(store.purgeJob).not.toBeNull()
       finish?.({ status: 'ok', data: PREVIEW })
       expect(await running).toBe(true)
       expect(store.step).toBe('result')
-      expect(store.error).toBeNull()
+      expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
       expect(store.purgeJob).toBeNull()
     } finally {
       vi.useRealTimers()

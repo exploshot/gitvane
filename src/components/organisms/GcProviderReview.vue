@@ -17,21 +17,19 @@ import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { groupChecks } from '@/composables/providerChecks'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { bridgeReviewBusComment } from '@/api/agentBus'
-import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
-import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { REVIEW_MODE_COPY } from '@/constants/reviewAnalysis'
+import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import type { ReviewTabSection } from '@/stores/reviewTabs'
-import type { BusReviewBridge, ProviderKind, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
+import type { ProviderKind, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind | null;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
@@ -54,32 +52,19 @@ const jobLog = computed(() => reviews.jobLogs[props.id] ?? null)
 const unavailableJobLogs = computed(() => reviews.records[props.id]?.unavailableJobLogs ?? {})
 useBackgroundStatusTask({ kind: 'component-progress', active: () => jobLog.value?.loading === true,
   repoPath: () => props.linkedRepositoryPath ?? null, subject: () => copy.jobLogLoading,
-  identityKey: () => props.id })
+  identityKey: () => props.id, failure: () => jobLog.value?.error ?? null, publishMessage: false })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => {
   const state = drafts.records[props.id]?.syncState
   return state === 'resolving' || state === 'saving'
 }, repoPath: () => props.linkedRepositoryPath ?? null, subject: () => copy.title,
-  identityKey: () => props.id, failure: () => drafts.records[props.id]?.error ?? null })
+  identityKey: () => props.id, failure: () => drafts.records[props.id]?.error ?? null, publishMessage: false })
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const agentBus = useAgentBusStore()
-const messages = useMessagesStore()
-watch(() => props.receipt, value => {
-  if (value?.confirmed) messages.add({ key: `review-receipt:${props.id}:${value.detail}`, severity: 'info', source: copy.title,
-    text: `${copy.confirmed} ${value.detail}` })
-})
 const shell = useShellStore()
 async function openAgentThread(group: { key: string; comments: readonly ProviderReviewComment[] }): Promise<void> {
   const reviewRef = `${props.detail.request.webUrl}#thread=${group.key}`
-  try {
-    let bridge: BusReviewBridge | null = null
-    for (const comment of group.comments) {
-      bridge = await bridgeReviewBusComment(reviewRef, comment.id, comment.body)
-    }
-    if (bridge !== null) agentBus.focusBridge(bridge)
+  if (await agentBus.bridgeReviewThread(props.id, reviewRef, group.comments)) {
     shell.navigate({ view: 'agents', surface: shell.repositorySurface })
-  } catch (reason) {
-    messages.add({ key: `review:bridge:${props.id}`, severity: 'error', source: copy.title,
-      text: reason instanceof Error ? reason.message : AGENT_BUS_COPY.reviewBridgeFailed })
   }
 }
 const finishReviewOpen = ref(false)
@@ -102,15 +87,9 @@ const pendingComments = computed<readonly PendingCommentSummary[]>(() => (
 // open a modal that promises a flow ensureDraft was just refused for.
 function openFinishReview(): void {
   if (props.detail.request.baseOid === null) return
-  const draft = drafts.ensureDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
-  if (draft === null) {
-    const record = drafts.records[props.id]
-    const refusal = record === undefined || record.localRepositoryId === null
-      ? draftCopy.unavailable
-      : draftCopy.pullRequestUnavailable
-    finishReviewUnavailable.value = refusal
-    messages.add({ key: `review:finish-unavailable:${props.id}`, severity: 'error',
-      source: copy.title, text: refusal })
+  const result = drafts.prepareFinishDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
+  if (result.draft === null) {
+    finishReviewUnavailable.value = result.refusal
     return
   }
   finishReviewUnavailable.value = null

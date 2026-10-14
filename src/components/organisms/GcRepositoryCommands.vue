@@ -25,35 +25,24 @@ import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
-import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { SHELL_COPY } from '@/constants/copy'
 
 const props = withDefaults(defineProps<{ inlineCommit?: boolean; compact?: boolean; locked?: boolean }>(), { inlineCommit: false, compact: false, locked: false })
 const emit = defineEmits<{ focusCommit: []; rebaseInteractive: []; compareWithCurrent: [] }>()
 
 const repository = useRepositoryStore()
-const messages = useMessagesStore()
-const backgroundTasks = useBackgroundTasksStore()
 const shell = useShellStore()
 const actions = useRepositoryCommands()
-const { pending, busy, error, notice, remotes, remotesLoading, remotesLoaded, deletableBranches, pullOutcome, pullJob } = actions
+const { pending, busy, error, remotes, remotesLoading, remotesLoaded, deletableBranches, pullOutcome, pullJob } = actions
 const branchUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null)
 const branchLabel = computed(() => branchUnavailable.value ? '' : repository.currentBranch?.name ?? copy.detached)
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.remoteEntriesError !== null || repository.branchLoadError !== null)
 const active = ref<RepositoryCommandKind | null>(null)
-watch(error, failure => {
-  if (failure) backgroundTasks.recordFailure({ kind: 'component-progress',
-    repoPath: repository.repoPath, subject: SHELL_COPY.repository, identityKey: active.value }, failure, null)
-})
-watch(notice, message => {
-  if (message) messages.add({ key: `${repository.repoPath}:${message}`, severity: 'info', source: SHELL_COPY.repository, text: message })
-})
 const pendingAction = ref<typeof active.value>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingRemotes })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value && pendingAction.value === 'branch',
-  repoPath: () => repository.repoPath, subject: () => copy.working })
+  repoPath: () => repository.repoPath, subject: () => copy.working,
+  failure: () => error.value, failureCode: () => actions.errorCode.value })
 const root = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)

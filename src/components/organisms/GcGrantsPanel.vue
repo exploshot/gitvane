@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T">
-import { nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { nextTick, onMounted, ref, shallowRef } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -8,9 +8,8 @@ import GcGrantRow from '@/components/molecules/GcGrantRow.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import type { IpcError } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
 import { isSchedulerSaturated } from '@/utils/ipcError'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 
 const props = defineProps<{
   grants: T[]
@@ -19,8 +18,6 @@ const props = defineProps<{
   revoke: (grant: T) => Promise<boolean>
   loading: boolean
   loadError: IpcError | null
-  revokeError: IpcError | null
-  unreadableCount: number
   staleIdentity: string | null
   ui: string
   loadingText: string
@@ -32,31 +29,22 @@ const props = defineProps<{
   confirmCancel: string
   confirmConfirm: string
   confirmTitle: (grant: T) => string
-  unreadableText: (count: number) => string
-  unreadableKey: (count: number) => string
   staleNotice: string
-  revokeErrorKey: (grant: T) => string
 }>()
 
 const pendingRevoke = shallowRef<T | null>(null)
 const revocationPending = ref(false)
 const listingStarted = ref(false)
 const backgroundTasks = useBackgroundTasksStore()
-const messages = useMessagesStore()
 
-useBackgroundStatusTask({ kind: 'component-progress', active: () => listingStarted.value || props.loading,
+useStoreStatusTask({ kind: 'component-progress', active: () => listingStarted.value || props.loading,
   subject: () => props.loadingText,
   failure: () => isSchedulerSaturated(props.loadError) ? null : props.loadError?.message ?? null })
 
-watch(() => props.unreadableCount, count => {
-  if (count > 0) messages.add({ key: props.unreadableKey(count), severity: 'warning',
-    source: props.loadingText, text: props.unreadableText(count) })
-})
-
-watch(() => props.staleIdentity, identity => {
-  if (identity !== null) backgroundTasks.warn({ kind: 'component-progress',
-    subject: props.loadingText, identityKey: identity }, props.staleNotice)
-})
+backgroundTasks.observeNotices(() => props.staleIdentity, identity => identity === null ? [] : [{
+  kind: 'warning', start: { kind: 'component-progress', subject: props.loadingText,
+    identityKey: identity }, message: props.staleNotice,
+}])
 
 async function loadGrants(): Promise<void> {
   listingStarted.value = true
@@ -87,8 +75,6 @@ async function confirmRevoke(): Promise<void> {
   try {
     const revoked = await props.revoke(grant)
     if (revoked) pendingRevoke.value = null
-    else if (props.revokeError !== null) messages.add({ key: props.revokeErrorKey(grant),
-      severity: 'error', source: props.revokeText, text: props.revokeError.message })
   } finally {
     revocationPending.value = false
   }

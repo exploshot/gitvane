@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_PATH_UNAVAILABLE, REVIEW_REPOSITORY_UNAVAILABLE, reviewRepositoryUnavailableMessageKey } from '@/constants/reviewRepository'
 import { isStackListingPayload, isStackNavigationView } from '@/composables/useStackPlan'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
@@ -7,6 +7,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 import type { IpcError, Stack, StackNavigationLink, StackNavigationView, StackNode, WorkspaceReview } from '@/types/generated/bindings'
@@ -26,14 +27,23 @@ interface Association {
 function initial(generation: number): Association {
   return { generation, busy: true, repositoryUnavailable: false, error: null, repoPath: null, choices: [], stack: null, navigation: null }
 }
-function associationFailure(state: Association, error: IpcError): void {
+function publishAssociationFailure(id: string, state: Association, error: IpcError): void {
   state.repositoryUnavailable ||= error.code === REVIEW_REPOSITORY_NOT_FOUND
     || error.code === REVIEW_REPOSITORY_NOT_IN_SESSION || error.code === REVIEW_REPOSITORY_PATH_UNAVAILABLE
   state.error = state.repositoryUnavailable ? REVIEW_REPOSITORY_UNAVAILABLE : error.message
+  const messages = useMessagesStore()
+  const key = state.repositoryUnavailable ? reviewRepositoryUnavailableMessageKey(id) : `stack-review:${id}`
+  if (!state.repositoryUnavailable || !messages.items.some(item => item.key === key && item.text === state.error)) {
+    messages.add({ key, severity: 'error', source: copy.title, text: state.error })
+  }
 }
-function unexpectedAssociationFailure(state: Association, reason: unknown): void {
-  if (reason instanceof IpcApiError) associationFailure(state, reason.ipcError)
-  else if (!state.repositoryUnavailable) state.error = errorMessage(reason, copy.failed)
+function publishUnexpectedAssociationFailure(id: string, state: Association, reason: unknown): void {
+  if (reason instanceof IpcApiError) {
+    publishAssociationFailure(id, state, reason.ipcError)
+    return
+  }
+  if (!state.repositoryUnavailable) state.error = errorMessage(reason, copy.failed)
+  if (state.error !== null) useMessagesStore().add({ key: `stack-review:${id}`, severity: 'error', source: copy.title, text: state.error })
 }
 function matches(node: StackNode, context: WorkspaceReview): boolean {
   const account = useProvidersStore().accounts.find(item => item.connectionId === context.connectionId)
@@ -71,18 +81,18 @@ export const useStackReviewStore = defineStore('stackReview', {
         const resolution = await commands.resolveReviewTabRepository(review.context.connectionId, review.context.remoteId)
         if (!current()) return
         if (resolution.status === 'error') {
-          associationFailure(state, resolution.error)
+          publishAssociationFailure(id, state, resolution.error)
           return
         }
         reportReviewRepositoryGrantRecoveries(resolution.data.grantRecoveryCount)
         const listing = await commands.listStacksForRepository(resolution.data.repoPath)
         if (!current()) return
-        if (listing.status === 'error') { associationFailure(state, listing.error); return }
+        if (listing.status === 'error') { publishAssociationFailure(id, state, listing.error); return }
         const payload: unknown = listing.data
         if (!isStackListingPayload(payload)) throw new Error(copy.invalid)
         state.repoPath = resolution.data.repoPath
         state.choices = payload.stacks.filter(stack => currentNode(stack, id) !== null)
-      } catch (error) { if (current()) unexpectedAssociationFailure(state, error) }
+      } catch (error) { if (current()) publishUnexpectedAssociationFailure(id, state, error) }
       finally { if (current()) state.busy = false }
     },
     async associate(id: string, stackId: string): Promise<void> {
@@ -90,7 +100,10 @@ export const useStackReviewStore = defineStore('stackReview', {
       const stack = state?.choices.find(item => item.id === stackId)
       if (!state) return
       const node = stack === undefined ? null : currentNode(stack, id)
-      if (!stack || !node || state.repoPath === null) { if (!state.repositoryUnavailable) state.error = copy.invalid; return }
+      if (!stack || !node || state.repoPath === null) {
+        if (!state.repositoryUnavailable) publishUnexpectedAssociationFailure(id, state, new Error(copy.invalid))
+        return
+      }
       const generation = ++this.sequence
       state.generation = generation
       state.busy = true
@@ -100,7 +113,7 @@ export const useStackReviewStore = defineStore('stackReview', {
       try {
         const result = await commands.getStackNavigationView(state.repoPath, stack, node.branchName)
         if (this.records[id]?.generation !== generation) return
-        if (result.status === 'error') { associationFailure(state, result.error); return }
+        if (result.status === 'error') { publishAssociationFailure(id, state, result.error); return }
         if (!isStackNavigationView(result.data) || result.data.stackId !== stack.id
           || result.data.branchName !== node.branchName
           || !Number.isInteger(result.data.position.index) || !Number.isInteger(result.data.position.count)
@@ -112,7 +125,7 @@ export const useStackReviewStore = defineStore('stackReview', {
           subject: copy.title, identityKey: id }, copy.gateClosed)
         state.repositoryUnavailable = false
         state.error = null
-      } catch (error) { if (this.records[id]?.generation === generation) unexpectedAssociationFailure(state, error) }
+      } catch (error) { if (this.records[id]?.generation === generation) publishUnexpectedAssociationFailure(id, state, error) }
       finally { if (this.records[id]?.generation === generation) state.busy = false }
     },
     target(id: string, branch: string): StackNode | null {
@@ -130,7 +143,10 @@ export const useStackReviewStore = defineStore('stackReview', {
       if (!state || !review) return
       const node = this.target(id, branch)
       if (state.busy || review.busy || review.submitting) return
-      if (!node?.providerBinding || !state.stack || state.repoPath === null) { if (!state.repositoryUnavailable) state.error = copy.invalid; return }
+      if (!node?.providerBinding || !state.stack || state.repoPath === null) {
+        if (!state.repositoryUnavailable) publishUnexpectedAssociationFailure(id, state, new Error(copy.invalid))
+        return
+      }
       const target = useWorkspaceStore().openReviewTab(
         { ...review.context, number: node.providerBinding.changeRequestNumber },
         `#${node.providerBinding.changeRequestNumber} ${node.branchName}`,

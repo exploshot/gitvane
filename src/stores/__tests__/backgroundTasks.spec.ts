@@ -8,6 +8,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { supersededJob } from '@/utils/jobSupersession'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
@@ -25,6 +26,23 @@ afterEach(() => {
 })
 
 describe('background tasks store', () => {
+  it('owns one failure when opening a finished local clone throws', async () => {
+    const tasks = useBackgroundTasksStore()
+    const destination = '/srv/cloned'
+    const id = tasks.begin({ kind: 'clone', phase: 'running', subject: destination,
+      identityKey: `${LOCAL_CLONE_TASK_SCOPE}:job` })
+    tasks.finishClone(id, 'finished', undefined, destination)
+    const openPath = vi.fn().mockRejectedValue(new Error('Open failed'))
+    await tasks.openCompletedClone(id, openPath)
+    expect(openPath).toHaveBeenCalledOnce()
+    expect(openPath).toHaveBeenCalledWith(destination)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.message).toBe('Open failed')
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ text: 'Open failed', count: 1 })
+  })
+
   it('supersedes an active status task when its identity changes', () => {
     const busy = ref(true)
     const identityKey = ref('history:/repo:file.txt:revision')
@@ -39,6 +57,45 @@ describe('background tasks store', () => {
     busy.value = false
     expect(tasks.tasks).toHaveLength(0)
     scope.stop()
+  })
+
+  it('publishes a status failure once from the store observer', () => {
+    const busy = ref(true)
+    const failure = ref<string | null>(null)
+    const scope = effectScope()
+    scope.run(() => useBackgroundStatusTask({ kind: 'component-progress', active: () => busy.value,
+      repoPath: () => REPO, failure: () => failure.value }))
+    failure.value = 'Inspection failed'
+    busy.value = false
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Inspection failed', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    scope.stop()
+  })
+
+  it('publishes one message for a watched notice', () => {
+    const detail = ref<string | null>(null)
+    const tasks = useBackgroundTasksStore()
+    const scope = effectScope()
+    scope.run(() => tasks.observeNotices(() => detail.value, value => value === null ? [] : [{
+      kind: 'failure', start: { kind: 'component-progress', repoPath: REPO }, message: value,
+    }], { flush: 'sync' }))
+    detail.value = 'Snapshot unavailable'
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Snapshot unavailable', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    scope.stop()
+  })
+
+  it('publishes one failed gap task after it stops loading', () => {
+    const tasks = useBackgroundTasksStore()
+    const gaps = ref([{ key: 'file:0', loading: true, error: null as string | null,
+      job: null, submitted: false }])
+    const stop = tasks.observeGaps(() => gaps.value)
+    expect(tasks.tasks).toHaveLength(1)
+    gaps.value = [{ key: 'file:0', loading: false, error: 'Context unavailable', job: null, submitted: false }]
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Context unavailable', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    stop()
   })
 
   it('keeps a queued mailbox revision in one task until its latest request settles', async () => {

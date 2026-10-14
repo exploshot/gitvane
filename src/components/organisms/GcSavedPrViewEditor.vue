@@ -8,7 +8,7 @@ import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft, savedPrViewRejectedToDraft } from '@/composables/savedPrViewFilter'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
@@ -26,7 +26,7 @@ import {
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
-import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
 import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
@@ -51,15 +51,15 @@ const operator = ref<'and' | 'or'>('and')
 const rawMode = ref(false)
 const rawQuery = ref('')
 const rejectedClauses = ref<string[]>([])
-const messages = useMessagesStore()
-watch(rejectedClauses, clauses => {
-  for (const clause of clauses) messages.add({ key: JSON.stringify([props.savedId ?? props.namespace, clause]),
-    severity: 'error', source: SAVED_PR_VIEW_COPY.editTitle, text: clause })
-})
+const backgroundTasks = useBackgroundTasksStore()
+backgroundTasks.observeNotices(() => rejectedClauses.value, clauses => clauses.map(clause => ({
+  kind: 'message', input: { key: JSON.stringify([props.savedId ?? props.namespace, clause]),
+    severity: 'error', source: SAVED_PR_VIEW_COPY.editTitle, text: clause },
+})))
 const preview = ref<SavedPrViewMatchPreview | null>(null)
 const previewing = ref(false)
 const previewError = ref<string | null>(null)
-useBackgroundStatusTask({ kind: 'component-progress', active: () => previewing.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => previewing.value,
   subject: () => SAVED_PR_VIEW_COPY.previewPending, identityKey: () => props.savedId ?? props.namespace,
   failure: () => previewError.value })
 let previewGeneration = 0
@@ -234,7 +234,7 @@ function submit(): void {
   <GcModal :open="open" :title="title" @close="emit('close')">
     <form :data-ui="namespace" class="saved-view-editor" @submit.prevent="submit">
       <GcFormField class="saved-view-field" :label="SAVED_PR_VIEW_COPY.nameLabel">
-        
+
         <GcTextInput
           v-model="name"
           type="text"
@@ -265,7 +265,7 @@ function submit(): void {
         </GcSelect>
         <div v-for="(clause, index) in clauses" :key="index" :data-ui="`${namespace}.clause`" class="saved-view-clause">
           <GcFormField visually-hidden class="saved-view-clause-control" :label="SAVED_PR_VIEW_COPY.conditionFieldLabel">
-            
+
             <GcSelect :data-ui="`${namespace}.clause.field`" :value="clause.field" @change="onFieldChange(index, $event)">
               <option v-for="field in SAVED_PR_VIEW_CLAUSE_FIELDS" :key="field.id" :value="field.id">{{ field.label }}</option>
             </GcSelect>
@@ -288,7 +288,7 @@ function submit(): void {
           </GcFormField>
           <GcFormField class="saved-view-clause-negated" :label="SAVED_PR_VIEW_COPY.negateCondition" inline>
             <GcCheckbox :label="SAVED_PR_VIEW_COPY.negateCondition" :data-ui="`${namespace}.clause.negated`" :model-value="clause.negated === true" @update:model-value="setNegated(index, $event)" />
-            
+
           </GcFormField>
           <GcButton size="micro" variant="ghost"
             type="button"

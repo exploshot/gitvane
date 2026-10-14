@@ -1,7 +1,7 @@
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::JobId;
 use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch};
 use shared_types::guest_manifest::{
@@ -296,7 +296,7 @@ fn status_against_pin_with_probe(
         let corrupt =
             object_corrupt || (name == "base" && base_corrupt) || (found.is_some() && !verified);
         let version = if name == "base" {
-            Some(format!("sha256:{}", artifact_pin.oci_digest()))
+            Some(format!("sha256:{digest}", digest = artifact_pin.oci_digest()))
         } else {
             base.as_ref()
                 .and_then(|manifest| manifest.layers().iter().find(|layer| layer.name() == name))
@@ -374,6 +374,30 @@ pub fn current_base_view(
         }) => Ok((None, true)),
         Err(error) => Err(error),
     }
+}
+
+pub fn layer_name_for_digest(data_dir: &Path, digest: &str) -> Result<String> {
+    let architecture = host_architecture()?;
+    let pin = pinned_artifact(architecture, "base")?;
+    layer_name_for_digest_against_pin(data_dir, architecture, &pin, digest)
+}
+pub fn layer_name_for_digest_against_pin(
+    data_dir: &Path,
+    architecture: GuestArchitecture,
+    pin: &GuestArtifactPin,
+    digest: &str,
+) -> Result<String> {
+    let unavailable = || Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable };
+    let hash = digest.strip_prefix("sha256:").ok_or_else(unavailable)?;
+    let cache = GuestLayerCache::new(data_dir)?;
+    let (manifest, _) = current_base_view(&cache, architecture, pin)?;
+    let manifest = manifest.ok_or_else(unavailable)?;
+    manifest
+        .layers()
+        .iter()
+        .find(|layer| layer.sha256() == hash)
+        .map(|layer| layer.name().to_owned())
+        .ok_or_else(unavailable)
 }
 
 pub async fn fetch(
@@ -519,7 +543,7 @@ pub async fn fetch_with_pin_and_probe(
         sha256: Some(record.sha256),
         bytes: Some(record.bytes),
         version: if name == "base" {
-            Some(format!("sha256:{}", base_pin.oci_digest()))
+            Some(format!("sha256:{digest}", digest = base_pin.oci_digest()))
         } else {
             Some(
                 base.layers()
@@ -662,14 +686,13 @@ async fn fetch_base(
     operation: Arc<GuestLayerOperation>,
     install_probe: Option<InstallationProbe>,
 ) -> Result<GuestManifest> {
-    if let (Some(manifest), _) = current_base_view_off_runtime(data_dir, architecture, &pin).await?
-    {
+    if let (Some(manifest), _) = current_base_view_off_runtime(data_dir, architecture, pin).await? {
         install_base_from_view_off_runtime(data_dir, &manifest, operation, install_probe).await?;
         return Ok(manifest);
     }
     let staging = staging_off_runtime(data_dir, pin.oci_digest()).await?;
     let result = async {
-        let manifest_bytes = fetcher.fetch(&pin, "base", &staging).await?;
+        let manifest_bytes = fetcher.fetch(pin, "base", &staging).await?;
         let manifest = decode_guest_manifest(&cache.read_staged_file(
             staging.path(),
             MANIFEST_FILE,

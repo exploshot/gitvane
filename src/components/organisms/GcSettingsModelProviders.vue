@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { isTauri } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -12,17 +10,15 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcModelProviderAccount from '@/components/molecules/GcModelProviderAccount.vue'
 import GcModelProviderAddForm from '@/components/organisms/GcModelProviderAddForm.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_OTHER_LANES, MODEL_PROVIDER_REFRESH_INTERVAL_MS, MODEL_PROVIDER_TILES } from '@/constants/settings'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_OTHER_LANES, MODEL_PROVIDER_REFRESH_INTERVAL_MS, MODEL_PROVIDER_TILES } from '@/constants/settings'
 import { useModelProvidersStore } from '@/stores/modelProviders'
 import type { AccountProfile } from '@/types/generated/bindings'
 
 const providers = useModelProvidersStore()
-const tasks = useBackgroundTasksStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => providers.loading,
-  subject: () => copy.load, failure: () => providers.error })
+  subject: () => copy.load, failure: () => null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => providers.pending,
-  subject: () => copy.saveAccount, failure: () => providers.error })
+  subject: () => copy.saveAccount, failure: () => null })
 const addOpen = ref(false)
 const addingLane = ref<'apiKey' | 'local'>('apiKey')
 let active = true
@@ -36,17 +32,11 @@ function refresh(): void {
 onMounted(() => {
   refresh()
   interval = setInterval(refresh, MODEL_PROVIDER_REFRESH_INTERVAL_MS)
-  if (!isTauri()) return
-  void listen<unknown>(AGENT_RUN_LIFECYCLE_EVENT, event => {
-    if (typeof event.payload !== 'object' || event.payload === null) return
-    const replay = (event.payload as Record<string, unknown>).replay
-    if (typeof replay !== 'object' || replay === null) return
-    const events = (replay as Record<string, unknown>).events
-    if (Array.isArray(events) && events.length > 0) refresh()
-  }).then(stop => {
+  void providers.subscribeRunEvents(refresh, () => active).then(stop => {
+    if (stop === null) return
     if (!active) { stop(); return }
     unlisten = stop
-  }).catch(() => { if (active) tasks.recordFailure({ kind: 'component-progress', subject: copy.load, identityKey: 'events' }, copy.eventsUnavailable, null, true) })
+  })
 })
 
 onBeforeUnmount(() => {
@@ -57,14 +47,6 @@ onBeforeUnmount(() => {
 
 async function add(profile: AccountProfile): Promise<void> {
   if (await providers.add(profile)) addOpen.value = false
-}
-
-async function copyCommand(command: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(command)
-  } catch {
-    tasks.recordFailure({ kind: 'component-progress', subject: copy.copyCommand, identityKey: 'clipboard' }, copy.copyFailed, null, true)
-  }
 }
 </script>
 
@@ -77,7 +59,7 @@ async function copyCommand(command: string): Promise<void> {
         <div v-else class="model-provider-cli-state model-provider-cli-missing" :data-model-provider-unavailable="tile.tool">
           <span>{{ copy.cliMissing(tile.name) }}</span>
           <p class="gc-settings-description">{{ copy.cliInstallGuidance }}</p>
-          <GcButton unstyled class="model-provider-code-chip" :aria-label="copy.copyCommand" @click="copyCommand(tile.installCommand)"><code>{{ tile.installCommand }}</code><GcIcon name="copy" size="tiny" /></GcButton>
+          <GcButton unstyled class="model-provider-code-chip" :aria-label="copy.copyCommand" @click="providers.copyCommand(tile.installCommand)"><code>{{ tile.installCommand }}</code><GcIcon name="copy" size="tiny" /></GcButton>
         </div>
         <div class="model-provider-tile-footer">
           <GcButton v-if="providers.connectingTool !== tile.tool" variant="primary" class="model-provider-connect-button" :disabled="providers.pending || providers.connectingTool !== null || !providers.snapshot[tile.tool === 'codex' ? 'codexAvailable' : 'claudeAvailable']" :data-model-provider-connect="tile.tool" @click="providers.connect(tile.tool)">{{ copy.connect }}</GcButton>
@@ -106,7 +88,7 @@ async function copyCommand(command: string): Promise<void> {
         @move="providers.reorder"
         @sign-in="providers.signIn"
         @rename="providers.rename"
-        @copy-command="copyCommand"
+        @copy-command="providers.copyCommand"
       />
       <GcEmptyState v-if="providers.snapshot.accounts.length === 0" icon="agents" :line="copy.noAccounts" data-model-provider-empty />
     </template>

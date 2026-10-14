@@ -8,7 +8,7 @@ import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore';
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown';
 import { relativeShort } from '@/composables/useRelativeTime';
 import { useClock } from '@/composables/useClock';
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask';
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink';
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents';
 import { issueWorkBranchName, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences';
@@ -17,10 +17,10 @@ import { classifyProviderRepositoryError } from '@/composables/providerRepositor
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink';
 import { ISSUE_FILTER_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { useMessagesStore } from '@/stores/messages';
 import { useShellStore } from '@/stores/shell';
 import { useProvidersStore } from '@/stores/providers';
 import { useRepositoryStore } from '@/stores/repository';
-import { useMessagesStore } from '@/stores/messages';
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { commands } from '@/api/ipcCommands';
@@ -174,7 +174,10 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   const starting = ref(false)
   const background = useBackgroundTasksStore()
   const shell = useShellStore()
-  const messages = useMessagesStore()
+  watch(state, current => {
+    if (current.kind !== 'unavailable' && current.kind !== 'authorization') return
+    useProvidersStore().reportIssueIntakeUnavailable(props.repoPath, current.message)
+  }, { immediate: true })
   const workspace = useWorkspaceStore()
   let repository: ProviderRepository | null = null
   const generation = ref(0)
@@ -185,11 +188,11 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   const providerRequest = ref(0)
   let syncTimer: ReturnType<typeof setTimeout> | undefined
   const nextSyncAt = ref(0)
-  useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
+  useStoreStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
     repoPath: () => props.repoPath, subject: () => copy.linkLoading,
     cancelled: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization'
       || state.value.kind === 'credentialStoreUnavailable' })
-  useBackgroundStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
+  useStoreStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
     repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
     identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest.value]),
     failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null,
@@ -222,7 +225,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
     trackerHosts, trackerSources, mentioned, mentionsReady, providerListReady, trackerListReady, filter,
     issueState, providerLogin, providerSource, branchLinks, lastSyncedAt, history, cursor,
-    nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages,
+    nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages: useMessagesStore(),
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
     providerRequest, nextSyncAt, getRepository: () => repository,
     setRepository: value => { repository = value }, clearSyncTimer, scheduleSync,
@@ -273,12 +276,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
         }
         if (link.kind === 'authorization') { unavailableRepository(); state.value = link; return }
         state.value = link
-        if (link.kind === 'notLinked') messages.add({ key: `repository-issues:link:${path}`,
-          identity: { kind: 'repository-provider-link', subject: path }, severity: 'warning',
-          source: copy.title, text: copy[link.reason] })
-        if (link.kind === 'ambiguousRepositories') messages.add({ key: `repository-issues:link:${path}`,
-          identity: { kind: 'repository-provider-link', subject: path }, severity: 'warning',
-          source: copy.title, text: copy.ambiguous })
+        if (link.kind === 'notLinked') useProvidersStore().reportIssueLink(path, copy[link.reason])
+        if (link.kind === 'ambiguousRepositories') useProvidersStore().reportIssueLink(path, copy.ambiguous)
         if (link.kind === 'error') failure(path, false, link)
         providerListReady.value = true
         void loadMentionedIssues(path, owner)
@@ -348,11 +347,11 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     try {
       const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, ISSUE_WORK_SLUG_MAX_LENGTH).replace(/^-+|-+$/g, '') || ISSUE_WORK_EMPTY_SLUG
       const branchName = issueWorkBranchName(id, slug)
-      if (branchName === null) { messages.add({ key: `issue-branch:${path}`, severity: 'error', source: copy.title, text: copy.branchFailed, detail: copy.invalidIssueId }); return }
+      if (branchName === null) { useProvidersStore().reportIssueBranch(path, 'invalid'); return }
       const result = await commands.createBranch(path, { branchName, startPoint: ISSUE_WORK_START_POINT })
       if (owner !== generation.value || path !== props.repoPath || !active) return
-      if (result.status === 'error') { messages.add({ key: `issue-branch:${path}`, severity: 'error', source: copy.title, text: copy.branchFailed }); return }
-      messages.add({ key: `issue-branch:${path}`, severity: 'info', source: copy.title, text: copy.branchCreated })
+      if (result.status === 'error') { useProvidersStore().reportIssueBranch(path, 'failed'); return }
+      useProvidersStore().reportIssueBranch(path, 'created')
       mentionRequest.value += 1
       mentioned.value = new Set([...mentioned.value, ...parseIssueReferences(branchName).map(reference => reference.issueId)])
       void loadMentionedIssues(path, owner)
@@ -361,7 +360,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       refresh()
     } catch {
       if (owner === generation.value && path === props.repoPath) {
-        messages.add({ key: `issue-branch:${path}`, severity: 'error', source: copy.title, text: copy.branchFailed })
+        useProvidersStore().reportIssueBranch(path, 'failed')
       }
     } finally { starting.value = false }
   }
@@ -395,9 +394,9 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     opening.value = true
     try {
       const result = await commands.openProviderIssueInBrowser(target, issue.number)
-      if (result.status === 'error') messages.add({ key: 'repository-issue-open', severity: 'error', source: copy.title, text: copy.openFailed })
+      if (result.status === 'error') useProvidersStore().reportIssueOpenFailure()
     } catch {
-      messages.add({ key: 'repository-issue-open', severity: 'error', source: copy.title, text: copy.openFailed })
+      useProvidersStore().reportIssueOpenFailure()
     } finally { opening.value = false }
   }
 
@@ -407,9 +406,9 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     opening.value = true
     try {
       const result = await commands.openIssueTrackerIssue(path, issue.connectionId, issue.issueId)
-      if (result.status === 'error') messages.add({ key: 'repository-issue-open', severity: 'error', source: copy.title, text: copy.openFailed })
+      if (result.status === 'error') useProvidersStore().reportIssueOpenFailure()
     } catch {
-      messages.add({ key: 'repository-issue-open', severity: 'error', source: copy.title, text: copy.openFailed })
+      useProvidersStore().reportIssueOpenFailure()
     } finally { opening.value = false }
   }
 
@@ -455,9 +454,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       if (kind !== 'ready' || (selectedSource !== ISSUE_SOURCE_IDS.youtrack && selectedSource !== ISSUE_SOURCE_IDS.jira) || !ready || count > 0 || pending || error !== null) return
       const path = props.repoPath
       if (path === null) return
-      messages.add({ key: `repository-issues:tracker:${path}`,
-        identity: { kind: 'repository-provider-link', subject: `${path}:tracker` },
-        severity: 'warning', source: copy.title, text: copy.trackerUnconfigured })
+      useProvidersStore().reportTrackerUnconfigured(path)
     })
   watch(displayIssues, entries => {
     if (selectedKey.value !== null && !entries.some(entry => entry.key === selectedKey.value)) selectedKey.value = null

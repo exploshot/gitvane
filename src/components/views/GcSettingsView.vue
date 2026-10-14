@@ -16,9 +16,9 @@ import '@/styles/settings.css'
 const settings = useSettingsStore()
 const shell = useShellStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => settings.loading,
-  subject: () => SETTINGS_COPY.loading, failure: () => settings.error })
+  subject: () => SETTINGS_COPY.loading, failure: () => settings.error, publishMessage: false })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => settings.saving,
-  subject: () => SETTINGS_COPY.saving, failure: () => settings.error })
+  subject: () => SETTINGS_COPY.saving, failure: () => settings.error, publishMessage: false })
 const section = ref<SettingsSectionId>(shell.settingsSection)
 const current = computed(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value))
 watch(section, value => { shell.settingsSection = value })
@@ -41,7 +41,7 @@ onMounted(() => {
       <span v-if="section === 'engine' && !settings.loading && !settings.saving" class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.optionsNote }}</span>
       <GcButton size="compact"
         :aria-label="SETTINGS_COPY.back"
-       
+
         @click="shell.closeSettings()"
       >
         {{ SETTINGS_COPY.back }}

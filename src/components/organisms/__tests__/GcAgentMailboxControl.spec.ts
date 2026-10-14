@@ -41,6 +41,7 @@ describe('GcAgentMailboxControl', () => {
       key: `agent-mailbox:${AGENT_TEST_RUN_ID}:${AGENT_BUS_COPY.modeChangeFailed}`,
       text: AGENT_BUS_COPY.modeChangeFailed,
     }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('starts the new run task before the previous run request finishes', async () => {

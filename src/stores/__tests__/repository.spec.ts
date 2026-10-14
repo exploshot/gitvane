@@ -3,8 +3,9 @@ import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { BranchRef, CommitNode, RepositoryStatus } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, IpcError, RepositoryStatus } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const issueJobSequence = vi.hoisted(() => vi.fn())
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
@@ -63,6 +64,36 @@ beforeEach(() => {
 })
 
 describe('useRepositoryStore', () => {
+  it('publishes one submodule navigation failure from the repository action', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo'
+    const failure: IpcError = { code: 'worktree', message: 'Submodule is unavailable' }
+    const open = vi.fn().mockResolvedValue(failure)
+
+    expect(await repository.openSubmoduleWithNavigation('/repo', '/repo/vendor/module', open)).toEqual(failure)
+
+    expect(open).toHaveBeenCalledOnce()
+    const published = useMessagesStore().items.filter(item => item.text === failure.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+  })
+
+  it('ignores a submodule navigation failure after changing repository tabs', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = '/repo'
+    let finishOpen: ((failure: IpcError) => void) | undefined
+    const open = vi.fn().mockReturnValue(new Promise<IpcError>(resolve => { finishOpen = resolve }))
+    const navigation = repository.openSubmoduleWithNavigation('/repo', '/repo/vendor/module', open)
+    repository.registerTab('another-repository-tab')
+    repository.activateTab('another-repository-tab')
+    if (finishOpen === undefined) throw new Error('Missing submodule navigation completion')
+    finishOpen({ code: 'worktree', message: 'Submodule is unavailable' })
+    await navigation
+
+    expect(open).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items.filter(item => item.text === 'Submodule is unavailable')).toHaveLength(0)
+  })
+
   it('registers and settles one repository load task for the full request', async () => {
     let finishGraph!: (value: { status: 'ok'; data: ReturnType<typeof graphData> }) => void
     fetchCommitGraph.mockReturnValue(new Promise(done => { finishGraph = done }))

@@ -41,13 +41,15 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useShellStore } from '@/stores/shell'
 import { useStashStore } from '@/stores/stash'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
+import { workingListScope } from '@/composables/useDiffTarget'
 import { FILE_INSPECTION_COPY } from '@/constants/fileInspection'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT, WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_SURFACES, type RepositorySurface } from '@/constants/repositoryView'
@@ -64,7 +66,7 @@ const commands = vi.hoisted(() => ({
   resolveRepositoryProviderLink: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
-  loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(),
+  loadRecentRepositories: vi.fn(), replaceRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
   getFileHistory: vi.fn(),
   getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
@@ -95,6 +97,7 @@ beforeEach(() => {
   commands.canonicalizeRepositoryPath.mockImplementation(async (path: string) => ({ status: 'ok', data: path }))
   commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [] })
   commands.replaceRecentRepositories.mockResolvedValue({ status: 'ok', data: null })
+  commands.listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
@@ -155,6 +158,62 @@ function readyRepositoryReads(): void {
 function viewNotices(toasts: ReturnType<typeof useToastStore>) {
   return toasts.items.filter(toast => toast.key.startsWith('workspace-view:') && toast.key.endsWith(':notice'))
 }
+
+it('publishes a recovered integration worktree open failure once without inline error text', async () => {
+  const request = {
+    sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+    expectedSourceOid: childCommit.sha, expectedTargetOid: rootCommit.sha, operation: 'rebase' as const,
+  }
+  const path = '/recovered-integration'
+  commands.listBranchIntegrationSessions.mockResolvedValueOnce({ status: 'ok', data: [
+    { request, worktreePath: path, sourceWorktreePath: null, pause: null },
+  ] })
+  commands.getWorktreeState.mockResolvedValueOnce({
+    status: 'error', error: { code: 'worktree', message: 'Recovered worktree unavailable' },
+  })
+  const tree = { path, branchName: 'feature', headOid: childCommit.sha,
+    locked: false, lockReason: null, prunable: false }
+  const { store, wrapper, pinia } = mountView()
+  store.$patch({ worktreeRows: [{ worktree: tree, state: null, error: null }] })
+  await flushPromises()
+
+  await wrapper.get('[data-integration-recovered]').trigger('click')
+  await flushPromises()
+
+  const entries = useMessagesStore(pinia).items.filter(item => item.text === 'Recovered worktree unavailable')
+  expect(entries).toHaveLength(1)
+  expect(entries[0]?.count).toBe(1)
+  expect(wrapper.text()).not.toContain('Recovered worktree unavailable')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+it('publishes one store failure when removing an unavailable repository cannot persist', async () => {
+  readyRepositoryReads()
+  const { wrapper, pinia } = mountView()
+  await flushPromises()
+  const recent = useRecentRepositories(pinia)
+  const messages = useMessagesStore(pinia)
+  recent.recordRepository('/repo', 1)
+  await recent.flush()
+  expect(recent.repositories.length).toBeGreaterThan(0)
+  const entry = recent.repositories.find(candidate => candidate.path === '/repo')
+  if (entry === undefined) throw new Error('Recent repository fixture missing')
+  entry.availability = 'missing'
+  await nextTick()
+  await flushPromises()
+  messages.clear()
+  commands.replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
+
+  await wrapper.get('[data-ui="repo.remove-unavailable"]').trigger('click')
+  await flushPromises()
+
+  expect(commands.replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
+  expect(recent.repositories.map(candidate => candidate.path)).toContain('/repo')
+  expect(messages.items.length).toBeGreaterThan(0)
+  expect(messages.items.filter(item => item.key === 'recent-repository-persist')).toMatchObject([
+    { key: 'recent-repository-persist', text: 'Storage blocked', count: 1 },
+  ])
+})
 
 it('starts history with a compact search and a resizable persisted-width inspector', () => {
   const { wrapper } = mountView()
@@ -717,12 +776,18 @@ describe('GcRepositoryView', () => {
 
   it('records a refresh failure with Retry in message history', async () => {
     const { store, wrapper, pinia } = mountView()
-    store.$patch({ repoPath: '/repo', refreshState: 'error', refreshError: { code: 'validation', message: REFRESH_COPY.invalid } })
-    await nextTick()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    commands.listBranches.mockResolvedValueOnce({ status: 'error', error: { code: 'validation', message: REFRESH_COPY.invalid } })
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: {} })
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'ok', data: [] })
+    await store.refreshRepository()
+    await flushPromises()
 
-    const message = useMessagesStore(pinia).items.find(item => item.text === REFRESH_COPY.invalid)
+    const published = useMessagesStore(pinia).items.filter(item => item.text === REFRESH_COPY.invalid)
     expect(wrapper.get('[data-ui="repo.workspace"]').attributes('data-refresh-state')).toBe('error')
-    expect(message?.action?.label).toBe(REFRESH_COPY.retry)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.action?.label).toBe(BACKGROUND_TASK_COPY.retry)
     expect(wrapper.find('[data-ui="repo.refresh-error"]').exists()).toBe(false)
 
     store.$patch({ refreshState: 'ready', refreshError: null })
@@ -882,7 +947,7 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo' })
     await flushPromises()
-    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, null]])
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, expect.objectContaining({ queryKey: expect.any(String) })]])
     commands.listDiffFiles.mockClear()
     commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'tracked tree missing' } })
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', 'a'.repeat(40), 'f'.repeat(40), 'c'.repeat(40))
@@ -903,7 +968,7 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo' })
     await flushPromises()
-    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, null]])
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }, expect.objectContaining({ queryKey: expect.any(String) })]])
     commands.listDiffFiles.mockClear()
     commands.listDiffFiles.mockImplementationOnce(() => new Promise(done => { resolve = done }))
       .mockResolvedValue({ status: 'ok', data: [diffFile] })
@@ -996,7 +1061,7 @@ describe('GcRepositoryView', () => {
   it('fuzzy-filters changed files without unloading the selected diff and clears on Escape', async () => {
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', diffFileSummaries: [
+    store.$patch({ repoPath: '/repo', diffLoadedFor: workingListScope('/repo', { kind: 'workdirToIndex' }), diffFileSummaries: [
       { oldPath: 'src/OldCard.vue', newPath: 'src/GcCard.vue', status: 'renamed' },
       { oldPath: 'Cargo.lock', newPath: 'Cargo.lock', status: 'modified' },
     ], diffFiles: [diffFile], workingDiffPath: 'after.ts', diffLoadState: 'ready' })
@@ -1151,7 +1216,8 @@ describe('GcRepositoryView', () => {
     await vi.waitFor(() => expect(store.selectedSha).toBeNull())
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo')
     expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'worktree_not_a_working_tree')).toHaveLength(1)
-    expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.message === 'Path vanished')).toHaveLength(1)
+    expect(useBackgroundTasksStore(pinia).failures.filter(failure =>
+      failure.message === 'Path vanished' && failure.subject === '/linked')).toHaveLength(1)
   })
 
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
@@ -1311,12 +1377,15 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     await fileInspection.get(`[title="${FILE_INSPECTION_COPY.openDiff}"]`).trigger('click')
     await flushPromises()
-    const preview = wrapper.getComponent(GcCommitDiffPreview)
-    const diffs = preview.findAllComponents(GcVirtualDiff)
+    const preview = fileInspection.getComponent(GcCommitDiffPreview)
+    expect(preview.props('file').hunks.length).toBeGreaterThan(0)
+    await vi.waitFor(() => expect(preview.findAll('.diff-viewport').length).toBeGreaterThan(0))
+    const diffs = preview.findAll('.diff-viewport')
     expect(diffs.length).toBeGreaterThan(0)
     expect(diffs).toHaveLength(1)
-    expect(diffs[0]!.props('scrollContainer')).toBe(owner)
-    expect(diffs[0]!.props('bounded')).toBe(false)
+    expect(preview.props('scrollContainer')).toBe(owner)
+    expect(diffs[0]!.classes()).toContain('external')
+    expect(diffs[0]!.classes()).not.toContain('bounded')
     const universalRules = tokensCss.match(/\*\s*\{[^}]*\}/g) ?? []
     expect(universalRules.length).toBeGreaterThan(0)
     expect(universalRules.filter(rule => rule.includes('overscroll-behavior'))).toHaveLength(0)
@@ -2259,7 +2328,10 @@ it('tracks direct diff file reads through supersession, failure and retry succes
   thirdRead.resolve({ status: 'error', error: { code: 'git', message: 'third unavailable' } })
   await Promise.all([secondRequest, thirdRequest])
   await flushPromises()
-  expect(fail).toHaveBeenCalledWith(thirdId, expect.stringContaining('third unavailable'), null, true, undefined)
+  expect(abandon).toHaveBeenCalledWith(thirdId)
+  expect(fail.mock.calls.some(([id]) => id === thirdId)).toBe(false)
+  expect(store.diffError?.message).toContain('third unavailable')
+  expect(useMessagesStore(pinia).items.filter(item => item.text.includes('third unavailable'))).toHaveLength(1)
   expect(directTasks()).toHaveLength(0)
   const retryRead = pendingFile()
   commands.getDiffFile.mockReturnValue(retryRead.promise)

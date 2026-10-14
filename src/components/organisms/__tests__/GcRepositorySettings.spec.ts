@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
+import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY } from '@/constants/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import type { ProviderAccountView, RemoteEntry } from '@/types/generated/bindings'
@@ -52,6 +53,16 @@ beforeEach(() => {
 })
 
 describe('GcRepositorySettings integrations', () => {
+  it('publishes one account load failure from the provider store with settings mounted', async () => {
+    commands.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Accounts unavailable' } })
+    useRepositoryStore().repoPath = '/repo/main'
+    const wrapper = mountSettings()
+    const integrations = wrapper.findAll('nav button').find(button => button.text() === WORKBENCH_COPY.integrations)
+    expect(integrations).toBeDefined()
+    await integrations!.trigger('click')
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.key === PROVIDER_ACCOUNT_LOAD_TOAST_KEY)).toHaveLength(1)
+  })
   it('explains when repository rules, skills, and MCP settings are unavailable', async () => {
     const repository = useRepositoryStore()
     repository.repoPath = '/repo/main'

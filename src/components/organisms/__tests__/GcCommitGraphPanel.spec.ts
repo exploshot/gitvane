@@ -15,6 +15,7 @@ import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
 import { GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
+import { REBASE_COPY } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -69,6 +70,24 @@ function mountPanel() {
     global: { plugins: [pinia], stubs: { GcIndexedCommitGraph: true, GcCommitGraphList: true } },
   })
   return { store, wrapper }
+}
+
+async function mountReorderPanel() {
+  const oldest = { ...childCommit, sha: 'c'.repeat(40), parents: [rootCommit.sha], summary: 'Oldest' }
+  const middle = { ...childCommit, sha: 'd'.repeat(40), parents: [oldest.sha], summary: 'Middle' }
+  const head = { ...childCommit, sha: 'e'.repeat(40), parents: [middle.sha], summary: 'Head' }
+  const plan = { upstreamOid: rootCommit.sha, headOid: head.sha, steps: [oldest, middle, head].map(commit => ({ action: 'pick' as const, commitOid: commit.sha, message: null })) }
+  commands.buildRebasePlan.mockResolvedValue({ status: 'ok', data: plan })
+  commands.parseRebasePlan.mockImplementation(async (_repo: string, candidate: RebasePlan) => ({ status: 'ok', data: candidate }))
+  const { store, wrapper } = mountPanel()
+  const upstream = { ...makeBranch('origin/main', rootCommit.sha, 'remoteBranch'), fullName: 'refs/remotes/origin/main' }
+  const current = { ...makeBranch('feature', head.sha), isHead: true, upstream: upstream.name, ahead: plan.steps.length }
+  store.$patch({ repoPath: REPO_PATH, commitGraph: [head, middle, oldest, rootCommit], branches: [current, upstream], loadState: 'ready' })
+  await flushPromises()
+  const graph = wrapper.getComponent({ name: INDEXED_NAME })
+  expect(plan.steps.length).toBeGreaterThan(0)
+  expect(graph.props('reorderableShas').size).toBe(plan.steps.length)
+  return { graph, head, middle, oldest, plan }
 }
 
 describe('GcCommitGraphPanel', () => {
@@ -140,24 +159,11 @@ describe('GcCommitGraphPanel', () => {
   })
 
   it('submits a Ctrl drag as a validated rebase plan and keeps a pause recoverable', async () => {
-    const oldest = { ...childCommit, sha: 'c'.repeat(40), parents: [rootCommit.sha], summary: 'Oldest' }
-    const middle = { ...childCommit, sha: 'd'.repeat(40), parents: [oldest.sha], summary: 'Middle' }
-    const head = { ...childCommit, sha: 'e'.repeat(40), parents: [middle.sha], summary: 'Head' }
-    const plan = { upstreamOid: rootCommit.sha, headOid: head.sha, steps: [oldest, middle, head].map(commit => ({ action: 'pick' as const, commitOid: commit.sha, message: null })) }
-    commands.buildRebasePlan.mockResolvedValue({ status: 'ok', data: plan })
-    commands.parseRebasePlan.mockImplementation(async (_repo: string, candidate: RebasePlan) => ({ status: 'ok', data: candidate }))
+    const { graph, oldest, middle, head, plan } = await mountReorderPanel()
     commands.executeRebasePlan.mockResolvedValue({ status: 'ok', data: {
       sequencerHeadOid: middle.sha, appliedStepCount: 1,
       pause: { sequencerPath: '/retained/reorder', editCommitOid: head.sha, nextStepIndex: 2 },
     } })
-    const { store, wrapper } = mountPanel()
-    const upstream = { ...makeBranch('origin/main', rootCommit.sha, 'remoteBranch'), fullName: 'refs/remotes/origin/main' }
-    const current = { ...makeBranch('feature', head.sha), isHead: true, upstream: upstream.name, ahead: plan.steps.length }
-    store.$patch({ repoPath: REPO_PATH, commitGraph: [head, middle, oldest, rootCommit], branches: [current, upstream], loadState: 'ready' })
-    await flushPromises()
-    const graph = wrapper.getComponent({ name: INDEXED_NAME })
-    expect(plan.steps.length).toBeGreaterThan(0)
-    expect(graph.props('reorderableShas').size).toBe(plan.steps.length)
     graph.vm.$emit('reorder', { sourceSha: oldest.sha, targetSha: head.sha, before: true })
     await flushPromises()
     expect(commands.parseRebasePlan).toHaveBeenCalledTimes(1)
@@ -166,6 +172,41 @@ describe('GcCommitGraphPanel', () => {
     expect(commands.executeRebasePlan).toHaveBeenCalledWith(REPO_PATH, submitted)
     expect(useRebaseStore().sessionFor(REPO_PATH).execution?.pause?.sequencerPath).toBe('/retained/reorder')
   })
+
+  it('publishes one recovery load failure for a reordered commit', async () => {
+    const message = 'Could not load rebase recoveries'
+    const code = 'recovery_failed'
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'error', error: { code, message } })
+    const { graph, oldest, head } = await mountReorderPanel()
+
+    graph.vm.$emit('reorder', { sourceSha: oldest.sha, targetSha: head.sha, before: true })
+    await flushPromises()
+
+    expect(commands.listRebaseRecoveries).toHaveBeenCalledTimes(1)
+    expect(commands.executeRebasePlan).not.toHaveBeenCalled()
+    const entries = useMessagesStore().items
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.discovering}:${code}`, severity: 'error', text: message, count: 1 })
+  })
+
+  it('publishes one plan execution failure for a reordered commit', async () => {
+    const message = 'Could not execute the reordered plan'
+    const code = 'execution_failed'
+    commands.executeRebasePlan.mockResolvedValue({ status: 'error', error: { code, message } })
+    const { graph, oldest, head } = await mountReorderPanel()
+
+    graph.vm.$emit('reorder', { sourceSha: oldest.sha, targetSha: head.sha, before: true })
+    await flushPromises()
+
+    expect(commands.parseRebasePlan).toHaveBeenCalledTimes(1)
+    expect(commands.executeRebasePlan).toHaveBeenCalledTimes(1)
+    const entries = useMessagesStore().items
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ key: `rebase:${REPO_PATH}:${REBASE_COPY.busy}:${code}`, severity: 'error', text: message, count: 1 })
+  })
+
   it('passes real WIP snapshots into the virtualized list only when ready', async () => {
     const { store, wrapper } = mountPanel()
     expect(wrapper.findComponent(GcCommitGraphHeader).exists()).toBe(true)
@@ -444,6 +485,9 @@ describe('graph ref actions', () => {
     await flushPromises()
     expect(navigation.openWorktree).toHaveBeenCalledWith(REPO_PATH, '/linked')
     expect(list.props('refActionError')).toBe('Repository is not open in this session.')
+    const published = useMessagesStore().items.filter(item => item.text === 'Repository is not open in this session.')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('rejects old generation, moved ref, mismatched worktree and busy requests', async () => {
@@ -478,6 +522,9 @@ describe('graph ref actions', () => {
     await flushPromises()
     expect(list.props('refActionPending')).toBe(false)
     expect(list.props('refActionError')).toBe('Local changes would be overwritten')
+    const published = useMessagesStore().items.filter(item => item.text === 'Local changes would be overwritten')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('does not select an old ref after a repository switch', async () => {
@@ -542,6 +589,25 @@ describe('graph commit actions', () => {
     await flushPromises()
     expect(commands.resetBranch).toHaveBeenCalledTimes(1)
     expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, targetExpression: null, mode: 'hard' })
+  })
+
+  it('publishes one failure when a confirmed hard reset is refused', async () => {
+    const message = 'The branch moved before the reset'
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence() })
+    commands.resetBranch.mockResolvedValue({ status: 'error', error: { code: 'reset_refused', message } })
+    const { wrapper, act } = await ready()
+
+    act(COMMIT_ACTION_IDS.resetHard)
+    await flushPromises()
+    confirmationOf(wrapper).vm.$emit('confirm')
+    await flushPromises()
+
+    expect(commands.resetBranch).toHaveBeenCalledTimes(1)
+    expect(confirmationOf(wrapper).props('error')).toMatchObject({ message })
+    const failures = useMessagesStore().items.filter(item => item.severity === 'error')
+    expect(failures.length).toBeGreaterThan(0)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ key: `${REPO_PATH}:${message}`, text: message, count: 1 })
   })
 
   it('refuses to drop a commit the engine reports blockers for, even when confirm is pressed', async () => {
@@ -642,7 +708,9 @@ describe('graph commit actions', () => {
     const { act } = await ready()
     act(COMMIT_ACTION_IDS.pin, childCommit.sha, null)
     await nextTick()
-    expect(useMessagesStore().items.at(-1)?.text).toBe(COMMIT_ACTION_COPY.refusals.pinWithoutRef)
+    const published = useMessagesStore().items.filter(item => item.text === COMMIT_ACTION_COPY.refusals.pinWithoutRef)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('creates a branch from the prompt the create-branch entry opens', async () => {

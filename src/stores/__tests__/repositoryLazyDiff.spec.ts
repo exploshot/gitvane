@@ -1,11 +1,13 @@
 import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import { summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import type { DiffFile, DiffFileSummary, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
@@ -147,6 +149,44 @@ describe('NGG-135 selected-file diff loading', () => {
     expect(collection).toHaveLength(1)
     expect(error).toEqual({ code: outcome === 'response' ? 'diff' : 'ipc',
       message: `large/vendor.js: ${outcome === 'response' ? 'payload budget exceeded' : 'connection closed'}` })
+  })
+
+  it.each(['response', 'rejection', 'validation'] as const)('publishes each failed working-file hydration %s attempt once', async outcome => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([body('wanted')]) })
+    if (outcome === 'response') commands.getDiffFile.mockResolvedValue({ status: 'error', error: { code: 'diff', message: 'Body unavailable' } })
+    else if (outcome === 'rejection') commands.getDiffFile.mockRejectedValue(new Error('Body unavailable'))
+    else commands.getDiffFile.mockResolvedValue({ status: 'ok', data: body('other') })
+    const store = openStore()
+    const messages = useMessagesStore()
+
+    await store.loadDiff()
+    expect(store.diffError).not.toBeNull()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+
+    await store.selectDiffPath('wanted')
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(2)
+  })
+
+  it('keeps the mounted diff hydration task from publishing the store failure twice', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([body('wanted')]) })
+    commands.getDiffFile.mockResolvedValue({ status: 'error', error: { code: 'diff', message: 'Body unavailable' } })
+    const store = openStore()
+    const panel = mount(GcRepositoryDiffPanel, { props: {
+      path: 'wanted', repoPath: '/repo', comparison: 'Working tree to index', focused: false,
+      hydrationStatus: { state: true, error: null },
+    } })
+
+    await store.loadDiff()
+    await panel.setProps({ hydrationStatus: { state: false, error: store.diffError?.message ?? null } })
+    await flushPromises()
+
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe(store.diffError?.message)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    panel.unmount()
   })
 
   it('rejects a hydrated file with a different path and keeps its summary selectable', async () => {

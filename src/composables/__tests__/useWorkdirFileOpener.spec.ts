@@ -17,6 +17,7 @@ const FILE_PATH = 'src/main.ts'
 const refusal: IpcError = { code: 'validation', message: 'Outside the working directory' }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   openWorkdirFile.mockReset()
   revealWorkdirFile.mockReset()
 })
@@ -61,13 +62,17 @@ describe('useWorkdirFileOpener', () => {
   })
 
   it('publishes one opener failure from the action path', async () => {
-    setActivePinia(createPinia())
-    openWorkdirFile.mockResolvedValue({ status: 'error', error: refusal })
+    let complete!: (result: unknown) => void
+    openWorkdirFile.mockReturnValue(new Promise(resolve => { complete = resolve }))
     const opener = useWorkdirFileOpener(REPOSITORY_STATUS_COPY.heading)
 
-    await opener.open(REPO_PATH, FILE_PATH)
+    const opening = opener.open(REPO_PATH, FILE_PATH)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+    complete({ status: 'error', error: refusal })
+    await opening
 
     expect(opener.error.value).toEqual(refusal)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.count).toBe(1)

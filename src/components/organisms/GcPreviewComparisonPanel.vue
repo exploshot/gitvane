@@ -86,18 +86,18 @@ const stale = computed(() => pair.value.tabId !== props.tabId
   || pair.value.pullRequestId !== props.pullRequestId
   || pair.value.baseRevision !== props.baseRevision
   || pair.value.headRevision !== props.headRevision)
-watch(stale, value => {
-  if (value) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.compare, identityKey: `${props.tabId}:stale-pair` }, copy.stalePair)
-})
-watch(stopError, value => {
-  if (value) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.compare, identityKey: `${props.tabId}:stop` }, copy.stopRequired, null)
-})
-watch(configurationError, value => {
-  if (value) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.compare, identityKey: `${props.tabId}:copy-configuration` }, value, null)
-})
+backgroundTasks.observeNotices(() => stale.value, value => value ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.compare, identityKey: `${props.tabId}:stale-pair` }, message: copy.stalePair,
+}] : [])
+backgroundTasks.observeNotices(() => stopError.value, value => value ? [{
+  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.compare, identityKey: `${props.tabId}:stop` }, message: copy.stopRequired,
+}] : [])
+backgroundTasks.observeNotices(() => configurationError.value, value => value ? [{
+  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.compare, identityKey: `${props.tabId}:copy-configuration` }, message: value,
+}] : [])
 const availableMemory = typeof navigator === 'undefined' ? undefined
   : (navigator as Navigator & { deviceMemory?: number }).deviceMemory
 const maxActive = availableMemory !== undefined

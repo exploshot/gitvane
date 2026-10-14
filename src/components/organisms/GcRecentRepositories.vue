@@ -13,9 +13,9 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import { useDashboardAttention } from '@/composables/useDashboardAttention'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { useOpenRepository } from '@/composables/useOpenRepository'
+import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CHECKED_TIME_FORMAT, DASHBOARD_ROW_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { UI_LOCALE } from '@/constants/locale'
 import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
@@ -28,7 +28,7 @@ const emit = defineEmits<{ clearAttentionFilter: [] }>()
 const repository = useRepositoryStore()
 const recentStore = useRecentRepositories()
 const { openPath } = useRepositoryNavigation()
-const { openRepository } = useOpenRepository()
+const { openRepository } = useOpenRepositoryStore().createSession()
 const { repoPath, loadState } = storeToRefs(repository)
 const dashboard = useDashboardRepositoriesStore()
 const toasts = useToastStore()
@@ -76,20 +76,20 @@ function showAllRepositories(): void {
   query.value = ''
 }
 
-async function removeRepository(path: string): Promise<void> {
-  const removed = recentStore.removeRepository(path)
-  if (removed === null) {
-    if (recentStore.storageUnavailable) toasts.show({
-      key: `recent-repository-remove:${path}`,
-      kind: 'error',
-      message: WORKSPACE_COPY.recentRemoveFailed,
-    })
+function openRecentRepository(path: string, unavailable: boolean): void {
+  if (unavailable && !(path === repoPath.value && loadState.value === 'ready')) {
+    void openRepository(path)
     return
   }
+  void openPath(path)
+}
+
+async function removeRepository(path: string): Promise<void> {
+  const removed = recentStore.removeRepository(path)
+  if (removed === null) return
   await recentStore.flush()
   if (recentStore.storageUnavailable) {
     recentStore.rollbackFailedMutation(path, 'remove')
-    toasts.show({ key: `recent-repository-remove:${path}`, kind: 'error', message: WORKSPACE_COPY.recentRemoveFailed })
     return
   }
   toasts.show({
@@ -101,7 +101,7 @@ async function removeRepository(path: string): Promise<void> {
       await recentStore.flush()
       if (!restored || recentStore.storageUnavailable) {
         if (restored) recentStore.rollbackFailedMutation(path, 'record')
-        toasts.show({ key: `recent-repository:${path}`, kind: 'error', message: WORKSPACE_COPY.recentRestoreFailed })
+        toasts.remove(`recent-repository:${path}`)
       }
     } },
   })
@@ -152,12 +152,12 @@ defineExpose({ showAllRepositories })
         :regrant="recent.phase === 'unavailable'"
         removable
         :status-tone="recent.phase !== 'ready' || recent.summary === null ? 'unknown' : recent.summary.conflicts > 0 ? 'conflicted' : recent.summary.dirty > 0 ? 'changed' : 'clean'"
-        @open="recent.phase === 'unavailable' ? openRepository(recent.path) : openPath(recent.path)"
+        @open="openRecentRepository(recent.path, recent.phase === 'unavailable')"
         @remove="removeRepository(recent.path)"
       >
         <template #status>
           <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
-          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : WORKSPACE_COPY.notChecked }}</span>
+          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
         </template>
         <template #branch>
           <template v-if="recent.summary">

@@ -876,12 +876,16 @@ impl GitScheduler {
             let result = scheduler
                 .execute_registered(
                     Arc::clone(&worker_record),
-                    kind,
-                    lane,
-                    submitted_job,
-                    mutation_slot,
-                    repository_slot,
-                    read_slot,
+                    RegisteredExecution {
+                        kind,
+                        lane,
+                        submitted_job,
+                        slots: ExecutionSlots {
+                            mutation: mutation_slot,
+                            repository: repository_slot,
+                            read: read_slot,
+                        },
+                    },
                     operation,
                 )
                 .await;
@@ -893,18 +897,14 @@ impl GitScheduler {
     async fn execute_registered<T, F>(
         &self,
         record: Arc<Record>,
-        kind: GitOperationKind,
-        lane: JobLane,
-        submitted_job: JobId,
-        mutation_slot: Option<Arc<Semaphore>>,
-        repository_slot: Option<Arc<Semaphore>>,
-        read_slot: Option<Arc<Semaphore>>,
+        execution: RegisteredExecution,
         operation: F,
     ) -> Result<T, Error>
     where
         T: Serialize + Clone + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
+        let RegisteredExecution { kind, lane, submitted_job, slots } = execution;
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
         let mut guard = QueuedGuard {
@@ -912,13 +912,13 @@ impl GitScheduler {
             inner: Arc::clone(&self.inner),
             started: false,
         };
-        if let Some(slot) = mutation_slot {
+        if let Some(slot) = slots.mutation {
             acquire(slot, &record).await?;
         }
-        if let Some(slot) = repository_slot {
+        if let Some(slot) = slots.repository {
             acquire(slot, &record).await?;
         }
-        if let Some(slot) = read_slot {
+        if let Some(slot) = slots.read {
             acquire(slot, &record).await?;
         }
         let slots = match (lane, kind) {
@@ -1695,11 +1695,22 @@ fn finish_if_pending<T: Clone + Send + 'static>(
             return;
         }
     };
-    if pending {
-        if let Err(error) = finish(inner, record, result) {
-            eprintln!("{error}");
-        }
+    if pending && let Err(error) = finish(inner, record, result) {
+        eprintln!("{error}");
     }
+}
+
+struct ExecutionSlots {
+    mutation: Option<Arc<Semaphore>>,
+    repository: Option<Arc<Semaphore>>,
+    read: Option<Arc<Semaphore>>,
+}
+
+struct RegisteredExecution {
+    kind: GitOperationKind,
+    lane: JobLane,
+    submitted_job: JobId,
+    slots: ExecutionSlots,
 }
 
 async fn join_result<T: Clone + Send + 'static>(

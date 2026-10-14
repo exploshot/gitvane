@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { emptyFileStagingBatch } from '@/constants/staging'
+import { emptyFileStagingBatch, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -33,6 +33,28 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.restoreAllMocks())
 
 describe('repository staging batches', () => {
+  it('publishes each repository and operation failure while replacing a repeated failure', async () => {
+    const { store, first, second } = tabs()
+    const messages = useMessagesStore()
+    const error = { code: 'git' as const, message: 'Index locked' }
+    const operation = JSON.stringify(['stage', PATHS[0]])
+    const otherOperation = JSON.stringify(['unstage', PATHS[0]])
+    const failed = async () => ({ status: 'error' as const, error })
+    const key = stagingKey('file', PATHS[0])
+
+    expect(await store.mutateStaging(key, failed, first, true, true, operation)).toBe(false)
+    expect(await store.mutateStaging(key, failed, second, true, true, operation)).toBe(false)
+    expect(await store.mutateStaging(key, failed, first, true, true, otherOperation)).toBe(false)
+    expect(messages.items).toHaveLength(3)
+    expect(messages.items.every(item => item.count === 1)).toBe(true)
+
+    expect(await store.mutateStaging(key, failed, first, true, true, operation)).toBe(false)
+    expect(messages.items).toHaveLength(3)
+    expect(messages.items.filter(item => item.failure?.repository === FIRST_REPO)
+      .map(item => item.count).sort()).toEqual([1, 2])
+    expect(messages.items.filter(item => item.failure?.repository === SECOND_REPO)).toHaveLength(1)
+  })
+
   it.each(['stage', 'unstage'] as const)('keeps %s mutations and progress on the originating tab across a switch', async verb => {
     const { store, workspace, first, second } = tabs()
     const pending = deferred()

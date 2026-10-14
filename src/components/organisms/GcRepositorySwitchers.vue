@@ -11,26 +11,24 @@ import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { trapTab } from '@/composables/useFocusTrap'
-import { useOpenRepository } from '@/composables/useOpenRepository'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useOpenRepositoryStore } from '@/stores/openRepository'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constants/repositorySwitchers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
-import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const emit = defineEmits<{ switched: [sha: string | null] }>()
 const repository = useRepositoryStore()
 const recent = useRecentRepositories()
 const navigation = useRepositoryNavigation()
-const picker = useOpenRepository()
+const picker = useOpenRepositoryStore().createSession()
 const workspace = useWorkspaceStore()
 const active = ref<'repositories' | 'branches' | null>(null)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => repository.branchCheckoutPending,
-  repoPath: () => repository.repoPath, subject: () => copy.switching,
-  failure: () => isSchedulerSaturated(repository.branchCheckoutError) ? null : repository.branchCheckoutError?.message ?? null })
+  repoPath: () => repository.repoPath, subject: () => copy.switching })
 const query = ref('')
 const worktreeOpenError = ref<string | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -155,7 +153,7 @@ onBeforeUnmount(removeListeners)
           <GcListRow v-for="entry in entries" :key="entry.path" :full-title="[entry.displayName, entry.displayPath].join('\n')" data-switch-option :data-repository-path="entry.path" :disabled="repositoryBusy" :selected="entry.path === repository.repoPath" density="compact" class="rounded-gc-4" @click="openPath(entry.path)">
             <template #leading><GcIcon name="folder" size="control" /></template>
             <template #title><b>{{ entry.displayName }}</b></template>
-            <template #subtitle>{{ entry.displayPath }}</template>
+            <template #subtitle><span data-ui="repo.switch.option.path">{{ entry.displayPath }}</span></template>
             <template v-if="entry.path === repository.repoPath" #meta><em>{{ copy.current }}</em></template>
           </GcListRow>
           <GcEmptyState v-if="!entries.length" icon="repository" :line="copy.noRepositories" />

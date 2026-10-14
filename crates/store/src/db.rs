@@ -13,10 +13,11 @@ use crate::schema::{
     META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE, PREVIOUS_COMMIT_INDEX_BYTES,
     PREVIOUS_COMMIT_INDEX_LAYOUT, PREVIOUS_COMMIT_INDEX_META, PREVIOUS_COMMIT_INDEX_PIN_COVERAGE,
     PREVIOUS_COMMIT_INDEX_PIN_LAYOUT, PREVIOUS_COMMIT_INDEX_POSITIONS, PREVIOUS_COMMIT_INDEX_ROWS,
-    PROVIDER_PROFILES_TABLE, REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_ACTIVITY_LINE_META,
-    REPOSITORY_ACTIVITY_LINE_STATS, REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION,
-    SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE, WORKSPACE_SESSION_TABLE,
-    WORKTREE_VIEW_STATE_TABLE,
+    PROVIDER_PROFILES_TABLE, REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_ACTIVITY_COMMITS,
+    REPOSITORY_ACTIVITY_DAYS, REPOSITORY_ACTIVITY_LINE_META, REPOSITORY_ACTIVITY_LINE_STATS,
+    REPOSITORY_ACTIVITY_META, REPOSITORY_ACTIVITY_RANK, REPOSITORY_CONFIGURATION_TABLE,
+    SCHEMA_VERSION, SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE,
+    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
 };
 
 pub type StoreHandle = Database;
@@ -325,7 +326,7 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
                 SCHEMA_VERSION_ROW_ORIGIN
             }
             SCHEMA_VERSION_ROW_ORIGIN => {
-                crate::repository_activity::migrate_activity_rank(write_txn)?;
+                rebuild_repository_activity(write_txn)?;
                 crate::commit_index::migrate_commit_index_row_order(write_txn)?;
                 SCHEMA_VERSION
             }
@@ -338,6 +339,46 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
         return Err(Error::Migration { version_found: from, version_expected: to });
     }
     set_schema_version(write_txn, to)
+}
+
+fn rebuild_repository_activity(write_txn: &WriteTransaction) -> Result<(), Error> {
+    write_txn
+        .delete_table(REPOSITORY_ACTIVITY_COMMITS)
+        .map_err(store_err("delete_table", REPOSITORY_ACTIVITY_COMMITS.name()))?;
+    write_txn
+        .delete_table(REPOSITORY_ACTIVITY_DAYS)
+        .map_err(store_err("delete_table", REPOSITORY_ACTIVITY_DAYS.name()))?;
+    write_txn
+        .delete_table(REPOSITORY_ACTIVITY_RANK)
+        .map_err(store_err("delete_table", REPOSITORY_ACTIVITY_RANK.name()))?;
+    write_txn
+        .delete_table(REPOSITORY_ACTIVITY_META)
+        .map_err(store_err("delete_table", REPOSITORY_ACTIVITY_META.name()))?;
+    write_txn
+        .delete_table(REPOSITORY_ACTIVITY_LINE_META)
+        .map_err(store_err("delete_table", REPOSITORY_ACTIVITY_LINE_META.name()))?;
+    write_txn
+        .delete_table(REPOSITORY_ACTIVITY_LINE_STATS)
+        .map_err(store_err("delete_table", REPOSITORY_ACTIVITY_LINE_STATS.name()))?;
+    write_txn
+        .open_table(REPOSITORY_ACTIVITY_COMMITS)
+        .map_err(store_err("open_table", REPOSITORY_ACTIVITY_COMMITS.name()))?;
+    write_txn
+        .open_table(REPOSITORY_ACTIVITY_DAYS)
+        .map_err(store_err("open_table", REPOSITORY_ACTIVITY_DAYS.name()))?;
+    write_txn
+        .open_table(REPOSITORY_ACTIVITY_RANK)
+        .map_err(store_err("open_table", REPOSITORY_ACTIVITY_RANK.name()))?;
+    write_txn
+        .open_table(REPOSITORY_ACTIVITY_META)
+        .map_err(store_err("open_table", REPOSITORY_ACTIVITY_META.name()))?;
+    write_txn
+        .open_table(REPOSITORY_ACTIVITY_LINE_META)
+        .map_err(store_err("open_table", REPOSITORY_ACTIVITY_LINE_META.name()))?;
+    write_txn
+        .open_table(REPOSITORY_ACTIVITY_LINE_STATS)
+        .map_err(store_err("open_table", REPOSITORY_ACTIVITY_LINE_STATS.name()))?;
+    Ok(())
 }
 
 fn drop_previous_commit_index(write_txn: &WriteTransaction) -> Result<(), Error> {

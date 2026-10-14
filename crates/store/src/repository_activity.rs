@@ -473,28 +473,6 @@ fn rank_bounds(day: i64) -> (Vec<u8>, Vec<u8>) {
     (first, last)
 }
 
-pub(crate) fn migrate_activity_rank(write: &WriteTransaction) -> Result<(), Error> {
-    let commits = write.open_table(COMMITS).map_err(failure)?;
-    let mut records = Vec::new();
-    for record in commits.iter().map_err(failure)? {
-        let (record_key, value) = record.map_err(failure)?;
-        let (repository, commit_key) = record_key.value();
-        if repository.len() != 32 {
-            return Err(failure("activity repository key is invalid"));
-        }
-        let commit: ActivityCommit = decode(value.value(), MAX_COMMIT_BYTES)?;
-        if commit.additions > 0 || commit.deletions > 0 {
-            records.push((repository.to_vec(), rank_key(&commit), commit_key.to_vec()));
-        }
-    }
-    drop(commits);
-    let mut rank = write.open_table(RANK).map_err(failure)?;
-    for (repository, key, commit) in records {
-        rank.insert((repository.as_slice(), key.as_slice()), commit.as_slice()).map_err(failure)?;
-    }
-    Ok(())
-}
-
 fn clear_activity(write: &WriteTransaction, repository_key: &[u8; 32]) -> Result<(), Error> {
     let mut days = write.open_table(DAYS).map_err(failure)?;
     let existing = days

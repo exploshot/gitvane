@@ -111,7 +111,7 @@ describe('review marks', () => {
     expect(card.get('[data-review-mark]').attributes('data-review-mark')).toBe('olderHead')
     expect(rail.get('[data-review-progress]').text()).toBe('0 of 1 reviewed')
     const tree = mount(GcReviewAnalysisFileTree, { props: { file: analysis.files[0]!, scope: analysis.scope, sections: analysis.files[0]!.sectionTree!.sections } })
-    await tree.get('.review-analysis-file-header button[aria-label="Mark reviewed"]').trigger('click')
+    await tree.get('.review-plan-file-checkbox[aria-label="Mark reviewed"]').setValue(true)
     await flushPromises()
     expect(ipc.setReviewMark).toHaveBeenCalledWith({ review, scope: analysis.scope, nodeId: { kind: 'file', fileId: FILE_ID } })
   })

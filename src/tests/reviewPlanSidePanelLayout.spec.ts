@@ -63,13 +63,14 @@ describe('review plan side panel layout', () => {
 
   it('leaves normal rail content in the panel body and bounds virtual lists', () => {
     const wrapper = panel()
+    expect(plan.files.length).toBeGreaterThan(0)
     expect(wrapper.get('.review-analysis-panel').find('.review-stack-list').exists()).toBe(true)
-    expect(wrapper.get('.review-stack-files').get('.review-stack-file-directory').text()).toBe('src')
+    expect(wrapper.findAll('.review-analysis-stack-group').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-review-analysis-file]')).toHaveLength(plan.files.length)
+    expect(wrapper.findAll('.review-stack-files')).toHaveLength(0)
     const rail = 'src/components/organisms/GcReviewStackRail.vue'
     expect(declarations(rail, '.review-stack-list')['overflow-y']).toBeUndefined()
     expect(declarations(rail, '.review-stack-list--virtual')['overflow-y']).toBe('auto')
-    expect(declarations(rail, '.review-stack-files')['overflow-y']).toBeUndefined()
-    expect(declarations(rail, '.review-stack-files--virtual')['overflow-y']).toBe('auto')
   })
 
   it('pads the unavailable hint with section spacing and muted body text', () => {
@@ -81,16 +82,19 @@ describe('review plan side panel layout', () => {
     expect(hint['font-size']).toBe('var(--gc-size-11)')
   })
 
-  it('shrinks directory text before the basename', () => {
+  it('wraps the plan heading and uses two lines for each shared file row', () => {
     const wrapper = panel()
-    expect(wrapper.get('.review-stack-file-directory').text()).toBe('src')
-    expect(wrapper.get('.review-stack-file-basename').text()).toBe('file.ts')
-    const rail = 'src/components/organisms/GcReviewStackRail.vue'
-    const directory = declarations(rail, '.review-stack-file-directory')
-    const basename = declarations(rail, '.review-stack-file-basename')
-    expect(directory.flex).toBe('0 1 auto')
-    expect(directory['min-width']).toBe('0')
-    expect(basename.flex).toBe('none')
-    expect(basename['max-width']).toBe('100%')
+    const rows = wrapper.findAll('.review-plan-file-row')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(plan.files.length)
+    expect(rows[0]!.get('.review-plan-file-directory').text()).toBe('src/')
+    expect(rows[0]!.get('.review-plan-file-basename').text()).toBe('file.ts')
+    expect(rows[0]!.findAll('input[type="checkbox"]')).toHaveLength(1)
+    const source = 'src/components/molecules/GcReviewPlanFileRow.vue'
+    expect(declarations(source, '.review-plan-file-row')['grid-template-columns']).toBe('auto minmax(0, 1fr) auto')
+    expect(declarations(source, '.review-plan-file-meta')['grid-row']).toBe('2')
+    expect(declarations(source, '.review-plan-file-meta')['flex-wrap']).toBe('wrap')
+    expect(declarations(source, '.review-plan-file-directory')['min-width']).toBe('0')
+    expect(wrapper.get('.review-analysis-identity').get('h2').find('span.whitespace-normal').exists()).toBe(true)
   })
 })

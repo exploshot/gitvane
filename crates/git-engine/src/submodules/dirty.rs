@@ -8,7 +8,6 @@ use shared_errors::Error;
 use shared_types::{SubmoduleDirty, SubmoduleDirtyUnknown};
 
 use crate::repository::git_err;
-use crate::submodules::SUBMODULE_HEAD_TREE_OPERATION;
 use crate::submodules::limits::{
     CANCEL_CHECK_INTERVAL, DIRTY_TIME_BUDGET, EXECUTABLE_FILE_MODE, GITLINK_MODE,
     MAX_CHILD_HEAD_TREE_ENTRIES, MAX_CHILD_INDEX_ENTRIES, MAX_CHILD_WALK_DEPTH,

@@ -1,32 +1,20 @@
-use std::num::IntErrorKind;
 use std::time::SystemTime;
 
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 
+use crate::retry_after::{ParsedRetryAfter, RetryAfterParseError, parse_retry_after};
+
 pub const FALLBACK_RETRY_SECONDS: u64 = 60;
 pub const MIN_RETRY_SECONDS: u64 = 1;
 pub const MAX_RETRY_SECONDS: u64 = 86_400;
-const MAX_RETRY_HEADER_BYTES: usize = 128;
 
 pub fn cooldown(headers: &HeaderMap) -> u64 {
     let parsed = headers.get(RETRY_AFTER).and_then(|header| {
-        let value = header.to_str().ok()?;
-        if value.len() > MAX_RETRY_HEADER_BYTES {
-            return None;
+        match parse_retry_after(header.as_bytes(), SystemTime::now()) {
+            Ok(ParsedRetryAfter::Seconds(seconds)) => Some(seconds),
+            Ok(ParsedRetryAfter::Overflow) => Some(MAX_RETRY_SECONDS),
+            Err(RetryAfterParseError::Invalid) => None,
         }
-        if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-            return match value.parse::<u64>() {
-                Ok(seconds) => Some(seconds),
-                Err(error) if *error.kind() == IntErrorKind::PosOverflow => Some(MAX_RETRY_SECONDS),
-                Err(_) => None,
-            };
-        }
-        let deadline = httpdate::parse_http_date(value).ok()?;
-        let seconds = match deadline.duration_since(SystemTime::now()) {
-            Ok(remaining) => remaining.as_secs(),
-            Err(_) => 0,
-        };
-        Some(seconds)
     });
     match parsed {
         Some(seconds) => seconds.clamp(MIN_RETRY_SECONDS, MAX_RETRY_SECONDS),

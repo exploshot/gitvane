@@ -132,4 +132,37 @@ async fn author_command_resolves_os_sandbox_from_run_services() {
         ngg::agent_run_commands::start_agent_run(request, app.state::<Arc<RunServices>>()).await;
     let stored = store.get_agent_run(run_id).await.expect("stored author run");
     assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
+    let status =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("agent settings status");
+    assert_eq!(status.effective_backend, Some(IsolationClass::OsSandbox));
+}
+
+#[tokio::test]
+async fn agent_settings_status_reports_unavailable_run_isolation() {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("SQL store"));
+    let services = Arc::new(
+        RunServices::new(
+            Arc::new(RepositoryScope::default()),
+            store,
+            GitScheduler::new(Default::default()).expect("scheduler"),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("lease service"),
+            ),
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .expect("run services"),
+    );
+    let app = tauri::test::mock_app();
+    assert!(app.manage(services));
+    let status =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("agent settings status");
+    assert_eq!(status.effective_backend, None);
+    assert!(status.fallback_reason.is_some());
 }

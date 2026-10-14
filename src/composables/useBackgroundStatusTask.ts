@@ -7,6 +7,7 @@ import type { BackgroundTaskId, BackgroundTaskRetry } from '@/stores/backgroundT
 
 interface StatusTaskDetails {
   kind: BackgroundTaskKind
+  publishMessage?: boolean
   repoPath?: () => string | null
   subject?: () => string | null
   identityKey?: () => string | null
@@ -44,7 +45,8 @@ export function useBackgroundStatusTask(source: StatusTaskSource): void {
     } else if (active !== null) {
       if (status.cancelled === true) tasks.abandon(active.id)
       else if (status.error === null) tasks.settle(active.id)
-      else tasks.fail(active.id, status.error, source.retry?.() ?? null, true, status.code ?? undefined)
+      else tasks.fail(active.id, status.error, source.retry?.() ?? null,
+        source.publishMessage ?? true, status.code ?? undefined)
       active = null
     }
   }, { immediate: true, flush: 'sync' })

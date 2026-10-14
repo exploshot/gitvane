@@ -9,6 +9,7 @@ from pathlib import Path
 
 SNAPSHOT = 'tools/ci/cargo_test_targets.py'
 HEADERS = 'headers'
+EXPECTED_TEST_COUNT = 'expected-test-count'
 GATED = 'gated'
 PLATFORM = 'platform'
 SOURCE_SEPARATOR = ','
@@ -204,11 +205,15 @@ def cargo(arguments, launcher=None):
     return ''.join(collected)
 
 
-def headers(arguments, launcher=None):
-    check_populations(cargo(arguments, launcher), selected_unit_names(arguments))
+def headers(arguments, launcher=None, expected_test_count=None):
+    check_populations(
+        cargo(arguments, launcher),
+        selected_unit_names(arguments),
+        expected_test_count,
+    )
 
 
-def check_populations(output, names):
+def check_populations(output, names, expected_test_count=None):
     reported = []
     harness_name = None
     for line in output.splitlines():
@@ -228,6 +233,10 @@ def check_populations(output, names):
     empty = [name for name, count in reported if count == 0]
     if empty:
         raise ValueError(f'selected test binaries reported an empty population: {", ".join(empty)}')
+    if expected_test_count is not None and sum(counts) != expected_test_count:
+        raise ValueError(
+            f'{sum(counts)} tests ran, {expected_test_count} were expected'
+        )
     print(f'lane population: {sum(counts)} tests across {len(names)} selected binaries')
 
 
@@ -417,6 +426,13 @@ def main(argv, launcher=None):
     mode, rest = argv[0], argv[1:]
     if mode == HEADERS:
         headers(rest, launcher)
+    elif mode == EXPECTED_TEST_COUNT:
+        if len(rest) < 2:
+            raise ValueError(f'{EXPECTED_TEST_COUNT} requires a count and test arguments')
+        expected_test_count = int(rest[0])
+        if expected_test_count < 1:
+            raise ValueError(f'{EXPECTED_TEST_COUNT} must be positive')
+        headers(rest[1:], launcher, expected_test_count)
     elif mode == GATED:
         if not rest:
             raise ValueError('gated mode requires the cfg-gated source path')

@@ -141,13 +141,15 @@ pub fn replace_recent_repositories(
                     map_backend_error(REPLACE_OPERATION, RECENT_REPOSITORY_TABLE, error)
                 })?;
         }
-        diesel::insert_into(imported::recent_repository_import)
-            .values(imported::profile.eq(profile.as_str()))
-            .on_conflict_do_nothing()
-            .execute(connection)
-            .map_err(|error| {
-                map_backend_error(REPLACE_OPERATION, RECENT_REPOSITORY_IMPORT_TABLE, error)
-            })?;
+        if entries.is_empty() {
+            diesel::insert_into(imported::recent_repository_import)
+                .values(imported::profile.eq(profile.as_str()))
+                .on_conflict_do_nothing()
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(REPLACE_OPERATION, RECENT_REPOSITORY_IMPORT_TABLE, error)
+                })?;
+        }
         Ok(())
     })
 }

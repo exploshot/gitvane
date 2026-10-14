@@ -54,22 +54,31 @@ class RustTestUserTests(unittest.TestCase):
         self.assertIn('AARCH64_UNKNOWN_LINUX_GNU', source)
 
         test_lane = source.split('async test(@argument(', 1)[1].split('  @func()', 1)[0]
+        package_lane = source.split('private async packageTestsBody(', 1)[1].split('  @func()', 1)[0]
+        store_sql_lane = source.split('private async storeSqlTestsBody(', 1)[1].split('  @func()', 1)[0]
         verify_lane = source.split('async verify(@argument(', 1)[1].split('  @func()', 1)[0]
         self.assertIn('this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(', test_lane)
-        self.assertIn('...ROOT_OWNERSHIP_TEST_ARGS', test_lane)
+        self.assertNotIn('...ROOT_OWNERSHIP_TEST_ARGS', test_lane)
         self.assertIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', test_lane)
         self.assertIn('...UNPRIVILEGED_WORKSPACE_TEST_ARGS', test_lane)
         self.assertLess(test_lane.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'), test_lane.index('...UNPRIVILEGED_WORKSPACE_TEST_ARGS'))
         self.assertIn('this.rustTestContainer(rust)', verify_lane)
-        self.assertIn('...ROOT_OWNERSHIP_TEST_ARGS', verify_lane)
+        self.assertNotIn('...ROOT_OWNERSHIP_TEST_ARGS', verify_lane)
         self.assertIn('...ROOT_SSH_OWNERSHIP_TEST_ARGS', verify_lane)
         self.assertIn('...UNPRIVILEGED_WORKSPACE_TEST_ARGS', verify_lane)
         self.assertLess(verify_lane.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'), verify_lane.index('this.rustTestContainer(rust)'))
-        self.assertIn("const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_permissions', '--', ROOT_OWNERSHIP_TEST, '--exact']", source)
+        self.assertIn('...ROOT_OWNERSHIP_TEST_ARGS', package_lane)
+        self.assertIn("'--skip', `${STORE_PERMISSION_TEST_PREFIX}${ROOT_OWNERSHIP_TEST}`", package_lane)
+        self.assertEqual(source.count('...ROOT_OWNERSHIP_TEST_ARGS'), 1)
+        self.assertIn('this.rustTestContainer(', store_sql_lane)
+        self.assertIn("'--skip', ROOT_OWNERSHIP_TEST", store_sql_lane)
+        self.assertIn("const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'store_integration', '--', `sql_permissions::${ROOT_OWNERSHIP_TEST}`, '--exact']", source)
+        self.assertIn("const ROOT_OWNERSHIP_EXPECTED_TEST_COUNT = '1'", source)
+        self.assertIn("const LANE_POPULATION_EXPECTED_TEST_COUNT = 'expected-test-count'", source)
         self.assertIn("const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'", source)
-        self.assertIn("const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'ssh_transport', '--', ROOT_SSH_OWNERSHIP_TEST, '--exact']", source)
+        self.assertIn("const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--', `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}`, '--exact']", source)
         self.assertIn("const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST]", source)
-        self.assertIn('...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS', source)
+        self.assertIn('...LANE_POPULATION, LANE_POPULATION_EXPECTED_TEST_COUNT, ROOT_OWNERSHIP_EXPECTED_TEST_COUNT, ...ROOT_OWNERSHIP_TEST_ARGS', source)
         self.assertEqual(source.count('...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS'), 2)
 
     def test_permission_tests_fail_as_root(self):

@@ -12,8 +12,8 @@ use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_tooling::{
-    GitVaneTool, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput, ToolCallOutput, ToolCallRecord,
-    ToolDecision, ToolDecisionSource, ToolPatch, ToolResult,
+    GitVaneTool, MAX_TOOL_CALL_ELAPSED_MS, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput,
+    ToolCallOutput, ToolCallRecord, ToolDecision, ToolDecisionSource, ToolPatch, ToolResult,
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -807,7 +807,7 @@ async fn malformed_input_responses_are_audited_before_rmcp_decodes() {
 }
 
 #[tokio::test]
-async fn malformed_known_tool_authorization_failure_is_audited() {
+async fn malformed_known_tool_authorization_failure_uses_shared_elapsed_conversion() {
     let audit = FakeAudit::default();
     let channel = FakeChannel::new(
         run(),
@@ -825,6 +825,7 @@ async fn malformed_known_tool_authorization_failure_is_audited() {
     assert!(result.is_err());
     let records = audit.0.lock().await;
     assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|record| record.elapsed_ms() <= MAX_TOOL_CALL_ELAPSED_MS));
     assert_eq!(records[0].tool(), "repository_status");
     assert_eq!(records[0].decision(), ToolDecision::Attempted);
     assert_eq!(records[1].decision(), ToolDecision::AuthorizationFailed);

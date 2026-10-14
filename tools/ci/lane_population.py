@@ -24,13 +24,13 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'agent-mcp': ('agent_mcp_integration', 79),
+    'agent-mcp': ('agent_mcp_integration', 81),
     'git-engine': ('git_engine_integration', 2221),
     'agents': ('agents_integration', 333),
     'gitvane-core': ('issue_tracker_origin', 30),
     'store': ('store_integration', 1008),
     'ngg': ('ngg_integration', 623),
-    'providers': ('providers_integration', 938),
+    'providers': ('providers_integration', 937),
     'shared-errors': ('shared_errors_integration', 30),
     'shared-types': ('shared_types_integration', 442),
     'workspace-runtime': ('workspace_runtime_integration', 1121),
@@ -74,7 +74,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1142)
 EXPECTED_NAME_DIGESTS = {
-    'agent-mcp': 'ed260d647c8bf34b124c16ca412378463adaf3abfd13617e33c5731ff54b026c',
+    'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': '80d99306222a63b68d46b0ea7ac21aa81f925bf650e0554f3cad015583775572',
     'agents': '6bff52933f3060c0c0b12808ffc7e8cc0aa8a3783bb9c7ea357e1036f5c34b30',
     'ngg': '29d1e88df13a2768b2ad6fd2e898beb5779a0232eaf1e60894ee396fd91220a2',
@@ -92,7 +92,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'f4559a7b9205307af1380b46952a52c68912aea5085fa894a31c6304af07e983',
     'store': '542eccf1b9e17e03f105610018ab750b2b18047e15a42b7a9a6fb7f6cd521ac6',
-    'providers': '9b4bb792afdb0f8a65551db70460701061109c5ef18177ab86f479c873b4f37d',
+    'providers': 'fb8e02074c768f087c1fcdc848895fc97f0a575c5e2139eb1152bbd8fffd303f',
     'shared-errors': 'eaae959c0dbfc247b946fa560e749262b9862a562713f6fdb005ea8da673ac34',
     'shared-types': '618e95dfa9b22c3fb88d632d060b3820347661177171fe3c7656b07a60d8ec77',
     'workspace-runtime': '4ae988a1a1232b14328443de93557d0d93a5700f48505afb8ef133ec770feb16',

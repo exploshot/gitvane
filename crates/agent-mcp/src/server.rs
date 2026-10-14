@@ -1,3 +1,4 @@
+use crate::elapsed_milliseconds::elapsed_milliseconds;
 use crate::inbox::{BusDoorbell, doorbell_message};
 use crate::relay::{
     RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer, RelaySender,
@@ -797,8 +798,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         )]);
         let result_bytes = serde_json::to_vec(&result)
             .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
-            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+        let elapsed_ms = elapsed_milliseconds(start.elapsed().as_millis())?;
         let record = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
@@ -823,9 +823,8 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         decision: ToolDecision,
         error: &Error,
     ) -> Result<()> {
-        let elapsed_ms = u64::try_from(start.elapsed().as_millis())
-            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?
-            .min(MAX_TOOL_CALL_ELAPSED_MS);
+        let elapsed_ms =
+            elapsed_milliseconds(start.elapsed().as_millis())?.min(MAX_TOOL_CALL_ELAPSED_MS);
         let record = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
@@ -856,8 +855,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let tool = GitVaneTool::from_wire_name(name);
         let bus_tool = named_bus_tool(name);
         let outcome_sequence = self.next_sequence()?;
-        let attempt_elapsed_ms = u64::try_from(start.elapsed().as_millis())
-            .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+        let attempt_elapsed_ms = elapsed_milliseconds(start.elapsed().as_millis())?;
         let attempt = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
@@ -1000,8 +998,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let completion = (|| -> Result<(String, u64)> {
             let result_bytes = serde_json::to_vec(&result)
                 .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
-            let elapsed_ms = u64::try_from(start.elapsed().as_millis())
-                .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
+            let elapsed_ms = elapsed_milliseconds(start.elapsed().as_millis())?;
             if elapsed_ms > MAX_TOOL_CALL_ELAPSED_MS {
                 return Err(rejected(AgentToolingRejection::LimitExceeded));
             }

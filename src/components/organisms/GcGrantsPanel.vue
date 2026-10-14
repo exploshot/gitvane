@@ -1,10 +1,11 @@
 <script setup lang="ts" generic="T">
-import { onMounted, ref, shallowRef, watch } from 'vue'
+import { nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcGrantRevocationConfirmation from '@/components/molecules/GcGrantRevocationConfirmation.vue'
 import GcGrantRow from '@/components/molecules/GcGrantRow.vue'
+import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import type { IpcError } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -39,10 +40,11 @@ const props = defineProps<{
 
 const pendingRevoke = shallowRef<T | null>(null)
 const revocationPending = ref(false)
+const listingStarted = ref(false)
 const backgroundTasks = useBackgroundTasksStore()
 const messages = useMessagesStore()
 
-useBackgroundStatusTask({ kind: 'component-progress', active: () => props.loading,
+useBackgroundStatusTask({ kind: 'component-progress', active: () => listingStarted.value || props.loading,
   subject: () => props.loadingText,
   failure: () => isSchedulerSaturated(props.loadError) ? null : props.loadError?.message ?? null })
 
@@ -56,7 +58,17 @@ watch(() => props.staleIdentity, identity => {
     subject: props.loadingText, identityKey: identity }, props.staleNotice)
 })
 
-onMounted(() => props.load())
+async function loadGrants(): Promise<void> {
+  listingStarted.value = true
+  try {
+    await props.load()
+    await nextTick()
+  } finally {
+    listingStarted.value = false
+  }
+}
+
+onMounted(() => { void loadGrants() })
 
 function requestRevoke(grant: T): void {
   if (revocationPending.value) return
@@ -87,7 +99,8 @@ async function confirmRevoke(): Promise<void> {
   <section :data-ui="ui" class="flex flex-col gap-gc-16">
     <slot name="header" />
     <div v-if="loadError !== null">
-      <GcButton :data-ui="`${ui}.retry`" size="default" variant="secondary" @click="load">{{ retryText }}</GcButton>
+      <GcRepositoryUnavailableState reason="loadFailure" />
+      <GcButton :data-ui="`${ui}.retry`" size="default" variant="secondary" @click="loadGrants">{{ retryText }}</GcButton>
     </div>
     <GcEmptyState v-if="!loading && loadError === null && grants.length === 0"
       :data-ui="`${ui}.empty`" icon="folder" :line="emptyText" />

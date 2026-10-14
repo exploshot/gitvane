@@ -254,10 +254,10 @@ pub fn show_remote(
         detail: REMOTE_SHOW_STDERR_PIPE_UNAVAILABLE.to_owned(),
     })?;
     let stdout_reader = thread::spawn(move || {
-        crate::git_environment::read_capped_output(stdout, MAX_REMOTE_SHOW_OUTPUT_BYTES)
+        crate::capped_output::read_capped_output(stdout, MAX_REMOTE_SHOW_OUTPUT_BYTES)
     });
     let stderr_reader = thread::spawn(move || {
-        crate::git_environment::read_capped_output(stderr, MAX_REMOTE_SHOW_OUTPUT_BYTES)
+        crate::capped_output::read_capped_output(stderr, MAX_REMOTE_SHOW_OUTPUT_BYTES)
     });
     let started = Instant::now();
     let status = loop {

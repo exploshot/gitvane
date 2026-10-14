@@ -4,12 +4,13 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use git_engine::structural_helper::{
-    StructuralBlobs, configure_helper_executable, resolve_helper_path_for_executable,
-    resolve_structurally,
+    StructuralAttemptDecline, StructuralBlobs, StructuralResolution, configure_helper_executable,
+    resolve_helper_path_for_executable, resolve_structurally,
 };
 use shared_errors::Error;
 
 const HELPER_NAME: &str = "gitvane-structural-helper";
+const UNSUPPORTED_PATH: &str = "file.txt";
 
 #[test]
 fn sidecar_resolution_requires_an_executable_sibling() {
@@ -104,6 +105,17 @@ fn report_missing_sidecar_in_isolated_process() {
         ours: b"fn value() -> i32 { 2 }\n",
         theirs: b"fn value() -> i32 { 3 }\n",
     };
+    let unsupported = StructuralBlobs {
+        path: UNSUPPORTED_PATH,
+        base: blobs.base,
+        ours: blobs.ours,
+        theirs: blobs.theirs,
+    };
+
+    assert!(matches!(
+        resolve_structurally(&unsupported),
+        Ok(StructuralResolution::Declined(StructuralAttemptDecline::Unsupported))
+    ));
 
     assert!(matches!(
         resolve_structurally(&blobs),

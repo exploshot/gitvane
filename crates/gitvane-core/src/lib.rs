@@ -45,5 +45,6 @@ pub mod stack_provider_binding;
 pub mod stack_submission;
 pub mod stack_submission_recovery;
 pub mod stack_submission_sources;
+pub mod user_layers;
 
 pub use agent_mcp::rpc;

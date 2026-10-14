@@ -8,6 +8,7 @@ use shared_types::agent_runtime::{
     WorktreeDisposition,
 };
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+use shared_types::user_guest_layer::UserLayerAttachment;
 use store::{
     AgentRunRecord, AgentRunRepository, MIGRATIONS, MicroVmRepository, NewMicroVmRecord,
     open_migrated, sql_database_path, sql_schema,
@@ -18,6 +19,11 @@ use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
 const GUEST_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SIDECAR_DIGEST: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const EXPECTED_UNSETTLED: usize = 2;
+const DETAIL_LIMIT: u32 = 1;
+const OLD_USER_LAYER_DIGEST: &str =
+    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const NEW_USER_LAYER_DIGEST: &str =
+    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 const EXPECTED_COLUMNS: usize = 14;
 const MICROVM_MIGRATION_VERSION: &str = "00000000000063";
 const OAUTH_MIGRATION_VERSION: &str = "00000000000064";
@@ -93,6 +99,7 @@ fn record(connection: &mut SqliteConnection, seed: u8) -> NewMicroVmRecord {
         process_identity: format!("process-{seed}"),
         scratch_path: format!("/scratch/{seed}"),
         worktree_identity: format!("worktree-{seed}"),
+        user_layer: None,
     }
 }
 
@@ -118,6 +125,7 @@ fn migration_down_and_up_preserves_existing_agent_runs() {
         process_identity: "process-8".to_owned(),
         scratch_path: "/scratch/8".to_owned(),
         worktree_identity: "worktree-8".to_owned(),
+        user_layer: None,
     };
     MicroVmRepository::record_microvm_preparing(&mut connection, &new)
         .expect("record before rollback");
@@ -213,6 +221,36 @@ fn migrated_sqlite_round_trip_preserves_session_fields_and_residue() {
     assert_eq!(rows[0].worktree_identity, new.worktree_identity);
     assert_eq!(rows[0].residue, vec![residue]);
     assert!(rows[0].updated_at_ms >= rows[0].created_at_ms);
+}
+
+#[test]
+fn run_detail_preserves_the_attached_layer_after_selection_changes() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut old = record(&mut connection, 21);
+    let mut new = record(&mut connection, 22);
+    old.user_layer = Some(UserLayerAttachment {
+        name: "old-tools".to_owned(),
+        sha256: OLD_USER_LAYER_DIGEST.to_owned(),
+    });
+    new.user_layer = Some(UserLayerAttachment {
+        name: "new-tools".to_owned(),
+        sha256: NEW_USER_LAYER_DIGEST.to_owned(),
+    });
+    MicroVmRepository::record_microvm_preparing(&mut connection, &old).expect("old attachment");
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("new attachment");
+    drop(connection);
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let old_detail = runtime
+        .block_on(store.get_agent_run_detail(old.session.run_id, None, None, DETAIL_LIMIT))
+        .expect("old detail");
+    let new_detail = runtime
+        .block_on(store.get_agent_run_detail(new.session.run_id, None, None, DETAIL_LIMIT))
+        .expect("new detail");
+    assert_eq!(old_detail.user_layer, old.user_layer);
+    assert_eq!(new_detail.user_layer, new.user_layer);
 }
 
 #[test]

@@ -14,6 +14,7 @@ OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 OCI_REFERENCE = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
 SHA256_DIGEST = re.compile(rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
+NIXPKGS_REVISION = re.compile(r'[0-9a-f]{40}')
 MANIFEST_BYTES = re.compile(r'[0-9]+')
 ARTIFACT_TYPE = 'application/vnd.gitvane.agent-guest.v2'
 BASE_TYPES = {
@@ -27,7 +28,9 @@ LAYER_TYPES = {
     'manifest.json': BASE_TYPES['manifest.json'],
     'size-report.json': BASE_TYPES['size-report.json'],
 }
-ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain')
+CORE_ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain')
+BUILDER_ARTIFACT = 'nix-builder'
+ARTIFACTS = (*CORE_ARTIFACTS, BUILDER_ARTIFACT)
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
 CERTIFICATE_IDENTITY = (r'^https://github\.com/exploshot/next-git-gui/'
                         r'\.github/workflows/guest-image\.yml@refs/heads/main$')
@@ -119,10 +122,12 @@ def read_pins(source, architecture):
         if key in pins:
             raise ValueError('duplicate pins artifact')
         pins[key] = (reference, manifest_digest, int(manifest_bytes))
-    expected = {f'{arch}/{artifact}' for arch in ARCHITECTURES for artifact in ARTIFACTS}
-    if set(pins) != expected:
+    required = {f'{arch}/{artifact}' for arch in ARCHITECTURES for artifact in CORE_ARTIFACTS}
+    optional = {f'{arch}/{BUILDER_ARTIFACT}' for arch in ARCHITECTURES}
+    if not required <= set(pins) or set(pins) - required not in (set(), optional):
         raise ValueError('missing pins artifact')
-    return {artifact: pins[f'{architecture}/{artifact}'] for artifact in ARTIFACTS}
+    return {artifact: pins[f'{architecture}/{artifact}'] for artifact in ARTIFACTS
+            if f'{architecture}/{artifact}' in pins}
 
 
 def validate_oci(document, directory, expected_types):
@@ -172,10 +177,22 @@ def validate_single(artifact, directory, oci_manifest, manifest_digest, manifest
         if manifest.get('arch') != architecture or manifest.get('format') != 'squashfs':
             raise ValueError('guest architecture or format mismatch')
         layers = manifest.get('layers')
-        if not isinstance(layers, list) or len(layers) != len(ARTIFACTS) - 1:
+        if not isinstance(layers, list) or len(layers) not in (len(CORE_ARTIFACTS) - 1,
+                                                               len(ARTIFACTS) - 1):
             raise ValueError('unexpected guest layer set')
-        if {entry['name'] for entry in layers} != set(ARTIFACTS) - {'base'}:
+        layer_names = {entry['name'] for entry in layers}
+        if layer_names not in (set(CORE_ARTIFACTS) - {'base'}, set(ARTIFACTS) - {'base'}):
             raise ValueError('unexpected guest layer names')
+        if BUILDER_ARTIFACT in layer_names and manifest.get('userLayerDevice') != {
+                'name': 'user', 'device': '/dev/vdg',
+                'mountPoint': '/run/gitvane/layers/user'}:
+            raise ValueError('unexpected user layer device')
+        if BUILDER_ARTIFACT in layer_names:
+            builder = next(entry for entry in layers if entry['name'] == BUILDER_ARTIFACT)
+            revision = manifest.get('nixpkgsRevision')
+            if not isinstance(revision, str) or NIXPKGS_REVISION.fullmatch(revision) is None \
+                    or builder.get('nixpkgsRevision') != revision:
+                raise ValueError('nix-builder revision mismatch')
         if sha256_pinned(directory / 'kernel', manifest['kernelBytes']) != manifest['kernelSha256']:
             raise ValueError('kernel manifest digest mismatch')
         image = directory / 'rootfs.squashfs'
@@ -206,6 +223,8 @@ def install(pins_path, artifact):
     if artifact not in ARTIFACTS:
         raise ValueError('unsupported guest artifact')
     pins = read_pins(Path(pins_path).read_text(), architecture)
+    if artifact not in pins:
+        raise ValueError(f'{artifact} pin unavailable')
     reference, manifest_digest, manifest_bytes = pins[artifact]
     destination_root = data_directory()
     destination_root.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIRECTORY_MODE)

@@ -3720,6 +3720,7 @@ async fn live_session_keeps_fetched_layer_lease_until_stop() {
                 name: "codex".to_owned(),
                 sha256: digest.clone(),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -3752,6 +3753,7 @@ async fn live_session_keeps_fetched_layer_lease_until_stop() {
                 name: "codex".to_owned(),
                 sha256: format!("{:x}", sha2::Sha256::digest(REPLACEMENT_BYTES)),
                 bytes: REPLACEMENT_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )

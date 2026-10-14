@@ -1,6 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
+use diesel::sql_types::Text;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::microvm::ResidueKind;
@@ -9,10 +10,11 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+use shared_types::user_guest_layer::UserLayerAttachment;
 
 use crate::sql::error::{sql_err, transaction, write_transaction};
 use crate::sql::schema::{microvm_residue, microvm_sessions};
-use crate::sql::tables::MICROVM_SESSIONS_TABLE;
+use crate::sql::tables::{AGENT_RUN_USER_LAYERS_TABLE, MICROVM_SESSIONS_TABLE};
 use crate::sql::worker::SqlStore;
 
 const INSERT_OPERATION: &str = "microvm_insert";
@@ -22,6 +24,8 @@ const IDENTITY_OPERATION: &str = "microvm_identity";
 const OAUTH_REVOKE_OPERATION: &str = "microvm_oauth_revoke";
 const LIST_OPERATION: &str = "microvm_list_unsettled";
 const GET_RUN_SESSION_OPERATION: &str = "microvm_get_run_session";
+const INSERT_USER_LAYER_ATTACHMENT: &str =
+    "INSERT INTO agent_run_user_layers (session_id, name, sha256) VALUES (?, ?, ?)";
 const MAX_IDENTITY_BYTES: usize = 4096;
 const MAX_RESIDUE_ITEMS: usize = 256;
 const DIGEST_HEX_BYTES: usize = 64;
@@ -34,6 +38,7 @@ pub struct NewMicroVmRecord {
     pub process_identity: String,
     pub scratch_path: String,
     pub worktree_identity: String,
+    pub user_layer: Option<UserLayerAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,11 +250,24 @@ impl MicroVmRepository {
         record: &NewMicroVmRecord,
     ) -> Result<()> {
         let row = DbMicroVmSession::from_new(record)?;
-        diesel::insert_into(microvm_sessions::table)
-            .values(row)
-            .execute(connection)
-            .map_err(sql_err(INSERT_OPERATION, MICROVM_SESSIONS_TABLE))?;
-        Ok(())
+        if let Some(attachment) = &record.user_layer {
+            attachment.validate().map_err(|_| invalid_input())?;
+        }
+        transaction(connection, INSERT_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
+            diesel::insert_into(microvm_sessions::table)
+                .values(row)
+                .execute(connection)
+                .map_err(sql_err(INSERT_OPERATION, MICROVM_SESSIONS_TABLE))?;
+            if let Some(attachment) = &record.user_layer {
+                diesel::sql_query(INSERT_USER_LAYER_ATTACHMENT)
+                    .bind::<Text, _>(record.session.session_id.as_str())
+                    .bind::<Text, _>(&attachment.name)
+                    .bind::<Text, _>(&attachment.sha256)
+                    .execute(connection)
+                    .map_err(sql_err(INSERT_OPERATION, AGENT_RUN_USER_LAYERS_TABLE))?;
+            }
+            Ok(())
+        })
     }
 
     pub fn transition_microvm_state(

@@ -9,7 +9,7 @@ import threading
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 PORT = 1026
@@ -22,6 +22,8 @@ MODEL_ORIGINS = {
     "openai": "api.openai.com",
     "chatgpt": "chatgpt.com",
 }
+PACKAGE_HOST = "cache.nixos.org"
+PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
     "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
     "chatgpt-account-id",
@@ -323,13 +325,27 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
     def forward(self, method):
         target = urlsplit(self.path)
         parts = target.path.split("/", 3)
-        if len(parts) != 4 or parts[0] or parts[1] not in MODEL_ORIGINS \
+        package_request = len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST]
+        if package_request:
+            package_path = "/" + parts[3]
+            if method != "GET" or target.query or PACKAGE_PATH_PATTERN.fullmatch(package_path) is None \
+                    or ".." in PurePosixPath(package_path).parts:
+                self.send_error(HTTP_BAD_REQUEST)
+                return
+            upstream = f"https://{PACKAGE_HOST}{package_path}"
+            account_id = ""
+        elif len(parts) != 4 or parts[0] or parts[1] not in MODEL_ORIGINS \
                 or ACCOUNT_PATTERN.fullmatch(parts[2]) is None or not parts[3]:
             self.send_error(HTTP_BAD_REQUEST)
             return
-        if parts[1] == "chatgpt" and not parts[3].startswith("backend-api/codex/"):
+        elif parts[1] == "chatgpt" and not parts[3].startswith("backend-api/codex/"):
             self.send_error(HTTP_BAD_REQUEST)
             return
+        else:
+            upstream = f"https://{MODEL_ORIGINS[parts[1]]}/{parts[3]}"
+            if target.query:
+                upstream += f"?{target.query}"
+            account_id = parts[2]
         length = self.headers.get("content-length")
         if method == "POST" and (length is None or not length.isascii() or not length.isdecimal()):
             self.send_error(HTTP_BAD_REQUEST)
@@ -344,11 +360,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             return
         headers = [(name.lower(), value) for name, value in self.headers.items()
                    if name.lower() in FORWARDED_HEADERS]
-        upstream = f"https://{MODEL_ORIGINS[parts[1]]}/{parts[3]}"
-        if target.query:
-            upstream += f"?{target.query}"
         payload = json.dumps({
-            "account_id": parts[2],
+            "account_id": account_id,
             "url": upstream,
             "method": method,
             "body": list(body),
@@ -377,8 +390,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 self.send_header("Transfer-Encoding", HTTP_CHUNKED)
             else:
                 self.send_header("Content-Length", str(remaining))
-            content_type = "text/event-stream" if streaming or is_stream_request(body) \
-                else "application/json"
+            content_type = "application/octet-stream" if package_request else (
+                "text/event-stream" if streaming or is_stream_request(body) else "application/json")
             self.send_header("Content-Type", content_type)
             self.send_header("Connection", "close")
             self.end_headers()

@@ -3,9 +3,9 @@ use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
     advisory_corpus_pointer, agent_artifacts, agent_egress_denial_overflow, agent_egress_denials,
     agent_run_inbox_wakes, agent_run_process_identity, agent_run_provenance, agent_run_steps,
-    agent_run_unread_output, agent_run_usage, agent_runs, agent_tool_calls, bus_clock_state,
-    bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
-    bus_threads, conditional_request_validator, conflict_agent_drafts,
+    agent_run_unread_output, agent_run_usage, agent_run_user_layers, agent_runs, agent_tool_calls,
+    bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals,
+    bus_retention_cursor, bus_threads, conditional_request_validator, conflict_agent_drafts,
     dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
     durable_app_settings, durable_authorized_repositories, durable_import_completion,
     durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
@@ -1473,6 +1473,18 @@ fn every_declared_column_survives_the_applied_migrations() {
         )>(&mut connection)
         .expect("microVM session projection");
     assert!(microvm_session_rows.is_empty());
+    covered += 1;
+
+    let user_layer_rows = agent_run_user_layers::table
+        .select((
+            agent_run_user_layers::session_id,
+            agent_run_user_layers::name,
+            agent_run_user_layers::sha256,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String)>(&mut connection)
+        .expect("agent run user layers projection");
+    assert!(user_layer_rows.is_empty());
     covered += 1;
 
     let microvm_residue_rows = microvm_residue::table

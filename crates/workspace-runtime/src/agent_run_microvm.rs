@@ -5,16 +5,27 @@ use agents::microvm::preview::MicroVmPreviewLauncher;
 #[cfg(target_os = "linux")]
 use agents::microvm::session::DevicePlanRequest;
 use agents::microvm::session::{
-    GuestTransport, MicroVmRunner, MicroVmWorkerBackend, NativeGuestTransport,
-    NativeSessionBackend, ResourceLimits, SessionArtifactFiles, SessionArtifacts, SessionGateway,
-    SessionServices, SqlSessionRecords, SystemSessionClock,
+    GuestTransport, MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeGuestTransport,
+    NativeSessionBackend, ResourceLimits, SessionArtifactFiles, SessionArtifacts, SessionCapacity,
+    SessionGateway, SessionServices, SessionSpec, SqlSessionRecords, SystemSessionClock,
+};
+use agents::{
+    GuestTask, RepositoryLeaseFence, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
+    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+};
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::guest_manifest::decode_guest_manifest;
+use shared_types::microvm::SessionDescription;
 use shared_types::microvm::{GuestArchitecture, read_bounded_sha256};
+use shared_types::user_guest_layer::UserLayerBuildRequest;
+use shared_types::user_guest_layer::UserLayerBuildStage;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Read;
 #[cfg(target_os = "macos")]
@@ -27,8 +38,8 @@ use std::process::{Command, Stdio};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
-use store::SqlStore;
 use store::guest_layer_cache::GuestLayerStaging;
+use store::{AgentRunRecord, SqlStore};
 
 #[cfg(target_os = "linux")]
 use agents::microvm::{
@@ -38,16 +49,11 @@ use agents::microvm::{
     task_protocol::{GuestTaskProtocol, write_request},
 };
 #[cfg(target_os = "linux")]
-use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
-#[cfg(target_os = "linux")]
 use shared_errors::MicroVmSessionId;
 #[cfg(target_os = "linux")]
-use shared_types::{
-    agent_runtime::AgentRunId,
-    microvm::{GuestExit, SessionEvent},
-};
+use shared_types::microvm::{GuestExit, SessionEvent};
 #[cfg(target_os = "linux")]
-use std::{ffi::OsString, time::Instant};
+use std::time::Instant;
 
 const GUEST_DIRECTORY: &str = "guest-image";
 #[cfg(target_os = "linux")]
@@ -101,6 +107,24 @@ const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_RUNTIME: Duration = Duration::from_secs(3600);
+const BUILDER_FENCE: u64 = 1;
+const BUILDER_STOP_GRACE: Duration = Duration::from_secs(5);
+const BUILDER_OUTPUT_UPDATES: usize = 256;
+const BUILDER_PROGRAM: &str = "/bin/gitvane-layer-build";
+const BUILDER_NAME_FLAG: &str = "--name";
+const BUILDER_REVISION_FLAG: &str = "--nixpkgs-revision";
+const BUILDER_PACKAGES_FLAG: &str = "--packages";
+const BUILDER_FLAKE_FLAG: &str = "--flake-ref";
+const BUILDER_LAYER_FILE: &str = "layer.squashfs";
+const BUILDER_MANIFEST_FILE: &str = "manifest.json";
+const BUILDER_SUCCESS_CODE: i32 = 0;
+const BUILDER_TASK_REF_PREFIX: &str = "user-layer:";
+const BUILDER_FIRST_ATTEMPT: u64 = 0;
+const BUILDER_ACTIVE_ATTEMPT: u64 = 1;
+const BUILDER_FIRST_REVISION: u64 = 0;
+const BUILDER_CLOCK_UNAVAILABLE: &str = "builder clock unavailable";
+const BUILDER_STARTING_UNITS: u64 = 1;
+const BUILDER_BUILDING_UNITS: u64 = 2;
 #[cfg(target_os = "linux")]
 const PROBE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 #[cfg(target_os = "linux")]
@@ -207,7 +231,204 @@ pub struct MicroVmBundle {
     app_data_dir: PathBuf,
 }
 
+pub struct BuiltUserLayerOutput {
+    _root: Arc<tempfile::TempDir>,
+    pub layer: PathBuf,
+    pub manifest: PathBuf,
+    store: Arc<SqlStore>,
+    record: AgentRunRecord,
+}
+
+impl BuiltUserLayerOutput {
+    pub async fn finish(mut self, succeeded: bool) -> Result<()> {
+        let state = if succeeded { RunState::Completed } else { RunState::Failed };
+        let failure = if succeeded { None } else { Some(RunFailure::RunnerFailed) };
+        advance_builder_run(
+            self.store.as_ref(),
+            &mut self.record,
+            state,
+            RunStepKind::GuestExit,
+            failure,
+        )
+        .await
+    }
+}
+
 impl MicroVmBundle {
+    pub async fn run_user_layer_builder(
+        self,
+        store: Arc<SqlStore>,
+        gateway: Arc<dyn SessionGateway>,
+        request: &UserLayerBuildRequest,
+        revision: &str,
+        builder: GuestLayerDisk,
+        publish: crate::user_layers::UserLayerProgressPublisher,
+    ) -> Result<BuiltUserLayerOutput> {
+        request.validate()?;
+        let root = Arc::new(
+            tempfile::tempdir_in(&self.app_data_dir)
+                .map_err(|_| artifact_error(MicroVmRefusal::GuestLayerUnavailable))?,
+        );
+        let run_id = AgentRunId::generate()?;
+        let worktree_id = WorktreeId::generate()?;
+        let (checkout, worktree) =
+            git_engine::create_private_builder_worktree(root.path(), run_id, worktree_id)?;
+        let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
+        let manifest = worktree.canonical_path.join(BUILDER_MANIFEST_FILE);
+        let mut record = builder_run_record(run_id, &checkout, &worktree, &request.name)?;
+        store.insert_agent_run(record.clone()).await?;
+        advance_builder_run(
+            store.as_ref(),
+            &mut record,
+            RunState::Preparing,
+            RunStepKind::Admission,
+            None,
+        )
+        .await?;
+        record.run.worktree_id = Some(worktree.worktree_id);
+        record.run.worktree_path = Some(
+            worktree
+                .canonical_path
+                .to_str()
+                .ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?
+                .to_owned(),
+        );
+        record.worktree_admin_identity = Some(worktree.admin_identity.clone());
+        record.run.disposition = WorktreeDisposition::Active;
+        advance_builder_run(
+            store.as_ref(),
+            &mut record,
+            RunState::Preparing,
+            RunStepKind::WorktreeCreate,
+            None,
+        )
+        .await?;
+        let result = async {
+            let lease: Arc<dyn std::any::Any + Send + Sync> = root.clone();
+            let artifacts = self.artifacts.with_layers(vec![builder]).with_artifact_lease(lease);
+            let description = SessionDescription::new(
+                run_id,
+                IsolationClass::MicroVm,
+                self.architecture,
+                self.manifest_digest,
+            )?;
+            let spec = SessionSpec::new(
+                description,
+                RepositoryLeaseFence::new(BUILDER_FENCE)
+                    .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?,
+                worktree,
+                checkout,
+                artifacts,
+                SessionCapacity::new(self.scratch_root, self.limits),
+                EGRESS_REVISION,
+            )?;
+            let services = SessionServices::new(
+                Arc::new(NativeSessionBackend),
+                Arc::new(SqlSessionRecords::new(Arc::clone(&store))),
+                gateway,
+                Arc::new(NativeGuestTransport::new()),
+                Arc::new(SystemSessionClock),
+            )
+            .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
+                Arc::new(NativeGuestTransport::new())
+            }));
+            Self::run_builder_session(
+                spec,
+                services,
+                request,
+                revision,
+                &mut record,
+                store.as_ref(),
+                self.limits.runtime(),
+                Arc::clone(&publish),
+            )
+            .await
+        }
+        .await;
+        if let Err(error) = result {
+            advance_builder_run(
+                store.as_ref(),
+                &mut record,
+                RunState::Failed,
+                RunStepKind::GuestExit,
+                Some(RunFailure::RunnerFailed),
+            )
+            .await?;
+            return Err(error);
+        }
+        Ok(BuiltUserLayerOutput { _root: root, layer, manifest, store, record })
+    }
+
+    async fn run_builder_session(
+        spec: SessionSpec,
+        services: SessionServices,
+        request: &UserLayerBuildRequest,
+        revision: &str,
+        record: &mut AgentRunRecord,
+        store: &SqlStore,
+        max_runtime: Duration,
+        publish: crate::user_layers::UserLayerProgressPublisher,
+    ) -> Result<()> {
+        let profile = WorkerProcessProfile::new(
+            PathBuf::from(BUILDER_PROGRAM),
+            builder_arguments(request, revision)?,
+            Vec::new(),
+        )
+        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
+        let task = GuestTask::new(WorkerProcessLaunch {
+            profile: Arc::new(profile),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime,
+                termination_grace: BUILDER_STOP_GRACE,
+                drain_deadline: BUILDER_STOP_GRACE,
+                output_updates: BUILDER_OUTPUT_UPDATES,
+            },
+        })
+        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
+        crate::user_layers::publish_progress(
+            &publish,
+            &request.name,
+            UserLayerBuildStage::Starting,
+            BUILDER_STARTING_UNITS,
+        )?;
+        let (session, mut events) = MicroVmSession::start(spec, services).await?;
+        if let Err(error) =
+            advance_builder_run(store, record, RunState::Running, RunStepKind::RunnerStart, None)
+                .await
+        {
+            session.stop(BUILDER_STOP_GRACE).await?;
+            return Err(error);
+        }
+        let result = async {
+            crate::user_layers::publish_progress(&publish, &request.name, UserLayerBuildStage::Building, BUILDER_BUILDING_UNITS)?;
+            let run = session.run_guest_task(&task);
+            tokio::pin!(run);
+            let mut events_open = true;
+            loop {
+                tokio::select! {
+                    result = &mut run => break result,
+                    event = events.recv(), if events_open => match event {
+                        Some(shared_types::microvm::SessionEvent::Stdout { .. } | shared_types::microvm::SessionEvent::Stderr { .. }) => {
+                            crate::user_layers::publish_progress(&publish, &request.name, UserLayerBuildStage::Building, BUILDER_BUILDING_UNITS)?;
+                        }
+                        Some(_) => {}
+                        None => events_open = false,
+                    },
+                }
+            }
+        }.await;
+        let stopped = session.stop(BUILDER_STOP_GRACE).await;
+        let result = match (result, stopped) {
+            (_, Err(error)) => return Err(error),
+            (Err(error), Ok(_)) => return Err(error),
+            (Ok(result), Ok(_)) => result,
+        };
+        if result.exit_code != BUILDER_SUCCESS_CODE {
+            return Err(artifact_error(MicroVmRefusal::GuestLayerUnavailable));
+        }
+        Ok(())
+    }
     #[cfg(target_os = "linux")]
     pub fn probe_linux_guest(&self) -> Result<LinuxProbeReport> {
         let app_profile = probe_profile(std::process::id())?;
@@ -323,6 +544,27 @@ impl MicroVmBundle {
         Self::locate_with_limits(resource_dir, app_data_dir, limits)
     }
 
+    pub fn locate_for_user_layer_build(resource_dir: &Path, app_data_dir: &Path) -> Result<Self> {
+        let limits = configured_resource_limits()?;
+        #[cfg(target_os = "macos")]
+        {
+            Self::locate_with_verifier(
+                resource_dir,
+                app_data_dir,
+                limits,
+                None,
+                false,
+                verify_external_scratch,
+            )
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::locate_with_verifier(resource_dir, app_data_dir, limits, None, false, |_, _| {
+                Ok(())
+            })
+        }
+    }
+
     pub fn limits(&self) -> ResourceLimits {
         self.limits
     }
@@ -339,12 +581,20 @@ impl MicroVmBundle {
                 app_data_dir,
                 limits,
                 None,
+                true,
                 verify_external_scratch,
             )
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Self::locate_with_verifier(resource_dir, app_data_dir, limits, None, |_, _| Ok(()))
+            Self::locate_with_verifier(
+                resource_dir,
+                app_data_dir,
+                limits,
+                None,
+                true,
+                |_, _| Ok(()),
+            )
         }
     }
 
@@ -362,6 +612,7 @@ impl MicroVmBundle {
                 app_data_dir,
                 limits,
                 Some(trusted_manifest_digest),
+                true,
                 verify_external_scratch,
             )
         }
@@ -372,6 +623,7 @@ impl MicroVmBundle {
                 app_data_dir,
                 limits,
                 Some(trusted_manifest_digest),
+                true,
                 |_, _| Ok(()),
             )
         }
@@ -391,6 +643,7 @@ impl MicroVmBundle {
             app_data_dir,
             limits,
             Some(trusted_manifest_digest),
+            true,
             |_, root| verify_external_scratch_with(root, app_device, diskutil_path),
         )
     }
@@ -400,6 +653,7 @@ impl MicroVmBundle {
         app_data_dir: &Path,
         limits: ResourceLimits,
         trusted_manifest_digest: Option<&str>,
+        include_user_layer: bool,
         verify_scratch: F,
     ) -> Result<Self>
     where
@@ -493,6 +747,20 @@ impl MicroVmBundle {
                 );
             }
         }
+        let user_layer = if include_user_layer {
+            match crate::user_layers::verified_attachment(
+                app_data_dir,
+                manifest.nixpkgs_revision().map_err(artifact_error)?,
+            )? {
+                Some((user, attachment)) => {
+                    layers.push(user);
+                    Some(attachment)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
         let artifacts = SessionArtifacts::new(
             SessionArtifactFiles {
                 manifest: manifest_path,
@@ -508,6 +776,7 @@ impl MicroVmBundle {
             runtime_directory,
         )?
         .with_layers(layers)
+        .with_user_layer(user_layer)
         .with_artifact_leases(base_lease.into_iter().collect());
         artifacts.verify(architecture, &manifest_digest)?;
         let scratch_directory = scratch_directory(app_data_dir)?;
@@ -574,6 +843,124 @@ impl MicroVmBundle {
             })
         })))
     }
+}
+
+fn builder_arguments(request: &UserLayerBuildRequest, revision: &str) -> Result<Vec<OsString>> {
+    request.validate()?;
+    let mut arguments = vec![
+        OsString::from(BUILDER_NAME_FLAG),
+        OsString::from(&request.name),
+        OsString::from(BUILDER_REVISION_FLAG),
+        OsString::from(revision),
+    ];
+    if request.packages.is_empty() {
+        let reference = request
+            .flake_ref
+            .as_ref()
+            .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
+        arguments.push(OsString::from(BUILDER_FLAKE_FLAG));
+        arguments.push(OsString::from(reference));
+    } else {
+        arguments.push(OsString::from(BUILDER_PACKAGES_FLAG));
+        arguments.push(OsString::from(request.packages.join(",")));
+    }
+    Ok(arguments)
+}
+
+fn builder_run_record(
+    run_id: AgentRunId,
+    checkout: &Path,
+    worktree: &git_engine::AgentWorktreeIdentity,
+    name: &str,
+) -> Result<AgentRunRecord> {
+    let now = builder_now()?;
+    let checkout =
+        checkout.to_str().ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    Ok(AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new(run_id.to_hex())?,
+            repository_id: worktree.repository_id.clone(),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::UserLayerBuild,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(BUILDER_FIRST_ATTEMPT),
+            revision: BUILDER_FIRST_REVISION,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: now,
+            updated_at_ms: now,
+        },
+        resume_session_id: None,
+        source_worktree_path: Some(checkout.to_owned()),
+        task_ref: format!("{BUILDER_TASK_REF_PREFIX}{name}"),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    })
+}
+
+async fn advance_builder_run(
+    store: &SqlStore,
+    record: &mut AgentRunRecord,
+    state: RunState,
+    kind: RunStepKind,
+    failure: Option<RunFailure>,
+) -> Result<()> {
+    let previous_revision = record.run.revision;
+    let mut next = record.clone();
+    next.run.revision = previous_revision
+        .checked_add(1)
+        .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
+    next.run.state = state;
+    next.run.updated_at_ms = builder_now()?.max(next.run.updated_at_ms);
+    next.run.failure = failure;
+    if previous_revision == BUILDER_FIRST_REVISION && state == RunState::Preparing {
+        next.run.attempt = RunAttempt::new(BUILDER_ACTIVE_ATTEMPT);
+    }
+    if state == RunState::Running {
+        next.run.actual_isolation = Some(IsolationClass::MicroVm);
+    }
+    if matches!(state, RunState::Completed | RunState::Failed) {
+        next.run.disposition = WorktreeDisposition::CleanRemovable;
+        next.ended_at_ms = Some(next.run.updated_at_ms);
+    }
+    let sequence = next
+        .run
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
+    let step = AgentRunStep {
+        run_id: record.run.run_id,
+        sequence,
+        event_sequence: 0,
+        attempt: next.run.attempt,
+        revision: next.run.revision,
+        run_state: state,
+        kind,
+        state: if failure.is_some() { RunStepState::Failed } else { RunStepState::Succeeded },
+        started_at_ms: next.run.updated_at_ms,
+        finished_at_ms: Some(next.run.updated_at_ms),
+        failure,
+    };
+    store.transition_agent_run(record.run.run_id, previous_revision, next.clone(), step).await?;
+    *record = next;
+    Ok(())
+}
+
+fn builder_now() -> Result<i64> {
+    crate::unix_millis::now()
+        .map_err(|_| Error::Validation { reason: BUILDER_CLOCK_UNAVAILABLE.to_owned() })
 }
 
 #[cfg(target_os = "linux")]

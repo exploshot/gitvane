@@ -446,6 +446,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
             process_identity: HOST_SECRET.to_owned(),
             scratch_path: layer.scratch_path().to_str().expect("host path").to_owned(),
             worktree_identity: "fixture-worktree".to_owned(),
+            user_layer: None,
         })
         .await
         .expect("record session");

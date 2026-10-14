@@ -71,6 +71,7 @@
 #define FRAME_PARTIAL_TIMEOUT 3
 #define TASK_ROOT "/worktree"
 #define PREVIEW_ROOT "/scratch"
+#define GUEST_COMMAND_PATH "/bin:/run/gitvane/layers/user/bin"
 #define PREVIEW_MARKER "/run/gitvane/preview-initialized"
 #define PREVIEW_COPY_PROGRAM "/bin/cp"
 #define PREVIEW_CHOWN_PROGRAM "/bin/chown"
@@ -1003,8 +1004,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             _exit(126);
         }
         close(input[0]); close(standard[1]); close(error[1]);
-        if (clearenv() != 0 || setenv("HOME", task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0
-            || setenv("PATH", "/bin", 1) != 0) {
+        if (clearenv() != 0 || setenv("HOME", task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0) {
             _exit(126);
         }
         for (size_t index = 0; task->environment[index] != NULL; index++) {
@@ -1017,6 +1017,7 @@ static int execute(int channel, const struct task *task, int input_channel)
                 _exit(126);
             }
         }
+        if (setenv("PATH", GUEST_COMMAND_PATH, 1) != 0) { _exit(126); }
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
         execv(task->program, task->arguments);
         if (report_step_to(diagnostic, "exec failed") < 0) { _exit(126); }

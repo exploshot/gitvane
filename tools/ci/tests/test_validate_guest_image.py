@@ -16,7 +16,8 @@ SPEC.loader.exec_module(validator)
 KERNEL = b'kernel'
 BASE_IMAGE = b'hsqsbase'
 LAYER_IMAGE = b'hsqslayer'
-EXPECTED_LAYERS = {'codex', 'claude-code', 'rust-toolchain'}
+REVISION = 'a' * 40
+EXPECTED_LAYERS = {'codex', 'claude-code', 'rust-toolchain', 'nix-builder'}
 KERNEL_CONFIG = {
     architecture: '\n'.join(
         [f'CONFIG_{option}=y' for option in sorted(
@@ -51,12 +52,16 @@ class GuestImageValidationTests(unittest.TestCase):
                      'uncompressedBytes': len(LAYER_IMAGE), 'shippedBytes': len(LAYER_IMAGE),
                      'mountPoint': f'/run/gitvane/layers/{name}', 'device': device,
                      'format': 'squashfs', 'packages': ['/nix/store/fixture']}
+            if name == 'nix-builder':
+                layer['nixpkgsRevision'] = REVISION
             self.layers.append({key: value for key, value in layer.items() if key != 'packages'})
             (directory / 'manifest.json').write_text(json.dumps(layer))
         self.manifest = {'arch': self.architecture, 'format': 'squashfs',
+                         'nixpkgsRevision': REVISION,
                          'kernelSha256': digest(KERNEL), 'rootfsSha256': digest(BASE_IMAGE),
                          'rootfsUncompressedBytes': len(BASE_IMAGE),
                          'rootfsShippedBytes': len(BASE_IMAGE), 'layers': self.layers,
+                         'userLayerDevice': validator.USER_LAYER_DEVICE,
                          'layerDevices': [{'name': name, 'device': device,
                                            'mountPoint': f'/run/gitvane/layers/{name}'}
                                           for name, device in validator.LAYER_DEVICES.items()]}
@@ -81,8 +86,8 @@ class GuestImageValidationTests(unittest.TestCase):
         validator.validate(self.image, self.architecture)
 
     def test_accepts_exact_layer_population_on_both_architectures(self):
-        self.assertGreater(len(validator.LAYER_CEILINGS), 0)
-        self.assertEqual(set(validator.LAYER_CEILINGS), EXPECTED_LAYERS)
+        self.assertGreater(len(validator.LAYER_DEVICES), 0)
+        self.assertEqual(set(validator.LAYER_DEVICES), EXPECTED_LAYERS)
         for architecture in validator.ARCHITECTURES:
             with self.subTest(architecture=architecture):
                 self.architecture = architecture
@@ -134,6 +139,27 @@ class GuestImageValidationTests(unittest.TestCase):
         self.manifest['layerDevices'][0]['device'] = '/dev/vdz'
         with self.assertRaisesRegex(ValueError, 'device contract'):
             self.validate()
+
+    def test_rejects_user_device_contract_mismatch(self):
+        self.manifest['userLayerDevice'] = {'name': 'user', 'device': '/dev/vdz',
+                                            'mountPoint': '/run/gitvane/layers/user'}
+        with self.assertRaisesRegex(ValueError, 'user layer device contract'):
+            self.validate()
+
+    def test_rejects_builder_revision_mismatch(self):
+        self.manifest['nixpkgsRevision'] = 'b' * len(REVISION)
+        with self.assertRaisesRegex(ValueError, 'nix-builder revision mismatch'):
+            self.validate()
+
+    def test_builder_has_no_speculative_size_ceiling(self):
+        self.assertGreater(len(validator.LAYER_DEVICES), 0)
+        self.assertIn('nix-builder', validator.UNBOUNDED_LAYERS)
+        self.layers[-1]['uncompressedBytes'] = validator.RUST_TOOLCHAIN_UNCOMPRESSED_BYTES_CEILING + 1
+        builder_manifest = self.image / 'layers/nix-builder/manifest.json'
+        builder = json.loads(builder_manifest.read_text())
+        builder['uncompressedBytes'] = self.layers[-1]['uncompressedBytes']
+        builder_manifest.write_text(json.dumps(builder))
+        self.validate()
 
     def test_rejects_missing_required_kernel_option(self):
         self.write_reports()

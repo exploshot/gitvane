@@ -43,7 +43,9 @@ fn role(kind: RunKind) -> Result<AgentRole> {
         RunKind::Author => Ok(AgentRole::Author),
         RunKind::Reviewer => Ok(AgentRole::Reviewer),
         RunKind::Conflict => Ok(AgentRole::Conflict),
-        RunKind::LocalTask => Err(rejected(AgentToolingRejection::Denied)),
+        RunKind::LocalTask | RunKind::UserLayerBuild => {
+            Err(rejected(AgentToolingRejection::Denied))
+        }
     }
 }
 

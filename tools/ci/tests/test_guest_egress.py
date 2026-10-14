@@ -574,6 +574,70 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertEqual(bytes(forwarded[0]['body']), body)
                 self.assertIn(['x-api-key', 'guest-token'], forwarded[0]['headers'])
 
+    def test_package_cache_route_forwards_only_pinned_host_get(self):
+        forwarded = []
+        body = b'cache-object'
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, len(body)) + body)
+
+                host = threading.Thread(target=answer)
+                http_worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                http_worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('GET', '/package/cache.nixos.org/nar/abc.nar.xz',
+                                       headers={'Accept': 'application/x-nix-nar'})
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        self.assertEqual(response.getheader('content-type'), 'application/octet-stream')
+                        self.assertEqual(response.read(), body)
+                        client.close()
+                finally:
+                    server.shutdown()
+                    http_worker.join(1)
+                    host.join(1)
+                self.assertGreater(len(forwarded), 0)
+                self.assertEqual(forwarded[0]['account_id'], '')
+                self.assertEqual(forwarded[0]['method'], 'GET')
+                self.assertEqual(forwarded[0]['url'], 'https://cache.nixos.org/nar/abc.nar.xz')
+                self.assertIn(['accept', 'application/x-nix-nar'], forwarded[0]['headers'])
+
+    def test_package_cache_route_rejects_invalid_paths_and_post(self):
+        cases = (('GET', '/package/cache.nixos.org/../secrets'),
+                 ('GET', '/package/cache.nixos.org/%2e%2e/secrets'),
+                 ('GET', '/package/other.example/nar/object'),
+                 ('POST', '/package/cache.nixos.org/nar/object'))
+        self.assertGreater(len(cases), 0)
+        with module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                for method, path in cases:
+                    with self.subTest(method=method, path=path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request(method, path)
+                        response = client.getresponse()
+                        self.assertEqual(response.status, module.HTTP_BAD_REQUEST)
+                        response.read()
+                        client.close()
+            finally:
+                server.shutdown()
+                worker.join(1)
+
     def test_model_http_bridge_delivers_sse_before_host_finishes(self):
         account = '11111111-1111-1111-1111-111111111111'
         first = b'data: one\n\n'

@@ -146,7 +146,7 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
     "Allow model pool history retention changes for this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
-const LAYER_ABOUT: &str = "Inspect, fetch and prune guest layers";
+const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const INSIGHTS_ABOUT: &str = "Inspect repository insights";

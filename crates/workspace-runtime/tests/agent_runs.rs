@@ -8256,6 +8256,7 @@ async fn restart_retires_terminal_microvm_recovery_record() {
             process_identity: RECOVERED_PROCESS_IDENTITY.to_owned(),
             scratch_path: fixture._scratch.path().to_str().expect("scratch path").to_owned(),
             worktree_identity: RECOVERED_WORKTREE_IDENTITY.to_owned(),
+            user_layer: None,
         })
         .await
         .expect("record microVM");

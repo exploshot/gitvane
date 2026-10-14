@@ -16,9 +16,9 @@ EXPECTED_MODULES = {
     'crates/store': ('store', 117),
     'src-tauri': ('ngg', 91),
     'crates/providers': ('providers', 56),
-    'crates/shared-types': ('shared-types', 63),
+    'crates/shared-types': ('shared-types', 64),
     'crates/workspace-runtime': ('workspace-runtime', 84),
-    'crates/cli': ('cli', 79),
+    'crates/cli': ('cli', 80),
 }
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500

@@ -9,6 +9,7 @@ import { AGENT_NETWORK_OPTIONS, NUMERIC_SETTING_COPY, SANDBOX_FALLBACK_REASONS, 
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import GcSettingsUserLayers from '@/components/organisms/GcSettingsUserLayers.vue'
 
 const settings = useSettingsStore()
 const toasts = useToastStore()
@@ -61,4 +62,5 @@ function invalid(): void {
       :unit="field.unit" :disabled="!ready || (settings.agentStatus?.effectiveBackend !== 'microVm' && field.key !== 'runtimeSeconds')"
       @change="settings.setSandboxLimit(field.key, $event)" @invalid="invalid" />
   </GcSettingsGroup>
+  <GcSettingsUserLayers />
 </template>

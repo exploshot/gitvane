@@ -17,6 +17,7 @@ fn growing_source_is_rejected_before_install() {
         name: "codex".to_owned(),
         sha256: digest,
         bytes: PINNED.len() as u64,
+        nixpkgs_revision: None,
     };
     let object = cache.install(layer.clone(), &source).expect("initial install");
     fs::OpenOptions::new()

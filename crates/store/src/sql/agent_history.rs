@@ -9,7 +9,7 @@ use std::{
 };
 
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
+use diesel::sql_types::{BigInt, Nullable, Text};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::agent_history::{
@@ -20,6 +20,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, RunState, RunStepKind, WorktreeDisposition,
 };
 use shared_types::microvm::{EgressDenyReason, EgressHost};
+use shared_types::user_guest_layer::UserLayerAttachment;
 
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepository};
@@ -29,6 +30,7 @@ use crate::sql::schema::{
     agent_artifacts, agent_egress_denial_overflow, agent_egress_denials, agent_runs,
     bus_principals, microvm_sessions,
 };
+use crate::sql::tables::AGENT_RUN_USER_LAYERS_TABLE;
 use crate::sql::worker::SqlStore;
 
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -52,6 +54,15 @@ const TERMINAL_FAILED: &str = "failed";
 const TERMINAL_CANCELLED: &str = "cancelled";
 const MICROVM_STOPPED: &str = "stopped";
 const MICROVM_FAILED: &str = "failed";
+const RUN_USER_LAYER: &str = "SELECT u.name, u.sha256 FROM microvm_sessions s LEFT JOIN agent_run_user_layers u ON u.session_id = s.session_id WHERE s.run_id = ? ORDER BY s.rowid DESC LIMIT 1";
+
+#[derive(QueryableByName)]
+struct RunUserLayerRow {
+    #[diesel(sql_type = Nullable<Text>)]
+    name: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    sha256: Option<String>,
+}
 
 pub struct AgentEgressDenialRecordInput {
     pub host: String,
@@ -430,9 +441,24 @@ impl SqlStore {
                 .first(connection)
                 .optional()
                 .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+            let attached: Option<RunUserLayerRow> = diesel::sql_query(RUN_USER_LAYER)
+                .bind::<Text, _>(run_id.to_hex())
+                .get_result(connection)
+                .optional()
+                .map_err(sql_err(HISTORY_OPERATION, AGENT_RUN_USER_LAYERS_TABLE))?;
+            let user_layer = match attached {
+                Some(RunUserLayerRow { name: Some(name), sha256: Some(sha256) }) => {
+                    let attachment = UserLayerAttachment { name, sha256 };
+                    attachment.validate().map_err(|_| unavailable())?;
+                    Some(attachment)
+                }
+                Some(RunUserLayerRow { name: None, sha256: None }) | None => None,
+                _ => return Err(unavailable()),
+            };
             Ok(AgentRunDetail {
                 worktree_availability: worktree_availability(&run),
                 run,
+                user_layer,
                 steps,
                 artifacts: rows.into_iter().map(to_artifact).collect::<Result<Vec<_>>>()?,
                 next_step_sequence,

@@ -24,6 +24,7 @@ use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmState, SessionDescription,
     SessionEvent, TeardownReport, TeardownResidue, read_bounded_sha256,
 };
+use shared_types::user_guest_layer::UserLayerAttachment;
 use store::{MicroVmRecord, NewMicroVmRecord, SqlStore};
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -759,6 +760,10 @@ impl ResourceLimits {
         self.scratch_bytes
     }
 
+    pub fn runtime(&self) -> Duration {
+        self.runtime
+    }
+
     pub fn new(
         vcpus: u8,
         memory_bytes: u64,
@@ -793,8 +798,11 @@ pub struct SessionArtifacts {
     sidecar_digest: Option<String>,
     runtime_directory: PathBuf,
     layers: Vec<GuestLayerDisk>,
+    user_layer: Option<UserLayerAttachment>,
     _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
+
+const USER_LAYER_DISK_NAME: &str = "user";
 
 pub struct SessionArtifactFiles {
     pub manifest: PathBuf,
@@ -818,8 +826,14 @@ pub struct DevicePlanRequest<'a> {
 }
 
 impl SessionArtifacts {
+    pub fn with_user_layer(mut self, user_layer: Option<UserLayerAttachment>) -> Self {
+        self.user_layer = user_layer;
+        self
+    }
+
     pub fn with_layers(mut self, layers: Vec<GuestLayerDisk>) -> Self {
         self.layers = layers;
+        self.user_layer = None;
         self
     }
 
@@ -828,6 +842,11 @@ impl SessionArtifacts {
         leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
     ) -> Self {
         self._artifact_leases = leases;
+        self
+    }
+
+    pub fn with_artifact_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        self._artifact_leases.push(lease);
         self
     }
 
@@ -937,6 +956,7 @@ impl SessionArtifacts {
             sidecar_digest,
             runtime_directory,
             layers: Vec::new(),
+            user_layer: None,
             _artifact_leases: Vec::new(),
         })
     }
@@ -946,6 +966,19 @@ impl SessionArtifacts {
         architecture: shared_types::microvm::GuestArchitecture,
         manifest_digest: &str,
     ) -> Result<()> {
+        if let Some(attachment) = &self.user_layer {
+            attachment
+                .validate()
+                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
+            let disk =
+                self.layers.iter().find(|layer| layer.name == USER_LAYER_DISK_NAME).ok_or_else(
+                    || refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest),
+                )?;
+            let digest = disk.sha256.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            if digest != attachment.sha256 {
+                return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+            }
+        }
         verify_session_artifacts(self, architecture, manifest_digest)
     }
 }
@@ -1630,6 +1663,7 @@ impl MicroVmSession {
             process_identity: format!("{RECORD_IDENTITY_PREFIX}{}", spec.description.session_id),
             scratch_path,
             worktree_identity: spec.worktree.admin_identity.clone(),
+            user_layer: spec.artifacts.user_layer.clone(),
         };
         if let Err(error) = guard.persist(services.records.preparing(record)).await {
             return guard.abort(error).await;

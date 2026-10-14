@@ -28,7 +28,9 @@ use git_engine::{
     inspect_agent_worktree_pinned, list_worktrees, validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
-use shared_errors::{AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, Result};
+use shared_errors::{
+    AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, Result,
+};
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::{
@@ -1892,7 +1894,7 @@ impl RunServices {
             RunKind::Author => AgentRole::Author,
             RunKind::Reviewer => AgentRole::Reviewer,
             RunKind::Conflict => AgentRole::Conflict,
-            RunKind::LocalTask => return Ok(false),
+            RunKind::LocalTask | RunKind::UserLayerBuild => return Ok(false),
         });
         Ok(!approvals.iter().any(|tool| template.tools().contains(tool)))
     }
@@ -2668,11 +2670,19 @@ impl RunServices {
                         }
                         Err(error) => {
                             eprintln!("agent run session unavailable: {error}");
+                            let failure = if matches!(
+                                error,
+                                Error::MicroVmRefused {
+                                    reason: MicroVmRefusal::UserLayerBaseIncompatible,
+                                    ..
+                                }
+                            ) {
+                                RunFailure::UserLayerBaseIncompatible
+                            } else {
+                                RunFailure::SessionUnavailable
+                            };
                             match services
-                                .terminal_transition(
-                                    &current,
-                                    RunTransition::Failed(RunFailure::SessionUnavailable),
-                                )
+                                .terminal_transition(&current, RunTransition::Failed(failure))
                                 .await
                             {
                                 Ok(_) => store.get_agent_run(run_id).await,
@@ -2792,6 +2802,10 @@ impl RunServices {
                     Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
                         RunTransition::Failed(RunFailure::WorktreeChanged)
                     }
+                    Error::MicroVmRefused {
+                        reason: MicroVmRefusal::UserLayerBaseIncompatible,
+                        ..
+                    } => RunTransition::Failed(RunFailure::UserLayerBaseIncompatible),
                     _ => RunTransition::Failed(RunFailure::RunnerLost),
                 };
                 if current.run.state == RunState::Preparing {
@@ -2823,7 +2837,7 @@ impl RunServices {
             return Ok(None);
         }
         let role = match run_kind {
-            RunKind::LocalTask => {
+            RunKind::LocalTask | RunKind::UserLayerBuild => {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::Denied });
             }
             RunKind::Author => AgentRole::Author,

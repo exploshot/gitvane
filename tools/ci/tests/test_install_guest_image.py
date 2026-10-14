@@ -21,6 +21,7 @@ COMMITTED_PINS = MODULE_PATH.parents[2] / 'crates' / 'workspace-runtime' / 'src'
 IMAGE = b'hsqsimage'
 KERNEL = b'kernel'
 DIGEST = 'a' * installer.SHA256_HEX_LENGTH
+REVISION = 'a' * 40
 REFERENCE = f'{installer.OCI_REPOSITORY}@sha256:{DIGEST}'
 
 
@@ -44,6 +45,8 @@ class GuestImageInstallValidationTests(unittest.TestCase):
             directory.mkdir(parents=True)
             layer = {'name': artifact, 'sha256': digest(IMAGE), 'shippedBytes': len(IMAGE),
                      'packages': ['/nix/store/fixture']}
+            if artifact == installer.BUILDER_ARTIFACT:
+                layer['nixpkgsRevision'] = REVISION
             layers.append({key: value for key, value in layer.items() if key != 'packages'})
             (directory / 'layer.squashfs').write_bytes(IMAGE)
             (directory / 'manifest.json').write_text(json.dumps(layer))
@@ -53,9 +56,12 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         (self.base / 'kernel').write_bytes(KERNEL)
         (self.base / 'rootfs.squashfs').write_bytes(IMAGE)
         self.base_manifest = {'arch': self.architecture, 'format': 'squashfs',
+                              'nixpkgsRevision': REVISION,
                               'kernelSha256': digest(KERNEL), 'kernelBytes': len(KERNEL),
                               'rootfsSha256': digest(IMAGE),
-                              'rootfsShippedBytes': len(IMAGE), 'layers': layers}
+                              'rootfsShippedBytes': len(IMAGE), 'layers': layers,
+                              'userLayerDevice': {'name': 'user', 'device': '/dev/vdg',
+                                                  'mountPoint': '/run/gitvane/layers/user'}}
         (self.base / 'manifest.json').write_text(json.dumps(self.base_manifest))
         (self.base / 'size-report.json').write_text('{}')
         self.refresh_base()
@@ -143,6 +149,13 @@ class GuestImageInstallValidationTests(unittest.TestCase):
                                           (self.base / 'manifest.json').stat().st_size,
                                           'aarch64-linux')
 
+    def test_refuses_builder_revision_mismatch(self):
+        self.base_manifest['nixpkgsRevision'] = 'b' * len(REVISION)
+        (self.base / 'manifest.json').write_text(json.dumps(self.base_manifest))
+        self.refresh_base()
+        with self.assertRaisesRegex(ValueError, 'nix-builder revision mismatch'):
+            self.validate()
+
     def test_pins_require_complete_layer_set(self):
         valid = ''.join(f'{arch}/{artifact}={REFERENCE} {DIGEST} {len(KERNEL)}\n'
                         for arch in installer.ARCHITECTURES for artifact in installer.ARTIFACTS)
@@ -182,10 +195,17 @@ class GuestImageInstallValidationTests(unittest.TestCase):
 
     def test_reads_all_committed_pins(self):
         committed = COMMITTED_PINS.read_text()
-        expected = len(installer.ARCHITECTURES) * len(installer.ARTIFACTS)
+        expected = len(installer.ARCHITECTURES) * len(installer.CORE_ARTIFACTS)
         self.assertEqual(len(committed.splitlines()), expected)
         parsed = {arch: installer.read_pins(committed, arch) for arch in installer.ARCHITECTURES}
         self.assertEqual(sum(map(len, parsed.values())), expected)
+        self.assertGreater(expected, 0)
+
+    def test_legacy_pins_leave_builder_unavailable(self):
+        committed = COMMITTED_PINS.read_text()
+        self.assertGreater(len(committed.splitlines()), 0)
+        parsed = installer.read_pins(committed, self.architecture)
+        self.assertNotIn(installer.BUILDER_ARTIFACT, parsed)
 
     def test_default_pins_path_is_script_relative(self):
         with mock.patch.object(installer, 'install') as install:

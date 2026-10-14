@@ -132,6 +132,13 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
                     :tone="selectedRun.state === 'failed' || selectedRun.state === 'recoveryBlocked' ? 'danger' : selectedRun.state === 'completed' ? 'success' : selectedRun.state === 'running' || selectedRun.state === 'waitingForAccount' || selectedRun.state === 'queued' ? 'warning' : 'accent'"
                     :label="AGENT_RUN_COPY.groups[agentRunGroup(selectedRun.state)]" />
                 </div>
+                <p v-if="detail?.userLayer" class="text-tx3" data-ui="agent-workspace.user-layer-disclaimer">
+                  {{ AGENT_WORKBENCH_COPY.userLayerAttached(detail.userLayer.name, detail.userLayer.sha256) }}
+                  {{ AGENT_WORKBENCH_COPY.userLayerDisclaimer }}
+                </p>
+                <p v-if="selectedRun?.failure === 'userLayerBaseIncompatible'" class="text-tx3" data-ui="agent-workspace.user-layer-incompatible">
+                  {{ AGENT_WORKBENCH_COPY.userLayerIncompatible }}
+                </p>
                 <div
                   v-if="selectedRun"
                   class="agents-facts"

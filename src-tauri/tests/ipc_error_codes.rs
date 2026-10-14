@@ -7,6 +7,31 @@ use shared_errors::{
     SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
 
+#[test]
+fn missing_builder_pin_maps_to_typed_ipc_unavailable() {
+    let architecture = workspace_runtime::guest_layers::host_architecture().expect("host");
+    let failure = workspace_runtime::guest_layers::pinned_artifact(
+        architecture,
+        workspace_runtime::user_layers::NIX_BUILDER_LAYER_NAME,
+    )
+    .err()
+    .expect("builder pin is absent");
+    let ipc = IpcError::from(failure);
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmGuestLayerUnavailable);
+}
+
+#[test]
+fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
+    let failure = Error::MicroVmRefused {
+        stage: shared_errors::MicroVmStage::Artifact,
+        reason: shared_errors::MicroVmRefusal::UserLayerBaseIncompatible,
+    };
+    assert_eq!(failure.code(), "microvm_user_layer_base_incompatible");
+    assert_eq!(failure.class(), shared_errors::ErrorClass::Conflict);
+    let ipc = IpcError::from(failure);
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmUserLayerBaseIncompatible);
+}
+
 const FILTERED_PATH_COUNT: usize = 1;
 const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 27;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 5;

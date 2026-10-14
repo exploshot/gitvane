@@ -168,5 +168,6 @@ describe('GcRepositoryGrantsPanel', () => {
     expect(error.exists()).toBe(false)
     expect(wrapper.text()).not.toContain(IPC_ERROR.message)
     expect(useMessagesStore().items.at(-1)?.text).toBe(IPC_ERROR.message)
+    expect(useMessagesStore().items.at(-1)?.source).toBe(REPOSITORY_GRANTS_COPY.revoke)
   })
 })

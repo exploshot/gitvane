@@ -2,6 +2,7 @@ use crate::inbox::{BusDoorbell, doorbell_message};
 use crate::relay::{
     RelayAuthenticator, RelayChannel, RelayReader, RelayResponseBuffer, RelaySender,
 };
+use crate::rpc::success as json_rpc_success;
 use agents::RepositoryLeaseFence;
 use agents::microvm::session::McpHostChannel;
 use rmcp::model::{
@@ -646,8 +647,11 @@ async fn send_rejection<C: RelayChannel>(
     id: Value,
     result: CallToolResult,
 ) -> Result<()> {
-    let response = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
-        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+    let response = serde_json::to_vec(
+        &json_rpc_success(id, result)
+            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?,
+    )
+    .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
     sender.send(&response).await
 }
 
@@ -1041,9 +1045,12 @@ fn valid_tool_name(name: &str) -> bool {
 }
 
 fn serialized_response_len(result: &CallToolResult, id: &rmcp::model::RequestId) -> Result<usize> {
-    serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result}))
-        .map(|bytes| bytes.len())
-        .map_err(|_| rejected(AgentToolingRejection::RejectedResult))
+    serde_json::to_vec(
+        &json_rpc_success(id, result)
+            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?,
+    )
+    .map(|bytes| bytes.len())
+    .map_err(|_| rejected(AgentToolingRejection::RejectedResult))
 }
 
 impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'static> ServerHandler

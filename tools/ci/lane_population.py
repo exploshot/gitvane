@@ -24,7 +24,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'agent-mcp': ('agent_mcp_integration', 78),
+    'agent-mcp': ('agent_mcp_integration', 79),
     'git-engine': ('git_engine_integration', 2221),
     'agents': ('agents_integration', 333),
     'gitvane-core': ('issue_tracker_origin', 30),
@@ -74,7 +74,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1142)
 EXPECTED_NAME_DIGESTS = {
-    'agent-mcp': '04cb03f640354b647c05e7c99ffe85d04d3637879b571a6a305dcdf6ca45859b',
+    'agent-mcp': 'ed260d647c8bf34b124c16ca412378463adaf3abfd13617e33c5731ff54b026c',
     'git-engine': '80d99306222a63b68d46b0ea7ac21aa81f925bf650e0554f3cad015583775572',
     'agents': '6bff52933f3060c0c0b12808ffc7e8cc0aa8a3783bb9c7ea357e1036f5c34b30',
     'ngg': '29d1e88df13a2768b2ad6fd2e898beb5779a0232eaf1e60894ee396fd91220a2',

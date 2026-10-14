@@ -7,35 +7,25 @@ pub use mutation::{
     subtree_source,
 };
 
-use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
-
 use git2::{ErrorCode, Oid, Sort};
 use shared_errors::Error;
 use shared_types::{SubtreeEntry, SubtreeListing};
+use std::collections::BTreeMap;
 
 use crate::repository::{git_err, open_repository};
+use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
 use crate::subtrees::trailers::parse_subtree_trailers;
 
 const SUBTREE_DISCOVERY_OPERATION: &str = "list_subtrees";
 // see NGG-193: bounds history walk cost on large repositories.
 const MAX_SUBTREE_WALK_COMMITS: usize = 5_000;
-const OPERATION_TIME_BUDGET: Duration = Duration::from_secs(10);
 const SCAN_TIMEOUT_REASON: &str = "subtree scan exceeded its time budget";
 
 pub fn list_subtrees<F>(repo_path: &str, checkpoint: F) -> Result<SubtreeListing, Error>
 where
     F: Fn() -> Result<(), Error>,
 {
-    let supplied = checkpoint;
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    let bounded = || {
-        supplied()?;
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    };
+    let bounded = with_deadline(&checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
 

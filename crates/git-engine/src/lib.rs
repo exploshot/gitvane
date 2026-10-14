@@ -64,6 +64,7 @@ mod reset;
 mod revert;
 mod review_diff;
 mod revision;
+mod scan_checkpoint;
 mod signing;
 mod stack_push;
 mod stack_submission;

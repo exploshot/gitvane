@@ -230,6 +230,8 @@ mod review_diff_scale;
 mod revision;
 #[path = "../revision_tree_listing.rs"]
 mod revision_tree_listing;
+#[path = "../scan_checkpoint.rs"]
+mod scan_checkpoint;
 #[path = "../script_fixture.rs"]
 mod script_fixture;
 #[path = "../seed_header_snapshot.rs"]

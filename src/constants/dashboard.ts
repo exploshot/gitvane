@@ -61,6 +61,7 @@ export const WORKSPACE_COPY = {
 } as const
 
 export const DASHBOARD_SUMMARY_CONCURRENCY = 2
+export const DASHBOARD_CARD_ROW_LIMIT = 3
 export const DASHBOARD_CHECKED_TIME_FORMAT = { hour: 'numeric', minute: '2-digit' } as const
 
 export const DASHBOARD_ATTENTION_COPY = {
@@ -77,6 +78,7 @@ export const DASHBOARD_ATTENTION_COPY = {
   showIncomplete: 'Open repository status',
   statusFilter: 'Repository status',
   clearStatusFilter: 'Show all repositories',
+  showAll: (count: number) => `Show all (${count})`,
   statusFilterClear: 'No repositories to show.',
   pending: 'Opening…',
   openFailed: 'The repository could not be opened. Try opening it from the repository list.',

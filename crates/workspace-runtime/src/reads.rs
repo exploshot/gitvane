@@ -498,7 +498,7 @@ impl ReadOperation {
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
             Self::Diff { .. } => GitOperationKind::BackgroundRead,
             Self::WorktreeWipDiff { .. } => GitOperationKind::BackgroundRead,
-            Self::DiffFiles { .. } => GitOperationKind::Read,
+            Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::DiffPath { .. } => GitOperationKind::Read,

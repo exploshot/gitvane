@@ -298,11 +298,12 @@ where
     F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
 {
     require_read_kind(kind)?;
-    let admission_kind = if kind == GitOperationKind::BackgroundRead {
-        GitOperationKind::BackgroundRead
-    } else {
-        GitOperationKind::Read
-    };
+    let admission_kind =
+        if matches!(kind, GitOperationKind::BackgroundRead | GitOperationKind::DiffFiles) {
+            kind
+        } else {
+            GitOperationKind::Read
+        };
     let AdmissionIdentity { common, admission, .. } =
         identity_on(scheduler()?, repo_path, admission_kind).await?;
     let job = match job {
@@ -334,7 +335,7 @@ where
     require_read_kind(kind)?;
     let admission_kind = match kind {
         GitOperationKind::IndexedRead => GitOperationKind::IndexedRead,
-        GitOperationKind::BackgroundRead => GitOperationKind::BackgroundRead,
+        GitOperationKind::BackgroundRead | GitOperationKind::DiffFiles => kind,
         _ => GitOperationKind::Read,
     };
     let AdmissionIdentity { common: identity, admission, .. } =
@@ -821,7 +822,8 @@ fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
         | GitOperationKind::Refresh
         | GitOperationKind::HeavyRead
         | GitOperationKind::InitialGraph
-        | GitOperationKind::BackgroundRead => Ok(()),
+        | GitOperationKind::BackgroundRead
+        | GitOperationKind::DiffFiles => Ok(()),
         GitOperationKind::Mutation
         | GitOperationKind::TransportMutation
         | GitOperationKind::BackgroundTransportMutation => {

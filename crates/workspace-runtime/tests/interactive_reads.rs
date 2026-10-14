@@ -341,10 +341,6 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     }).await.unwrap();
     let queued_diff_operations = [
         (
-            JobId { query_key: DIFF_FILES_QUERY_KEY.to_owned(), sequence: 1 },
-            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
-        ),
-        (
             JobId { query_key: DIFF_STATS_QUERY_KEY.to_owned(), sequence: 1 },
             ReadOperation::DiffStats {
                 target: DiffTarget::WorkdirToIndex,
@@ -375,6 +371,24 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         .await
         .unwrap();
     }
+    let listing_job = JobId { query_key: DIFF_FILES_QUERY_KEY.to_owned(), sequence: 1 };
+    let listing = tokio::time::timeout(
+        READ_DEADLINE,
+        read_with_job(
+            Arc::clone(&scope),
+            &scheduler,
+            path.clone(),
+            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+            listing_job.clone(),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(listing, ReadResult::DiffFiles(files) if files.len() >= MIN_DIFF_FILES));
+    let listing_progress = scheduler.poll(&listing_job).unwrap();
+    assert_eq!(listing_progress.phase, JobPhase::Succeeded);
+    assert!(listing_progress.completed_units as usize >= MIN_DIFF_FILES);
+    assert_eq!(listing_progress.total_units, Some(listing_progress.completed_units));
     let timed = [
         ReadOperation::Status {},
         ReadOperation::DiffFile {
@@ -446,19 +460,12 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     assert_eq!(progress.phase, JobPhase::Succeeded);
     assert_eq!(progress.completed_units as usize, full_files.len());
     assert_eq!(progress.total_units, Some(progress.completed_units));
-    let listing = queued_diff_reads.remove(0).await.unwrap();
-    assert!(matches!(listing, ReadResult::DiffFiles(files) if files.len() >= MIN_DIFF_FILES));
     assert!(matches!(queued_diff_reads.remove(0).await.unwrap(), ReadResult::DiffStats(_)));
     let wip_files = match queued_diff_reads.remove(0).await.unwrap() {
         ReadResult::Diff(files) => files,
         _ => panic!("expected WIP diff"),
     };
     assert!(wip_files.len() >= MIN_DIFF_FILES);
-    let listing_progress =
-        scheduler.poll(&JobId { query_key: DIFF_FILES_QUERY_KEY.to_owned(), sequence: 1 }).unwrap();
-    assert_eq!(listing_progress.phase, JobPhase::Succeeded);
-    assert!(listing_progress.completed_units as usize >= MIN_DIFF_FILES);
-    assert_eq!(listing_progress.total_units, Some(listing_progress.completed_units));
     let wip_progress = scheduler
         .poll(&JobId { query_key: WORKTREE_WIP_QUERY_KEY.to_owned(), sequence: 1 })
         .unwrap();

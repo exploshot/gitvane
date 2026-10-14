@@ -1886,13 +1886,11 @@ pub fn backfill_review_analysis_file_index(connection: &mut SqliteConnection) ->
             Ok(()) => {}
             Err(Error::Validation { .. }) => {
                 transaction(connection, BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
-                    diesel::delete(
-                        review_analysis::table.filter(review_analysis::id.eq(&pending.id)),
-                    )
-                    .execute(connection)
-                    .map_err(|error| {
-                        map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
-                    })?;
+                    diesel::delete(review_analysis::table.filter(review_analysis::id.eq(&pending)))
+                        .execute(connection)
+                        .map_err(|error| {
+                            map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+                        })?;
                     Ok(())
                 })?;
             }

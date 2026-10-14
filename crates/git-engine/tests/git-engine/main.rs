@@ -1,20 +1,3 @@
-mod repository {
-    use shared_errors::Error;
-    use std::{path::PathBuf, process::Command};
-
-    pub(crate) fn subprocess_git_directory(
-        repository: &git2::Repository,
-    ) -> Result<PathBuf, Error> {
-        Ok(repository.path().to_path_buf())
-    }
-
-    pub(crate) fn apply_subprocess_repository_selection(_: &mut Command) {}
-
-    pub(crate) fn git_err(operation: &'static str, error: git2::Error) -> Error {
-        Error::Git { operation, detail: error.to_string() }
-    }
-}
-
 #[path = "../admitted_reopen_structure.rs"]
 mod admitted_reopen_structure;
 #[path = "../agent_snapshot.rs"]

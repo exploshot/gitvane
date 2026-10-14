@@ -275,14 +275,12 @@ fn cloud_v3_issue_parses_adf_fields_and_comment() {
     let details = preview.details.expect("details");
     assert_eq!(details.description.as_deref(), Some("Implement **Cloud** issue support\\."));
     assert_eq!(details.comments.expect("comments")[0].body, "Reviewed");
-    assert_eq!(details.custom_fields.expect("fields")[0].values, vec!["Review ready"]);
     assert_eq!(details.linked_issues.expect("relations")[0].id, "PROJ-124");
 }
 
 #[tokio::test]
 async fn issue_preview_retains_bounded_comments_when_total_exceeds_cap() {
     let mut issue = fixture_issue();
-    issue["fields"].as_object_mut().expect("issue fields").remove("customfield_10001");
     issue["fields"]["comment"]["total"] = json!(PARTIAL_COMMENT_TOTAL);
     let template = issue["fields"]["comment"]["comments"][0].clone();
     let comments: Vec<Value> = (0..PARTIAL_COMMENT_CAP)
@@ -319,88 +317,6 @@ async fn issue_preview_retains_bounded_comments_when_total_exceeds_cap() {
             "GET /rest/api/3/issue/PROJ-123/comment?startAt={offset}&maxResults={PARTIAL_COMMENT_PAGE_SIZE} "
         )));
     }
-}
-
-#[test]
-fn valid_custom_field_shapes_keep_issue_preview_available() {
-    let fields = [
-        (json!(true), vec!["true"]),
-        (json!(42), vec!["42"]),
-        (json!({"value": 42}), vec!["42"]),
-        (json!([{"id": "100"}]), vec!["{\"id\":\"100\"}"]),
-        (
-            json!(["Ready", null, {"name": "Review"}, {"id": "100"}]),
-            vec!["Ready", "null", "Review", "{\"id\":\"100\"}"],
-        ),
-    ];
-    assert_eq!(fields.len(), 5);
-    for (value, expected) in fields {
-        let mut issue = fixture_issue();
-        issue["fields"]["customfield_10001"] = value;
-        let preview = parse_issue_preview(&connection(), "PROJ-123", &issue).expect("issue");
-        assert_eq!(preview.issue_id, "PROJ-123");
-        let custom_fields = preview.details.expect("details").custom_fields.expect("fields");
-        assert_eq!(custom_fields.len(), 1);
-        assert_eq!(custom_fields[0].values, expected);
-    }
-}
-
-#[test]
-fn cloud_v3_custom_field_shapes_preserve_every_value() {
-    let custom_fields: Value =
-        serde_json::from_str(include_str!("fixtures/jira/cloud_v3_custom_fields.json"))
-            .expect("custom fields fixture");
-    let rows = custom_fields.as_object().expect("custom fields object");
-    assert_eq!(rows.len(), 10);
-    let mut issue = fixture_issue();
-    for (name, value) in rows {
-        issue["fields"][name] = value.clone();
-    }
-    let preview = parse_issue_preview(&connection(), "PROJ-123", &issue).expect("issue");
-    let values = preview.details.expect("details").custom_fields.expect("custom fields");
-    assert_eq!(values.len(), 10);
-    let field = |name: &str| {
-        values.iter().find(|field| field.name == name).expect("fixture field").values.clone()
-    };
-    assert_eq!(field("customfield_10001"), vec!["Ready \\*literal\\*** now**"]);
-    assert_eq!(field("customfield_10002"), vec!["Ready"]);
-    assert_eq!(field("customfield_10003"), vec!["42"]);
-    assert_eq!(field("customfield_10004"), vec!["Approved"]);
-    assert_eq!(field("customfield_10005"), vec!["First", "Reviewer", "null"]);
-    assert_eq!(field("customfield_10006"), vec!["{\"accountId\":\"account-1\"}"]);
-    assert_eq!(field("customfield_10007"), vec!["null"]);
-    assert_eq!(field("customfield_10008"), vec!["[]"]);
-    assert_eq!(field("customfield_10009"), vec!["\"\""]);
-    assert_eq!(field("customfield_10010"), vec!["[empty document]"]);
-}
-
-#[test]
-fn oversized_custom_field_array_keeps_issue_and_reports_partial() {
-    let mut issue = fixture_issue();
-    issue["fields"]["customfield_10001"] = json!(vec!["Ready"; wire_list_limit_plus_one()]);
-    let preview = parse_issue_preview(&connection(), "PROJ-123", &issue).expect("issue");
-    let details = preview.details.expect("details");
-    assert!(details.partial);
-    let fields = details.custom_fields.expect("custom fields");
-    assert_eq!(fields.len(), 1);
-    assert_eq!(fields[0].values.len(), wire_list_limit_plus_one() - 1);
-}
-
-#[test]
-fn oversized_custom_field_string_keeps_issue_and_reports_partial() {
-    let fields: Value =
-        serde_json::from_str(include_str!("fixtures/jira/cloud_v3_oversized_custom_field.json"))
-            .expect("oversized custom field fixture");
-    let mut issue = fixture_issue();
-    issue["fields"]["customfield_10001"] = fields["customfield_10001"].clone();
-    let preview = parse_issue_preview(&connection(), "PROJ-123", &issue).expect("issue");
-    assert_eq!(preview.summary, "Ship the Jira adapter");
-    let details = preview.details.expect("details");
-    assert!(details.partial);
-    let values = &details.custom_fields.expect("custom fields")[0].values;
-    assert_eq!(values.len(), 1);
-    assert_eq!(values[0].len(), providers::jira::JIRA_CUSTOM_FIELD_TEXT_LIMIT - 1);
-    assert_eq!(values[0], "a".repeat(providers::jira::JIRA_CUSTOM_FIELD_TEXT_LIMIT - 1));
 }
 
 #[test]
@@ -506,48 +422,6 @@ async fn search_second_page_follows_jira_token() {
 }
 
 #[tokio::test]
-async fn recorded_preview_request_resolves_custom_field_name() {
-    let server = Server::new(vec![
-        reply(200, fixture_issue()),
-        reply(200, json!([{"id": "customfield_10001", "name": "Review gate"}])),
-    ]);
-    let result = server.client().issue_preview("PROJ-123").await.expect("preview");
-    let TrackerIssueOutcome::Found { issue } = result else { panic!("issue unavailable") };
-    assert_eq!(issue.summary, "Ship the Jira adapter");
-    let fields = issue.details.expect("details").custom_fields.expect("custom fields");
-    assert_eq!(fields[0].name, "Review gate");
-    let requests = server.captured(2);
-    assert!(requests[0].starts_with("GET /rest/api/3/issue/PROJ-123?fields="));
-    let target = requests[0].split_whitespace().nth(1).expect("request target");
-    let url =
-        reqwest::Url::parse(&format!("https://{JIRA_HOST}{target}")).expect("preview request URL");
-    assert_eq!(
-        url.query_pairs()
-            .find(|(key, _)| key == "fields")
-            .map(|(_, value)| value.into_owned())
-            .as_deref(),
-        Some("*all")
-    );
-    assert!(requests[1].starts_with("GET /rest/api/3/field HTTP/1.1"));
-}
-
-#[tokio::test]
-async fn field_definition_cap_marks_issue_partial() {
-    let field_count = providers::jira::JIRA_FIELD_DEFINITION_LIMIT + 1;
-    let fields: Vec<Value> = (0..field_count)
-        .map(
-            |index| json!({"id": format!("customfield_{index}"), "name": format!("Field {index}")}),
-        )
-        .collect();
-    assert_eq!(fields.len(), field_count);
-    let server = Server::new(vec![reply(200, fixture_issue()), reply(200, json!(fields))]);
-    let outcome = server.client().issue_preview("PROJ-123").await.expect("preview");
-    let TrackerIssueOutcome::Found { issue } = outcome else { panic!("issue unavailable") };
-    assert!(issue.details.expect("details").partial);
-    let _requests = server.captured(2);
-}
-
-#[tokio::test]
 async fn retryable_read_retries_once_and_write_does_not_retry() {
     let read = Server::new(vec![reply(503, json!({})), reply(200, json!({}))]);
     read.client().verify_account().await.expect("retried read");
@@ -603,7 +477,7 @@ async fn transitions_return_entire_bounded_response() {
 }
 
 #[tokio::test]
-async fn forbidden_search_comments_and_fields_preserve_permission_denied() {
+async fn forbidden_search_and_comments_preserve_permission_denied() {
     let search = Server::new(vec![reply(403, json!({}))]);
     assert!(matches!(
         search.client().search_issues("project = PROJ", 20).await,
@@ -622,20 +496,10 @@ async fn forbidden_search_comments_and_fields_preserve_permission_denied() {
         })
     ));
     let _requests = comments.captured(2);
-
-    let fields = Server::new(vec![reply(200, fixture_issue()), reply(403, json!({}))]);
-    assert!(matches!(
-        fields.client().issue_preview("PROJ-123").await,
-        Ok(TrackerIssueOutcome::Unavailable {
-            reason: TrackerUnavailableReason::PermissionDenied,
-            ..
-        })
-    ));
-    let _requests = fields.captured(2);
 }
 
 #[tokio::test]
-async fn unauthorized_comments_and_fields_require_sign_in() {
+async fn unauthorized_comments_require_sign_in() {
     let mut issue = fixture_issue();
     issue["fields"]["comment"]["total"] = json!(2);
     let comments = Server::new(vec![reply(200, issue), reply(401, json!({}))]);
@@ -645,14 +509,6 @@ async fn unauthorized_comments_and_fields_require_sign_in() {
     ));
     let requests = comments.captured(2);
     assert!(requests[1].starts_with("GET /rest/api/3/issue/PROJ-123/comment?"));
-
-    let fields = Server::new(vec![reply(200, fixture_issue()), reply(401, json!({}))]);
-    assert!(matches!(
-        fields.client().issue_preview("PROJ-123").await,
-        Ok(TrackerIssueOutcome::SignInRequired { .. })
-    ));
-    let requests = fields.captured(2);
-    assert!(requests[1].starts_with("GET /rest/api/3/field HTTP/1.1"));
 }
 
 #[tokio::test]

@@ -310,7 +310,6 @@ async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
     assert_eq!(gitlab_issue.assignee.as_deref(), Some("reviewer"));
     let gitlab_details = gitlab_issue.details.as_ref().unwrap();
     assert_eq!(gitlab_details.comments.as_ref().unwrap().len(), 1);
-    assert_eq!(gitlab_details.custom_fields.as_ref().unwrap()[0].values, ["3"]);
     assert_eq!(gitlab_details.linked_issues.as_ref().unwrap().len(), 1);
     assert_eq!(gitlab_details.linked_pull_requests.as_ref().unwrap()[0].id, "group/project!975");
     gitlab_transport.assert_exhausted(4);

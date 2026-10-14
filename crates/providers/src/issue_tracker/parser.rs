@@ -3,9 +3,9 @@ use crate::wire;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
-    IssueComment, IssueCustomField, IssueDetails, IssueRelation, IssueSource, TrackerAssignee,
-    TrackerColor, TrackerField, TrackerIssuePreview, TrackerLatestComment, TrackerLinkedIssue,
-    TrackerProject, TrackerStateCategory, TrackerSubtaskProgress,
+    IssueComment, IssueDetails, IssueRelation, IssueSource, TrackerAssignee, TrackerColor,
+    TrackerField, TrackerIssuePreview, TrackerLatestComment, TrackerLinkedIssue, TrackerProject,
+    TrackerStateCategory, TrackerSubtaskProgress,
 };
 use std::collections::HashSet;
 
@@ -169,25 +169,6 @@ fn issue_details(value: &Value, preview: &TrackerIssuePreview) -> Result<IssueDe
             }
         }
     };
-    let custom_fields = if value.get("customFields").is_some() {
-        Some(
-            optional_list(value, "customFields")?
-                .iter()
-                .enumerate()
-                .map(|(index, field)| {
-                    let name =
-                        at(wire::text(field, "name"), &format!("customFields[{index}].name"))?;
-                    let values = custom_values(
-                        optional_value(field, "value"),
-                        &format!("customFields[{index}].value"),
-                    )?;
-                    Ok(IssueCustomField { name, values })
-                })
-                .collect::<Result<Vec<_>>>()?,
-        )
-    } else {
-        None
-    };
     let linked_issues = value.get("links").map(|_| {
         preview
             .linked_issues
@@ -204,35 +185,10 @@ fn issue_details(value: &Value, preview: &TrackerIssuePreview) -> Result<IssueDe
     Ok(IssueDetails {
         description,
         comments,
-        custom_fields,
         linked_issues,
         linked_pull_requests: None,
         partial: false,
     })
-}
-
-fn custom_values(value: &Value, path: &str) -> Result<Vec<String>> {
-    match value {
-        Value::Null => Ok(Vec::new()),
-        Value::Array(values) if values.len() <= wire::MAX_LIST_ITEMS => values
-            .iter()
-            .enumerate()
-            .map(|(index, item)| custom_values(item, &format!("{path}[{index}]")))
-            .collect::<Result<Vec<_>>>()
-            .map(|groups| groups.into_iter().flatten().collect()),
-        Value::Array(_) => Err(wire::rejected(path)),
-        Value::String(raw) if raw.is_empty() => Ok(Vec::new()),
-        Value::String(raw) => Ok(vec![at(wire::outgoing_prose(raw, path), path)?]),
-        Value::Number(_) | Value::Bool(_) => Ok(vec![value.to_string()]),
-        Value::Object(_) => {
-            for name in ["name", "fullName", "login", "presentation", "text", "minutes"] {
-                if let Some(item) = value.get(name) {
-                    return custom_values(item, &format!("{path}.{name}"));
-                }
-            }
-            Ok(vec![at(wire::outgoing_prose(&value.to_string(), path), path)?])
-        }
-    }
 }
 
 fn state_category(

@@ -2,7 +2,7 @@ use reqwest::Url;
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::provider::{ProviderIssue, ProviderRequestState};
-use shared_types::{IssueComment, IssueCustomField, IssueRelation, IssueSource};
+use shared_types::{IssueComment, IssueRelation, IssueSource};
 
 use crate::contract::identity::{ProviderInstance, ProviderKind, RepositoryLocator};
 use crate::contract::time::Timestamp;
@@ -152,33 +152,6 @@ pub fn gitlab_relation(
         relationship,
         web_url: Some(raw_url),
     })
-}
-
-pub fn gitlab_custom_fields(value: &Value) -> Result<Vec<IssueCustomField>> {
-    let mut fields = Vec::new();
-    for name in ["weight", "health_status"] {
-        match value.get(name) {
-            None | Some(Value::Null) => {}
-            Some(Value::Number(_)) if name == "weight" => fields.push(IssueCustomField {
-                name: name.to_owned(),
-                values: vec![wire::count(value, name)?.to_string()],
-            }),
-            Some(Value::String(raw)) => fields.push(IssueCustomField {
-                name: name.to_owned(),
-                values: vec![wire::bounded_text(raw, name)?],
-            }),
-            Some(_) => return Err(wire::rejected(name)),
-        }
-    }
-    for name in ["milestone", "iteration"] {
-        if let Some(item) = wire::optional_object(value, name)? {
-            fields.push(IssueCustomField {
-                name: name.to_owned(),
-                values: vec![wire::text(item, "title")?],
-            });
-        }
-    }
-    Ok(fields)
 }
 
 pub fn issue_browser_url(

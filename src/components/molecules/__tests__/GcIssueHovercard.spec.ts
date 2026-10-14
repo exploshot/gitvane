@@ -73,11 +73,10 @@ it('renders all new groups with safe Markdown and a hoverable linked issue chip'
   chip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
   expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'NGG-22', connectionId: 'tracker' }), chip)
 })
-it('renders full tracker details, comments and custom values as untrusted data', async () => {
+it('renders full tracker details and comments as untrusted data', async () => {
   fixture({ kind: 'found', issue: { ...found.issue, details: {
     description: 'Fourth line <script>alert(1)</script>',
     comments: [{ body: 'Reply **bold** <img src=x>', author: 'reviewer', createdAtMillis: 1_800_000_123_456 }],
-    customFields: [{ name: 'Team', values: ['Platform'] }],
     linkedIssues: [{ source: 'youTrack', id: 'NGG-22', title: 'Dependency', relationship: 'blocks', webUrl: null }],
     linkedPullRequests: [{ source: 'gitHub', id: '43', title: 'Tracker pull request', relationship: 'related', webUrl: null }],
   } } })
@@ -85,13 +84,11 @@ it('renders full tracker details, comments and custom values as untrusted data',
   const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
   expect(panel.textContent).toContain('Fourth line')
   expect(panel.textContent).toContain('Reply bold')
-  expect(panel.textContent).toContain('Platform')
   expect(panel.querySelector('script,img')).toBeNull()
   const labels = Array.from(panel.querySelectorAll<HTMLElement>('.issue-detail-sections > div > p'))
-  expect(labels).toHaveLength(4)
+  expect(labels).toHaveLength(3)
   expect(labels.map(label => label.textContent)).toEqual([
     ISSUE_HOVER_COPY.description,
-    REPOSITORY_ISSUES_COPY.customFields,
     ISSUE_HOVER_COPY.comments,
     ISSUE_HOVER_COPY.linkedPullRequests,
   ])
@@ -115,7 +112,6 @@ it('keeps provider detail labels and section order in the hovercard', async () =
     details: {
       description: 'Description content',
       comments: [{ body: 'Comment content', author: 'reviewer', createdAtMillis: 1 }],
-      customFields: [{ name: 'Team', values: ['Platform'] }],
       linkedIssues: [{ source: 'gitHub', id: '42', title: 'Related issue', relationship: 'related', webUrl: null }],
       linkedPullRequests: [{ source: 'gitHub', id: '43', title: 'Related pull request', relationship: 'related', webUrl: null }],
     },
@@ -124,11 +120,10 @@ it('keeps provider detail labels and section order in the hovercard', async () =
   await flushPromises()
   const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
   const labels = Array.from(panel.querySelectorAll<HTMLElement>('.issue-detail-sections > div > p'))
-  expect(labels).toHaveLength(5)
+  expect(labels).toHaveLength(4)
   expect(labels.map(label => label.textContent)).toEqual([
     ISSUE_HOVER_COPY.description,
     ISSUE_HOVER_COPY.comments,
-    REPOSITORY_ISSUES_COPY.customFields,
     ISSUE_HOVER_COPY.linkedIssues,
     ISSUE_HOVER_COPY.linkedPullRequests,
   ])
@@ -141,7 +136,7 @@ it('shows full long tracker description and comment bodies safely', async () => 
   const comment = `${'b'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <img src=x> Comment end`
   fixture({ kind: 'found', issue: { ...found.issue, details: {
     description, comments: [{ body: comment, author: 'reviewer', createdAtMillis: Date.now() }],
-    customFields: null, linkedIssues: null, linkedPullRequests: null,
+    linkedIssues: null, linkedPullRequests: null,
   } } })
   await flushPromises()
   const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!

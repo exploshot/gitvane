@@ -3,20 +3,18 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import type { IssueSource, ProviderIssue, TrackerIssuePreview } from '@/types/generated/bindings'
-import { computed, toRefs } from 'vue'
+import { toRefs } from 'vue'
 
 type Issue = TrackerIssuePreview | ProviderIssue
 type LinkedPullRequest = { key: string; label: string }
 type Labels = {
   description: string
   comments: string
-  customFields: string
   linkedPullRequests: string
   noDescription: string
   descriptionExcerpt: string
   unknownAuthor: string
   noComments: string
-  noCustomFields: string
   noLinkedPullRequests: string
 }
 
@@ -36,7 +34,6 @@ const description = (issue: Issue): string | null => issue.details?.description
   ?? (tracker(issue) ? issue.descriptionExcerpt : issue.description)
   ?? null
 const sourceName = (source: IssueSource): string => props.sourceLabel(source)
-const compactSections = computed(() => tracker(issue.value) ? ['customFields', 'comments'] : ['comments', 'customFields'])
 </script>
 
 <template>
@@ -51,17 +48,11 @@ const compactSections = computed(() => tracker(issue.value) ? ['customFields', '
         <GcEmptyState icon="file" :line="labels.noDescription" />
       </div>
       <slot />
-      <template v-for="section in compactSections" :key="section">
-        <div v-if="section === 'comments' && (!tracker(issue) || issue.details?.comments)">
-          <p class="text-gc-10 text-tx3">{{ labels.comments }}</p>
-          <GcEmptyState v-if="issue.details?.comments?.length === 0" icon="messageSquare" :line="labels.noComments" />
-          <ul v-else-if="issue.details?.comments"><li v-for="(comment, index) in issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? labels.unknownAuthor }}</strong> · {{ ageLabel(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul>
-        </div>
-        <div v-if="section === 'customFields' && issue.details?.customFields?.length">
-          <p class="text-gc-10 text-tx3">{{ labels.customFields }}</p>
-          <dl><div v-for="field in issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl>
-        </div>
-      </template>
+      <div v-if="!tracker(issue) || issue.details?.comments">
+        <p class="text-gc-10 text-tx3">{{ labels.comments }}</p>
+        <GcEmptyState v-if="issue.details?.comments?.length === 0" icon="messageSquare" :line="labels.noComments" />
+        <ul v-else-if="issue.details?.comments"><li v-for="(comment, index) in issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? labels.unknownAuthor }}</strong> · {{ ageLabel(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul>
+      </div>
       <slot name="before-linked-pull-requests" />
       <div v-if="issue.details?.linkedPullRequests?.length">
         <p class="text-gc-10 text-tx3">{{ labels.linkedPullRequests }}</p>
@@ -82,11 +73,6 @@ const compactSections = computed(() => tracker(issue.value) ? ['customFields', '
           <GcSectionHeader variant="eyebrow" as="h3" :title="labels.comments" class="mb-gc-6" />
           <ul v-if="issue.details?.comments?.length" class="space-y-gc-8"><li v-for="(comment, index) in issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? labels.unknownAuthor }}</strong> · {{ ageLabel(comment.createdAtMillis) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul>
           <GcEmptyState v-else-if="issue.details?.comments || issue.commentCount === 0" icon="messageSquare" :line="labels.noComments" />
-        </section>
-        <section>
-          <GcSectionHeader variant="eyebrow" as="h3" :title="labels.customFields" class="mb-gc-6" />
-          <dl v-if="issue.details?.customFields?.length"><div v-for="field in issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl>
-          <GcEmptyState v-else-if="issue.details?.customFields" icon="file" :line="labels.noCustomFields" />
         </section>
       </template>
       <slot />

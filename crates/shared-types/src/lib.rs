@@ -1563,9 +1563,7 @@ pub use youtrack::IssuePreviewDto;
 
 mod issue_source;
 mod issue_tracker;
-pub use issue_source::{
-    ConnectedIssue, IssueComment, IssueCustomField, IssueDetails, IssueRelation, IssueSource,
-};
+pub use issue_source::{ConnectedIssue, IssueComment, IssueDetails, IssueRelation, IssueSource};
 pub use issue_tracker::{
     JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding,
     RepositoryTrackerBindingsOutcome, TrackerAsset, TrackerAssignee, TrackerColor,

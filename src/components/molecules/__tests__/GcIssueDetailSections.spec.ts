@@ -24,7 +24,6 @@ const issue: ProviderIssue = {
   details: {
     description: '**Description** <script>alert(1)</script>',
     comments: [{ body: 'Reply', author: null, createdAtMillis: 1 }],
-    customFields: [{ name: 'Team', values: ['Platform'] }],
     linkedIssues: null,
     linkedPullRequests: [{ source: 'gitHub', id: '42', title: 'Fix review', relationship: 'related', webUrl: null }],
   },
@@ -41,14 +40,12 @@ it('renders shared issue detail safely in compact and full layouts', () => {
   const compact = mount(GcIssueDetailSections, { props: { ...props, variant: 'compact' } })
   expect(compact.text()).toContain('Description')
   expect(compact.text()).toContain('Reply')
-  expect(compact.text()).toContain('Platform')
   expect(compact.text()).toContain('Fix review')
   expect(compact.find('script').exists()).toBe(false)
 
   const full = mount(GcIssueDetailSections, { props: { ...props, variant: 'full' } })
   expect(full.text()).toContain(labels.description)
   expect(full.text()).toContain(labels.comments)
-  expect(full.text()).toContain(labels.customFields)
   expect(full.text()).toContain(labels.linkedPullRequests)
   expect(full.text()).toContain('GitHub · 42 · Fix review')
   expect(full.find('script').exists()).toBe(false)
@@ -58,21 +55,19 @@ it('keeps full layout empty states for available but empty details', () => {
   const empty: ProviderIssue = { ...issue, details: {
     description: null,
     comments: [],
-    customFields: [],
     linkedIssues: null,
     linkedPullRequests: [],
   } }
   const wrapper = mount(GcIssueDetailSections, { props: { ...props, issue: empty, variant: 'full' } })
   expect(wrapper.text()).toContain(labels.noDescription)
   expect(wrapper.text()).toContain(labels.noComments)
-  expect(wrapper.text()).toContain(labels.noCustomFields)
   expect(wrapper.text()).toContain(labels.noLinkedPullRequests)
 })
 
 it('scopes intake paragraph and list colours to the full variant', () => {
   const compact = mount(GcIssueDetailSections, { props: { ...props, variant: 'compact' } })
   const compactLabels = compact.findAll('.issue-detail-sections > div > p')
-  expect(compactLabels).toHaveLength(4)
+  expect(compactLabels).toHaveLength(3)
   for (const label of compactLabels) expect(label.classes()).toContain('text-tx3')
   expect(compact.find('.issue-detail-sections-full').exists()).toBe(false)
 

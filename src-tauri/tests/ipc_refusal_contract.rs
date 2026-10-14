@@ -85,6 +85,21 @@ fn environment_refusals_have_distinct_ipc_codes() {
             IpcErrorCode::AgentEnvironmentRepositoryUnavailable,
             "environmentRepositoryUnavailable",
         ),
+        (
+            AgentRunError::EnvironmentSetupUnsupported,
+            IpcErrorCode::AgentEnvironmentSetupUnsupported,
+            "environmentSetupUnsupported",
+        ),
+        (
+            AgentRunError::EnvironmentSetupFailed,
+            IpcErrorCode::AgentEnvironmentSetupFailed,
+            "environmentSetupFailed",
+        ),
+        (
+            AgentRunError::EnvironmentSetupTimedOut,
+            IpcErrorCode::AgentEnvironmentSetupTimedOut,
+            "environmentSetupTimedOut",
+        ),
     ];
     for (reason, code, wire_reason) in cases {
         assert_mapping(Error::AgentRun { reason }, code, "agentRun", wire_reason);

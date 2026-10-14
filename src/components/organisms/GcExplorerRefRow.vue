@@ -16,6 +16,7 @@ import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcExplorerWorktreeControl from '@/components/molecules/GcExplorerWorktreeControl.vue'
@@ -250,22 +251,25 @@ async function chooseContextAction(action: string): Promise<void> {
       :draggable="branch.kind === 'localBranch'" class="explorer-ref-row flex h-full min-w-0 items-center overflow-hidden px-gc-4"
       :class="[worktrees.length === 1 ? 'single-worktree' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
-      <GcListRow :full-title="trackingDescription"
-        v-bind="treeItemAttrs"
-        density="compact"
-        class="h-full min-w-0 flex-1 rounded-gc-4 border-0"
-        :class="branch.isHead ? 'current-branch-action font-semibold' : ''"
-        :selected="branch.isHead"
-        :aria-current="branch.isHead ? 'true' : undefined"
-        :aria-label="trackingDescription"
-        data-ui="explorer-select-ref"
-        data-tree-focus
-        @click="emit('select', branch.targetSha)"
-      >
-        <template #leading><GcIcon :name="branch.kind === 'tag' ? 'tag' : branch.kind === 'remoteBranch' ? 'remote' : 'branch'" size="nav" /></template>
-        <template #title>{{ label ?? branch.name }}</template>
-        <template v-if="shownDivergence !== null" #meta><GcAheadBehind :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" /></template>
-      </GcListRow>
+      <GcTooltip v-slot="{ describedBy }" :text="trackingDescription" trigger-class="h-full min-w-0 flex-1">
+        <GcListRow :full-title="trackingDescription" :native-title="false"
+          v-bind="treeItemAttrs"
+          density="compact"
+          class="h-full min-w-0 flex-1 rounded-gc-4 border-0"
+          :class="branch.isHead ? 'current-branch-action font-semibold' : ''"
+          :selected="branch.isHead"
+          :aria-current="branch.isHead ? 'true' : undefined"
+          :aria-label="trackingDescription"
+          :aria-describedby="describedBy"
+          data-ui="explorer-select-ref"
+          data-tree-focus
+          @click="emit('select', branch.targetSha)"
+        >
+          <template #leading><GcIcon :name="branch.kind === 'tag' ? 'tag' : branch.kind === 'remoteBranch' ? 'remote' : 'branch'" size="nav" /></template>
+          <template #title>{{ label ?? branch.name }}</template>
+          <template v-if="shownDivergence !== null" #meta><GcAheadBehind :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" /></template>
+        </GcListRow>
+      </GcTooltip>
       <GcIssueText v-for="reference in linkedIssues" :key="`${reference.start}:${reference.end}`" :text="branch.name.slice(reference.start, reference.end)" :reference="reference" class="shrink-0" />
       <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
         <GcExplorerWorktreeControl

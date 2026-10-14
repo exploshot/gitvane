@@ -109,7 +109,7 @@ describe('GcRepositorySwitchers', () => {
     expect(tooltip).toContain(`/qa/${escaped}evil`)
     for (const control of controls) {
       expect(option.textContent).not.toContain(control)
-      expect(tooltip?.textContent).not.toContain(control)
+      expect(tooltip).not.toContain(control)
     }
 
     store.repoPath = '/repos/current'

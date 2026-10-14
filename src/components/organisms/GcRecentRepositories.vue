@@ -157,7 +157,7 @@ defineExpose({ showAllRepositories })
       >
         <template #status>
           <GcStatusPill v-if="recent.phase === 'unavailable'" data-ui="repository-unavailable-badge" role="status" tone="neutral" :label="WORKSPACE_COPY.attentionBadge" />
-          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : WORKSPACE_COPY.notChecked }}</span>
+          <span v-else-if="recent.phase !== 'ready'" role="status">{{ recent.phase === 'loading' ? WORKSPACE_COPY.checking : recent.message ?? WORKSPACE_COPY.notChecked }}</span>
         </template>
         <template #branch>
           <template v-if="recent.summary">

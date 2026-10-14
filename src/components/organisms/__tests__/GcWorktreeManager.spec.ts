@@ -813,7 +813,7 @@ describe('GcWorktreeManager', () => {
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(linked.path, linkedBranch))
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.text === WORKTREE_COPY.branchSurvives(linked.path, linkedBranch))).toHaveLength(1)
     expect(partial?.count).toBe(1)
     expect(partial?.text).toContain(linked.path)
     expect(partial?.detail).toContain(branchSurvivesFailure.message)

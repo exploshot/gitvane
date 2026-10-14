@@ -40,6 +40,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   const loadFailed = computed(() => state.value.loadState === 'error' || state.value.repositoryUnavailableError !== null
     || repository.repoPath === props.repoPath && repository.loadState === 'error')
   const pathUnavailable = computed(() => {
+    if (props.repoPath === null) return true
     const repositoryError = repository.repoPath === props.repoPath ? repository.error : null
     return repositoryError !== null && isRepositoryScopeUnavailableCode(repositoryError.code)
       || state.value.loadError !== null && isRepositoryScopeUnavailableCode(state.value.loadError.code)

@@ -2,6 +2,7 @@ import { ref, toRef, watch } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
@@ -114,10 +115,22 @@ export function useOpenRepository() {
         }
       }
       const path = expectedPath === undefined ? endpoint.path : expectedPath
-      const opened = await openPath(path, null, { reloadGranted: true })
+      const opened = await openPath(path, null, { reloadGranted: true, grantConfirmed: expectedPath !== undefined })
       const loaded = opened.status === 'pending' ? await waitForRepository(path) : opened
       if (loaded.status === 'unavailable') {
-        error.value = loaded.error?.message ?? REPOSITORY_COPY.unavailableDetail
+        if (loaded.error === null) {
+          const repoPath = canonicalRepositoryPath(path)
+          const tabId = useWorkspaceStore().repositoryTabFor(repoPath)?.id
+          const tab = tabId === undefined ? null : useRepositoryStore().resolveTab(tabId)
+          if (tab?.state.repoPath === repoPath && tab.state.loadState !== 'ready') {
+            tab.state.error = { code: REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE, message: REPOSITORY_COPY.unavailableDetail }
+            tab.state.unavailableScope = 'repository'
+            tab.state.loadState = 'error'
+          }
+          fail(REPOSITORY_COPY.unavailableDetail, path)
+          return
+        }
+        error.value = loaded.error.message
         openResult.value = 'failed'
         return
       }

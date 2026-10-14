@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -656,13 +656,16 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const tasks = useBackgroundTasksStore(pinia)
     const begin = vi.spyOn(tasks, 'begin')
     const settle = vi.spyOn(tasks, 'settle')
-    store.worktreeLoadState = 'loading'
+    let finishListing!: (value: unknown) => void
+    commands.listWorktrees.mockReturnValueOnce(new Promise(resolve => { finishListing = resolve }))
+    const loading = store.loadWorktrees()
     await nextTick()
     expect(begin.mock.calls.filter(([start]) => start.subject === WORKTREE_COPY.loading)).toHaveLength(1)
     expect(wrapper.find('[data-tree-key="section:worktrees/note:loading"]').exists()).toBe(false)
     const task = tasks.tasks.find(item => item.subject === WORKTREE_COPY.loading)
-    store.worktreeLoadState = 'ready'
-    await nextTick()
+    finishListing({ status: 'ok', data: worktrees })
+    await loading
+    await flushPromises()
     expect(settle).toHaveBeenCalledWith(task?.id)
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
   })
@@ -1253,13 +1256,13 @@ describe('GcWorkspaceSidebar Explorer', () => {
     }
   })
 
-  it('mounts error and outcome messages outside the virtual window', async () => {
+  it('keeps supplied action errors outside the virtual window and message centre', async () => {
     const { store, wrapper } = mountSidebar(true, { submodule: { stashState: 'ready', stashes: [stash(0)], stashActionError: { code: 'git', message: 'stash apply refused' } } })
     const TOPIC_POPULATION = TREE_WINDOW_ROWS * 2
     for (let index = 0; index < TOPIC_POPULATION; index += 1) store.branches.push(makeBranch(`topic-${index}`, FEATURE_SHA))
     await flushPromises()
     expect(wrapper.findAll(ui('explorer-stashes.row'))).toHaveLength(0)
-    expect(useMessagesStore().items.some(item => item.text === 'stash apply refused')).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === 'stash apply refused')).toBe(false)
     expect(wrapper.find(ui('explorer-stashes.action-error')).exists()).toBe(false)
   })
 
@@ -1566,7 +1569,10 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const row = rows.find((candidate) => candidate.find(`[data-worktree-path="${path}"]`).exists())
     if (row === undefined) throw new Error(`Missing worktree row: ${path}`)
     await row.trigger('contextmenu', { clientX: 40, clientY: 40 })
-    const entries = wrapper.get('[role="menu"]').findAll('button')
+    const menu = wrapper.find('[role="menu"]')
+    const teleported = document.body.querySelector('[role="menu"]')
+    const entries = menu.exists() ? menu.findAll('button')
+      : teleported === null ? [] : new DOMWrapper(teleported).findAll('button')
     expect(entries.length).toBeGreaterThan(0)
     return entries
   }
@@ -1575,6 +1581,14 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const match = entries.find((entry) => entry.text() === label)
     if (match === undefined) throw new Error(`Missing worktree menu entry: ${label}`)
     return match
+  }
+
+  function confirmation(wrapper: SidebarWrapper, selector: string): DOMWrapper<Element> {
+    const local = wrapper.find(selector)
+    if (local.exists()) return local
+    const teleported = document.body.querySelector(selector)
+    if (teleported === null) throw new Error(`Missing confirmation: ${selector}`)
+    return new DOMWrapper(teleported)
   }
 
   it('compares a selected worktree WIP with a ref and renders the returned diff', async () => {
@@ -1590,7 +1604,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await comparison().get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
     await comparison().get('form').trigger('submit')
     await flushPromises()
-    expect(getWorktreeWipDiff).toHaveBeenCalledWith(LINKED_PATH, ROOT_BRANCH)
+    expect(getWorktreeWipDiff).toHaveBeenCalledWith(LINKED_PATH, ROOT_BRANCH, expect.any(Function))
     expect(comparison().text()).toContain('overlap.txt')
     expect(comparison().find('article').exists()).toBe(true)
   })
@@ -1714,7 +1728,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
     await flushPromises()
     seedWorktrees([worktrees[0]])
-    await menuEntry(wrapper.get('[role="alertdialog"]').findAll('button'), WORKTREE_COPY.confirm).trigger('click')
+    await menuEntry(confirmation(wrapper, '[role="alertdialog"]').findAll('button'), WORKTREE_COPY.confirm).trigger('click')
     await flushPromises()
     expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
     expect(commands.removeWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH, false)
@@ -1735,7 +1749,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
     await flushPromises()
-    await menuEntry(wrapper.get('[role="alertdialog"]').findAll('button'), WORKTREE_COPY.confirm).trigger('click')
+    await menuEntry(confirmation(wrapper, '[role="alertdialog"]').findAll('button'), WORKTREE_COPY.confirm).trigger('click')
     await flushPromises()
     expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
     expect(commands.removeWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH, false)
@@ -1866,7 +1880,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
     await flushPromises()
-    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await confirmation(wrapper, '[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     expect(commands.removeWorktreeWithBranch).toHaveBeenCalledTimes(1)
     expect(commands.removeWorktreeWithBranch).toHaveBeenCalledWith(REPO_PATH, { worktreePath: LINKED_PATH, branchName: LINKED_BRANCH })
@@ -1883,14 +1897,14 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
     await flushPromises()
-    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await confirmation(wrapper, '[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
 
     const published = useMessagesStore(pinia).items.filter(item => item.text === error.message)
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
     expect(published[0]?.failure?.code).toBe(error.code)
-    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(true)
+    expect(confirmation(wrapper, '[data-ui="destructive-confirmation.confirm"]').exists()).toBe(true)
   })
 
   it('reports a surviving branch as its own outcome rather than a plain failure', async () => {
@@ -1902,7 +1916,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
     await flushPromises()
-    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await confirmation(wrapper, '[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))
     expect(useMessagesStore(pinia).items.filter(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))).toHaveLength(1)

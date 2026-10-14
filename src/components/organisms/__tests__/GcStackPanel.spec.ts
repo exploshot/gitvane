@@ -1079,11 +1079,12 @@ describe('GcStackPanel', () => {
     await wrapper.setProps({ repoPath: null })
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository.title)
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-trunk-empty]').exists()).toBe(false)
     expect(wrapper.find('.sp-list-footer').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-list-head').exists()).toBe(false)
   })
 
   it('NGG-1721 hides cached stack facts after the repository load becomes unavailable', async () => {
@@ -1100,7 +1101,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-list-head').exists()).toBe(false)
   })
 
   it('NGG-1721 records repository unavailability from a stack list load and clears it on recovery', async () => {
@@ -1180,7 +1181,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-create]').exists()).toBe(false)
     expect(wrapper.find('button').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-list-head').exists()).toBe(false)
     expect(toasts.items).toHaveLength(0)
   })
 
@@ -1663,7 +1664,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-list-head').exists()).toBe(false)
     expect(toasts.items).toHaveLength(0)
 
     expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)

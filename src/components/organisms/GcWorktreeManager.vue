@@ -136,8 +136,11 @@ watch(
     if (checkoutPending) return
     if (loadedGeneration.get(key) === generation) return
     loadedGeneration.set(key, generation)
+    if (worktreeLoadState.value === 'ready' && previous === undefined) {
+      void store.loadAgentWorktreeLeases()
+      return
+    }
     if (store.checkoutWorktreeListGeneration === generation || (previous?.checkoutPending && worktreeLoadState.value !== 'idle')) {
-      if (worktreeLoadState.value === 'ready') void store.loadAgentWorktreeLeases()
       return
     }
     refreshWorktrees()

@@ -29,7 +29,8 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(1)
     expect(useMessagesStore().items).toContainEqual(expect.objectContaining({ text: 'Worktree was removed' }))
-    expect(useToastStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]?.message).toBe('Worktree was removed')
   })
 
   it('registers a task, reveals it after the reveal delay and settles it', async () => {

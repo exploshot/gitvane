@@ -32,12 +32,9 @@ defineProps<{ fixedTarget?: boolean }>()
 
 const store = useRepositoryStore()
 const messages = useMessagesStore()
-const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(store)
+const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, discardConfirmation } = storeToRefs(store)
 watch(() => diffError.value?.message, failure => {
   if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: DIFF_COPY.heading, text: failure })
-})
-watch(() => stagingError.value, failure => {
-  if (failure !== null) messages.add({ key: `${repoPath.value}:staging:${failure.code}`, severity: 'error', source: DIFF_COPY.heading, text: failure.message })
 })
 const availableRefs = computed(() => repoPath.value === null ? [] : branches.value)
 const selectedRefs = reactive({ oldSha: '', newSha: '' })

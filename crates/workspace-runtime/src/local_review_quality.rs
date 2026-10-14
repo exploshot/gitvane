@@ -50,29 +50,29 @@ fn timestamp() -> Result<i64> {
         .map_err(|_| Error::Validation { reason: INVALID_CLOCK.to_owned() })
 }
 
-fn source(source: LocalPullRequestSource) -> String {
+pub fn source(source: LocalPullRequestSource) -> String {
     match source {
         LocalPullRequestSource::Commit { oid } => oid.as_str().to_owned(),
         LocalPullRequestSource::Branch { name } => name,
     }
 }
 
-fn record(
+pub fn record(
     identity: LocalRepositoryIdentity,
-    value: git_engine::LocalPullRequest,
+    value: &git_engine::LocalPullRequest,
 ) -> LocalPullRequestRecord {
     LocalPullRequestRecord {
         repository_identity: identity,
         id: shared_types::LocalPullRequestId::new(value.id.as_str()),
-        title: value.title,
+        title: value.title.clone(),
         state: match value.state {
             git_engine::LocalPullRequestState::Open => LocalPullRequestState::Open,
             git_engine::LocalPullRequestState::Merged => LocalPullRequestState::Closed,
         },
-        base_oid: LocalCommitOid::new(value.base_oid),
-        head_oid: LocalCommitOid::new(value.head_oid),
+        base_oid: LocalCommitOid::new(value.base_oid.clone()),
+        head_oid: LocalCommitOid::new(value.head_oid.clone()),
         revision: value.revision,
-        revision_oid: LocalPullRequestRevisionOid::new(value.revision_oid),
+        revision_oid: LocalPullRequestRevisionOid::new(value.revision_oid.clone()),
     }
 }
 
@@ -117,7 +117,7 @@ where
     };
     match git_engine::advance_local_pull_request_head(path_str(path)?, &engine, environment)? {
         git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(value) => {
-            let record = record(identity, value);
+            let record = record(identity, &value);
             let projection = publish_record(record.clone()).await?;
             Ok(LocalPullRequestAdvanceOutcome::Advanced { record, projection })
         }
@@ -168,7 +168,7 @@ pub fn diff(
             })
         }
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
-            let record = record(identity, value);
+            let record = record(identity, &value);
             if record.revision_oid != expected {
                 return Ok(ReadLocalPullRequestDiffOutcome::Refused {
                     reason: LocalPullRequestDiffRefusal::Changed {
@@ -189,7 +189,7 @@ pub fn diff(
     }
 }
 
-fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
+pub fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
     let anchor_outcome = match value.anchor_outcome {
         git_engine::LocalReviewAnchorOutcome::Kept => LocalReviewAnchorOutcome::Kept,
         git_engine::LocalReviewAnchorOutcome::Moved { previous } => {
@@ -222,7 +222,7 @@ fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
     }
 }
 
-fn thread_refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalReviewThreadRefusal {
+pub fn thread_refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalReviewThreadRefusal {
     match value {
         git_engine::LocalReviewThreadRefusal::Changed {
             expected_revision_oid,
@@ -284,7 +284,7 @@ pub async fn resolve_thread(
         }
         git_engine::LocalReviewThreadMutationOutcome::Updated { pull_request, thread: changed } => {
             let revision_oid = LocalPullRequestRevisionOid::new(pull_request.revision_oid.clone());
-            let result = publish(store, record(identity, pull_request)).await;
+            let result = publish(store, record(identity, &pull_request)).await;
             let (projection, projection_failure) = match result {
                 Ok(()) => (LocalPullRequestProjection::Current, None),
                 Err(Error::Store { operation, table, detail }) => (
@@ -715,7 +715,7 @@ async fn merge_with_target(
         let projection_result =
             match admitted(scope, path, || git_engine::open_local_pull_request(worktree, &id)) {
                 Ok(git_engine::OpenLocalPullRequestOutcome::Found(value)) => {
-                    publish(store, record(LocalRepositoryIdentity::new(worktree), value)).await
+                    publish(store, record(LocalRepositoryIdentity::new(worktree), &value)).await
                 }
                 Ok(git_engine::OpenLocalPullRequestOutcome::Missing) => {
                     Err(Error::Validation { reason: MERGED_PULL_REQUEST_MISSING.to_owned() })

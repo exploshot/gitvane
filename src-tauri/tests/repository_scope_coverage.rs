@@ -606,7 +606,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 179] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -840,13 +840,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 183] = [
     // see NGG-323
     // see NGG-323
     ("src/local_pull_request_commands.rs", "read_refusal"),
-    // see NGG-323/NGG-304
-    ("src/local_pull_request_commands.rs", "local_pull_request_record"),
     // see NGG-304
     ("src/local_review_thread_commands.rs", "author"),
-    ("src/local_review_thread_commands.rs", "dto_author"),
-    ("src/local_review_thread_commands.rs", "dto_thread"),
-    ("src/local_review_thread_commands.rs", "review_thread_refusal"),
     ("src/local_review_thread_commands.rs", "mutation_outcome"),
     ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),

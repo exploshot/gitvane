@@ -797,6 +797,7 @@ pub(crate) fn insight_failure(error: &Failure) -> Option<InsightUnavailability> 
         Failure::PushUpstream { source } | Failure::PartialActions { source, .. } => {
             insight_failure(source)
         }
+        Failure::Clone { .. } | Failure::CloneCancelled => None,
     }
 }
 

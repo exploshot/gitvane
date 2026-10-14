@@ -86,6 +86,8 @@ mod json_payload;
 mod lease;
 #[path = "../live_client.rs"]
 mod live_client;
+#[path = "../local_clone.rs"]
+mod local_clone;
 #[path = "../local_review_quality.rs"]
 mod local_review_quality;
 #[path = "../local_review_workflows.rs"]

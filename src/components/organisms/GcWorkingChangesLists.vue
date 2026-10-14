@@ -5,7 +5,7 @@ import { computed, onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcFileSearch from '@/components/molecules/GcFileSearch.vue'

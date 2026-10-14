@@ -3,7 +3,7 @@ import { nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
-import { focusableWithin, trapTab } from '@/composables/useFocusTrap'
+import { useMenuInteraction } from '@/composables/useMenuInteraction'
 import { CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
 
 const props = withDefaults(defineProps<{
@@ -23,11 +23,11 @@ const panel = ref<HTMLElement | null>(null)
 const panelId = `gc-menu-button-${useId()}`
 const panelTop = ref(0)
 const panelLeft = ref(0)
-let anchorRect: DOMRect | null = null
-
-function menuItems(): HTMLElement[] {
-  return focusableWithin(panel.value)
-}
+const interaction = useMenuInteraction({
+  panel,
+  invoker: () => trigger.value?.getElement() ?? null,
+  dismiss: () => close(true),
+})
 
 function place(): void {
   const anchor = trigger.value?.getElement() ?? null
@@ -40,85 +40,25 @@ function place(): void {
   panelTop.value = Math.max(margin, Math.min(rect.bottom + CONTEXT_MENU_GEOMETRY.triggerGap, window.innerHeight - element.offsetHeight - margin))
 }
 
-function removeListeners(): void {
-  document.removeEventListener('keydown', onKeydown)
-  window.removeEventListener('resize', dismiss)
-  document.removeEventListener('scroll', onScroll, true)
-}
-
-function dismiss(): void { close(true) }
-
-function triggerMoved(): boolean {
-  const anchor = trigger.value?.getElement() ?? null
-  if (anchor === null || !anchor.isConnected || anchorRect === null) return true
-  const current = anchor.getBoundingClientRect()
-  return current.top !== anchorRect.top || current.left !== anchorRect.left
-    || current.right !== anchorRect.right || current.bottom !== anchorRect.bottom
-}
-
-function onScroll(event: Event): void {
-  if (event.target instanceof Node && panel.value?.contains(event.target) === true) return
-  if (triggerMoved()) close(true)
-}
-
 function close(restore = false): void {
   const wasOpen = open.value
   open.value = false
-  removeListeners()
-  if (!restore || !wasOpen) return
-  const invoker = trigger.value?.getElement() ?? null
-  if (invoker !== null && invoker.isConnected) invoker.focus()
-}
-
-function focusAt(index: number): void {
-  const elements = menuItems()
-  if (elements.length === 0) {
-    panel.value?.focus()
-    return
-  }
-  const bounded = ((index % elements.length) + elements.length) % elements.length
-  elements[bounded]?.focus()
+  interaction.stop(restore && wasOpen)
 }
 
 function onKeydown(event: KeyboardEvent): void {
   if (!open.value) return
-  const elements = menuItems()
-  const active = document.activeElement
-  const index = active instanceof HTMLElement ? elements.indexOf(active) : -1
-  if (event.key === CONTEXT_MENU_KEYS.next) {
-    event.preventDefault()
-    focusAt(index + 1)
-    return
-  }
-  if (event.key === CONTEXT_MENU_KEYS.previous) {
-    event.preventDefault()
-    focusAt(index <= 0 ? elements.length - 1 : index - 1)
-    return
-  }
-  if (event.key === CONTEXT_MENU_KEYS.first) {
-    event.preventDefault()
-    focusAt(0)
-    return
-  }
-  if (event.key === CONTEXT_MENU_KEYS.last) {
-    event.preventDefault()
-    focusAt(elements.length - 1)
-    return
-  }
-  trapTab(panel.value, event)
+  interaction.onKeydown(event)
 }
 
 async function show(): Promise<void> {
   if (props.disabled || open.value) return
   open.value = true
-  anchorRect = trigger.value?.getElement()?.getBoundingClientRect() ?? null
-  document.addEventListener('keydown', onKeydown)
-  window.addEventListener('resize', dismiss)
-  document.addEventListener('scroll', onScroll, true)
+  interaction.start(onKeydown)
   await nextTick()
   if (!open.value) return
   place()
-  focusAt(0)
+  interaction.focusFirst()
 }
 
 function toggle(): void {

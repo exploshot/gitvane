@@ -7,7 +7,7 @@ import type { Ref } from 'vue'
 
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'

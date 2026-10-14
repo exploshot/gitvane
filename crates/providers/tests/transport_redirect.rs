@@ -110,6 +110,26 @@ fn github_repository() -> Value {
 }
 
 #[tokio::test]
+async fn non_json_reads_identify_provider_operation_and_endpoint_without_body() {
+    let transport = ScriptedTransport::new(vec![
+        text_response(StatusCode::OK, "<html>not an API response</html>"),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let client = github_client(transport.clone());
+    for status in [StatusCode::OK, StatusCode::NO_CONTENT] {
+        let error = client.get(&["repos", "group", "project", "pulls"]).await.unwrap_err();
+        let Error::Validation { reason } = error else {
+            panic!("expected a contextual validation error: {error:?}");
+        };
+        assert!(reason.contains("github GET /repos/{value}/{value}/pulls"));
+        assert!(reason.contains("provider response is not valid JSON"));
+        assert!(reason.contains(&format!("status={status}")));
+        assert!(!reason.contains("<html>"));
+    }
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn same_host_allowlisted_redirect_is_followed_and_its_body_returned() {
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),

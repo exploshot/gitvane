@@ -27,6 +27,7 @@ const JOURNAL_FILE: &str = ".graphite_metadata.db-journal";
 const WAL_FILE: &str = ".graphite_metadata.db-wal";
 const CONFIG_FILE: &str = ".graphite_repo_config";
 const PULL_REQUEST_INFO_FILE: &str = ".graphite_pr_info";
+const LOCAL_PULL_REQUEST_INFO_FILE: &str = ".gtlocalprinfo";
 const CONFIRMED_MIGRATIONS: [&str; 3] = [
     "20260211_initial_schema",
     "20260212_add_validation_columns",
@@ -49,7 +50,8 @@ const UNKNOWN_RESULT: &str = "INVALID";
 const STATE_FOUND: &str = "branch_metadata.state";
 const VALIDATION_RESULT_FOUND: &str = "branch_metadata.validation_result";
 const SUBMITTED_VERSION_FOUND: &str = "branch_metadata.last_submitted_version";
-const PULL_REQUEST_INFO_FOUND: &str = ".graphite_pr_info";
+const PULL_REQUEST_NUMBER_FOUND: &str = ".graphite_pr_info.prInfos[0].prNumber";
+const MERGE_COMMIT_FOUND: &str = ".graphite_pr_info.prInfos.mergeCommitSha";
 const PULL_REQUEST_NUMBER: u64 = 11;
 const SUBMITTED_VERSION_NUMBER: u64 = 4;
 const SCHEMA_SQL: &str = "
@@ -92,6 +94,8 @@ const OVERSIZED_BLOB_EXTRA_BYTES: usize = 1;
 const GRAPH_REJECTION_CASES: usize = 2;
 const INVALID_NAME_CASES: usize = 2;
 const SINGLE_METADATA_REF: usize = 1;
+const CHAIN_BRANCH_COUNT: usize = 3;
+const CHAIN_METADATA_REF_COUNT: usize = 3;
 const CYCLE_METADATA_REFS: usize = 2;
 const INVALID_BRANCH_NAME: &str = "invalid..branch";
 
@@ -520,7 +524,8 @@ fn frozen_state_submitted_version_and_pull_request_info_reach_the_preview() {
 }
 
 #[test]
-fn unknown_state_validation_result_submitted_version_and_pull_request_keys_are_unsupported() {
+fn unknown_state_validation_result_submitted_version_and_malformed_pull_request_number_are_unsupported()
+ {
     let fixture = BareRemoteFixture::new("interop-graphite-unknown-values");
     let tree = tree(&fixture);
     let info_path = git_dir(&fixture).join(PULL_REQUEST_INFO_FILE);
@@ -549,9 +554,9 @@ fn unknown_state_validation_result_submitted_version_and_pull_request_keys_are_u
     let rows = tree_rows(&fixture, &tree);
     write_database(&fixture, &CONFIRMED_MIGRATIONS, UNLOCKED, &rows);
     let mut info = pull_request_info(BRANCH_B, PULL_REQUEST_NUMBER, tree.b, tree.a);
-    info["future"] = serde_json::json!(true);
+    info["prNumber"] = serde_json::json!("invalid");
     write_pull_request_info(&fixture, vec![info]);
-    assert_eq!(schema_found(&fixture), PULL_REQUEST_INFO_FOUND);
+    assert_eq!(schema_found(&fixture), PULL_REQUEST_NUMBER_FOUND);
     std::fs::remove_file(&info_path).unwrap();
     checked += 1;
 
@@ -624,6 +629,62 @@ fn real_graphite_ref_corpus_imports_parent_chain_in_recorded_order() {
     assert_eq!(plan.imported_stacks.len(), CAPTURED_STACK_COUNT);
     assert_files_unchanged(&files);
     assert_eq!(ref_snapshot(&fixture.local), refs);
+}
+
+#[test]
+fn graphite_ref_chain_with_additive_pr_info_imports_without_sqlite() {
+    let fixture = BareRemoteFixture::new("interop-graphite-ref-pr-chain");
+    let main = main_tip(&fixture.local);
+    let a = branch_commit(&fixture.local, BRANCH_A, main);
+    let b = branch_commit(&fixture.local, BRANCH_B, a);
+    let c = branch_commit(&fixture.local, BRANCH_C, b);
+    std::fs::write(
+        git_dir(&fixture).join(CONFIG_FILE),
+        br#"{"trunk":"main","trunks":[{"name":"main"}],"lastFetchedPRInfoMs":1,"lastFetchedFeatureFlagsInMs":1}"#,
+    )
+    .unwrap();
+    std::fs::write(git_dir(&fixture).join(LOCAL_PULL_REQUEST_INFO_FILE), br#"{}"#).unwrap();
+    for (name, parent, fork, tip, children) in [
+        (BRANCH_A, MAIN_BRANCH, main, a, vec![BRANCH_B]),
+        (BRANCH_B, BRANCH_A, a, b, vec![BRANCH_C]),
+        (BRANCH_C, BRANCH_B, b, c, vec![]),
+    ] {
+        write_ref_metadata(
+            &fixture,
+            name,
+            serde_json::json!({"parentBranchName":parent,"parentBranchRevision":fork.to_string(),"branchRevision":tip.to_string(),"children":children,"validationResult":VALID_RESULT,"state":"none","lastSubmittedVersion":submitted_version(tip,fork,parent)}),
+        );
+    }
+    assert_metadata_ref_count(&fixture, CHAIN_METADATA_REF_COUNT);
+    let mut infos = [(BRANCH_A, a, main), (BRANCH_B, b, a), (BRANCH_C, c, b)]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (name, tip, base))| {
+            let mut info = pull_request_info(name, PULL_REQUEST_NUMBER + index as u64, tip, base);
+            info["dependentPrNumber"] = serde_json::json!(PULL_REQUEST_NUMBER + index as u64);
+            info["futureInformationalField"] = serde_json::json!({"ignored": true});
+            info
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(infos.len(), CHAIN_BRANCH_COUNT);
+    infos[0]["mergeCommitSha"] = serde_json::json!(main.to_string());
+    write_pull_request_info(&fixture, infos);
+    assert!(!database_path(&fixture).exists());
+
+    let request = request(&fixture, TOOL);
+    let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
+    let branch_count = preview.stacks.iter().map(|stack| stack.nodes.len()).sum::<usize>();
+    assert!(branch_count > 0);
+    assert_eq!(branch_count, CHAIN_BRANCH_COUNT);
+    assert_eq!(preview.stacks.len(), 1);
+    assert_eq!(node_names(&preview.stacks[0]), [BRANCH_A, BRANCH_B, BRANCH_C]);
+    assert_eq!(preview.binding_hints.len(), CHAIN_BRANCH_COUNT);
+    assert!(preview.unimportable.is_empty());
+
+    let mut malformed = pull_request_info(BRANCH_A, PULL_REQUEST_NUMBER, a, main);
+    malformed["mergeCommitSha"] = serde_json::json!("not-an-oid");
+    write_pull_request_info(&fixture, vec![malformed]);
+    assert_eq!(schema_found(&fixture), MERGE_COMMIT_FOUND);
 }
 
 fn write_ref_metadata(fixture: &BareRemoteFixture, name: &str, metadata: serde_json::Value) {

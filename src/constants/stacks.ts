@@ -464,7 +464,6 @@ export const STACK_COPY = {
   importOfferHeading: (tool: string) => `Import your ${tool} stack`,
   importOfferAction: 'Review import',
   importOfferDismiss: 'Not now',
-  importUnsupportedVersion: (tool: string) => `Detected a ${tool} stack in a format GitVane does not support yet.`,
   importBusy: (tool: string) => `${tool} is mid-operation. Try again once it finishes.`,
   importNothingImportable: (tool: string) => `A ${tool} stack was found, but nothing in it can be imported.`,
   importPreviewHeading: 'Import preview',

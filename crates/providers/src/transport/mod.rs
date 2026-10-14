@@ -161,6 +161,7 @@ const GITHUB_VALIDATION_FAILED: &str = "Validation Failed";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 const TRANSPORT_PROVIDER: &str = "transport";
 const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
+const INVALID_JSON_RESPONSE: &str = "provider response is not valid JSON";
 const HEADER_DIAGNOSTICS_PREFIX: &str = "; header diagnostics: ";
 const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
 const READ_POST_COMMIT_FAULT: &str =
@@ -774,7 +775,7 @@ impl ApiClient {
             return Ok(ConditionalOutcome::NotModified { poll_interval });
         }
         let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
-        let value = decode_response(&response)?;
+        let value = self.decode_response(&response, &url, Method::GET.as_str())?;
         let validator = ValidatorCache::capture(
             &self.scope().id(),
             &key,
@@ -798,7 +799,7 @@ impl ApiClient {
         };
         let poll_interval = read_poll_interval(&response.headers)?;
         let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
-        let value = decode_response(&response)?;
+        let value = self.decode_response(&response, &url, Method::GET.as_str())?;
         let observed = fingerprint(&value, &response.headers)?;
         if let Some(current) = &observed
             && self.validators.holds_fingerprint(&key, &quoted_fingerprint(current))?
@@ -952,11 +953,31 @@ impl ApiClient {
         self.credential.scope()
     }
 
+    fn decode_response(
+        &self,
+        response: &HttpResponse,
+        url: &Url,
+        operation: &str,
+    ) -> Result<Value> {
+        let provider = self.scope().instance().kind();
+        let route = ApiRoute::parse(self.credential.origin(), provider, url)?;
+        let context = format!("{} {operation} {}", provider.label(), route.endpoint_template());
+        if response.body.len() > MAX_RESPONSE_BYTES {
+            return Err(invalid(&format!(
+                "{context}: {OVERSIZED_RESPONSE}; status={}",
+                response.status
+            )));
+        }
+        serde_json::from_slice(&response.body).map_err(|_| {
+            invalid(&format!("{context}: {INVALID_JSON_RESPONSE}; status={}", response.status))
+        })
+    }
+
     pub async fn get(&self, segments: &[&str]) -> Result<Value> {
         let url = self.credential.origin().resolve(segments, &[])?;
         let response = self.request(Method::GET, url.clone(), None).await?;
         self.check_status(&url, &response)?;
-        decode_response(&response)
+        self.decode_response(&response, &url, Method::GET.as_str())
     }
 
     pub async fn get_with_server_date(&self, segments: &[&str]) -> Result<(Value, Option<i64>)> {
@@ -964,7 +985,7 @@ impl ApiClient {
         let response = self.request(Method::GET, url.clone(), None).await?;
         self.check_status(&url, &response)?;
         let server_seconds = headers::server_date_seconds(&response.headers)?;
-        Ok((decode_response(&response)?, server_seconds))
+        Ok((self.decode_response(&response, &url, Method::GET.as_str())?, server_seconds))
     }
 
     pub(crate) async fn get_once(&self, segments: &[&str]) -> Result<Value> {
@@ -986,7 +1007,7 @@ impl ApiClient {
             });
         }
         self.check_status(&url, &response)?;
-        decode_response(&response)
+        self.decode_response(&response, &url, Method::GET.as_str())
     }
 
     pub(crate) async fn get_with_query(
@@ -997,7 +1018,7 @@ impl ApiClient {
         let url = self.credential.origin().resolve(segments, query)?;
         let response = self.request(Method::GET, url.clone(), None).await?;
         self.check_status(&url, &response)?;
-        decode_response(&response)
+        self.decode_response(&response, &url, Method::GET.as_str())
     }
 
     pub async fn get_capability(
@@ -1014,7 +1035,11 @@ impl ApiClient {
             return Ok(crate::contract::capability::CapabilityOutcome::unavailable(capability));
         }
         self.check_status(&url, &response)?;
-        Ok(crate::contract::capability::CapabilityOutcome::Available(decode_response(&response)?))
+        Ok(crate::contract::capability::CapabilityOutcome::Available(self.decode_response(
+            &response,
+            &url,
+            Method::GET.as_str(),
+        )?))
     }
 
     pub async fn job_log(
@@ -1215,7 +1240,7 @@ impl ApiClient {
                 return Err(invalid(NON_SEQUENTIAL_PROVIDER_PAGE));
             }
         }
-        let value = decode_response(response)?;
+        let value = self.decode_response(response, url, Method::GET.as_str())?;
         let items = match self.scope().instance().kind() {
             ProviderKind::GitHub if value.is_object() && value.get("check_runs").is_some() => {
                 crate::wire::list(&value, "check_runs")?.clone()
@@ -1275,6 +1300,7 @@ impl ApiClient {
             }
             None => None,
         };
+        let operation = method.as_str().to_string();
         let attempted = match self.attempt(method, url.clone(), bytes).await {
             Ok(attempted) => attempted,
             Err(refused) => return write_outcome_for(refused),
@@ -1288,7 +1314,7 @@ impl ApiClient {
         if response.status == StatusCode::NO_CONTENT && response.body.is_empty() {
             return Ok(confirmed_outcome(Value::Null, attempted.post_commit_fault));
         }
-        match decode_response(&response) {
+        match self.decode_response(&response, &url, &operation) {
             Ok(value) => Ok(confirmed_outcome(value, attempted.post_commit_fault)),
             Err(error) => Ok(WriteOutcome::Uncertain {
                 detail: uncertain_decode_detail(&error, attempted.post_commit_fault.as_ref()),
@@ -1321,7 +1347,11 @@ impl ApiClient {
             return Ok(crate::contract::capability::CapabilityOutcome::unavailable(capability));
         }
         self.check_status(&url, &response)?;
-        Ok(crate::contract::capability::CapabilityOutcome::Available(decode_response(&response)?))
+        Ok(crate::contract::capability::CapabilityOutcome::Available(self.decode_response(
+            &response,
+            &url,
+            Method::GET.as_str(),
+        )?))
     }
 
     // see NGG-377: paginated stacks list with the same 404/422 probe rule.
@@ -1448,7 +1478,7 @@ impl ApiClient {
                 self.check_status(&checked_url, &attempted.response)?;
                 let rate_limit =
                     RateLimit::from_headers(&attempted.response.headers, || self.clock.now())?;
-                let value = decode_response(&attempted.response)?;
+                let value = self.decode_response(&attempted.response, &checked_url, operation)?;
                 validate_graphql_envelope(&value, operation, self.scope().instance().kind())?;
                 Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
             }
@@ -1872,14 +1902,6 @@ fn page_number(url: &Url) -> Result<u32> {
         Some(page) => Ok(page),
         None => Ok(1),
     }
-}
-
-fn decode_response(response: &HttpResponse) -> Result<Value> {
-    if response.body.len() > MAX_RESPONSE_BYTES {
-        return Err(invalid("provider response exceeds its size limit"));
-    }
-    serde_json::from_slice(&response.body)
-        .map_err(|_| invalid("provider response is not valid JSON"))
 }
 
 struct RefusedCall {

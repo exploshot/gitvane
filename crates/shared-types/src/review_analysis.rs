@@ -1508,7 +1508,7 @@ const SIGNALS: [InboxRankingSignal; SIGNAL_COUNT] = [
     InboxRankingSignal::ConfiguredTeammateAuthor,
 ];
 
-fn compare_ranked_rows(left: &RankedInboxRow, right: &RankedInboxRow) -> Ordering {
+pub fn compare_ranked_inbox_rows(left: &RankedInboxRow, right: &RankedInboxRow) -> Ordering {
     right
         .rank_score
         .cmp(&left.rank_score)
@@ -1584,7 +1584,7 @@ impl InboxRanking {
         if self
             .rows
             .windows(2)
-            .any(|rows| compare_ranked_rows(&rows[0], &rows[1]) == Ordering::Greater)
+            .any(|rows| compare_ranked_inbox_rows(&rows[0], &rows[1]) == Ordering::Greater)
         {
             return Err(invalid("inbox ranking rows are not in canonical order"));
         }

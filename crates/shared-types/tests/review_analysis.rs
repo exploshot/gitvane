@@ -16,7 +16,7 @@ use shared_types::{
     ReviewOrderRuleTable, ReviewOrderRules, ReviewPriority, ReviewRelation, ReviewRelationEvidence,
     ReviewRelationKind, ReviewRole, ReviewScoreComponent, ReviewSection, ReviewSectionTree,
     ReviewSignal, ReviewSignalValue, ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree,
-    SetReviewNodeExpandedRequest, UNRELATED_STACK_ID,
+    SetReviewNodeExpandedRequest, UNRELATED_STACK_ID, compare_ranked_inbox_rows,
 };
 
 const BASE_OID: &str = "1111111111111111111111111111111111111111";
@@ -671,6 +671,107 @@ fn ranking_validates_products_totals_null_last_and_every_stable_tie_key() {
         let mut unstable = ranking.clone();
         unstable.rows.swap(index, index + 1);
         assert!(unstable.validated().is_err());
+    }
+}
+
+#[test]
+fn ranked_inbox_comparator_orders_timestamps_and_identity_ties() {
+    let cases = [
+        (
+            Some(21),
+            Some(20),
+            "account-a",
+            "repository-a",
+            "1",
+            "account-a",
+            "repository-a",
+            "1",
+            std::cmp::Ordering::Less,
+        ),
+        (
+            Some(20),
+            None,
+            "account-a",
+            "repository-a",
+            "1",
+            "account-a",
+            "repository-a",
+            "1",
+            std::cmp::Ordering::Less,
+        ),
+        (
+            None,
+            Some(20),
+            "account-a",
+            "repository-a",
+            "1",
+            "account-a",
+            "repository-a",
+            "1",
+            std::cmp::Ordering::Greater,
+        ),
+        (
+            None,
+            None,
+            "account-a",
+            "repository-a",
+            "1",
+            "account-b",
+            "repository-a",
+            "1",
+            std::cmp::Ordering::Less,
+        ),
+        (
+            Some(20),
+            Some(20),
+            "account-a",
+            "repository-a",
+            "1",
+            "account-b",
+            "repository-a",
+            "1",
+            std::cmp::Ordering::Less,
+        ),
+        (
+            Some(20),
+            Some(20),
+            "account-a",
+            "repository-a",
+            "1",
+            "account-a",
+            "repository-b",
+            "1",
+            std::cmp::Ordering::Less,
+        ),
+        (
+            Some(20),
+            Some(20),
+            "account-a",
+            "repository-a",
+            "1",
+            "account-a",
+            "repository-a",
+            "2",
+            std::cmp::Ordering::Less,
+        ),
+    ];
+    assert!(!cases.is_empty());
+
+    for (
+        left_time,
+        right_time,
+        left_account,
+        left_repo,
+        left_pr,
+        right_account,
+        right_repo,
+        right_pr,
+        expected,
+    ) in cases
+    {
+        let left = populated_ranked_row(left_account, left_repo, left_pr, left_time);
+        let right = populated_ranked_row(right_account, right_repo, right_pr, right_time);
+        assert_eq!(compare_ranked_inbox_rows(&left, &right), expected);
     }
 }
 

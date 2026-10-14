@@ -937,7 +937,7 @@ fn dispatch_read(
         }
         ReadOperation::HistorySearch { request } => {
             let outcome =
-                git_engine::search_history(path, &request, &|completed| progress(completed, None))?;
+                git_engine::search_history(path, &request, |completed| progress(completed, None))?;
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
         }
         ReadOperation::CurrentFileHotspots { since } => {

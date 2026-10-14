@@ -879,9 +879,11 @@ impl GitScheduler {
                     kind,
                     lane,
                     submitted_job,
-                    mutation_slot,
-                    repository_slot,
-                    read_slot,
+                    ExecutionSlots {
+                        mutation: mutation_slot,
+                        repository: repository_slot,
+                        read: read_slot,
+                    },
                     operation,
                 )
                 .await;
@@ -896,9 +898,7 @@ impl GitScheduler {
         kind: GitOperationKind,
         lane: JobLane,
         submitted_job: JobId,
-        mutation_slot: Option<Arc<Semaphore>>,
-        repository_slot: Option<Arc<Semaphore>>,
-        read_slot: Option<Arc<Semaphore>>,
+        slots: ExecutionSlots,
         operation: F,
     ) -> Result<T, Error>
     where
@@ -912,13 +912,13 @@ impl GitScheduler {
             inner: Arc::clone(&self.inner),
             started: false,
         };
-        if let Some(slot) = mutation_slot {
+        if let Some(slot) = slots.mutation {
             acquire(slot, &record).await?;
         }
-        if let Some(slot) = repository_slot {
+        if let Some(slot) = slots.repository {
             acquire(slot, &record).await?;
         }
-        if let Some(slot) = read_slot {
+        if let Some(slot) = slots.read {
             acquire(slot, &record).await?;
         }
         let slots = match (lane, kind) {
@@ -1695,11 +1695,15 @@ fn finish_if_pending<T: Clone + Send + 'static>(
             return;
         }
     };
-    if pending {
-        if let Err(error) = finish(inner, record, result) {
-            eprintln!("{error}");
-        }
+    if pending && let Err(error) = finish(inner, record, result) {
+        eprintln!("{error}");
     }
+}
+
+struct ExecutionSlots {
+    mutation: Option<Arc<Semaphore>>,
+    repository: Option<Arc<Semaphore>>,
+    read: Option<Arc<Semaphore>>,
 }
 
 async fn join_result<T: Clone + Send + 'static>(

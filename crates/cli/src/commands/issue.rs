@@ -68,25 +68,25 @@ pub enum IssueCommand {
 pub enum JiraIssueCommand {
     #[command(about = "List open issues in a Jira project")]
     List {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira project key to list")]
         project_key: String,
         #[arg(long, default_value_t = 0, help = "Number of issues to skip")]
         offset: u32,
     },
     #[command(about = "Show a Jira issue")]
     Show {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
         connection_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Jira issue key to show")]
         issue_id: String,
     },
     #[command(about = "Search Jira using JQL")]
     Search {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection to use")]
         connection_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "JQL query to run")]
         jql: String,
         #[arg(long, default_value_t = 0, help = "Number of issues to skip")]
         offset: u32,
@@ -155,15 +155,15 @@ pub enum TrackerCommand {
     },
     #[command(about = "Add a Jira Cloud tracker using an API token")]
     Add {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira connection ID to add")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira Cloud base URL")]
         base_url: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Local label for the connection")]
         label: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Jira account email")]
         email: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the Jira API token")]
         token_env: String,
     },
     #[command(about = "Disconnect an issue tracker")]

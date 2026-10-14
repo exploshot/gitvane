@@ -39,7 +39,7 @@ use shared_types::{
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
-const EXPECTED_COMMAND_LEAVES: usize = 38;
+const EXPECTED_COMMAND_LEAVES: usize = 42;
 const OVERSIZED_INLINE_ASSET_BYTES: usize = 32 * 1024 + 1;
 #[cfg(unix)]
 const SOCKET_LOCK_PERMISSIONS: u32 = 0o600;
@@ -373,11 +373,15 @@ fn account_issue_feedback_command_tree_has_every_implemented_path() {
         "account.provider.oauth.callback",
         "account.provider.oauth.poll",
         "account.provider.oauth.cancel",
+        "issue.jira.list",
+        "issue.jira.show",
+        "issue.jira.search",
         "issue.provider.list",
         "issue.provider.show",
         "issue.provider.browse",
         "issue.tracker.connections",
         "issue.tracker.connect",
+        "issue.tracker.add",
         "issue.tracker.disconnect",
         "issue.tracker.bindings",
         "issue.tracker.bind",

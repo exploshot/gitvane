@@ -63,10 +63,10 @@ const TRUNCATED_PREFIX: &str = "truncated: ";
 const SEARCH_TRUNCATED: &str = "search stopped at its commit or hit bound\n";
 const SEARCH_SHORT_SHA_CHARS: usize = 7;
 const PATH_CURSOR_KIND: &str = "path-history";
-const PATH_CURSOR_MAX_BYTES: usize = shared_types::remote_protocol::MAX_REQUEST_BYTES;
 const PATH_HISTORY_OPERATION: &str = "log";
 const PATH_CURSOR_INVALID: &str = "path history cursor is invalid";
 const PATH_CURSOR_MALFORMED: &str = "path history cursor is malformed";
+const PATH_CURSOR_INPUT_BOUND: &str = "path history cursor exceeds the input bound";
 const PATH_CURSOR_SELECTION_CHANGED: &str = "path history selection changed";
 const PATH_CURSOR_HISTORY_CHANGED: &str = "path history or repository changed";
 const PATH_CURSOR_POSITION_INVALID: &str = "path history cursor position is invalid";
@@ -267,14 +267,15 @@ async fn path_history(
     };
     let offset = match cursor {
         Some(cursor) => {
-            if cursor.snapshot_id != PATH_CURSOR_KIND
-                || cursor.position.len() > PATH_CURSOR_MAX_BYTES
-            {
+            if cursor.snapshot_id != PATH_CURSOR_KIND {
                 return Err(Error::GraphCursorRejected {
                     snapshot_id: cursor.snapshot_id,
                     detail: PATH_CURSOR_INVALID.to_owned(),
                 }
                 .into());
+            }
+            if cursor_hint(&cursor).len() > target.request_limit() {
+                return Err(Error::Validation { reason: PATH_CURSOR_INPUT_BOUND.to_owned() }.into());
             }
             let (offset, encoded) =
                 cursor.position.split_once(SELECTION_SEPARATOR).ok_or_else(|| {
@@ -362,15 +363,16 @@ async fn path_history(
             let bytes = serde_json::to_vec(&selection).map_err(|error| Error::Validation {
                 reason: format!("{PATH_CURSOR_SERIALIZATION_FAILED}: {error}"),
             })?;
-            if bytes.len() > PATH_CURSOR_MAX_BYTES {
-                return Err(Error::Validation { reason: PATH_CURSOR_MALFORMED.to_owned() }.into());
+            if bytes.len() > target.request_limit() {
+                return Err(Error::Validation { reason: PATH_CURSOR_INPUT_BOUND.to_owned() }.into());
             }
             let position =
                 format!("{}{}{}", end, SELECTION_SEPARATOR, URL_SAFE_NO_PAD.encode(bytes));
-            if position.len() > PATH_CURSOR_MAX_BYTES {
-                return Err(Error::Validation { reason: PATH_CURSOR_MALFORMED.to_owned() }.into());
+            let cursor = GraphCursor { snapshot_id: PATH_CURSOR_KIND.to_owned(), position };
+            if cursor_hint(&cursor).len() > target.request_limit() {
+                return Err(Error::Validation { reason: PATH_CURSOR_INPUT_BOUND.to_owned() }.into());
             }
-            Ok::<_, Failure>(GraphCursor { snapshot_id: PATH_CURSOR_KIND.to_owned(), position })
+            Ok::<_, Failure>(cursor)
         })
         .transpose()?;
     let mut text = String::new();

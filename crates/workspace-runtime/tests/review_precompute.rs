@@ -1004,15 +1004,17 @@ async fn failed_current_revision_rejects_poll_admission_until_explicit_retry() {
     const FAILURE: &str = "precompute failure";
     const EXPECTED_EXECUTIONS: usize = 1;
     let fixture = ReviewSyncFixture::new(PullRequestState::Open).await;
+    let account = fixture.scope.provider_account_id.as_str().to_owned();
+    let head = REVIEW_HEAD_OID.to_owned();
     let queue = ReviewPrecomputeQueue::default();
     let executions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let first = Arc::clone(&executions);
     queue
         .enqueue_current_with_progress(
             &fixture.store,
-            fixture.scope.provider_account_id.clone(),
+            account.clone(),
             fixture.key.clone(),
-            fixture.scope.head_oid.clone(),
+            head.clone(),
             fixture.digest.clone(),
             move |_, _| async move {
                 first.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1023,11 +1025,7 @@ async fn failed_current_revision_rejects_poll_admission_until_explicit_retry() {
         .expect("initial precompute admitted");
     tokio::time::timeout(TEST_DEADLINE, async {
         loop {
-            if queue
-                .failure(&fixture.key, &fixture.scope.head_oid)
-                .expect("failure state")
-                .is_some()
-            {
+            if queue.failure(&fixture.key, &head).expect("failure state").is_some() {
                 break;
             }
             tokio::task::yield_now().await;
@@ -1039,9 +1037,9 @@ async fn failed_current_revision_rejects_poll_admission_until_explicit_retry() {
     let error = queue
         .enqueue_current_if_not_failed_with_progress(
             &fixture.store,
-            fixture.scope.provider_account_id.clone(),
+            account.clone(),
             fixture.key.clone(),
-            fixture.scope.head_oid.clone(),
+            head.clone(),
             fixture.digest.clone(),
             move |_, _| async move {
                 second.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1052,23 +1050,19 @@ async fn failed_current_revision_rejects_poll_admission_until_explicit_retry() {
         .expect_err("poll cannot replace failed revision");
     assert!(matches!(error, shared_errors::Error::ReviewPrecomputeFailed { .. }));
     assert_eq!(executions.load(std::sync::atomic::Ordering::SeqCst), EXPECTED_EXECUTIONS);
-    assert!(
-        queue.failure(&fixture.key, &fixture.scope.head_oid).expect("failure retained").is_some()
-    );
+    assert!(queue.failure(&fixture.key, &head).expect("failure retained").is_some());
     queue
         .enqueue_current_with_subscription(
             &fixture.store,
-            fixture.scope.provider_account_id.clone(),
+            account.clone(),
             fixture.key.clone(),
-            fixture.scope.head_oid.clone(),
+            head.clone(),
             fixture.digest,
             |_, _| async { Ok(()) },
         )
         .await
         .expect("explicit retry admitted");
-    assert!(
-        queue.failure(&fixture.key, &fixture.scope.head_oid).expect("failure cleared").is_none()
-    );
+    assert!(queue.failure(&fixture.key, &head).expect("failure cleared").is_none());
     queue.shutdown_and_drain().await.expect("retry drains");
 }
 

@@ -13,6 +13,7 @@ export type BackgroundTaskKind =
   | 'history-purge'
   | 'agent-mailbox-refresh'
   | 'stack-submission-preview'
+  | 'branch-integration-page'
   | 'clone'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
@@ -42,6 +43,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'agent-mailbox-refresh': return 'Refreshing agent mailboxes'
     case 'stack-submission-preview': return subject === null
       ? 'Building stack submission preview' : `Building submission preview for ${subject}`
+    case 'branch-integration-page': return 'Loading branch integration commits'
     case 'clone': return subject === null ? 'Cloning repository' : `Cloning ${subject}`
     case 'localPullRequests': return 'Loading local pull requests'
     case 'pr-sync': return subject === null ? 'Syncing pull requests' : `Syncing pull requests for ${subject}`

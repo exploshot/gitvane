@@ -910,7 +910,7 @@ async fn process(
     if serde_json::to_vec(&id).map_err(json_error)?.len() > MAX_REQUEST_ID_BYTES {
         return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, MCP_REQUEST_ID_TOO_LARGE)));
     }
-    if request.jsonrpc != "2.0" {
+    if request.jsonrpc != gitvane_core::rpc::JSON_RPC_VERSION {
         return Ok(Some(rpc_error(id, INVALID_REQUEST, INVALID_VERSION)));
     }
     let result = match request.method.as_str() {
@@ -935,7 +935,7 @@ async fn process(
         }
         _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
     };
-    Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
+    gitvane_core::rpc::success(id, result).map(Some).map_err(json_error)
 }
 
 fn valid_id(id: &Value) -> bool {
@@ -1218,15 +1218,12 @@ pub fn tool_response(id: Value, mut reply: Reply, mut is_error: bool) -> Result<
 fn tool_response_value(id: &Value, reply: &Reply, is_error: bool) -> Result<Value, Error> {
     let text = reply.to_json()?;
     let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
-    Ok(json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {
-            "content": [{"type": "text", "text": text}],
-            "structuredContent": structured,
-            "isError": is_error
-        }
-    }))
+    let result = json!({
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": structured,
+        "isError": is_error
+    });
+    gitvane_core::rpc::success(id, result).map_err(json_error)
 }
 
 fn trim_ownership_reply(reply: &mut Reply) -> Result<bool, Error> {
@@ -2044,7 +2041,7 @@ fn overrides_global(parsed: &GlobalArgs, server: &GlobalArgs) -> bool {
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+    json!({"jsonrpc": gitvane_core::rpc::JSON_RPC_VERSION, "id": id, "error": {"code": code, "message": message}})
 }
 
 type Frame = Result<Vec<u8>, Option<Value>>;

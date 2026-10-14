@@ -171,7 +171,7 @@ function toggleRestorePoint(operationId: string) {
                 :disabled="previewBusy || mutationBusy"
                 @click="previewSubmission()"
               >
-                {{ state.submissionPreviewState === 'loading' ? STACK_COPY.submissionPreviewLoading : STACK_COPY.submissionPreview }}
+                {{ STACK_COPY.submissionPreview }}
               </GcButton>
           <GcButton data-stack-check-merges variant="ghost" :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
           <GcButton data-stack-more class="sp-more" variant="secondary" :aria-label="STACK_VIEW_COPY.moreActions" @click="showRecoveries = !showRecoveries">{{ STACK_VIEW_COPY.moreGlyph }}</GcButton>

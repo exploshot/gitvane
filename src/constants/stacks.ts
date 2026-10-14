@@ -371,7 +371,6 @@ export const STACK_COPY = {
   applyFailed: 'Restack failed.',
   submissionPreview: 'Preview submission',
   submissionPreviewHeading: 'Submission preview',
-  submissionPreviewLoading: 'Building submission preview…',
   submissionPreviewFailed: 'Could not build the submission preview.',
   submissionConfirm: 'Submit stack',
   submissionConfirming: 'Submitting stack…',

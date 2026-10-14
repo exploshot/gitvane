@@ -681,6 +681,91 @@ async fn retention_task_stops_and_joins_on_shutdown() {
         }
         observed.store(true, Ordering::SeqCst);
     });
-    agent_bus_commands::BusRetentionTask::new(handle, stop).stop().await;
+    ngg::retention_task::RetentionTask::new(
+        handle,
+        stop,
+        agent_bus_commands::BUS_RETENTION_TASK_LABEL,
+    )
+    .stop()
+    .await;
     assert!(joined.load(Ordering::SeqCst));
+}
+
+#[tokio::test(start_paused = true)]
+async fn retention_task_aborts_after_shutdown_timeout() {
+    struct DropSignal(Arc<AtomicBool>);
+
+    impl Drop for DropSignal {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let aborted = Arc::new(AtomicBool::new(false));
+    let observed = Arc::clone(&aborted);
+    let (stop, _) = tokio::sync::watch::channel(false);
+    let handle = tauri::async_runtime::spawn(async move {
+        let _signal = DropSignal(observed);
+        std::future::pending::<()>().await;
+    });
+    ngg::retention_task::RetentionTask::new(
+        handle,
+        stop,
+        agent_bus_commands::BUS_RETENTION_TASK_LABEL,
+    )
+    .stop()
+    .await;
+    tokio::task::yield_now().await;
+    assert!(aborted.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn both_retention_tasks_are_managed_and_stopped_on_shutdown() {
+    let app = tauri::test::mock_app();
+    let history_stopped_flag = Arc::new(AtomicBool::new(false));
+    let observed_history = Arc::clone(&history_stopped_flag);
+    let (history_stop, mut history_receiver) = tokio::sync::watch::channel(false);
+    let history_handle = tauri::async_runtime::spawn(async move {
+        while !*history_receiver.borrow() {
+            if history_receiver.changed().await.is_err() {
+                return;
+            }
+        }
+        observed_history.store(true, Ordering::SeqCst);
+    });
+    let bus_stopped_flag = Arc::new(AtomicBool::new(false));
+    let observed_bus = Arc::clone(&bus_stopped_flag);
+    let (bus_stop, mut bus_receiver) = tokio::sync::watch::channel(false);
+    let bus_handle = tauri::async_runtime::spawn(async move {
+        while !*bus_receiver.borrow() {
+            if bus_receiver.changed().await.is_err() {
+                return;
+            }
+        }
+        observed_bus.store(true, Ordering::SeqCst);
+    });
+    assert!(app.manage(ngg::retention_task::AgentHistoryRetentionTask(std::sync::Mutex::new(
+        Some(ngg::retention_task::RetentionTask::new(
+            history_handle,
+            history_stop,
+            ngg::agent_run_commands::AGENT_HISTORY_RETENTION_TASK_LABEL,
+        ))
+    ),)));
+    assert!(app.manage(ngg::retention_task::AgentBusRetentionTask(std::sync::Mutex::new(Some(
+        ngg::retention_task::RetentionTask::new(
+            bus_handle,
+            bus_stop,
+            agent_bus_commands::BUS_RETENTION_TASK_LABEL,
+        )
+    )),)));
+    assert!(app.try_state::<ngg::retention_task::AgentHistoryRetentionTask>().is_some());
+    assert!(app.try_state::<ngg::retention_task::AgentBusRetentionTask>().is_some());
+    let history = app.state::<ngg::retention_task::AgentHistoryRetentionTask>();
+    let history_task = history.0.lock().expect("history task lock").take();
+    history_task.expect("history task").stop().await;
+    let bus = app.state::<ngg::retention_task::AgentBusRetentionTask>();
+    let bus_task = bus.0.lock().expect("bus task lock").take();
+    bus_task.expect("bus task").stop().await;
+    assert!(history_stopped_flag.load(Ordering::SeqCst));
+    assert!(bus_stopped_flag.load(Ordering::SeqCst));
 }

@@ -565,9 +565,12 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     });
     manage_once(
         app,
-        std::sync::Mutex::new(Some(ngg::agent_run_commands::AgentHistoryRetentionTask::new(
-            history_retention,
-            history_stop,
+        ngg::retention_task::AgentHistoryRetentionTask(std::sync::Mutex::new(Some(
+            ngg::retention_task::RetentionTask::new(
+                history_retention,
+                history_stop,
+                ngg::agent_run_commands::AGENT_HISTORY_RETENTION_TASK_LABEL,
+            ),
         ))),
         AGENT_HISTORY_RETENTION_ALREADY_MANAGED,
     )?;
@@ -584,9 +587,12 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     });
     manage_once(
         app,
-        std::sync::Mutex::new(Some(ngg::agent_bus_commands::BusRetentionTask::new(
-            bus_retention,
-            bus_stop,
+        ngg::retention_task::AgentBusRetentionTask(std::sync::Mutex::new(Some(
+            ngg::retention_task::RetentionTask::new(
+                bus_retention,
+                bus_stop,
+                ngg::agent_bus_commands::BUS_RETENTION_TASK_LABEL,
+            ),
         ))),
         BUS_RETENTION_ALREADY_MANAGED,
     )?;
@@ -829,10 +835,8 @@ fn handle_run_event(
             release_remote_window(app.clone(), label);
         }
         tauri::RunEvent::Exit => {
-            if let Some(task) = app
-                .try_state::<std::sync::Mutex<Option<ngg::agent_run_commands::AgentHistoryRetentionTask>>>()
-            {
-                match task.lock() {
+            if let Some(task) = app.try_state::<ngg::retention_task::AgentHistoryRetentionTask>() {
+                match task.0.lock() {
                     Ok(mut handle) => {
                         if let Some(handle) = handle.take() {
                             tauri::async_runtime::block_on(handle.stop());
@@ -841,10 +845,8 @@ fn handle_run_event(
                     Err(error) => eprintln!("agent history retention shutdown failed: {error}"),
                 }
             }
-            if let Some(task) = app
-                .try_state::<std::sync::Mutex<Option<ngg::agent_bus_commands::BusRetentionTask>>>()
-            {
-                match task.lock() {
+            if let Some(task) = app.try_state::<ngg::retention_task::AgentBusRetentionTask>() {
+                match task.0.lock() {
                     Ok(mut handle) => {
                         if let Some(handle) = handle.take() {
                             tauri::async_runtime::block_on(handle.stop());

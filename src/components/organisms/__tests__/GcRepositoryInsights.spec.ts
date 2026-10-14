@@ -141,11 +141,11 @@ describe('repository insights', () => {
     await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
     await flushPromises()
     expect(useBackgroundTasksStore(pinia).failures).toMatchObject([
-      { kind: 'refresh', repoPath: '/repo', message: 'Invalid history token' },
+      { kind: 'refresh', repoPath: '/repo', message: 'validation: Invalid history token' },
     ])
-    expect(useMessagesStore(pinia).items).toMatchObject([
-      { severity: 'error', text: 'validation: Invalid history token' },
-    ])
+    const published = useMessagesStore(pinia).items.filter(item => item.text === 'validation: Invalid history token')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     wrapper.unmount()
   })
   it('tracks a pending filter query and reports its failure', async () => {
@@ -160,7 +160,7 @@ describe('repository insights', () => {
     finish?.({ status: 'error', error: { code: 'validation', message: 'Invalid history token' } })
     await flushPromises()
     expect(tasks.failures).toMatchObject([
-      { kind: 'refresh', repoPath: '/repo', message: 'Invalid history token' },
+      { kind: 'refresh', repoPath: '/repo', message: 'validation: Invalid history token' },
     ])
     expect(useMessagesStore(pinia).items).toMatchObject([
       { severity: 'error', text: 'validation: Invalid history token' },

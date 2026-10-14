@@ -327,7 +327,9 @@ describe('working changes groups', () => {
     expect(openWorkdirFile).toHaveBeenCalledTimes(1)
     expect(openWorkdirFile).toHaveBeenCalledWith('/repo', 'active.ts')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes(refusal.message))).toBe(true)
+    const published = useMessagesStore().items.filter(item => item.text === refusal.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('keeps valid peer rows on refresh failure and exposes invalid data and retry', async () => {

@@ -61,26 +61,26 @@ const refusal = computed(() => {
   const state = checkout.value
   return state?.kind === 'refused' ? SUBMODULE_REFUSAL_LABELS[state.reason] : null
 })
-watch(dirtyUnknown, reason => {
-  if (reason) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath ?? null,
-    subject: copy.inspector, identityKey: `${props.path}:dirty` }, reason)
-}, { immediate: true })
-watch(refusal, reason => {
-  if (reason) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath ?? null,
-    subject: copy.inspector, identityKey: `${props.path}:refusal` }, reason)
-}, { immediate: true })
+backgroundTasks.observeNotices(() => dirtyUnknown.value, reason => reason ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath ?? null,
+    subject: copy.inspector, identityKey: `${props.path}:dirty` }, message: reason,
+}] : [], { immediate: true })
+backgroundTasks.observeNotices(() => refusal.value, reason => reason ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath ?? null,
+    subject: copy.inspector, identityKey: `${props.path}:refusal` }, message: reason,
+}] : [], { immediate: true })
 const matchLabel = (value: boolean | null): string => value === null ? copy.unknownMatch : value ? copy.matches : copy.differs
 const isUninitialized = computed(() => entry.value !== null && SUBMODULE_UNINITIALIZED_PRESENCE_KINDS.has(entry.value.presence.kind))
 const removeConfirmation = ref<{ path: string; repoPath: string | null | undefined } | null>(null)
 
 watch([() => props.path, () => props.repoPath], cancelRemove)
-watch(() => {
+backgroundTasks.observeNotices(() => {
   const value = dirty.value
   return value?.kind === 'dirty' && value.truncated
-}, truncated => {
-  if (truncated) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath ?? null,
-    subject: copy.dirtyTruncated, identityKey: props.path }, copy.dirtyTruncated)
-}, { immediate: true })
+}, truncated => truncated ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath ?? null,
+    subject: copy.dirtyTruncated, identityKey: props.path }, message: copy.dirtyTruncated,
+}] : [], { immediate: true })
 
 function requestRemove(): void {
   removeConfirmation.value = { path: props.path, repoPath: props.repoPath }

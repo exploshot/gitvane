@@ -11,7 +11,7 @@ import type { MessageInsights, MessageUnavailableReason, MessageWarning } from '
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
@@ -21,7 +21,6 @@ import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore, type CommitDraftInput, type TabId } from '@/stores/workspace'
 
 interface CommitDraftOwner { key: TabId, path: string }
@@ -35,26 +34,14 @@ const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true }
 const emit = defineEmits<{ committed: [] }>()
 const repository = useRepositoryStore()
 const tasks = useBackgroundTasksStore()
-const messages = useMessagesStore()
 const workspace = useWorkspaceStore()
 const actions = useRepositoryCommands()
-const { pending, busy, error, errorCode, notice, commitOutput, stagedCount } = actions
-watch(notice, message => {
-  if (message) messages.add({ key: `${repository.repoPath}:${message}`, severity: 'info', source: copy.commit, text: message })
-})
-watch(commitOutput, output => {
-  for (const line of output) {
-    const text = line.trim()
-    if (text) messages.add({ key: `${repository.repoPath}:hook:${text}`,
-      severity: 'warning', source: copy.commit, text })
-  }
-})
-useBackgroundStatusTask({ kind: 'component-progress', active: () => pending.value,
-  repoPath: () => repository.repoPath, subject: () => copy.working,
-  failure: () => error.value, failureCode: () => errorCode.value })
+const { pending, busy, stagedCount } = actions
+useStoreStatusTask({ kind: 'component-progress', active: () => pending.value,
+  repoPath: () => repository.repoPath, subject: () => copy.working })
 const identity = useCommitIdentity()
 const { name, email, editing, loading: identityLoading, missing, error: identityError, errorCode: identityErrorCode, overridden } = identity
-useBackgroundStatusTask({ kind: 'component-progress', active: () => identityLoading.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => identityLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingIdentity,
   failure: () => identityError.value, failureCode: () => identityErrorCode.value })
 const summary = ref('')
@@ -62,7 +49,7 @@ const insights = ref<MessageInsights | null>(null)
 const insightsUnavailable = ref<MessageUnavailableReason | null>(null)
 const insightsError = ref<string | null>(null)
 const insightsLoading = ref(false)
-useBackgroundStatusTask({ kind: 'component-progress', active: () => insightsLoading.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => insightsLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loadingMessageInsights,
   failure: () => insightsError.value })
 const suggestion = computed(() => {
@@ -82,14 +69,14 @@ function warningText(warning: MessageWarning): string {
     case 'expectedTicketSuffix': return copy.messageExpectedTicketSuffix
   }
 }
-watch(messageWarnings, warnings => {
-  for (const warning of warnings) tasks.warn({ kind: 'component-progress', repoPath: repository.repoPath,
-    subject: copy.loadingMessageInsights, identityKey: warning }, warningText(warning))
-})
-watch(insightsUnavailable, reason => {
-  if (reason !== null) tasks.warn({ kind: 'component-progress', repoPath: repository.repoPath,
-    subject: copy.loadingMessageInsights, identityKey: reason }, copy.messageInsightsUnavailable)
-})
+tasks.observeNotices(() => messageWarnings.value, warnings => warnings.map(warning => ({
+  kind: 'warning', start: { kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.loadingMessageInsights, identityKey: warning }, message: warningText(warning),
+})))
+tasks.observeNotices(() => insightsUnavailable.value, reason => reason === null ? [] : [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.loadingMessageInsights, identityKey: reason }, message: copy.messageInsightsUnavailable,
+}])
 const description = ref('')
 const amend = ref(false)
 const amendHeadSha = ref<string | null>(null)
@@ -105,18 +92,18 @@ const stagedPaths = computed(() => couplingFilePaths(repository.status?.entries
     renamed: entry.indexStatus === COUPLING_RENAMED_FILE_KIND })) ?? []))
 const amendUnknownTarget = computed(() => amend.value && headSha.value === null)
 const amendBlocked = computed(() => amend.value && (amendStale.value || amendUnknownTarget.value))
-watch(amend, enabled => {
-  if (enabled) tasks.warn({ kind: 'component-progress', repoPath: repository.repoPath,
-    subject: copy.amend, identityKey: 'amend' }, copy.amendWarning)
-})
-watch(amendStale, stale => {
-  if (stale) tasks.recordFailure({ kind: 'component-progress', repoPath: repository.repoPath,
-    subject: copy.amend, identityKey: 'stale' }, copy.amendHeadChanged, null, true)
-})
-watch(amendUnknownTarget, unknown => {
-  if (unknown) tasks.recordFailure({ kind: 'component-progress', repoPath: repository.repoPath,
-    subject: copy.amend, identityKey: 'unknown' }, copy.amendHeadUnknown, null, true)
-})
+tasks.observeNotices(() => amend.value, enabled => enabled ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.amend, identityKey: 'amend' }, message: copy.amendWarning,
+}] : [])
+tasks.observeNotices(() => amendStale.value, stale => stale ? [{
+  kind: 'failure', start: { kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.amend, identityKey: 'stale' }, message: copy.amendHeadChanged,
+}] : [])
+tasks.observeNotices(() => amendUnknownTarget.value, unknown => unknown ? [{
+  kind: 'failure', start: { kind: 'component-progress', repoPath: repository.repoPath,
+    subject: copy.amend, identityKey: 'unknown' }, message: copy.amendHeadUnknown,
+}] : [])
 const commitBlocked = computed(() => !props.active || busy.value || identityLoading.value || amendBlocked.value
   || (!amend.value && stagedCount.value === 0) || !summary.value.trim() || !name.value.trim() || !email.value.trim())
 // see NGG-136: retention is tab-scoped; a composer whose live tab does not yet
@@ -287,10 +274,7 @@ function retargetAmend(): void {
 }
 async function commit(): Promise<void> {
   if (!props.active || !summary.value.trim() || amendBlocked.value) return
-  if (!amend.value && stagedCount.value === 0) {
-    messages.add({ key: `${repository.repoPath}:commit-empty`, severity: 'error', source: copy.commit, text: copy.invalidInput })
-    return
-  }
+  if (!actions.canCommitStaged(amend.value)) return
   const owner = draftOwner.value
   const revision = persistDraft()
   if (identityLoading.value) {
@@ -355,7 +339,6 @@ textarea { resize: vertical; }
 .checkbox input { width: auto; }
 p { color: var(--gc-tx2); overflow-wrap: anywhere; font-size: var(--gc-size-11); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--gc-tx2); }
-.command-error { color: var(--gc-red); }
 button, summary { cursor: pointer; }
 input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 </style>

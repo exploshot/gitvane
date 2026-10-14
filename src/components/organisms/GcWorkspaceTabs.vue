@@ -8,7 +8,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcWorkspaceTab from '@/components/organisms/GcWorkspaceTab.vue'
-import { useOpenRepository } from '@/composables/useOpenRepository'
+import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { TabDragRect } from '@/composables/useWorkspaceTabDrag'
 import { useWorkspaceTabDrag } from '@/composables/useWorkspaceTabDrag'
@@ -37,7 +37,7 @@ const connections = useRemoteConnectionsStore()
 const { activeView } = storeToRefs(shell)
 const { tabs, activeTabId } = storeToRefs(workspace)
 const navigation = useRepositoryNavigation()
-const { openRepository, opening } = useOpenRepository()
+const { openRepository, opening } = useOpenRepositoryStore().createSession()
 const drag = useWorkspaceTabDrag()
 
 const dashboardRef = ref<InstanceType<typeof GcButton> | null>(null)

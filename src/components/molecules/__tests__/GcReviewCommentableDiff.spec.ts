@@ -8,8 +8,9 @@ import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableD
 import { useSettingsStore } from '@/stores/settings'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useMessagesStore } from '@/stores/messages'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
-import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
+import type { DiffHunk, DiffLine, ReviewDraftDto } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const TAB_ID = 'tab-session'
 const BASE_OID = 'a'.repeat(40)
 const HEAD_OID = 'b'.repeat(40)
+const PERSISTED_COMMENT_ID = 'comment-1'
 let pinia: Pinia
 const line: DiffLine = {
   origin: 'addition', oldLineno: null, newLineno: 7,
@@ -77,6 +79,46 @@ function seedUnavailableRecord(): void {
     draftGeneration: 0,
     sessionDraft: null,
   } satisfies ReviewDraftTabState
+}
+
+function seedPersistedComment(): void {
+  const record = useReviewDraftsStore().records[TAB_ID]
+  if (record === undefined) throw new Error('Review draft record was not seeded')
+  record.localRepositoryId = 'repo-id'
+  record.pullRequestId = 'pr-1'
+  record.syncState = 'saved'
+  record.error = null
+  record.persistedCommentIds = { [PERSISTED_COMMENT_ID]: true }
+  record.draft = {
+    id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: 'repo-id', worktreeId: null,
+    baseOid: BASE_OID, headOid: HEAD_OID, state: 'drafting', verdict: 'pending', body: '', updatedAt: 0,
+    comments: [{
+      id: PERSISTED_COMMENT_ID, reviewDraftId: 'draft-1', path: 'src/example.ts', side: 'new',
+      lineStart: 7, lineEnd: 7, contextHash: 'c'.repeat(64), body: 'Persisted note',
+      anchorHeadOid: HEAD_OID, anchorState: 'fresh', updatedAt: 0,
+    }],
+  } satisfies ReviewDraftDto
+}
+
+async function expectPersistedRemoveFailure(expectedText: string): Promise<void> {
+  seedPersistedComment()
+  const wrapper = mountDiff()
+  const removeButtons = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.removeDraftComment)
+  expect(removeButtons.length).toBeGreaterThan(0)
+  expect(removeButtons).toHaveLength(1)
+  await removeButtons[0]!.trigger('click')
+  await flushPromises()
+
+  expect(commands.deleteDraftComment).toHaveBeenCalledTimes(1)
+  expect(commands.deleteDraftComment).toHaveBeenCalledWith(PERSISTED_COMMENT_ID)
+  const retainedComments = useReviewDraftsStore().records[TAB_ID]?.draft?.comments
+  expect(retainedComments?.length).toBeGreaterThan(0)
+  expect(retainedComments).toHaveLength(1)
+  const messages = useMessagesStore().items
+  expect(messages.length).toBeGreaterThan(0)
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ key: `review-draft:remove-comment:${TAB_ID}`, text: expectedText, count: 1 })
+  wrapper.unmount()
 }
 
 function mountDiff() {
@@ -216,6 +258,16 @@ describe('GcReviewCommentableDiff session comments', () => {
     await removeButton!.trigger('click')
     await flushPromises()
     expect(useReviewDraftsStore().records[TAB_ID]?.sessionDraft?.comments).toHaveLength(0)
+  })
+
+  it('publishes one message when persisted comment removal returns an IPC error', async () => {
+    commands.deleteDraftComment.mockResolvedValue({ status: 'error', error: { code: 'storage', message: 'Deletion failed' } })
+    await expectPersistedRemoveFailure('Deletion failed')
+  })
+
+  it('publishes one message when persisted comment removal returns false', async () => {
+    commands.deleteDraftComment.mockResolvedValue({ status: 'ok', data: false })
+    await expectPersistedRemoveFailure(REVIEW_DRAFT_COPY.deleteFailed)
   })
 
   it('NGG-1667 keeps a blocked comment button focusable and explains why it is blocked', async () => {

@@ -3,14 +3,12 @@ import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import { computed, inject, toRef, useId, watch } from 'vue'
+import { computed, inject, toRef, useId } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { branchIssueReferences } from '@/composables/issueReferences'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
@@ -29,7 +27,7 @@ import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfi
 import type { ExplorerTreeItemAttrs } from '@/composables/explorerTree'
 import type { ExplorerDivergence, ExplorerWorktree } from '@/composables/useExplorer'
 import { localBranchNameOf } from '@/composables/useBranchTargets'
-import { useBranchActions } from '@/composables/useBranchActions'
+import { useBranchActionsStore } from '@/stores/branchActions'
 import { useContextTargetState } from '@/composables/useContextTargetState'
 import { useRemoteBranchReview } from '@/composables/useRemoteBranchReview'
 import { useStartPullRequest } from '@/composables/useStartPullRequest'
@@ -83,7 +81,7 @@ function dropIntegration(event: DragEvent): void {
 const seedFilter = computed(() => graphSeedFilterFor(repository.repoPath))
 const { labels, unavailable } = CONTEXT_MENU_COPY
 const branchCopy = BRANCH_ACTION_COPY
-const actions = useBranchActions(toRef(props, 'branch'))
+const actions = useBranchActionsStore().createSession(toRef(props, 'branch'))
 const targetState = useContextTargetState(
   computed(() => props.branch.targetSha),
   computed(() => props.branch.kind === 'localBranch' ? props.branch.name : null),
@@ -92,25 +90,12 @@ const targetState = useContextTargetState(
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
-  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
+  error, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
 } = actions.confirmation
 const promptCopy = computed(() => prompt.value === null ? null : branchCopy.prompts[prompt.value.kind])
-const messages = useMessagesStore()
-watch(error, failure => {
-  if (failure !== null) messages.add({ key: `branch-action:${props.branch.fullName}:error`, severity: 'error',
-    source: branchCopy.outcomeTitle, text: failure })
-})
-watch(notice, text => {
-  if (text !== null) messages.add({ key: `branch-action:${props.branch.fullName}:notice`, severity: 'info',
-    source: branchCopy.outcomeTitle, text })
-})
-watch(warnings, values => {
-  for (const text of values) messages.add({ key: `branch-action:${props.branch.fullName}:warning:${text}`,
-    severity: 'warning', source: branchCopy.outcomeTitle, text })
-})
 
 function actionItem(reason: string | null, id: string, label: string, destructive = false): ContextMenuAction {
   return conditionalItem(reason === null, id, label, reason ?? unavailable.branchMutation, destructive)
@@ -235,13 +220,9 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'view-pr') remoteReview.openReview()
   else if (action === 'pull-request') {
     await startPullRequest.open()
-    if (startPullRequest.error.value !== null) error.value = startPullRequest.error.value
   }
   else if (action === 'view-changes') remoteReview.openReview('files')
-  else if (action === 'review') {
-    try { await remoteReview.openBrowser() }
-    catch (reason: unknown) { error.value = errorMessage(reason, branchCopy.failed) }
-  }
+  else if (action === 'review') await remoteReview.openBrowser()
   else if (action === 'delete-remote') actions.requestRemoteDelete()
   else if (action === 'delete-local' && targetState.reason.value === null
     && targetState.state.value?.branchCheckedOut === false) actions.requestLocalDelete(targetState.state.value)
@@ -372,7 +353,7 @@ async function chooseContextAction(action: string): Promise<void> {
           />
         </GcFormField>
         <GcFormField v-if="promptCopy.annotationField !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx" :label="promptCopy.annotationField">
-          
+
           <GcTextarea
             v-model="prompt.annotation"
             data-ui="branch-action.annotation"

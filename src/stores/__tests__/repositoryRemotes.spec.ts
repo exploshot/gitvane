@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryStore } from '@/stores/repository'
+import { useMessagesStore } from '@/stores/messages'
 import { SHELL_COPY } from '@/constants/copy'
 import type { CommitNode, RemoteEntry } from '@/types/generated/bindings'
 
@@ -71,6 +72,9 @@ describe('repository remote entries', () => {
     await store.loadRepository(repoPath)
     await vi.waitFor(() => expect(store.remoteEntriesError).toEqual({ code: 'ipc', message: 'no remotes' }))
     expect(store.remoteEntries).toEqual([])
+    const published = useMessagesStore().items.filter(item => item.text === 'no remotes')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('reports invalid remote metadata and clears the error after retry succeeds', async () => {
@@ -79,6 +83,9 @@ describe('repository remote entries', () => {
     await store.loadRepository(repoPath)
     await vi.waitFor(() => expect(store.remoteEntriesError).toEqual({ code: 'validation', message: SHELL_COPY.invalidDto }))
     expect(store.remoteEntries).toEqual([])
+    const published = useMessagesStore().items.filter(item => item.text === SHELL_COPY.invalidDto)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     await store.loadRemoteEntries()
     expect(store.remoteEntriesError).toBeNull()
     expect(store.remoteEntries).toEqual([origin])
@@ -99,6 +106,7 @@ describe('repository remote entries', () => {
     await flushPromises()
     expect(store.remoteEntriesError).toBeNull()
     expect(store.remoteEntries).toEqual([otherOrigin])
+    expect(useMessagesStore().items.some(item => item.text === 'old remote failure')).toBe(false)
   })
 
   it('ignores a stale binding failure after reopening the same repository', async () => {
@@ -127,6 +135,9 @@ describe('repository remote entries', () => {
     await vi.waitFor(() => expect(store.remoteEntriesError).toEqual({ code: 'ipc', message: 'remote config failed' }))
     expect(store.loadState).toBe('ready')
     expect(store.ipcContractState).toBe('current')
+    const published = useMessagesStore().items.filter(item => item.text === 'remote config failed')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('keeps a successful retry when the previous listing fails later', async () => {
@@ -142,5 +153,6 @@ describe('repository remote entries', () => {
     await flushPromises()
     expect(store.remoteEntries).toEqual([origin])
     expect(store.remoteEntriesError).toBeNull()
+    expect(useMessagesStore().items.some(item => item.text === 'superseded failure')).toBe(false)
   })
 })

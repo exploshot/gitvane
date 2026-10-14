@@ -57,10 +57,10 @@ useBackgroundStatusTask({
   identityKey: () => `${fromRef.value}..${toRef.value}`,
 })
 const backgroundTasks = useBackgroundTasksStore()
-watch(error, message => {
-  if (message !== null) backgroundTasks.recordFailure({ kind: 'component-progress', repoPath: props.repoPath,
-    subject: RELEASE_COPY.progress, identityKey: `${fromRef.value}..${toRef.value}` }, message, null)
-})
+backgroundTasks.observeNotices(() => error.value, message => message === null ? [] : [{
+  kind: 'failure', start: { kind: 'component-progress', repoPath: props.repoPath,
+    subject: RELEASE_COPY.progress, identityKey: `${fromRef.value}..${toRef.value}` }, message,
+}])
 
 watch(() => [props.open, props.repoPath, ...tagNames.value], () => {
   generation += 1
@@ -159,7 +159,7 @@ function exportMarkdown(): void {
         <GcButton data-ui="release-load" :disabled="repoPath === null || tagNames.length < 2 || state === 'loading'" @click="load">{{ RELEASE_COPY.load }}</GcButton>
       </form>
       <GcEmptyState v-if="tagNames.length < 2" data-ui="release-no-tags" icon="warning" :line="RELEASE_COPY.noTags" />
-      
+
       <template v-if="state === 'ready' && report !== null">
         <GcEmptyState v-if="report.groups.length === 0" data-ui="release-empty" icon="clock" :line="RELEASE_COPY.empty" />
         <section v-if="report.breakingChanges.length > 0" data-ui="release-breaking">

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { useConflictStore } from '@/stores/conflict'
+import { useMessagesStore } from '@/stores/messages'
 import type { ConflictBlob, ConflictResolution, IpcError, MergeConflict } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -105,6 +106,12 @@ function sentResolutions(): ConflictResolution[] {
   return resolutions
 }
 
+function expectFailureMessage(text: string): void {
+  const messages = useMessagesStore().items.filter(item => item.severity === 'error')
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ text, count: 1 })
+}
+
 describe('conflict store loading', () => {
   it('loads conflicts and selects the first file', async () => {
     const store = await readyStore()
@@ -192,23 +199,24 @@ describe('conflict store choices', () => {
     const store = await readyStore()
     store.chooseSide(binary.path, 'merged')
     expect(store.choices[binary.path]).toBeUndefined()
-    expect(store.submitError).toEqual({ code: 'validation', message: CONFLICT_COPY.binaryMerge })
+    expectFailureMessage(CONFLICT_COPY.binaryMerge)
     store.chooseSide(binary.path, 'ours')
     expect(store.choices[binary.path]).toBe('ours')
+    expectFailureMessage(CONFLICT_COPY.binaryMerge)
   })
 
   it('refuses merged text for a binary conflict', async () => {
     const store = await readyStore()
     store.updateMergedText(binary.path, 'not text')
     expect(store.mergedText[binary.path]).toBeUndefined()
-    expect(store.submitError).toEqual({ code: 'validation', message: CONFLICT_COPY.binaryMerge })
+    expectFailureMessage(CONFLICT_COPY.binaryMerge)
   })
 
   it('fails a choice on an unknown path instead of silently ignoring it', async () => {
     const store = await readyStore()
     store.chooseSide('src/never-conflicted.ts', 'ours')
     expect(store.choices['src/never-conflicted.ts']).toBeUndefined()
-    expect(store.submitError).toEqual({ code: 'validation', message: CONFLICT_COPY.unknownPath })
+    expectFailureMessage(CONFLICT_COPY.unknownPath)
   })
 
   it('keeps hunk navigation inside the hunk set', async () => {
@@ -265,7 +273,7 @@ describe('conflict store submission', () => {
     expect(store.canSubmit).toBe(false)
     await expect(store.submit()).resolves.toBe(false)
     expect(commands.resolveMergeConflicts).not.toHaveBeenCalled()
-    expect(store.submitError).toEqual({ code: 'validation', message: CONFLICT_COPY.incomplete })
+    expectFailureMessage(CONFLICT_COPY.incomplete)
   })
 
   it('sends exactly one resolution per conflicted file', async () => {
@@ -297,7 +305,7 @@ describe('conflict store submission', () => {
     store.updateMergedText(bothModified.path, 'let merged = 42;\n')
     commands.resolveMergeConflicts.mockResolvedValue({ status: 'error', error: failure })
     await expect(store.submit()).resolves.toBe(false)
-    expect(store.submitError).toEqual(failure)
+    expectFailureMessage(failure.message)
     expect(store.mergedText[bothModified.path]).toBe('let merged = 42;\n')
     expect(Object.keys(store.choices)).toHaveLength(conflicts.length)
     expect(store.choices[bothModified.path]).toBe('merged')
@@ -311,7 +319,7 @@ describe('conflict store submission', () => {
     store.updateMergedText(bothModified.path, 'let merged = 7;\n')
     commands.resolveMergeConflicts.mockRejectedValue(new Error('bridge closed'))
     await expect(store.submit()).resolves.toBe(false)
-    expect(store.submitError).toEqual({ code: 'ipc', message: 'bridge closed' })
+    expectFailureMessage('bridge closed')
     expect(store.mergedText[bothModified.path]).toBe('let merged = 7;\n')
   })
 
@@ -319,7 +327,7 @@ describe('conflict store submission', () => {
     const store = useConflictStore()
     await expect(store.submit()).resolves.toBe(false)
     expect(commands.resolveMergeConflicts).not.toHaveBeenCalled()
-    expect(store.submitError).toEqual({ code: 'validation', message: CONFLICT_COPY.noRepository })
+    expectFailureMessage(CONFLICT_COPY.noRepository)
   })
 
   it('drops choices for paths that left the conflict set on reload', async () => {

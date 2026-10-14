@@ -100,6 +100,22 @@ describe('GcProviderReview comments tab grouping', () => {
     expect(useAgentBusStore().reviewBridge?.principalId).toBe('review-principal')
     wrapper.unmount()
   })
+  it('publishes one bridge failure from the agent bus store', async () => {
+    const failure = 'Bridge unavailable'
+    commands.bridgeReviewBusComment.mockRejectedValue(new Error(failure))
+    const comments: ProviderReviewComment[] = [
+      { id: 'comment-a', author: 'reviewer', body: 'first', createdAt: '2024-01-01T00:00:00Z', path: null,
+        line: null, headOid: null, threadId: 'provider-thread', resolved: false },
+    ]
+    const detail: ProviderReviewDetail = { ...baseDetail, comments: { items: comments, nextCursor: null } }
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'comments',
+    } })
+    await wrapper.get('[data-ui="review-bus.open.provider-thread"]').trigger('click')
+    await vi.waitFor(() => expect(useMessagesStore().items.filter(item => item.text === failure)).toHaveLength(1))
+    expect(useShellStore().activeView).not.toBe('agents')
+  })
   it('groups published comments by threadId and disables resolve/reply with the honest reasons', async () => {
     const comments: ProviderReviewComment[] = [
       { id: 'c1', author: 'octocat', body: 'first note', createdAt: '2024-01-01T00:00:00Z',
@@ -194,9 +210,53 @@ describe('GcProviderReview CI log', () => {
     }, checkId: 'check-1', searchQuery: null })
     wrapper.unmount()
   })
+
+  it('publishes a job log failure after the review unmounts', async () => {
+    const reviews = useReviewTabsStore()
+    reviews.register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })
+    let finish!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.getProviderJobLog.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const detail: ProviderReviewDetail = { ...baseDetail, checks: { items: [{
+      id: 'check-1', name: 'Build', status: 'completed', conclusion: 'failure',
+      headOid: baseDetail.request.headOid, webUrl: null,
+    }], nextCursor: null } }
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'checks',
+    } })
+    await wrapper.get('[data-ui="provider-check.open-log"]').trigger('click')
+    wrapper.unmount()
+    finish({ status: 'error', error: { code: 'provider', message: 'log unavailable' } })
+    await flushPromises()
+    expect(reviews.jobLogs['tab-1']?.error).toBe('log unavailable')
+    const published = useMessagesStore().items.filter(item => item.text === 'log unavailable')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+  })
 })
 
 describe('GcProviderReview finish review wiring', () => {
+  it('keeps a mounted draft progress view to one store-published save failure', async () => {
+    seedRecord({ draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'drafting', verdict: 'pending', body: '',
+      updatedAt: 0, comments: [],
+    } })
+    commands.saveReviewDraft.mockResolvedValueOnce({ status: 'error', error: { code: 'storage', message: 'Save failed' } })
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'comments',
+    } })
+
+    expect(await useReviewDraftsStore().saveDraftNow('tab-1')).toBe(false)
+    await flushPromises()
+
+    const messages = useMessagesStore().items.filter(item => item.text === 'Save failed')
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.count).toBe(1)
+    wrapper.unmount()
+  })
+
   it('opens the finish review modal with pending draft comments and submits the chosen verdict', async () => {
     seedRecord({ draft: {
       id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
@@ -346,7 +406,7 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
 
     expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes(draftCopy.unavailable))).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === draftCopy.unavailable)).toHaveLength(1)
     wrapper.unmount()
   })
 
@@ -366,7 +426,7 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
 
     expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes(draftCopy.pullRequestUnavailable))).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === draftCopy.pullRequestUnavailable)).toHaveLength(1)
     wrapper.unmount()
   })
 })

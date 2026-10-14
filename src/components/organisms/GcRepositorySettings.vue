@@ -144,8 +144,7 @@ async function toggleStructuralMergeSetting(): Promise<void> {
 }
 watch(repoPath, path => { void loadStructuralMergeSetting(path) }, { immediate: true })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => accountsLoading.value,
-  repoPath: () => repoPath.value, subject: () => copy.providerLoading,
-  failure: () => accountLoadDetails.value })
+  repoPath: () => repoPath.value, subject: () => copy.providerLoading })
 const remoteIntegrations = computed(() => remoteEntries.value.map(remote => {
   const provider = classifyRemoteProvider(remote.sanitizedUrl)
   const kind = provider.kind

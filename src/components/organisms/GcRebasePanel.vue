@@ -21,7 +21,6 @@ import { useRebaseStore } from '@/stores/rebase'
 import { useConflictStore } from '@/stores/conflict'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const repository = useRepositoryStore()
 const { repoPath, loadState, commitGraph } = storeToRefs(repository)
@@ -32,8 +31,7 @@ const session = computed(() => repoPath.value === null ? null : rebase.sessionFo
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => session.value?.busy === true,
   repoPath: () => repoPath.value, subject: () => REBASE_COPY.busy,
-  failure: () => isSchedulerSaturated(session.value?.error) ? null : session.value?.error?.message ?? null,
-  failureCode: () => session.value?.error?.code ?? null,
+  failure: () => null,
 })
 const sequencerPath = computed(() => session.value?.recovery?.phase === 'conflict' ? session.value.execution?.pause?.sequencerPath ?? null : null)
 const conflictPending = computed(() => sequencerPath.value !== null && (conflict.repoPath !== sequencerPath.value
@@ -47,7 +45,7 @@ watch(() => session.value?.busy, (busy, previous) => {
 const recoveriesLoading = computed(() => session.value?.recoveryState === 'loading')
 useBackgroundStatusTask({ kind: 'component-progress', active: () => recoveriesLoading.value,
   repoPath: () => repoPath.value, subject: () => REBASE_COPY.discovering,
-  failure: () => isSchedulerSaturated(session.value?.recoveryError) ? null : session.value?.recoveryError?.message ?? null })
+  failure: () => null })
 const stepPage = ref(0)
 const locked = computed(() => session.value === null || session.value.busy ||
   session.value.execution !== null || session.value.executionFailed || loadState.value !== 'ready')
@@ -78,7 +76,7 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
       <template v-else>
         <GcRebaseRecoveryList :recoveries="session.recoveries" :unavailable-recoveries="session.unavailableRecoveries" :loading="session.recoveryState === 'loading'" :ready="session.recoveryState === 'ready'" :busy="session.busy" :selected-path="session.recovery?.execution.pause?.sequencerPath ?? null" @refresh="rebase.loadRecoveries(repoPath)" @select="rebase.selectRecovery(repoPath, $event)" />
 
-        
+
         <div v-if="session.execution" role="status" class="flex flex-col gap-gc-8 rounded-gc-8 border p-gc-12" :class="session.execution.pause ? 'border-amber bg-running' : 'border-bd bg-passed'">
           <GcStatusPill :tone="session.recovery?.phase === 'aborted' ? 'neutral' : session.execution.pause ? 'warning' : 'success'" :label="session.recovery?.phase === 'aborted' ? REBASE_COPY.aborted : session.execution.pause ? REBASE_COPY.paused : REBASE_COPY.completed" />
           <template v-if="session.recovery">
@@ -109,11 +107,11 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
         </GcModal>
         <fieldset :disabled="session.busy || !!session.execution?.pause || session.executionFailed || loadState !== 'ready'" class="flex flex-col gap-gc-8">
           <GcFormField class="flex flex-col gap-gc-4 text-gc-12 text-tx2" :label="REBASE_COPY.upstream">
-            
+
             <GcTextInput v-model="session.upstreamOid" surface="raised" class="p-gc-6 text-tx" />
           </GcFormField>
           <GcFormField class="flex flex-col gap-gc-4 text-gc-12 text-tx2" :label="REBASE_COPY.head">
-            
+
             <GcTextInput v-model="session.headOid" surface="raised" class="p-gc-6 text-tx" />
           </GcFormField>
           <GcButton :disabled="recoveriesLoading || !session.upstreamOid.trim() || !session.headOid.trim()" @click="rebase.buildPlan(repoPath)">{{ REBASE_COPY.build }}</GcButton>

@@ -80,6 +80,12 @@ function failed<T>(reason: unknown): DependencyLoad<T> & { status: CorpusSyncRef
     || ipcError?.code === 'validation') status = 'invalid'
   return { status, data: null, refusal, message: errorMessage(reason, DEPENDENCY_DETAIL_COPY.failed) }
 }
+function publishLoadFailure(kind: 'detail' | 'comparison' | 'corpus', subject: string, message: string): void {
+  useMessagesStore().add({ key: `dependency-${kind}:${subject}:failed`,
+    identity: { kind: kind === 'corpus' ? 'dependency-corpus' : 'dependency-insight', subject: `${subject}:${kind}:failed` },
+    severity: 'error', source: DEPENDENCY_DETAIL_COPY[kind === 'corpus' ? 'corpusLoading' : kind === 'comparison' ? 'comparisonLoading' : 'securityLoading'],
+    text: message })
+}
 function publishInsight(insight: DependencyInsight, subject: string): void {
   const status = insight.status === 'clear' && insight.provenance.freshness !== 'fresh'
     ? insight.provenance.freshness : insight.status
@@ -194,7 +200,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         const snapshot = await api.getScheduledAdvisoryCorpusStatus()
         if (active && snapshot !== null) this.applyScheduledCorpus(snapshot)
       })().catch(reason => {
-        if (active) { stop(); this.failCorpusSync(reason) }
+        if (active) { stop(); this.publishCorpusSyncFailure(reason) }
       })
     },
     stopCorpusEvents(): void {
@@ -204,7 +210,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       try {
         this.applyScheduledCorpus(api.validateScheduledCorpusSnapshot(payload))
       } catch (reason: unknown) {
-        this.failCorpusSync(reason)
+        this.publishCorpusSyncFailure(reason)
       }
     },
     applyScheduledCorpus(snapshot: ScheduledCorpusSnapshot): void {
@@ -249,13 +255,17 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         if (generation !== this.requestGeneration || reportGeneration !== this.reportGeneration) return
         if (!sameDependencyIdentity(data.identity, selected.identity) || (data.resolved?.version ?? null) !== selected.version) {
           this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
+          publishLoadFailure('detail', selected.scope.selectionId, DEPENDENCY_DETAIL_COPY.identityMismatch)
           return
         }
         const status = data.status === 'clear' && data.provenance.freshness !== 'fresh' ? data.provenance.freshness : data.status
         this.detail = { status, data, message: null, refusal: null }
         publishInsight(data, JSON.stringify([selected.target.repoPath, selected.identity]))
       } catch (reason: unknown) {
-        if (generation === this.requestGeneration && reportGeneration === this.reportGeneration) this.detail = failed(reason)
+        if (generation === this.requestGeneration && reportGeneration === this.reportGeneration) {
+          this.detail = failed(reason)
+          if (this.detail.message !== null) publishLoadFailure('detail', selected.scope.selectionId, this.detail.message)
+        }
       }
     },
     async selectFromInteraction(target: api.DependencyRepositoryTarget, scope: DependencyAnalysisScope, interaction: DependencyTokenInteraction): Promise<void> {
@@ -276,7 +286,10 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         if (selectionGeneration !== this.requestGeneration || generation !== this.comparisonGeneration) return
         this.comparison = { status: dependencyEvidenceStatus([...data.baseProvenance, ...data.headProvenance]), data, message: DEPENDENCY_DETAIL_COPY.comparisonEvidence, refusal: null }
       } catch (reason: unknown) {
-        if (selectionGeneration === this.requestGeneration && generation === this.comparisonGeneration) this.comparison = failed(reason)
+        if (selectionGeneration === this.requestGeneration && generation === this.comparisonGeneration) {
+          this.comparison = failed(reason)
+          if (this.comparison.message !== null) publishLoadFailure('comparison', selected.scope.selectionId, this.comparison.message)
+        }
       }
     },
     async analyze(online = false): Promise<void> {
@@ -299,6 +312,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         const row = matches[0]
         if (matches.length !== DEPENDENCY_EXACT_MATCH_COUNT || row === undefined) {
           this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
+          publishLoadFailure('detail', selected.scope.selectionId, DEPENDENCY_DETAIL_COPY.identityMismatch)
           return
         }
         const detail = data.truncated ? { ...row, status: 'unknown' as const } : row
@@ -309,6 +323,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         if (selectionGeneration === this.requestGeneration && generation === this.reportGeneration) {
           this.report = failed(reason)
           this.detail = failed(reason)
+          if (this.detail.message !== null) publishLoadFailure('detail', selected.scope.selectionId, this.detail.message)
         }
       }
     },
@@ -365,6 +380,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       } catch (reason: unknown) {
         if (request === null && generation === this.corpusGeneration) {
           this.corpus = failed(reason)
+          if (this.corpus.message !== null) publishLoadFailure('corpus', 'status', this.corpus.message)
         } else if (request !== null) {
           if (generation === this.corpusGeneration) {
             const failure = failed<AdvisoryCorpusStatus>(reason)
@@ -372,11 +388,12 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
             this.corpusSyncFailures = []
             this.corpusEcosystems = []
             this.corpus = failure
+            if (failure.message !== null) publishLoadFailure('corpus', 'sync', failure.message)
           }
         }
       }
     },
-    failCorpusSync(reason: unknown): void {
+    publishCorpusSyncFailure(reason: unknown): void {
       const runtime = this as typeof this & CorpusRuntime
       const failure = failed<AdvisoryCorpusStatus>(reason)
       this.completeCorpusSync({ kind: 'refused', status: failure.status })
@@ -384,6 +401,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.corpusEcosystems = []
       runtime[corpusStatusRequestKey] = undefined
       this.corpus = failure
+      if (failure.message !== null) publishLoadFailure('corpus', 'sync', failure.message)
     },
     completeCorpusSync(outcome: CorpusSyncOutcome = { kind: 'succeeded' }): void {
       this.corpusGeneration += DEPENDENCY_GENERATION_STEP

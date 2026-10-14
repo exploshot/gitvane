@@ -25,7 +25,7 @@ import { usePullRequestFactRefresh } from '@/composables/usePullRequestFactRefre
 import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
 import { flushWorktreeViewPatchesOnClose } from '@/composables/useWorktreeViewPersistence'
 import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT, VIEW_SHORTCUTS, ZOOM_IN_SHORTCUT, ZOOM_OUT_SHORTCUT, ZOOM_RESET_SHORTCUT } from '@/constants/keyboardShortcuts'

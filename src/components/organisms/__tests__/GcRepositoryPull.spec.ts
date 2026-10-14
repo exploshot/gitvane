@@ -60,7 +60,9 @@ it('shows a rebase conflict error after the GUI pull aborts', async () => {
 
   expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'rebase' }, expect.objectContaining({ sequence: 1 }))
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-  expect(useMessagesStore().items.some(item => item.text === message)).toBe(true)
+  const entries = useMessagesStore(pinia).items.filter(item => item.text === message)
+  expect(entries).toHaveLength(1)
+  expect(entries[0]?.count).toBe(1)
   expect(wrapper.text()).toContain(REPOSITORY_COMMAND_COPY.rebaseHint)
   expect(wrapper.text()).not.toContain(PULL_STATUS_COPY.paused)
   expect(refresh).not.toHaveBeenCalled()

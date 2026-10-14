@@ -7,7 +7,7 @@ import { useSubmodules } from '@/composables/useSubmodules'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 
 const backgroundStatus = vi.hoisted(() => vi.fn())
-vi.mock('@/composables/useBackgroundStatusTask', () => ({ useBackgroundStatusTask: backgroundStatus }))
+vi.mock('@/composables/useBackgroundStatusTask', () => ({ useStoreStatusTask: backgroundStatus }))
 
 describe('useRepositoryStatusTasks', () => {
   it('registers inspection and submodule progress sources', () => {

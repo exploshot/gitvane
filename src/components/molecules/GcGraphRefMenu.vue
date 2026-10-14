@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 
 import GcGraphRefMenuRow from '@/components/molecules/GcGraphRefMenuRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -14,10 +14,7 @@ const props = defineProps<{
   entries: readonly GraphRefEntry[]; anchor: GraphRefAnchor; viewport: GraphRefViewport
   pending: boolean; error: string | null; menuId: string
 }>()
-const emit = defineEmits<{ act: [entry: GraphRefEntry]; hoverEnter: []; hoverLeave: []; failure: [message: string] }>()
-watch(() => props.error, failure => {
-  if (failure) emit('failure', failure)
-}, { immediate: true })
+const emit = defineEmits<{ act: [entry: GraphRefEntry]; hoverEnter: []; hoverLeave: [] }>()
 
 const panelRef = ref<HTMLElement | null>(null)
 const items = computed(() => props.entries)

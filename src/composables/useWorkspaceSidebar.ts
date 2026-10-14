@@ -11,7 +11,7 @@ import GcSaveStashForm from '@/components/molecules/GcSaveStashForm.vue'
 import GcSubtreeDialogs from '@/components/organisms/GcSubtreeDialogs.vue'
 import type { ExplorerNoteAction, ExplorerNoteTone, ExplorerTreeItemAttrs } from '@/composables/explorerTree';
 import { useExplorer } from '@/composables/useExplorer';
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask';
 import { useExplorerTreeRows } from '@/composables/useExplorerTreeRows';
 import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLink';
 import type { ExplorerWorktree } from '@/composables/useExplorer';
@@ -152,9 +152,9 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
   const repositoryCommands = useRepositoryCommands()
   const { pending: fetchPending, error: fetchError } = repositoryCommands
   const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
-  useBackgroundStatusTask({ kind: 'component-progress', active: () => props.stashState === 'loading',
+  useStoreStatusTask({ kind: 'component-progress', active: () => props.stashState === 'loading',
     repoPath: () => repoPath.value, subject: () => STASH_COPY.loading,
-    failure: () => schedulerFailureMessage(props.stashError) })
+    failure: () => schedulerFailureMessage(props.stashError), publishMessage: false })
   const shell = useShellStore()
   const { agentRunOwners, openOwnerRun } = useSidebarWorktreeOwners(store, shell)
   const { accountId: prViewAccountId } = useRepositoryProviderAccount(() => repoPath.value)
@@ -237,13 +237,10 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
   const remoteHostSpecsState = computed(() => (
     remoteHostRecord.value === null ? null : remoteConnections.hostSpecsFor(remoteHostRecord.value.endpoint)
   ))
-  useBackgroundStatusTask({ kind: 'component-progress', active: () => remoteHostSpecsState.value?.status === 'loading',
+  useStoreStatusTask({ kind: 'component-progress', active: () => remoteHostSpecsState.value?.status === 'loading',
     repoPath: () => repoPath.value, subject: () => EXPLORER_COPY.hostSpecsLoading,
     identityKey: () => remoteHostRecord.value?.endpoint ?? null,
-    failure: () => {
-      const state = remoteHostSpecsState.value
-      return state?.status === 'failed' ? state.message : null
-    } })
+    failure: () => null })
   watch(remoteHostRecord, (record) => {
     if (record !== null) void remoteConnections.loadHostSpecs(record.endpoint)
   }, { immediate: true })

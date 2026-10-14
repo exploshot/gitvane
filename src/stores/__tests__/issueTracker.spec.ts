@@ -34,6 +34,7 @@ describe('issue tracker configuration', () => {
     store.setRepository('/repo')
     await flushPromises()
     expect(store.bindingFailure).toBe('tooManyPrefixes')
+    expect(useMessagesStore().items.filter(item => item.key.includes('issue-tracker-bindings'))).toHaveLength(1)
     expect(store.bindings[0]?.prefixes).toHaveLength(16)
     expect(store.bindings[0]?.prefixes).toContain('NGG')
     expect(store.bindings[0]?.prefixes).not.toContain('A15')
@@ -47,6 +48,7 @@ describe('issue tracker configuration', () => {
     store.setRepository('/repo')
     await flushPromises()
     expect(store.bindingFailure).toBe('invalidConfiguration')
+    expect(useMessagesStore().items.filter(item => item.key.includes('issue-tracker-bindings'))).toHaveLength(1)
     expect(store.bindings).toEqual([{ repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] }])
   })
   it('shows the rejected IPC message when loading connections fails', async () => {

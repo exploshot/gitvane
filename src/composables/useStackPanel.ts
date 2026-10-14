@@ -1,4 +1,4 @@
-import { reportComponentFailure, schedulerFailureMessage } from '@/composables/componentFailureRouting';
+import { reportComponentFailure } from '@/composables/componentFailureRouting';
 import { useStackPanelPresentation } from '@/composables/useStackPanelPresentation';
 import { useStackPanelOperations } from '@/composables/useStackPanelOperations';
 import { computed, nextTick, ref, watch } from 'vue';
@@ -6,7 +6,6 @@ import { isRecord } from '@/composables/validation';
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout';
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask';
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
-import { retryAlways } from '@/stores/backgroundTasks';
 import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS } from '@/constants/stackView';
 import { STACK_OUTCOME_LABELS } from '@/constants/stackView';
 import { isStackScopeExclusion, computeStackNextSteps, orderStackTreeNodes, stackNodeDepth, skippedStackBranches } from '@/composables/useStackPlan';
@@ -60,20 +59,14 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     else if (!pending) visibleReconciliationError.value = null
   }, { immediate: true, flush: 'sync' })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.loadState === 'loading',
-    repoPath: () => props.repoPath, subject: () => STACK_COPY.loading,
-    failure: () => schedulerFailureMessage(state.value.loadError),
-    failureCode: () => state.value.loadError?.code ?? null,
-    retry: () => retryAlways(() => { void retryStackLoad() }) })
+    repoPath: () => props.repoPath, subject: () => STACK_COPY.loading })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.adoptionBusy,
-    repoPath: () => props.repoPath, subject: () => STACK_COPY.discoveryAdopt,
-    failure: () => schedulerFailureMessage(state.value.adoptionError) })
+    repoPath: () => props.repoPath, subject: () => STACK_COPY.discoveryAdopt })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.branchSummaryState === 'loading',
     repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.branchDetailsLoading,
-    identityKey: () => stack.value?.id ?? null, failure: () => schedulerFailureMessage(state.value.branchSummaryError) })
+    identityKey: () => stack.value?.id ?? null })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.restorePointLoadState === 'loading',
-    repoPath: () => props.repoPath, subject: () => STACK_COPY.restorePointsLoading,
-    failure: () => state.value.restorePointError?.message ?? null,
-    failureCode: () => state.value.restorePointError?.code ?? null })
+    repoPath: () => props.repoPath, subject: () => STACK_COPY.restorePointsLoading })
   const branchSummaries = computed(() => new Map(state.value.branchSummaries.map((row) => [row.branchName, row])))
   const expandedCommits = ref<string[]>([])
   const summaryCounts = computed(() => {
@@ -89,8 +82,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     active: () => state.value.loadState === 'ready' && stack.value !== null
       && state.value.reconciliationPending[stack.value.id] === true,
     repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.checkingStates,
-    identityKey: () => stack.value?.id ?? null,
-    failure: () => stack.value === null ? null : schedulerFailureMessage(state.value.reconciliationErrors[stack.value.id]) })
+    identityKey: () => stack.value?.id ?? null })
   watch([() => props.repoPath, () => stack.value?.id, () => props.repoPath === null ? null : stacks.revisions[props.repoPath],
     () => state.value.repositoryLoadGeneration], ([repoPath]) => {
     expandedCommits.value = []
@@ -215,8 +207,6 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   const presentationMode = ref<'native' | 'tree' | 'overview'>('tree')
   const editingTitle = ref(false)
   const titleDraft = ref('')
-  const titleRequired = ref(false)
-  const renameAttempted = ref(false)
   const importReview = ref(false)
   watch(() => state.value.discoveryState, (discoveryState) => {
     if (discoveryState === 'available') return
@@ -237,8 +227,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     }
   })
   useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.createBusy,
-    repoPath: () => props.repoPath, subject: () => STACK_VIEW_COPY.createStackProgress,
-    failure: () => schedulerFailureMessage(state.value.createError) })
+    repoPath: () => props.repoPath, subject: () => STACK_VIEW_COPY.createStackProgress })
 
   function openCreateStack(): void {
     createStackOpen.value = true
@@ -320,12 +309,6 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     if (props.repoPath !== null) await stacks.checkUpstreamMerges(props.repoPath, branchTips.value)
   }
 
-  async function retryStackLoad(): Promise<void> {
-    if (props.repoPath === null) return
-    if (repository.loadState === 'error') await repository.loadRepository(props.repoPath)
-    await stacks.reload(props.repoPath)
-  }
-
   watch(() => props.repoPath, async (repoPath, _, onCleanup) => {
     let current = true
     onCleanup(() => { current = false })
@@ -362,8 +345,6 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
   watch(() => stack.value?.id, () => {
     selectedBranch.value = orderedNodes.value[0]?.branchName ?? null
     editingTitle.value = false
-    titleRequired.value = false
-    renameAttempted.value = false
     previewDismissed.value = false
     resolverOpen.value = false
     createStackOpen.value = false
@@ -415,7 +396,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     pausedAnchorReparentLabel, pausedAnchorNextStep, nodeResolutionTier, nodeResolutionDetail,
     nodeJoin, operationLabel } = useStackPanelPresentation({
     props, stacks, repository, state, stack, branchTips, rowSummary, operationBranchNames, expandedOperations,
-    selectedBranch, presentationMode, titleDraft, titleRequired, renameAttempted, editingTitle,
+    selectedBranch, presentationMode, titleDraft, editingTitle,
     importReview, orderedNodes, walkPosition, operation, selectedPause, visibleReconciliationError,
     skippedRows,
   })

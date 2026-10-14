@@ -83,17 +83,13 @@ function review(section: LocalReviewState['section'] = 'files'): LocalReviewStat
     generation: 1,
     threads: [],
     threadsLoading: false,
-    threadsError: null,
     checkRun: null,
     checkVerdict: null,
     checksLoading: false,
-    checksError: null,
     mergePending: false,
-    mergeError: null,
     mergeRefusal: null,
     mergeNotice: null,
     advancePending: false,
-    advanceError: null,
     advanceNotice: null,
   }
 }
@@ -176,6 +172,21 @@ describe('GcLocalReview', () => {
       input: expect.objectContaining({ instructions: expect.stringContaining('Please adjust this.') }),
     }))
     expect(agentRuns.startAgentRun.mock.calls[0]?.[0]?.input?.instructions).not.toContain('Ignore the human')
+  })
+
+  it('publishes one revision failure while the review is mounted', async () => {
+    const activeReview = review('comments')
+    activeReview.threads = [thread]
+    agentRuns.startAgentRun.mockRejectedValue(new Error('run failed'))
+    const wrapper = mountReview(activeReview)
+
+    await wrapper.get('[data-ui="local-review.revise.thread-1"]').trigger('click')
+    await flushPromises()
+
+    const published = useMessagesStore().items.filter(item => item.text === LOCAL_PULL_REQUEST_COPY.revisionFailed)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    wrapper.unmount()
   })
 
   it('shows pending inline agent suggestions as plain text until accepted', async () => {

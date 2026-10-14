@@ -946,6 +946,55 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
+  it('publishes a rejected coupling repository lookup from the review store', async () => {
+    openReviewWorkspace()
+    const failure = REVIEW_REPOSITORY_LINK_COPY.resolveFailed
+    commands.resolveReviewTabRepository.mockRejectedValue(new Error('Private repository detail'))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    const entries = useMessagesStore().items.filter(item => item.text === failure)
+    expect(commands.resolveReviewTabRepository.mock.calls.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+    expect(wrapper.text()).not.toContain('Private repository detail')
+    wrapper.unmount()
+  })
+
+  it('does not publish an old coupling lookup failure after switching reviews', async () => {
+    const first = openReviewWorkspace()
+    const workspace = useWorkspaceStore()
+    const reviews = useReviewTabsStore()
+    const resolveLookup = reviews.resolveCouplingRepositoryPath
+    let finish!: (value: { status: 'error'; error: { code: 'internal'; message: string } }) => void
+    const pending = new Promise<{ status: 'error'; error: { code: 'internal'; message: string } }>(resolve => { finish = resolve })
+    let firstLookup = true
+    const lookup = vi.spyOn(reviews, 'resolveCouplingRepositoryPath').mockImplementation((connectionId, remoteId, current) => {
+      if (firstLookup) {
+        firstLookup = false
+        commands.resolveReviewTabRepository.mockReturnValueOnce(pending)
+      }
+      return resolveLookup(connectionId, remoteId, current)
+    })
+    const wrapper = mountWorkspace()
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalled())
+
+    const second = workspace.openReviewTab(
+      { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 8 },
+      '#8 Review 8',
+    )
+    workspace.activateTab(second)
+    await flushPromises()
+    finish({ status: 'error', error: { code: 'internal', message: 'Old review failure' } })
+    await flushPromises()
+
+    expect(workspace.tabs).toHaveLength(2)
+    expect(workspace.activeTabId).toBe(second)
+    expect(first).not.toBe(second)
+    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_LINK_COPY.resolveFailed)).toHaveLength(0)
+    wrapper.unmount()
+  })
+
   it('clears the draft warning when a review without a loaded list is auto-linked', async () => {
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
     const id = openReviewWorkspace()

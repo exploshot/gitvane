@@ -7,8 +7,9 @@ import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { commitSha, makeBranch, parentSha } from '@/components/molecules/__tests__/repositoryFixtures'
 import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { commands } from '@/types/generated/bindings'
@@ -16,6 +17,7 @@ import type { RepositoryGrantList } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import type { StatusEntry } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -130,6 +132,7 @@ describe('Dashboard attention', () => {
     expect(probe).toHaveBeenCalledWith(path)
     expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
     expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(1)
   })
 
   it('keeps a changed repository identity distinct after refresh', async () => {

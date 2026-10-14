@@ -7,6 +7,7 @@ import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { WORKER_COPY } from '@/constants/remoteWorkers'
+import { commands } from '@/api/ipcCommands'
 import type { RemoteWorkerOutcome } from '@/types/generated/bindings'
 
 beforeEach(() => {
@@ -16,6 +17,17 @@ beforeEach(() => {
     sessionId: 'session', incarnation: 'incarnation', daemonVersion: 'version',
     resourceBundleStatus: 'available', health: { status: 'connected' },
   }
+})
+it('publishes one profile load failure from the store with the panel mounted', async () => {
+  const list = vi.spyOn(commands, 'listRemoteWorkerProfiles').mockRejectedValueOnce(new Error('profiles unavailable'))
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  await flushPromises()
+  const messages = useMessagesStore().items
+  expect(messages).toHaveLength(1)
+  expect(messages[0]?.text).toBe(WORKER_COPY.failed)
+  expect(messages[0]?.count).toBe(1)
+  wrapper.unmount()
+  list.mockRestore()
 })
 it('tracks one private channel wait without inline progress', async () => {
   const workers = useRemoteWorkersStore()

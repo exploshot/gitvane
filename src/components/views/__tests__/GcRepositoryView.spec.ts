@@ -38,7 +38,7 @@ import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useShellStore } from '@/stores/shell'
 import { useStashStore } from '@/stores/stash'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
@@ -177,6 +177,32 @@ it('publishes a recovered integration worktree open failure once without inline 
   expect(entries[0]?.count).toBe(1)
   expect(wrapper.text()).not.toContain('Recovered worktree unavailable')
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+it('publishes one store failure when removing an unavailable repository cannot persist', async () => {
+  readyRepositoryReads()
+  const { wrapper, pinia } = mountView()
+  await flushPromises()
+  const recent = useRecentRepositories(pinia)
+  const messages = useMessagesStore(pinia)
+  recent.recordRepository('/repo', 1)
+  await recent.flush()
+  expect(recent.repositories.length).toBeGreaterThan(0)
+  const entry = recent.repositories.find(candidate => candidate.path === '/repo')
+  if (entry === undefined) throw new Error('Recent repository fixture missing')
+  entry.availability = 'missing'
+  await nextTick()
+  messages.clear()
+  commands.replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
+
+  await wrapper.get('[data-ui="repo.remove-unavailable"]').trigger('click')
+  await flushPromises()
+
+  expect(commands.replaceRecentRepositories.mock.calls.length).toBeGreaterThan(0)
+  expect(recent.repositories.map(candidate => candidate.path)).toContain('/repo')
+  expect(messages.items.length).toBeGreaterThan(0)
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ key: 'recent-repository-persist', text: 'Storage blocked', count: 1 })
 })
 
 it('starts history with a compact search and a resizable persisted-width inspector', () => {

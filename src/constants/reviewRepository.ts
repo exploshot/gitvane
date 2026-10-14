@@ -13,6 +13,7 @@ export const REVIEW_REPOSITORY_LINK_COPY = {
   pickerFailed: 'The repository picker could not be opened.',
   noMatch: 'This local repository does not match the pull request. Choose a matching clone.',
   failed: 'The local repository could not be linked.',
+  resolveFailed: 'The local repository for this review could not be resolved.',
 } as const
 
 export const REVIEW_REPOSITORY_GRANT_RECOVERY_COPY = {

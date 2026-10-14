@@ -130,10 +130,10 @@ const contextNote = computed(() => {
   return reason === null ? null : REVIEW_DETAIL_PANE_COPY.contextUnavailable(reason)
 })
 const backgroundTasks = useBackgroundTasksStore()
-watch(contextNote, message => {
-  if (message !== null) backgroundTasks.warn({ kind: 'component-progress', subject: REVIEW_ANALYSIS_COPY.title,
-    identityKey: JSON.stringify([props.viewerKey, props.diff?.newPath ?? props.diff?.oldPath]) }, message)
-}, { immediate: true })
+backgroundTasks.observeNotices(() => contextNote.value, message => message === null ? [] : [{
+  kind: 'warning', start: { kind: 'component-progress', subject: REVIEW_ANALYSIS_COPY.title,
+    identityKey: JSON.stringify([props.viewerKey, props.diff?.newPath ?? props.diff?.oldPath]) }, message,
+}], { immediate: true })
 
 function onSplitterWidth(px: number): void {
   layout.setWidth(px, containerRef.value?.offsetParent?.clientWidth ?? REVIEW_DETAIL_PANE_MAX_WIDTH_PX)

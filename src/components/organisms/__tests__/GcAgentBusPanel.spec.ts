@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const mocks = vi.hoisted(() => ({
   listBusInbox: vi.fn(), listRecentBusInbox: vi.fn(), sendBusMessage: vi.fn(),
@@ -59,6 +60,18 @@ describe('GcAgentBusPanel', () => {
     await flushPromises()
     expect(settle).toHaveBeenCalledWith(task?.id)
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
+  it('publishes one mailbox load failure from the store', async () => {
+    mocks.listBusInbox.mockRejectedValueOnce(new Error('mailbox failed'))
+    const pinia = createPinia()
+    const wrapper = mount(GcAgentBusPanel, { props: { principalId: principal }, global: { plugins: [pinia] } })
+    await flushPromises()
+    const messages = useMessagesStore(pinia).items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toBe('mailbox failed')
+    expect(messages[0]?.count).toBe(1)
+    wrapper.unmount()
   })
 
   it('renders HTML and markdown message bodies as literal text', async () => {

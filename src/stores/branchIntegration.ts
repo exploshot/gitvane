@@ -272,7 +272,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       this.showMenu = false
       this.movedRequest = null
     },
-    dismiss(): void { this.outcome = null; this.error = null },
+    dismiss(): void { this.outcome = null; this.publishFailure(null) },
     async run(operation: BranchIntegrationOperation): Promise<void> {
       const choice = this.choice
       const repoPath = this.repositoryPath

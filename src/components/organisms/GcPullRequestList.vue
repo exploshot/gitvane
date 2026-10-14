@@ -11,7 +11,7 @@ import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useClock } from '@/composables/useClock'
 import { relativeShort } from '@/composables/useRelativeTime'
 import {
@@ -39,7 +39,7 @@ const settings = useSettingsStore()
 const now = useClock()
 const previewId = ref<string | null>(null)
 watch(() => [repository.value?.connectionId, repository.value?.remoteId], () => { previewId.value = null })
-useBackgroundStatusTask({ kind: 'component-progress', active: () => store.loadState === 'loading',
+useStoreStatusTask({ kind: 'component-progress', active: () => store.loadState === 'loading',
   subject: () => PR_DASHBOARD_COPY.loading, identityKey: () => repository.value?.remoteId ?? null,
   failure: () => store.listError })
 

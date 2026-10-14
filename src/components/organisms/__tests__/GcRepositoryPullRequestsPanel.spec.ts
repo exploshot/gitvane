@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 
 import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import {
   cachedProviderMapping, invalidateProviderMapping, providerMappingKey, PROVIDER_REPOSITORY_REVALIDATION_TTL_MS,
   resetProviderMappingCache, revalidateProviderMapping,
@@ -147,6 +147,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.find('[data-pr-panel-loading]').exists()).toBe(false)
     expect(waiting.findAll('button')).toHaveLength(2)
     expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
+    expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(1)
   })
   it('words the unrecognized remote reason grammatically', () => {
     const copy = COPY.notLinkedReason.unrecognizedRemotes

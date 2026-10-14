@@ -32,9 +32,6 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
   const configuration = ref<ToolingConfigurationStatus | null>(null)
   const busy = ref(false)
   const loading = ref(false)
-  const error = ref<AgentToolingFailure | null>(null)
-  const previewError = ref<AgentToolingFailure | null>(null)
-  const auditError = ref<AgentToolingFailure | null>(null)
   const scopeError = ref<AgentToolingFailure | null>(null)
   const configurationError = ref<AgentToolingFailure | null>(null)
   let expiryTimer: ReturnType<typeof setTimeout> | null = null
@@ -104,9 +101,6 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     configuration.value = null
     busy.value = false
     loading.value = false
-    error.value = null
-    previewError.value = null
-    auditError.value = null
     scopeError.value = null
     configurationError.value = null
   }
@@ -118,14 +112,13 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     const epoch = generation
     const request = ++previewRequest
     preview.value = null
-    previewError.value = null
     try {
       const result = await previewRunToolGrant(path, selectedRun)
       if (!current(path, selectedRun, epoch) || request !== previewRequest) return
       if (result.runId !== selectedRun) throw new Error(AGENT_TOOLING_COPY.failed)
       preview.value = result
     } catch (reason) {
-      if (current(path, selectedRun, epoch) && request === previewRequest) previewError.value = reportFailure('preview', reason)
+      if (current(path, selectedRun, epoch) && request === previewRequest) reportFailure('preview', reason)
     }
   }
 
@@ -136,14 +129,13 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     const epoch = generation
     const request = ++auditRequest
     calls.value = []
-    auditError.value = null
     try {
       const result = await listRunToolCalls(path, selectedRun)
       if (!current(path, selectedRun, epoch) || request !== auditRequest) return
       if (result.some(call => call.runId !== selectedRun)) throw new Error(AGENT_TOOLING_COPY.failed)
       calls.value = result
     } catch (reason) {
-      if (current(path, selectedRun, epoch) && request === auditRequest) auditError.value = reportFailure('audit', reason)
+      if (current(path, selectedRun, epoch) && request === auditRequest) reportFailure('audit', reason)
     }
   }
 
@@ -192,12 +184,11 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     if (busy.value || scope.value === null) return
     const epoch = generation
     busy.value = true
-    error.value = null
     try {
       const result = await setToolApprovalScope(next)
       if (generation === epoch) scope.value = result
     } catch (reason) {
-      if (generation === epoch) error.value = reportFailure('scope-change', reason)
+      if (generation === epoch) reportFailure('scope-change', reason)
     } finally {
       if (generation === epoch) busy.value = false
     }
@@ -211,7 +202,6 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
       || tools.some(tool => !inspected.policyDecisions.some(row => row.tool === tool && row.decision === 'allowed'))) return
     const epoch = generation
     busy.value = true
-    error.value = null
     setGrant(null)
     try {
       const result = await approveRunToolGrant(path, selectedRun, tools)
@@ -220,7 +210,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
         || result.configurationDigest !== inspected.configurationDigest) throw new Error(AGENT_TOOLING_COPY.grantStale)
       setGrant(result)
     } catch (reason) {
-      if (current(path, selectedRun, epoch)) error.value = reportFailure('approve', reason)
+      if (current(path, selectedRun, epoch)) reportFailure('approve', reason)
     } finally {
       if (current(path, selectedRun, epoch)) busy.value = false
     }
@@ -241,7 +231,6 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
     const epoch = generation
     const selectedRun = runId.value
     busy.value = true
-    error.value = null
     try {
       const result = await setMcpServerActivation(path, serverId, definitionDigest, active)
       if (!current(path, selectedRun, epoch)) return
@@ -252,7 +241,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
       setGrant(null)
       await Promise.all([refreshPreview(), refreshConfiguration()])
     } catch (reason) {
-      if (generation === epoch) error.value = reportFailure('activation', reason)
+      if (generation === epoch) reportFailure('activation', reason)
     } finally {
       if (generation === epoch) busy.value = false
     }
@@ -260,7 +249,7 @@ export const useAgentToolingStore = defineStore('agentTooling', () => {
 
   return {
     repositoryPath, runId, scope, preview, grant, grantState, calls, configuration,
-    busy, loading, error, previewError, auditError, scopeError, configurationError,
+    busy, loading, scopeError, configurationError,
     open, reset, refreshScope, refreshPreview, refreshCalls, refreshConfiguration, changeScope, approve, setActivation,
   }
 })

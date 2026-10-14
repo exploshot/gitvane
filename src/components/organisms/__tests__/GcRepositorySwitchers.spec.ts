@@ -9,7 +9,7 @@ import GcWorkspaceTab from '@/components/organisms/GcWorkspaceTab.vue'
 import { makeBranch, childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { commands } from '@/types/generated/bindings'
 
@@ -289,7 +289,7 @@ describe('GcRepositorySwitchers', () => {
     const { wrapper, store, pinia } = mountSwitchers()
     vi.spyOn(store, 'checkoutBranch').mockImplementation(async () => {
       store.branchCheckoutPending = true
-      store.branchCheckoutError = { code: 'git', message: 'Local changes would be overwritten' }
+      store.publishBranchCheckoutFailure(store.activeTabId, { code: 'git', message: 'Local changes would be overwritten' })
       store.branchCheckoutPending = false
       return false
     })
@@ -297,7 +297,7 @@ describe('GcRepositorySwitchers', () => {
     await search('feature')
     popup().querySelector<HTMLButtonElement>('[data-branch-target]')!.click()
     await flushPromises()
-    expect(useMessagesStore(pinia).items.some(item => item.text === 'Local changes would be overwritten')).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === 'Local changes would be overwritten')).toHaveLength(1)
     expect(wrapper.emitted('switched')).toBeUndefined()
     expect(store.currentBranch?.name).toBe('main')
   })
@@ -308,7 +308,7 @@ describe('GcRepositorySwitchers', () => {
     vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise<boolean>(resolve => {
       store.branchCheckoutPending = true
       finish = () => {
-        store.branchCheckoutError = { code: 'git', message: 'Checkout refused' }
+        store.publishBranchCheckoutFailure(store.activeTabId, { code: 'git', message: 'Checkout refused' })
         store.branchCheckoutPending = false
         resolve(false)
       }
@@ -320,7 +320,7 @@ describe('GcRepositorySwitchers', () => {
     await flushPromises()
     finish()
     await flushPromises()
-    expect(useMessagesStore(pinia).items.some(item => item.text === 'Checkout refused')).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === 'Checkout refused')).toHaveLength(1)
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
     expect(popup().querySelector('[role="alert"]')).toBeNull()
   })

@@ -416,10 +416,11 @@ describe('dependencyInsights store', () => {
     const store = useDependencyInsightsStore()
     const refusal = { code: 'dependency_insights_rejected' as const, message: 'budget exceeded',
       refusal: { kind: 'dependencyInsights' as const, reason: 'bundleOverBudget' as const } }
-    store.failCorpusSync(refusal)
+    store.publishCorpusSyncFailure(refusal)
     expect(store.corpus.refusal).toBe('bundleOverBudget')
     expect(store.corpus.message).toBe(refusal.message)
-    store.failCorpusSync({ ...refusal, refusal: { kind: 'dependencyInsights' as const, reason: 'corpusStaleBeyondHorizon' as const } })
+    expect(useMessagesStore().items.filter(item => item.text === refusal.message)).toHaveLength(1)
+    store.publishCorpusSyncFailure({ ...refusal, refusal: { kind: 'dependencyInsights' as const, reason: 'corpusStaleBeyondHorizon' as const } })
     expect(store.corpus.refusal).toBe('corpusStaleBeyondHorizon')
     expect(store.corpus.status).toBe('stale')
   })

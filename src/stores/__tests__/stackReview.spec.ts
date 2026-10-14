@@ -67,6 +67,7 @@ describe('stack review navigation', () => {
     await store.discover(id)
     expect(store.records[id].repositoryUnavailable).toBe(true)
     expect(store.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toHaveLength(1)
     await store.discover(id)
     commands.getStackNavigationView.mockResolvedValueOnce({ status: 'error', error: {
       code: 'repository_path_unavailable', message: 'Repository disappeared',
@@ -74,6 +75,7 @@ describe('stack review navigation', () => {
     await store.associate(id, stack().id)
     expect(store.records[id].repositoryUnavailable).toBe(true)
     expect(store.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toHaveLength(1)
     commands.getStackNavigationView.mockResolvedValueOnce({ status: 'error', error: {
       code: 'transport', message: 'Later transport failure',
     } })
@@ -155,6 +157,7 @@ describe('stack review navigation', () => {
     const wrapper = mount(GcStackReviewNavigation, { props: { id, disabled: false } })
     expect(wrapper.text()).toContain('Layer 1 of 3')
     expect(useMessagesStore().items.some(item => item.text === STACK_REVIEW_COPY.gateClosed)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === STACK_REVIEW_COPY.gateClosed)).toHaveLength(1)
     expect(wrapper.text()).not.toContain(STACK_REVIEW_COPY.gateClosed)
     const links = wrapper.findAll('button').filter(button => button.text().includes(' · '))
     expect(links.length).toBe(parents.length + secondaryParents.length)

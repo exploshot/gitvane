@@ -7,7 +7,7 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcRemoteConsentModal from '@/components/organisms/GcRemoteConsentModal.vue'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { WORKER_COPY, WORKER_LIMITS, WORKER_SUCCESS_EXIT_CODE, workerOutcomeLabel } from '@/constants/remoteWorkers'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -30,12 +30,12 @@ const consentTarget = computed(() => {
     host: connection.host, user: connection.user ?? '', port: connection.port,
   })
 })
-useBackgroundStatusTask({ kind: 'component-progress', active: () => !workers.ready && workers.connectionError === null,
+useStoreStatusTask({ kind: 'component-progress', active: () => !workers.ready && workers.connectionError === null,
   repoPath: () => props.worktreePath, subject: () => WORKER_COPY.waiting,
   identityKey: () => props.endpoint, failure: () => workers.connectionError })
-useBackgroundStatusTask({ kind: 'component-progress', active: () => profiles.value?.loading === true,
+useStoreStatusTask({ kind: 'component-progress', active: () => profiles.value?.loading === true,
   repoPath: () => props.worktreePath, subject: () => WORKER_COPY.loading,
-  identityKey: () => props.endpoint, failure: () => profiles.value?.error ?? null })
+  identityKey: () => props.endpoint, failure: () => null })
 const pending = computed(() => workers.pending[props.endpoint] !== undefined)
 const disabled = computed(() => availability.value === 'failedVerification' || availability.value === 'unknown'
   || props.blocked || !workers.ready || pending.value || profiles.value?.loading !== false || profileId.value === '' || input.value.trim() === '')
@@ -49,10 +49,10 @@ watch([() => props.endpoint, availability], ([endpoint, status]) => {
 watch(() => profiles.value?.profiles, entries => {
   if (entries !== undefined && !entries.some(profile => profile.profileId === profileId.value)) profileId.value = entries[0]?.profileId ?? ''
 })
-watch(() => run.value?.truncated, truncated => {
-  if (truncated) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.worktreePath,
-    subject: WORKER_COPY.heading, identityKey: props.endpoint }, WORKER_COPY.truncated)
-}, { immediate: true })
+backgroundTasks.observeNotices(() => run.value?.truncated, truncated => truncated ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: props.worktreePath,
+    subject: WORKER_COPY.heading, identityKey: props.endpoint }, message: WORKER_COPY.truncated,
+}] : [], { immediate: true })
 async function launch(): Promise<void> {
   const endpoint = props.endpoint
   const task = input.value

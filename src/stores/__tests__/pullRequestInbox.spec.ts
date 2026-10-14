@@ -169,6 +169,7 @@ describe('pull request inbox store', () => {
 
     expect(store.rankedRows).toEqual([])
     expect(store.rows.map((row) => row.pullRequest.number)).toEqual([1, 2])
+    expect(useMessagesStore().items.find(message => message.key === 'pr-inbox-ranking')?.text).toBe(PR_INBOX_COPY.operationFailed)
   })
 
   it('loads every connected account into the authored bucket without forcing a sweep', async () => {
@@ -334,7 +335,7 @@ describe('pull request inbox store', () => {
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     expect(store.failedAccounts).toHaveLength(1)
-    expect(store.syncError).toBeNull()
+    expect(useMessagesStore().items.some(message => message.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)).toBe(false)
   })
 
   it('refreshes both bucket account statuses atomically without clearing rows', async () => {
@@ -420,7 +421,7 @@ describe('pull request inbox store', () => {
     await refreshing
 
     expect(store.rows.map(row => row.pullRequest.number)).toEqual([7])
-    expect(store.reconnectAccounts).toHaveLength(1)
+    expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(true)
     expect(store.failedAccounts).toHaveLength(0)
   })
 
@@ -440,7 +441,7 @@ describe('pull request inbox store', () => {
     await store.sweep()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(store.rows).toHaveLength(2)
-    expect(store.syncError).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useMessagesStore().items.find(message => message.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)?.text).toBe(PR_INBOX_COPY.syncFailed(PR_INBOX_COPY.operationFailed))
     expect(store.syncing).toBe(false)
   })
 
@@ -605,6 +606,16 @@ describe('pull request inbox store', () => {
     expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY)?.message)
       .toBe(PR_INBOX_COPY.saveFilterFailed)
     expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.saveFilterFailed)).toHaveLength(1)
+  })
+
+  it('publishes a missing saved filter once from the store action', async () => {
+    const store = usePullRequestInboxStore()
+
+    await store.selectSavedFilter('missing')
+
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useMessagesStore().items).toMatchObject([{ text: PR_INBOX_COPY.operationFailed, count: 1 }])
   })
 
   it('shows a mapped toast and keeps saved filters unchanged when deletion fails', async () => {
@@ -620,6 +631,7 @@ describe('pull request inbox store', () => {
     expect(useToastStore().items.find(toast => toast.key === PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY)?.message)
       .toBe(PR_INBOX_COPY.deleteFilterFailed)
     expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.deleteFilterFailed)).toHaveLength(1)
   })
 
   it('shows a mapped toast when remembering an applied filter fails', async () => {
@@ -633,6 +645,7 @@ describe('pull request inbox store', () => {
     expect(useToastStore().items.find(toast => toast.key === PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY)?.message)
       .toBe(PR_INBOX_COPY.lastUsedFilterFailed)
     expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+    expect(useMessagesStore().items.filter(item => item.text === PR_INBOX_COPY.lastUsedFilterFailed)).toHaveLength(1)
   })
 
   it('switches to the review bucket and remembers it as last used', async () => {
@@ -764,7 +777,7 @@ describe('pull request inbox store', () => {
     const store = usePullRequestInboxStore()
     await store.load()
     expect(store.accountStatuses).toHaveLength(4)
-    expect(store.reconnectAccounts.map((status) => status.connectionId)).toEqual(['github|stale', 'gitlab|stale'])
+    expect(useMessagesStore().items.filter(message => message.text === PR_INBOX_COPY.reconnect)).toHaveLength(3)
     expect(store.failedAccounts).toHaveLength(1)
   })
 
@@ -812,7 +825,6 @@ describe('pull request inbox store', () => {
     await store.load()
 
     expect(store.accountStatuses).toHaveLength(1)
-    expect(store.reconnectAccounts).toHaveLength(0)
     expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
   })
 
@@ -872,7 +884,7 @@ describe('pull request inbox store', () => {
     mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [savedFilter('a', 0), savedFilter('b', 4)], rejected: [{ id: 'bad', name: 'Bad', sortOrder: 1, origin: 'custom', reason: { kind: 'undecodable', detail: 'corrupt' } }], limit: 50, truncated: false }))
     const store = usePullRequestInboxStore()
     await store.initialize()
-    expect(store.rejectedFilterCount).toBe(1)
+    expect(useMessagesStore().items.find(message => message.key === 'pr-inbox-rejected-filters')?.text).toBe(PR_INBOX_COPY.rejectedFilters(1))
     mockCommands.upsertSavedPrInboxFilter.mockResolvedValue(ok(savedFilter('c', 5)))
     await store.saveFilter('Third')
     expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledWith(expect.objectContaining({ id: null, sortOrder: 5 }))

@@ -5,7 +5,7 @@ import { defineComponent, shallowRef } from 'vue'
 
 import { useWorkingFileEditor } from '@/composables/useWorkingFileEditor'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
-import { discardDraft, draftKey, readDraft, resetWorkingFileDrafts, writeDraft } from '@/stores/workingFileDrafts'
+import { discardDraft, draftKey, readDraft, resetWorkingFileDrafts, useWorkingFileDraftsStore, writeDraft } from '@/stores/workingFileDrafts'
 import { useMessagesStore } from '@/stores/messages'
 import type { IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
@@ -67,6 +67,16 @@ function exhaustDraftCapacity(): void {
 }
 
 describe('working file editor', () => {
+  it('publishes a failed read from the store action exactly once', async () => {
+    readWorkingFile.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'read failed' } })
+    const result = await useWorkingFileDraftsStore().read(REPO, PATH, () => true)
+    expect(result).toEqual({ kind: 'unavailable', message: 'read failed', draft: null })
+    expect(readWorkingFile).toHaveBeenCalledWith(REPO, PATH)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe('read failed')
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+  })
+
   it('reads the selected file through IPC instead of reconstructing the displayed hunks', async () => {
     const { state } = setup()
     await state.openEditor()
@@ -207,6 +217,7 @@ describe('working file editor', () => {
     wrapper.unmount()
     const messages = useMessagesStore()
     expect(messages.items).toHaveLength(1)
+    expect(messages.items.filter(item => item.text === SOURCE_EDIT_COPY.draftLimit)).toHaveLength(1)
     expect(messages.items[0]?.text).toBe(SOURCE_EDIT_COPY.draftLimit)
     expect(messages.items[0]?.count).toBe(1)
   })

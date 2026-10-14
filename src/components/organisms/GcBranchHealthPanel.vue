@@ -19,8 +19,7 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import type { StatusTone } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { commands } from '@/api/ipcCommands'
 import type { BranchHealthRow, BranchHygieneEntry, BranchHygieneReport } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
@@ -29,7 +28,6 @@ const props = defineProps<{ repoPath: string | null; active: boolean }>()
 const emit = defineEmits<{ openGraph: [sha: string] }>()
 const repository = useRepositoryStore()
 const backgroundTasks = useBackgroundTasksStore()
-const messages = useMessagesStore()
 const localBranches = computed(() => repository.branches.filter(branch => branch.kind === 'localBranch'))
 const selectedBase = ref('')
 const baseRef = computed(() => (localBranches.value.some(branch => branch.fullName === selectedBase.value) ? selectedBase.value : '')
@@ -46,7 +44,7 @@ const confirming = ref(false)
 const deleting = ref(false)
 let requestId = 0
 
-useBackgroundStatusTask({ kind: 'component-progress',
+useStoreStatusTask({ kind: 'component-progress',
   status: () => {
     const currentKey = JSON.stringify([props.repoPath, baseRef.value, staleAfterDays.value])
     const current = props.active && requestKey.value === currentKey && state.value === 'loading'
@@ -98,8 +96,7 @@ function commitStaleDays(): void {
   if (!/^\d+$/.test(draft) || !Number.isInteger(days)
     || days < MIN_STALE_AFTER_DAYS || days > MAX_STALE_AFTER_DAYS) {
     staleDraft.value = String(staleAfterDays.value)
-    messages.add({ key: `branch-health:${props.repoPath}:days`, severity: 'error', source: copy.heading,
-      text: copy.invalidDays })
+    repository.reportInvalidBranchHealthDays(props.repoPath)
     return
   }
   staleDraft.value = String(days)

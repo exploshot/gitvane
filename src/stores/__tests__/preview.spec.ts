@@ -563,6 +563,14 @@ describe('preview store', () => {
     expect(api.approvePreviewConfiguration).toHaveBeenCalledOnce()
   })
 
+  it('publishes one approval failure from the store action', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.approvePreviewConfiguration.mockRejectedValueOnce(new Error('approval unavailable'))
+    await store.approve(TAB)
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.approvalFailed)).toHaveLength(1)
+  })
+
   it('keeps the editor draft and blocks approval when another writer saves before the post-save read', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
@@ -785,6 +793,7 @@ describe('preview store', () => {
     store.editDraft(TAB, '{')
     await store.saveDetectedDraft(TAB)
     expect(store.records[TAB]?.status).toEqual({ kind: 'rejected', reason: 'invalidConfiguration' })
+    expect(useMessagesStore().items.filter(item => item.text === PREVIEW_COPY.invalidDraft)).toHaveLength(1)
     expect(api.savePreviewProposal).not.toHaveBeenCalled()
 
     store.editDraft(TAB, JSON.stringify(settings.proposal))

@@ -1,9 +1,8 @@
 import { useToastStore } from '@/stores/toasts'
-import { useMessagesStore } from '@/stores/messages'
 import { commitDiffTarget, isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { SHELL_COPY } from '@/constants/copy'
 import { matchesKeyboardShortcut, REFRESH_REPOSITORY_SHORTCUT, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import type GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
@@ -19,8 +18,8 @@ import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { isSchedulerSaturated } from '@/utils/ipcError'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { useOpenRepository } from '@/composables/useOpenRepository'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useOpenRepositoryStore } from '@/stores/openRepository'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useCompactWidth } from '@/composables/useCompactWidth'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { useSubmodules } from '@/composables/useSubmodules'
@@ -53,7 +52,6 @@ export function useRepositoryViewBase(persistence: {
 }) {
 const repository = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
-const messageStore = useMessagesStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, status,
   diffFiles, diffFileSummaries, workingDiffPath, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
 const {
@@ -62,12 +60,13 @@ const {
 useBackgroundStatusTask({ kind: 'component-progress', active: () => repoPath.value !== null && repository.loadState === 'ready'
   && !repository.remoteEntriesLoaded && repository.remoteEntriesError === null,
   repoPath: () => repoPath.value, subject: () => copy.remoteLoading,
-  failure: () => repository.remoteEntriesError?.code === 'scheduler_saturated' ? null : repository.remoteEntriesError?.message ?? null })
+  failure: () => repository.remoteEntriesError?.code === 'scheduler_saturated' ? null : repository.remoteEntriesError?.message ?? null,
+  publishMessage: false })
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
-const picker = useOpenRepository()
+const picker = useOpenRepositoryStore().createSession()
 const recentRepositories = useRecentRepositories()
 const sessionGrantRequired = computed(() => repository.error?.code === 'repository_not_in_session')
 const remoteRepository = computed(() => isRemoteRepository(repoPath.value))
@@ -91,7 +90,6 @@ async function removeUnavailableRepository(): Promise<void> {
     await recentRepositories.flush()
     if (recentRepositories.storageUnavailable) {
       recentRepositories.rollbackFailedMutation(path, 'remove')
-      toasts.show({ key: `unavailable-repository:${path}`, kind: 'error', message: REPOSITORY_COPY.removeUnavailableFailed })
       return
     }
   }
@@ -474,9 +472,9 @@ async function openSubmodule(workdirPath: string): Promise<void> {
   const parentTabId = workspace.activeTabId
   if (parentTabId === null || submodulePath.value === null || !submodules.openable.value
     || submodules.checkout.value?.workdirPath !== workdirPath || repoPath.value === null) return
-  const failure = await navigation.openSubmodule(repoPath.value, workdirPath, parentTabId)
-  if (failure !== null) messageStore.add({ key: `submodule-open:${repoPath.value}`,
-    severity: 'error', source: SUBMODULE_COPY.inspector, text: failure.message })
+  const parentRepoPath = repoPath.value
+  await repository.openSubmoduleWithNavigation(parentRepoPath, workdirPath,
+    () => navigation.openSubmodule(parentRepoPath, workdirPath, parentTabId))
 }
 async function openInspectedWorktree(): Promise<void> {
   const worktreePath = inspectionPath.value

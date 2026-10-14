@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { repositoryActionUnavailability } from '@/composables/repositoryPaletteEvents'
 import {

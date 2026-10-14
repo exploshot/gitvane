@@ -4,8 +4,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 
 import { isCloneProgressFrame } from '@/composables/remoteCloneEvents'
 import { isRemoteRepositoryEvent, REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
-import { REMOTE_CLONE_COPY, REMOTE_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
-import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { REMOTE_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
 import { useRemoteWorkerOutput } from '@/composables/useRemoteWorkerOutput'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -30,14 +29,14 @@ export function useRemoteConnectionsWindow(): void {
     }).then(stop => {
       if (!alive) stop()
       else unlisten = stop
-    }).catch(() => { store.connectError = REMOTE_CONNECT_COPY.notificationsUnavailable })
+    }).catch(() => { if (alive) store.reportListenerFailure() })
     void getCurrentWindow().listen<unknown>(REMOTE_CLONE_PROGRESS_EVENT, event => {
       if (!alive || !isCloneProgressFrame(event.payload)) return
       clones.applyProgressFrame(event.payload)
     }).then(stop => {
       if (!alive) stop()
       else unlistenClone = stop
-    }).catch(() => { clones.startError = { code: 'ipc', message: REMOTE_CLONE_COPY.notificationsUnavailable } })
+    }).catch(() => { if (alive) clones.reportListenerFailure() })
   })
 
   onBeforeUnmount(() => {

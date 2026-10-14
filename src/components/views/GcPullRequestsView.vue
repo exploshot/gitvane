@@ -6,7 +6,6 @@ import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { PR_INBOX_COPY } from '@/constants/pullRequestInbox'
@@ -15,7 +14,6 @@ import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
-import { useToastStore } from '@/stores/toasts'
 
 const providers = useProvidersStore()
 const repository = useRepositoryStore()
@@ -33,35 +31,7 @@ watch(() => repository.repoPath, (path) => {
 useBackgroundStatusTask({
   kind: 'component-progress', active: () => providers.accountsLoading,
   subject: () => copy.restoringAccounts,
-  failure: () => providers.error,
 })
-const toasts = useToastStore()
-
-watch(() => providers.error, (error) => {
-  if (error === null) return
-  toasts.show({
-    key: PULL_REQUEST_ERROR_TOAST_KEYS.providerAccounts,
-    kind: 'error',
-    message: PULL_REQUEST_ERROR_COPY.providerAccounts,
-    details: providers.accountLoadDetails ?? error,
-  })
-  providers.error = null
-  providers.accountLoadDetails = null
-}, { immediate: true })
-
-watch(() => providers.unavailable, (accounts) => {
-  for (const account of accounts) {
-    if ('errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
-      continue
-    }
-    toasts.show({
-      key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`,
-      kind: 'error',
-      message: PULL_REQUEST_ERROR_COPY.providerAccountRestore,
-      details: account.detail,
-    })
-  }
-}, { immediate: true })
 
 onMounted(() => {
   if (!providers.accountsLoaded && !providers.accountsLoading

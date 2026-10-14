@@ -825,7 +825,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-rename]').trigger('click')
     await wrapper.get('[data-stack-name-input]').setValue('   ')
     await wrapper.get('[data-stack-rename-save]').trigger('click')
-    expect(useMessagesStore().items.some(item => item.text === STACK_VIEW_COPY.nameRequired)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === STACK_VIEW_COPY.nameRequired)).toHaveLength(1)
     expect(mockCommands.updateStack).not.toHaveBeenCalled()
     await wrapper.get('[data-stack-name-input]').setValue('Phase 4 delivery')
     await wrapper.get('[data-stack-rename-save]').trigger('click')
@@ -1231,10 +1231,11 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository.title)
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.find('.sp-rail').exists()).toBe(false)
-    expect(tasks.failures.filter(failure => failure.message === 'Stack session ended')).toHaveLength(1)
+    expect(tasks.failures.filter(failure => failure.message === 'Stack session ended')).toHaveLength(0)
     const entries = messages.items.filter(item => item.text === 'Stack session ended')
     expect(entries).toHaveLength(1)
     expect(entries[0]?.failure?.code).toBe('repository_not_in_session')
+    expect(entries[0]?.count).toBe(1)
   })
 
   it('NGG-1841 renders repository session loss ahead of cached stack content', async () => {
@@ -1274,8 +1275,10 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-retry]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('scheduler saturated')
-    expect(tasks.failures.filter(failure => failure.message === 'scheduler saturated')).toHaveLength(1)
-    expect(useMessagesStore().items.filter(item => item.text === 'scheduler saturated')).toHaveLength(1)
+    expect(tasks.failures.filter(failure => failure.message === 'scheduler saturated')).toHaveLength(0)
+    const failures = useMessagesStore().items.filter(item => item.text === 'scheduler saturated')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
     expect(useMessagesStore().items).toContainEqual(expect.objectContaining({
       text: 'scheduler saturated', failure: expect.objectContaining({ code: 'scheduler_saturated' }),
     }))
@@ -1627,7 +1630,6 @@ describe('GcStackPanel', () => {
     expect(await renaming).toBe(false)
     await flushPromises()
 
-    expect(store.stateFor(repoPath).renameError).toBeNull()
     expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
   })
@@ -2214,7 +2216,6 @@ describe('GcStackPanel', () => {
 
     expect(store.stateFor(repoPath).submissionPreview).toBeNull()
     expect(store.stateFor(repoPath).submissionPreviewState).toBe('idle')
-    expect(store.stateFor(repoPath).submissionPreviewError).toBeNull()
   })
 
   it('a completed restack does not open or submit the submission preview', async () => {
@@ -2829,7 +2830,7 @@ describe('GcStackPanel', () => {
 
     expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
     expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
-    expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(EXPECTED_STALE_CHECKOUT_COUNT)
+    expect(useMessagesStore().items.find(message => message.key === `stack:checkout-refresh:${repoPath}:${operation.id}`)?.text).toBe(STACK_COPY.refreshCheckoutDone(EXPECTED_STALE_CHECKOUT_COUNT))
     expect(useMessagesStore().items.at(-1)?.text)
       .toBe(STACK_COPY.refreshCheckoutDone(EXPECTED_STALE_CHECKOUT_COUNT))
     expect(wrapper.find('[data-stack-refresh-checkout-error]').exists()).toBe(false)
@@ -2843,8 +2844,6 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-ui="stacks.undo.confirm"]').trigger('click')
     await flushPromises()
 
-    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
-    expect(store.stateFor(repoPath).checkoutRefreshError).toBeNull()
     expect(wrapper.find('[data-stack-refresh-checkout-done]').exists()).toBe(false)
   })
 
@@ -3422,7 +3421,7 @@ describe('GcStackPanel', () => {
     expect(preview.membershipChoices.every((choice) => choice.keep === 'imported')).toBe(true)
     mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(preview)))
 
-    const { wrapper, store } = await importPreviewPanel(preview)
+    const { wrapper } = await importPreviewPanel(preview)
     const imported = preview.stacks.map((stack) => ({
       ...stack,
       provenance: { kind: 'imported' as const, record: stackImportOutcomeFixture(preview).record },
@@ -3441,7 +3440,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
-    expect(store.stateFor(repoPath).unverifiedImportHintCount).toBe(1)
+    expect(preview.bindingHints.length).toBeGreaterThan(0)
+    expect(useMessagesStore().items.filter(message => message.key.startsWith('stack-import-verification:'))).toHaveLength(1)
     expect(useMessagesStore().items.some(item => item.text === 'No pull request matched the imported branch and commit.')).toBe(true)
     const submitted = mockCommands.confirmStackImport.mock.calls[0]
     expect(submitted[0]).toBe(repoPath)
@@ -3942,10 +3942,10 @@ describe('stack QA regressions', () => {
     await flushPromises()
 
     expect(store.repoState(repoPath).restorePointLoadState).toBe('error')
-    expect(tasks.failures.filter(failure => failure.subject === STACK_COPY.restorePointsLoading)).toHaveLength(1)
-    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({
-      text: 'restore point read failed', failure: expect.objectContaining({ code: 'worktree_not_a_working_tree' }),
-    }))
+    expect(tasks.failures.filter(failure => failure.subject === STACK_COPY.restorePointsLoading)).toHaveLength(0)
+    const failures = useMessagesStore().items.filter(item => item.text === 'restore point read failed')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('NGG-1663 shows no restore point note while the load has not started', async () => {
@@ -4248,7 +4248,8 @@ describe('stack QA regressions', () => {
     await flushPromises()
     expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.message).toBe(RAW_IPC_MESSAGE)
     expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(0)
-    expect(tasks.failures.filter(failure => failure.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+    expect(tasks.failures.filter(failure => failure.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.text === RAW_IPC_MESSAGE)).toHaveLength(1)
 
     let finish!: (value: ReturnType<typeof ok>) => void
     mockCommands.reconcileStack.mockReturnValue(new Promise(resolve => { finish = resolve }))

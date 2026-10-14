@@ -13,159 +13,40 @@ import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
-import { isRecord } from '@/composables/validation'
-import { HISTORY_PURGE_COPY as copy, HISTORY_SIZE_CONTROL_MAX_CODE, HISTORY_SIZE_DELETE_CODE,
-  HISTORY_SIZE_JOB_PREFIX, HISTORY_SIZE_OID_HEX_LENGTH, HISTORY_SIZE_PATH_LIMIT,
-  HISTORY_SIZE_RESULT_LIMIT, HISTORY_SIZE_SCHEMA_VERSION, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH,
-  HISTORY_SIZE_UNAVAILABLE_REASONS } from '@/constants/historyPurge'
+import { HISTORY_PURGE_COPY as copy } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
-import { useMessagesStore } from '@/stores/messages'
-import { commands, commandsForOwner } from '@/api/ipcCommands'
-import { isSuperseded } from '@/utils/superseded'
 import type { RemoteRef } from '@/types/generated/bindings'
-import type { HistorySizeOutcome } from '@/types/generated/bindings'
-import { toIpcError } from '@/utils/ipcError'
-import { issueJobId } from '@/utils/jobId'
 
 const purge = useHistoryPurgeStore()
-const messages = useMessagesStore()
 const { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
   confirmationName, finalizeConfirmed, busy, previewReport, report, repositoryName,
-  canConfirm, validInput, purges, existing, purgeJob } = storeToRefs(purge)
+  canConfirm, validInput, purges, existing, purgeJob, pushedRefs, pushPending, sizeAudit, sizeAuditBusy } = storeToRefs(purge)
 const selectedRemote = ref<RemoteRef | null>(null)
 const remoteConfirmed = ref(false)
-const pushPending = ref(false)
-const pushedRefs = ref<string[]>([])
-const sizeAudit = ref<HistorySizeOutcome | null>(null)
-const sizeAuditBusy = ref(false)
 const selectedAuditPaths = ref<string[]>([])
-let auditScopeVersion = 0
 const activeReport = computed(() => step.value === 'result' ? report.value : previewReport.value)
 const readySizeAudit = computed(() => {
   const outcome = sizeAudit.value
   return outcome?.status === 'ready' ? outcome.data : null
 })
-const HEX = /^[0-9a-f]+$/u
-
-function isHex(value: unknown, length: number): boolean {
-  return typeof value === 'string' && value.length === length && HEX.test(value)
-}
-
-function isAuditPath(value: unknown): boolean {
-  return typeof value === 'string' && value.length > 0 && value.length <= HISTORY_SIZE_PATH_LIMIT
-    && value.trim() === value && ![...value].some(character => {
-      const code = character.codePointAt(0)
-      return code !== undefined && (code <= HISTORY_SIZE_CONTROL_MAX_CODE || code === HISTORY_SIZE_DELETE_CODE)
-    }) && !value.includes('\\')
-    && value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..')
-}
-
-function isHistorySizeOutcome(value: unknown): value is HistorySizeOutcome {
-  if (!isRecord(value)) return false
-  if (value.status === 'unavailable') {
-    const data = value.data
-    return isRecord(data) && HISTORY_SIZE_UNAVAILABLE_REASONS.some(reason => reason === data.reason)
-  }
-  if (value.status !== 'ready' || !isRecord(value.data)) return false
-  const report = value.data
-  if (report.schemaVersion !== HISTORY_SIZE_SCHEMA_VERSION || !isHex(report.snapshot, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH)
-    || !Number.isSafeInteger(report.estimatedReclaimableBytes) || Number(report.estimatedReclaimableBytes) < 0
-    || !Array.isArray(report.blobs) || report.blobs.length > HISTORY_SIZE_RESULT_LIMIT) return false
-  return report.blobs.every(blob => isRecord(blob) && isAuditPath(blob.path)
-    && isHex(blob.oid, HISTORY_SIZE_OID_HEX_LENGTH)
-    && isHex(blob.firstCommit, HISTORY_SIZE_OID_HEX_LENGTH)
-    && isHex(blob.lastCommit, HISTORY_SIZE_OID_HEX_LENGTH)
-    && Number.isSafeInteger(blob.sizeBytes) && Number(blob.sizeBytes) >= 0
-    && typeof blob.atHead === 'boolean'
-    && typeof blob.retainedAtHead === 'boolean'
-    && (!blob.atHead || blob.retainedAtHead))
-}
-
 watch(sessionId, () => {
   selectedRemote.value = null
   remoteConfirmed.value = false
-  pushedRefs.value = []
-  pushPending.value = false
-  sizeAudit.value = null
-  sizeAuditBusy.value = false
   selectedAuditPaths.value = []
 })
 watch([allRefs, refsText], () => {
-  auditScopeVersion += 1
-  if (sizeAudit.value?.status === 'ready') sizeAudit.value = null
-  sizeAuditBusy.value = false
   selectedAuditPaths.value = []
 }, { flush: 'sync' })
 watch(selectedRemote, () => { remoteConfirmed.value = false })
 
 async function pushRemote(): Promise<void> {
-  const path = repoPath.value
   const remote = selectedRemote.value
-  if (path === null || remote === null || !remoteConfirmed.value || pushPending.value) return
-  const activeSession = sessionId.value
-  pushPending.value = true
-  try {
-    const result = await commands.pushRefspec(path, {
-      remoteName: remote.remote, sourceBranch: remote.branch, destinationBranch: remote.branch,
-      expectedRemoteOid: remote.oldRemoteOid,
-    })
-    if (sessionId.value !== activeSession) return
-    if (result.status === 'error') {
-      messages.add({ key: `history-purge:push:${path}:${remote.refName}`, severity: 'error', source: copy.title,
-        text: result.error.message })
-      return
-    }
-    pushedRefs.value = [...pushedRefs.value, remote.refName]
-    selectedRemote.value = null
-  } catch (reason: unknown) {
-    if (sessionId.value === activeSession) messages.add({ key: `history-purge:push:${path}:${remote.refName}`,
-      severity: 'error', source: copy.title, text: toIpcError(reason, copy.failed).message })
-  } finally {
-    if (sessionId.value === activeSession) pushPending.value = false
-  }
+  if (remote !== null && remoteConfirmed.value && await purge.pushRemote(remote)) selectedRemote.value = null
 }
 
 function back(): void {
   if (step.value === 'confirm') step.value = 'preview'
   else if (step.value === 'preview') step.value = 'paths'
-}
-
-async function loadSizeAudit(): Promise<void> {
-  const path = repoPath.value
-  if (path === null || sizeAuditBusy.value) return
-  const activeSession = sessionId.value
-  const activeScopeVersion = auditScopeVersion
-  const scope = purge.request(true).refs
-  sizeAuditBusy.value = true
-  try {
-    const job = await issueJobId(`${HISTORY_SIZE_JOB_PREFIX}${crypto.randomUUID()}`)
-    if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion) return
-    const result = await commandsForOwner(purge).getHistorySize(path, scope, job)
-    if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion || isSuperseded(result)) return
-    if (result.status === 'error') {
-      sizeAudit.value = null
-      messages.add({ key: `history-purge:size:${path}`, identity: { kind: 'history-purge', subject: `${path}:size` }, severity: 'error', source: copy.title,
-        text: result.error.message })
-    }
-    else if (isHistorySizeOutcome(result.data)) {
-      sizeAudit.value = result.data
-      if (result.data.status === 'unavailable') messages.add({ key: `history-purge:size:${path}`,
-        identity: { kind: 'history-purge', subject: `${path}:size` }, severity: 'warning', source: copy.title, text: copy.sizeAuditUnavailable })
-    }
-    else {
-      sizeAudit.value = null
-      messages.add({ key: `history-purge:size:${path}`, identity: { kind: 'history-purge', subject: `${path}:size` }, severity: 'error', source: copy.title,
-        text: copy.failed })
-    }
-  } catch (reason: unknown) {
-    if (sessionId.value === activeSession && auditScopeVersion === activeScopeVersion) {
-      sizeAudit.value = null
-      messages.add({ key: `history-purge:size:${path}`, identity: { kind: 'history-purge', subject: `${path}:size` }, severity: 'error', source: copy.title,
-        text: toIpcError(reason, copy.failed).message })
-    }
-  } finally {
-    if (sessionId.value === activeSession && auditScopeVersion === activeScopeVersion) sizeAuditBusy.value = false
-  }
 }
 
 function toggleAuditPath(path: string, checked: boolean): void {
@@ -201,7 +82,7 @@ function addSelectedAuditPaths(): void {
           </div>
         </section>
         <p class="text-gc-11 text-tx3">{{ copy.pathHelp }}</p>
-        <GcButton size="sm" type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start" @click="loadSizeAudit">{{ copy.sizeAudit }}</GcButton>
+        <GcButton size="sm" type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start" @click="purge.loadSizeAudit()">{{ copy.sizeAudit }}</GcButton>
 
         <section v-if="readySizeAudit" data-ui="history-purge.size-results" class="flex max-h-gc-320 flex-col gap-gc-6 overflow-y-auto text-gc-12">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.sizeAuditTitle" />

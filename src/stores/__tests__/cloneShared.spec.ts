@@ -6,7 +6,6 @@ import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import { REMOTE_CLONE_COPY } from '@/constants/remoteClone'
 import type { CloneProgressJob } from '@/stores/remoteClone'
 import { useMessagesStore } from '@/stores/messages'
-import type { IpcError } from '@/types/generated/bindings'
 import {
   REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE,
   REMOTE_CLONE_DEFAULT_DEPTH_MODE,
@@ -49,20 +48,19 @@ describe('clone shared logic', () => {
     expect(current).toMatchObject({ status: 'failed', failure: 'gitFailed', failureDetail: 'transport failed' })
   })
 
-  it('marks accepted cancellations and clears prior errors and busy state', async () => {
+  it('marks accepted cancellations and clears busy state without publishing a failure', async () => {
     const current = job()
     const cancelling = { [current.jobId]: false }
-    const cancelErrors: Record<string, IpcError> = { [current.jobId]: { code: 'ipc', message: 'previous failure' } }
     const call = vi.fn().mockResolvedValue({ status: 'ok', data: { accepted: true } })
     const accepted = await cancelCloneJob({
-      jobId: current.jobId, job: current, cancelling, cancelErrors, scope: 'remote',
+      jobId: current.jobId, job: current, cancelling, scope: 'remote',
       failureLabel: REMOTE_CLONE_COPY.cancelFailed,
       call,
       isCurrent: candidate => candidate === current,
     })
     expect(accepted).toBe(true)
     expect(current.status).toBe('cancelling')
-    expect(cancelErrors[current.jobId]).toBeUndefined()
+    expect(useMessagesStore().items).toHaveLength(0)
     expect(cancelling[current.jobId]).toBeUndefined()
   })
 
@@ -73,7 +71,6 @@ describe('clone shared logic', () => {
       jobId: current.jobId,
       job: current,
       cancelling: {},
-      cancelErrors: {},
       scope: 'local' as const,
       failureLabel: LOCAL_CLONE_COPY.cancelRefused,
       call,
@@ -87,16 +84,14 @@ describe('clone shared logic', () => {
   it('publishes the local refusal label and clears the busy state', async () => {
     const current = job()
     const cancelling: Record<string, boolean> = {}
-    const cancelErrors: Record<string, IpcError> = {}
     const accepted = await cancelCloneJob({
-      jobId: current.jobId, job: current, cancelling, cancelErrors, scope: 'local',
+      jobId: current.jobId, job: current, cancelling, scope: 'local',
       failureLabel: LOCAL_CLONE_COPY.cancelRefused,
       call: vi.fn().mockResolvedValue({ status: 'ok', data: { accepted: false } }),
       isCurrent: candidate => candidate === current,
     })
     expect(accepted).toBe(false)
-    expect(cancelErrors[current.jobId]).toEqual({ code: 'ipc', message: LOCAL_CLONE_COPY.cancelRefused })
-    expect(useMessagesStore().items.at(-1)?.text).toBe(LOCAL_CLONE_COPY.cancelRefused)
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({ text: LOCAL_CLONE_COPY.cancelRefused, count: 1 })])
     expect(cancelling[current.jobId]).toBeUndefined()
   })
 
@@ -104,10 +99,9 @@ describe('clone shared logic', () => {
     const original = job()
     let current = original
     const cancelling: Record<string, boolean> = {}
-    const cancelErrors: Record<string, IpcError> = {}
     let resolveCall: (value: { status: 'ok'; data: { accepted: boolean } }) => void = () => {}
     const pending = cancelCloneJob({
-      jobId: original.jobId, job: original, cancelling, cancelErrors, scope: 'remote',
+      jobId: original.jobId, job: original, cancelling, scope: 'remote',
       failureLabel: REMOTE_CLONE_COPY.cancelFailed,
       call: () => new Promise(resolve => { resolveCall = resolve }),
       isCurrent: candidate => candidate === current,
@@ -116,7 +110,7 @@ describe('clone shared logic', () => {
     resolveCall({ status: 'ok', data: { accepted: true } })
     expect(await pending).toBe(false)
     expect(current.status).toBe('running')
-    expect(cancelErrors[original.jobId]).toBeUndefined()
+    expect(useMessagesStore().items).toHaveLength(0)
     expect(cancelling[original.jobId]).toBeUndefined()
   })
 })

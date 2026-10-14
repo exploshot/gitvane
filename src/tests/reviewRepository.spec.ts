@@ -1,11 +1,12 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { shallowMount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Channel } from '@tauri-apps/api/core'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useStackReviewStore } from '@/stores/stackReview'
 import { commands } from '@/types/generated/bindings'
@@ -69,8 +70,10 @@ describe('review repository preparation', () => {
     progressChannel(0).onmessage({ phase: 'preparingRepository' })
     expect(store.active.phase).toBe('preparingRepository')
     const props = { analysis: store.active.analysis, density: store.active.density, loading: true, phase: store.active.phase }
-    const panel = shallowMount(GcReviewAnalysisPanel, { props })
-    const constellation = shallowMount(GcReviewConstellation, { props })
+    const panel = mount(GcReviewAnalysisPanel, { props })
+    const constellation = mount(GcReviewConstellation, { props })
+    expect(panel.find('.review-analysis-panel').exists()).toBe(true)
+    expect(constellation.find('.canvas-host').exists()).toBe(true)
     const statuses = [...panel.findAll('[role="status"]'), ...constellation.findAll('[role="status"]')]
     expect(statuses).toHaveLength(0)
     expect(store.active.analysis).toBeNull()
@@ -101,7 +104,7 @@ describe('review repository preparation', () => {
   })
 
   it('failed_preparation_never_renders_green', async () => {
-    useReviewAnalysisStore().updateFailureToast({ kind: 'mount' })
+    useReviewAnalysisStore().publishToastFailure({ kind: 'mount' })
     vi.mocked(commands.analyzePullRequest).mockImplementation(async (_review, channel) => {
       channel.onmessage({ phase: 'preparingRepository' })
       channel.onmessage({ phase: 'complete' })
@@ -115,12 +118,17 @@ describe('review repository preparation', () => {
     expect(store.active.repositoryRefusal).toEqual({ kind: 'offline' })
     expect(store.active.recovery).toBe('linkLocalRepository')
     const props = { analysis: store.active.analysis, density: store.active.density, error: store.active.error, phase: store.active.phase }
-    const panel = shallowMount(GcReviewAnalysisPanel, { props })
-    const constellation = shallowMount(GcReviewConstellation, { props })
+    const panel = mount(GcReviewAnalysisPanel, { props })
+    const constellation = mount(GcReviewConstellation, { props })
+    expect(panel.find('.gc-empty-state').exists()).toBe(true)
+    expect(constellation.find('.canvas-host').exists()).toBe(true)
     expect(panel.find('[role="alert"]').exists()).toBe(false)
     expect(constellation.find('[role="alert"]').exists()).toBe(false)
     expect(useToastStore().items).toHaveLength(1)
     expect(useToastStore().items[0]?.details).toContain('Repository preparation failed')
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items[0]?.detail).toContain('Repository preparation failed')
     expect(panel.find('.review-analysis-confidence').exists()).toBe(false)
     expect(constellation.find('.review-canvas-stage').exists()).toBe(false)
     panel.unmount()

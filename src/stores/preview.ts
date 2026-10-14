@@ -148,6 +148,11 @@ export const usePreviewStore = defineStore('preview', () => {
       severity: 'error', source: PREVIEW_COPY.title, text: PREVIEW_COPY.unavailableReason('repository') })
   }
 
+  function publishPreviewFailure(tabId: string, operation: 'save-draft' | 'approve' | 'export' | 'refresh', message: string): void {
+    useMessagesStore().add({ key: JSON.stringify(['preview', tabId, operation]),
+      severity: 'error', source: PREVIEW_COPY.title, text: message })
+  }
+
   function readUnavailable(tabId: string, state: PreviewState, reason: PreviewUnavailable): void {
     state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason } })
     if (reason === 'repository') publishRepositoryFailure(tabId)
@@ -305,11 +310,15 @@ export const usePreviewStore = defineStore('preview', () => {
               else readUnavailable(tabId, state, result.value)
             }
           } catch {
-            if (latestSave(tabId, state, sequence)) state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } })
+            if (latestSave(tabId, state, sequence)) {
+              state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } })
+              publishPreviewFailure(tabId, 'save-draft', PREVIEW_COPY.invalidDraft)
+            }
           }
         } else {
           state.error = PREVIEW_COPY.invalidDraft
           state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'rejected', reason: 'invalidConfiguration' } })
+          publishPreviewFailure(tabId, 'save-draft', state.error)
         }
       }
     } finally {
@@ -338,6 +347,7 @@ export const usePreviewStore = defineStore('preview', () => {
         } else {
           state.error = PREVIEW_COPY.approvalFailed
           state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'authorization' } })
+          publishPreviewFailure(tabId, 'approve', state.error)
         }
       }
     }
@@ -363,6 +373,7 @@ export const usePreviewStore = defineStore('preview', () => {
       if (current(tabId, state)) {
         state.error = PREVIEW_COPY.exportFailed
         state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'configuration' } })
+        publishPreviewFailure(tabId, 'export', state.error)
       }
       return null
     }
@@ -443,6 +454,7 @@ export const usePreviewStore = defineStore('preview', () => {
         } else {
           state.status = transitionPreviewStatus(state.status, { kind: 'poll', outcome: { kind: 'failed' } })
           if (state.status.kind === 'unavailable') state.unavailableFromSessionLookup = true
+          publishPreviewFailure(tabId, 'refresh', PREVIEW_COPY.error)
         }
       }
     } finally {

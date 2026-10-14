@@ -2043,7 +2043,9 @@ describe('GcWorkspaceSidebar remote host section', () => {
     seedRemoteConnections(pinia)
     await flushPromises()
     expect(wrapper.find(ui('explorer-remote-host-specs')).exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes('ssh: connection refused'))).toBe(true)
+    const published = useMessagesStore().items.filter(item => item.text.includes('ssh: connection refused'))
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('lists only same-session sibling repositories as one-click switch targets', async () => {

@@ -3,16 +3,56 @@ import { computed, ref, watch } from 'vue'
 
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { isRecord } from '@/composables/validation'
-import { HISTORY_PURGE_COPY, HISTORY_PURGE_JOB_PREFIX, HISTORY_PURGE_MESSAGE_KIND, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
+import { HISTORY_PURGE_COPY, HISTORY_PURGE_JOB_PREFIX, HISTORY_PURGE_MESSAGE_KIND, HISTORY_PURGE_POLL_INTERVAL_MS,
+  HISTORY_SIZE_CONTROL_MAX_CODE, HISTORY_SIZE_DELETE_CODE, HISTORY_SIZE_JOB_PREFIX, HISTORY_SIZE_OID_HEX_LENGTH,
+  HISTORY_SIZE_PATH_LIMIT, HISTORY_SIZE_RESULT_LIMIT, HISTORY_SIZE_SCHEMA_VERSION, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH,
+  HISTORY_SIZE_UNAVAILABLE_REASONS } from '@/constants/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
-import { commands } from '@/api/ipcCommands'
-import type { IpcError, JobId, PathMatcher, PurgeManifest, PurgeReport, PurgeRequest, RefScope, SecretPattern } from '@/types/generated/bindings'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
+import type { HistorySizeOutcome, IpcError, JobId, PathMatcher, PurgeManifest, PurgeReport, PurgeRequest, RefScope, RemoteRef, SecretPattern } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
+import { isSuperseded } from '@/utils/superseded'
+
+const HEX = /^[0-9a-f]+$/u
+
+function isHex(value: unknown, length: number): boolean {
+  return typeof value === 'string' && value.length === length && HEX.test(value)
+}
+
+function isAuditPath(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0 && value.length <= HISTORY_SIZE_PATH_LIMIT
+    && value.trim() === value && ![...value].some(character => {
+      const code = character.codePointAt(0)
+      return code !== undefined && (code <= HISTORY_SIZE_CONTROL_MAX_CODE || code === HISTORY_SIZE_DELETE_CODE)
+    }) && !value.includes('\\')
+    && value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..')
+}
+
+function isHistorySizeOutcome(value: unknown): value is HistorySizeOutcome {
+  if (!isRecord(value)) return false
+  if (value.status === 'unavailable') {
+    const data = value.data
+    return isRecord(data) && HISTORY_SIZE_UNAVAILABLE_REASONS.some(reason => reason === data.reason)
+  }
+  if (value.status !== 'ready' || !isRecord(value.data)) return false
+  const report = value.data
+  if (report.schemaVersion !== HISTORY_SIZE_SCHEMA_VERSION || !isHex(report.snapshot, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH)
+    || !Number.isSafeInteger(report.estimatedReclaimableBytes) || Number(report.estimatedReclaimableBytes) < 0
+    || !Array.isArray(report.blobs) || report.blobs.length > HISTORY_SIZE_RESULT_LIMIT) return false
+  return report.blobs.every(blob => isRecord(blob) && isAuditPath(blob.path)
+    && isHex(blob.oid, HISTORY_SIZE_OID_HEX_LENGTH)
+    && isHex(blob.firstCommit, HISTORY_SIZE_OID_HEX_LENGTH)
+    && isHex(blob.lastCommit, HISTORY_SIZE_OID_HEX_LENGTH)
+    && Number.isSafeInteger(blob.sizeBytes) && Number(blob.sizeBytes) >= 0
+    && typeof blob.atHead === 'boolean'
+    && typeof blob.retainedAtHead === 'boolean'
+    && (!blob.atHead || blob.retainedAtHead))
+}
 
 function isPurgeReport(value: unknown): value is PurgeReport {
   if (!isRecord(value)) return false
@@ -67,12 +107,16 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   const purgeJob = ref<JobId | null>(null)
   const activePurgeRepoPath = ref<string | null>(null)
   const cancelling = ref(false)
-  const error = ref<IpcError | null>(null)
   const previewReport = ref<PurgeReport | null>(null)
   const report = ref<PurgeReport | null>(null)
   const unacknowledgedReports = ref(new Map<string, PurgeReport>())
   const purges = ref<PurgeManifest[]>([])
   const existing = ref<PurgeManifest | null>(null)
+  const pushedRefs = ref<string[]>([])
+  const pushPending = ref(false)
+  const sizeAudit = ref<HistorySizeOutcome | null>(null)
+  const sizeAuditBusy = ref(false)
+  let auditScopeVersion = 0
   const repositoryName = computed(() => repoPath.value === null ? null : repositoryPathSegment(repoPath.value))
   const canConfirm = computed(() => step.value === 'confirm' && previewReport.value !== null
     && repositoryName.value !== null && confirmationName.value === repositoryName.value)
@@ -89,7 +133,6 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   }
 
   function publishFailure(kind: keyof typeof HISTORY_PURGE_MESSAGE_KIND, path: string, failure: IpcError): void {
-    error.value = failure
     useMessagesStore().add({ key: `history-purge:${HISTORY_PURGE_MESSAGE_KIND[kind]}:${path}`,
       severity: 'error', source: HISTORY_PURGE_COPY.title, text: failure.message })
   }
@@ -102,7 +145,80 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   }, { flush: 'sync' })
   watch([refsText, allRefs], () => {
     exactAuditPaths.value = []
+    auditScopeVersion += 1
+    if (sizeAudit.value?.status === 'ready') sizeAudit.value = null
+    sizeAuditBusy.value = false
   }, { flush: 'sync' })
+
+  async function pushRemote(remote: RemoteRef): Promise<boolean> {
+    const path = repoPath.value
+    if (path === null || pushPending.value || pushedRefs.value.includes(remote.refName)
+      || !report.value?.remotesContaining.some(candidate => candidate.remote === remote.remote
+        && candidate.branch === remote.branch && candidate.refName === remote.refName
+        && candidate.oldRemoteOid === remote.oldRemoteOid)) return false
+    const activeSession = session
+    pushPending.value = true
+    try {
+      const result = await commands.pushRefspec(path, {
+        remoteName: remote.remote, sourceBranch: remote.branch, destinationBranch: remote.branch,
+        expectedRemoteOid: remote.oldRemoteOid,
+      })
+      if (session !== activeSession || repoPath.value !== path) return false
+      if (result.status === 'error') {
+        useMessagesStore().add({ key: `history-purge:push:${path}:${remote.refName}`, severity: 'error',
+          source: HISTORY_PURGE_COPY.title, text: result.error.message })
+        return false
+      }
+      pushedRefs.value = [...pushedRefs.value, remote.refName]
+      return true
+    } catch (reason: unknown) {
+      if (session === activeSession && repoPath.value === path) {
+        useMessagesStore().add({ key: `history-purge:push:${path}:${remote.refName}`, severity: 'error',
+          source: HISTORY_PURGE_COPY.title, text: toIpcError(reason, HISTORY_PURGE_COPY.failed).message })
+      }
+      return false
+    } finally {
+      if (session === activeSession) pushPending.value = false
+    }
+  }
+
+  async function loadSizeAudit(): Promise<void> {
+    const path = repoPath.value
+    if (path === null || sizeAuditBusy.value) return
+    const activeSession = session
+    const activeScopeVersion = auditScopeVersion
+    const scope = request(true).refs
+    sizeAuditBusy.value = true
+    const current = () => session === activeSession && repoPath.value === path && auditScopeVersion === activeScopeVersion
+    const publish = (severity: 'error' | 'warning', text: string) => {
+      useMessagesStore().add({ key: `history-purge:size:${path}`,
+        identity: { kind: 'history-purge', subject: `${path}:size` }, severity,
+        source: HISTORY_PURGE_COPY.title, text })
+    }
+    try {
+      const job = await issueJobId(`${HISTORY_SIZE_JOB_PREFIX}${crypto.randomUUID()}`)
+      if (!current()) return
+      const result = await commandsForOwner(useHistoryPurgeStore()).getHistorySize(path, scope, job)
+      if (!current() || isSuperseded(result)) return
+      if (result.status === 'error') {
+        sizeAudit.value = null
+        publish('error', result.error.message)
+      } else if (isHistorySizeOutcome(result.data)) {
+        sizeAudit.value = result.data
+        if (result.data.status === 'unavailable') publish('warning', HISTORY_PURGE_COPY.sizeAuditUnavailable)
+      } else {
+        sizeAudit.value = null
+        publish('error', HISTORY_PURGE_COPY.failed)
+      }
+    } catch (reason: unknown) {
+      if (current()) {
+        sizeAudit.value = null
+        publish('error', toIpcError(reason, HISTORY_PURGE_COPY.failed).message)
+      }
+    } finally {
+      if (current()) sizeAuditBusy.value = false
+    }
+  }
 
   function open(path: string, initialPaths: string[] = []): void {
     if (purgeJob.value !== null) {
@@ -134,7 +250,10 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     report.value = unacknowledgedReports.value.get(path) ?? null
     existing.value = null
     purges.value = []
-    error.value = null
+    pushedRefs.value = []
+    pushPending.value = false
+    sizeAudit.value = null
+    sizeAuditBusy.value = false
     cancelling.value = false
     step.value = report.value === null ? 'paths' : 'result'
   }
@@ -154,7 +273,10 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     busy.value = false
     secretsText.value = ''
     exactAuditPaths.value = []
-    error.value = null
+    pushedRefs.value = []
+    pushPending.value = false
+    sizeAudit.value = null
+    sizeAuditBusy.value = false
   }
 
   function openExisting(id: string): void {
@@ -203,7 +325,6 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const path = repoPath.value
     if (path === null || !validInput.value || busy.value) return false
     busy.value = true
-    error.value = null
     const input = request(true)
     const snapshot = JSON.stringify(input)
     const activeSession = session
@@ -250,7 +371,6 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       busy.value = false
       return false
     }
-    error.value = null
     cancelling.value = false
     purgeJob.value = job
     activePurgeRepoPath.value = path
@@ -262,6 +382,14 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         })
       } })
     let pollPending = false
+    const progressFailures = new Set<string>()
+    function reportProgressFailure(failure: IpcError): void {
+      const identity = JSON.stringify([failure.code, failure.message])
+      if (progressFailures.has(identity)) return
+      progressFailures.add(identity)
+      useMessagesStore().add({ key: `history-purge:progress:${job.queryKey}`, severity: 'error',
+        source: HISTORY_PURGE_COPY.title, text: failure.message })
+    }
     const interval = setInterval(() => {
       if (pollPending) return
       pollPending = true
@@ -269,18 +397,15 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         if (purgeJob.value?.queryKey !== job.queryKey) return
         if (result.status === 'error') {
           if (result.error.code !== 'job_not_found' && result.error.code !== IPC_JOB_CANCELLED_ERROR_CODE) {
-            error.value = result.error
-            useMessagesStore().add({ key: `history-purge:progress:${job.queryKey}`, severity: 'error',
-              source: HISTORY_PURGE_COPY.title, text: result.error.message })
+            reportProgressFailure(result.error)
           }
           return
         }
+        progressFailures.clear()
         backgroundTasks.report(taskId, result.data.completedUnits, result.data.totalUnits)
       }).catch((reason: unknown) => {
         if (purgeJob.value?.queryKey === job.queryKey) {
-          error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
-          useMessagesStore().add({ key: `history-purge:progress:${job.queryKey}`, severity: 'error',
-            source: HISTORY_PURGE_COPY.title, text: error.value.message })
+          reportProgressFailure(toIpcError(reason, HISTORY_PURGE_COPY.failed))
         }
       }).finally(() => { pollPending = false })
     }, HISTORY_PURGE_POLL_INTERVAL_MS)
@@ -302,8 +427,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         backgroundTasks.fail(taskId, HISTORY_PURGE_COPY.invalid, null, false, failure.code)
         return false
       }
-      error.value = null
-      report.value = result.data
+        report.value = result.data
       unacknowledgedReports.value.set(path, result.data)
       step.value = 'result'
       publishResultWarnings(path)
@@ -357,7 +481,6 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     if (path === null || id === undefined || busy.value) return false
     const activeSession = session
     busy.value = true
-    error.value = null
     try {
       const result = await commands.undoHistoryPurge(path, id)
       if (session !== activeSession || repoPath.value !== path) return false
@@ -383,7 +506,6 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     if (path === null || id === undefined || !finalizeConfirmed.value || busy.value) return false
     const activeSession = session
     busy.value = true
-    error.value = null
     try {
       const result = await commands.finalizeHistoryPurge(path, id)
       if (session !== activeSession || repoPath.value !== path) return false
@@ -404,7 +526,6 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
 
   async function list(path: string): Promise<boolean> {
     const activeSession = session
-    error.value = null
     try {
       const result = await commands.listHistoryPurges(path)
       if (activeSession !== session || repoPath.value !== path) return false
@@ -422,7 +543,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   }
 
   return { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
-    confirmationName, finalizeConfirmed, busy, purgeJob, cancelling, error, previewReport, report, purges, existing,
+    confirmationName, finalizeConfirmed, busy, purgeJob, cancelling, previewReport, report, purges, existing,
     repositoryName, canConfirm, validInput, open, close, request, addAuditedPaths, removeAuditedPath, preview, continueToConfirmation,
-    purge, cancelPurge, undo, finalize, list, openExisting }
+    purge, cancelPurge, undo, finalize, list, openExisting, pushedRefs, pushPending, sizeAudit, sizeAuditBusy,
+    pushRemote, loadSizeAudit }
 })

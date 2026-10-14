@@ -1,13 +1,13 @@
 import { defineStore } from 'pinia'
 
-import { toIpcError } from '@/utils/ipcError'
+import { errorMessage, toIpcError } from '@/utils/ipcError'
 import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
-import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
+import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_LISTENER_TASK_KEY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { CLONE_MODAL_COPY } from '@/constants/clone'
 import { REMOTE_CLONE_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { CloneProgressJob } from '@/stores/remoteClone'
 import type { IpcError, LocalCloneProgressEvent } from '@/types/generated/bindings'
@@ -31,35 +31,45 @@ interface LocalCloneState {
   pendingEvents: Record<string, LocalCloneProgressEvent[]>
   starting: boolean
   cancelling: Record<string, boolean>
-  startError: IpcError | null
-  cancelErrors: Record<string, IpcError>
-  listenerError: string | null
 }
 
 export const useLocalCloneStore = defineStore('localClone', {
   state: (): LocalCloneState => (
-    { jobs: {}, backgroundTaskIds: {}, pendingEvents: {}, starting: false, cancelling: {}, startError: null, cancelErrors: {}, listenerError: null }
+    { jobs: {}, backgroundTaskIds: {}, pendingEvents: {}, starting: false, cancelling: {} }
   ),
   getters: {
     jobFor(state) {
       return (jobId: string): LocalCloneJobRecord | null => state.jobs[jobId] ?? null
     },
-    cancelErrorFor(state) {
-      return (jobId: string): IpcError | null => state.cancelErrors[jobId] ?? null
-    },
   },
   actions: {
-    reportListenerFailure(message: string): void {
-      this.listenerError = message
-      useMessagesStore().add({ key: 'clone:local-listener', severity: 'error', source: CLONE_MODAL_COPY.title, text: message })
+    async pickDestination(isCurrent: () => boolean): Promise<string | null> {
+      try {
+        const result = await commands.pickCloneDestination()
+        if (!isCurrent()) return null
+        if (result.status === 'error') {
+          useMessagesStore().add({ key: 'clone:browse', severity: 'error',
+            source: CLONE_MODAL_COPY.title, text: result.error.message })
+          return null
+        }
+        return result.data
+      } catch (reason: unknown) {
+        if (isCurrent()) useMessagesStore().add({ key: 'clone:browse', severity: 'error',
+          source: CLONE_MODAL_COPY.title, text: errorMessage(reason, CLONE_MODAL_COPY.browseFailed) })
+        return null
+      }
+    },
+    reportListenerFailure(): void {
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ kind: 'component-progress', phase: 'running',
+        subject: LOCAL_CLONE_COPY.progressListener, identityKey: LOCAL_CLONE_LISTENER_TASK_KEY })
+      tasks.finishClone(taskId, 'failed', LOCAL_CLONE_COPY.notificationsUnavailable)
     },
     reportStartFailure(error: IpcError): void {
-      this.startError = error
       useMessagesStore().add({ key: 'clone:local-start', severity: 'error', source: CLONE_MODAL_COPY.title,
         text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
     },
     async startClone(draft: LocalCloneDraft): Promise<string | null> {
-      this.startError = null
       if (this.starting) return null
       this.starting = true
       try {
@@ -112,7 +122,7 @@ export const useLocalCloneStore = defineStore('localClone', {
     async cancelClone(jobId: string): Promise<boolean> {
       const job = this.jobs[jobId]
       return cancelCloneJob({
-        jobId, job, cancelling: this.cancelling, cancelErrors: this.cancelErrors,
+        jobId, job, cancelling: this.cancelling,
         scope: 'local', failureLabel: LOCAL_CLONE_COPY.cancelRefused,
         call: () => commands.cancelLocalClone(jobId),
         isCurrent: candidate => this.jobs[jobId] === candidate && !TERMINAL_STATUSES.includes(candidate.status),

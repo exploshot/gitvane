@@ -36,9 +36,8 @@ import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useSettingsStore } from '@/stores/settings'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
-import { useMessagesStore } from '@/stores/messages'
 import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
@@ -53,11 +52,11 @@ const emit = defineEmits<{ selectedPath: [value: string | null]; clearStackScope
 
 const settings = useSettingsStore()
 const reviews = useReviewTabsStore()
-const messages = useMessagesStore()
 
 const lineComposer = ref<{ focus: () => void } | null>(null)
 const lineComments = useReviewLineComments({
   reviewTabId: () => props.reviewTabId ?? null,
+  path: () => props.selectedPath ?? null,
   baseOid: () => props.baseOid ?? null,
   headOid: () => props.headOid ?? null,
   comments: () => props.comments ?? [],
@@ -68,7 +67,6 @@ const {
   commentingLine,
   replyingKey,
   editingCommentId,
-  actionError,
   draftRecord,
   draftsSaving,
   commentActionsDisabled,
@@ -89,14 +87,10 @@ const {
   cancelEditComment,
   saveEditComment,
 } = lineComments
-watch(actionError, failure => {
-  if (failure) messages.add({ key: `${props.reviewTabId}:${props.selectedPath}:${failure}`, severity: 'error',
-    source: draftCopy.addComment, text: failure, detail: props.selectedPath ?? undefined })
-})
-useBackgroundStatusTask({ kind: 'component-progress',
+useStoreStatusTask({ kind: 'component-progress',
   status: () => ({ state: draftsSaving.value, error: draftRecord.value?.error ?? null }),
   repoPath: () => props.linkedRepositoryPath ?? null, subject: () => draftCopy.saving,
-  identityKey: () => props.reviewTabId ?? null })
+  identityKey: () => props.reviewTabId ?? null, publishMessage: false })
 function openComposer(line: DiffLine, event: MouseEvent): void {
   if (commentActionsDisabled.value) return
   const path = selectedFile.value?.path

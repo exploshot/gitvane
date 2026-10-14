@@ -13,9 +13,9 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import { useDashboardAttention } from '@/composables/useDashboardAttention'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { useOpenRepository } from '@/composables/useOpenRepository'
+import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CHECKED_TIME_FORMAT, DASHBOARD_ROW_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { UI_LOCALE } from '@/constants/locale'
 import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
@@ -28,7 +28,7 @@ const emit = defineEmits<{ clearAttentionFilter: [] }>()
 const repository = useRepositoryStore()
 const recentStore = useRecentRepositories()
 const { openPath } = useRepositoryNavigation()
-const { openRepository } = useOpenRepository()
+const { openRepository } = useOpenRepositoryStore().createSession()
 const { repoPath, loadState } = storeToRefs(repository)
 const dashboard = useDashboardRepositoriesStore()
 const toasts = useToastStore()
@@ -81,18 +81,10 @@ function showAllRepositories(): void {
 
 async function removeRepository(path: string): Promise<void> {
   const removed = recentStore.removeRepository(path)
-  if (removed === null) {
-    if (recentStore.storageUnavailable) toasts.show({
-      key: `recent-repository-remove:${path}`,
-      kind: 'error',
-      message: WORKSPACE_COPY.recentRemoveFailed,
-    })
-    return
-  }
+  if (removed === null) return
   await recentStore.flush()
   if (recentStore.storageUnavailable) {
     recentStore.rollbackFailedMutation(path, 'remove')
-    toasts.show({ key: `recent-repository-remove:${path}`, kind: 'error', message: WORKSPACE_COPY.recentRemoveFailed })
     return
   }
   toasts.show({
@@ -104,7 +96,7 @@ async function removeRepository(path: string): Promise<void> {
       await recentStore.flush()
       if (!restored || recentStore.storageUnavailable) {
         if (restored) recentStore.rollbackFailedMutation(path, 'record')
-        toasts.show({ key: `recent-repository:${path}`, kind: 'error', message: WORKSPACE_COPY.recentRestoreFailed })
+        toasts.remove(`recent-repository:${path}`)
       }
     } },
   })
@@ -192,7 +184,7 @@ defineExpose({ showAllRepositories })
         </template>
       </GcRepoCard>
     </div>
-    
+
   </GcSurface>
 </template>
 

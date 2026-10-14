@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
-import { discardDraft, draftKey, readDraft, resetWorkingFileDrafts, writeDraft } from '@/stores/workingFileDrafts'
+import { discardDraft, draftKey, readDraft, resetWorkingFileDrafts, useWorkingFileDraftsStore, writeDraft } from '@/stores/workingFileDrafts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
@@ -104,12 +104,15 @@ describe('working file editing in the diff panel', () => {
     const tasks = useBackgroundTasksStore()
     const fail = vi.spyOn(tasks, 'fail')
     const settle = vi.spyOn(tasks, 'settle')
+    const read = vi.spyOn(useWorkingFileDraftsStore(), 'read')
     const { wrapper } = panel()
     await wrapper.get(EDIT).trigger('click')
     const taskId = tasks.tasks.find(task => task.subject === SOURCE_EDIT_COPY.loading)?.id
     expect(taskId).toBeDefined()
     finish({ status: 'error', error: { code: 'git', message: 'File unavailable' } })
     await flushPromises()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(readWorkingFile).toHaveBeenCalledWith(base.repoPath, base.path)
     expect(fail).toHaveBeenCalledWith(taskId, 'File unavailable', null, false, undefined)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'File unavailable')).toBe(true)

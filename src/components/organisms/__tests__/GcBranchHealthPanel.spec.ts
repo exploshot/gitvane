@@ -171,7 +171,7 @@ it('sends invalid stale thresholds to the message centre without inline errors',
   await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).trigger('blur')
   const messages = useMessagesStore().items
   expect(messages.length).toBeGreaterThan(0)
-  expect(messages.some(item => item.text === BRANCH_HEALTH_COPY.invalidDays)).toBe(true)
+  expect(messages.filter(item => item.text === BRANCH_HEALTH_COPY.invalidDays)).toHaveLength(1)
   expect(wrapper.text()).not.toContain(BRANCH_HEALTH_COPY.invalidDays)
   expect(commands.classifyBranchHygiene).toHaveBeenCalledTimes(1)
   expect((wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).element as HTMLInputElement).value).toBe(String(DEFAULT_STALE_AFTER_DAYS))

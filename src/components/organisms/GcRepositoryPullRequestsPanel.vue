@@ -13,7 +13,7 @@ import {
   revalidateProviderMapping,
 } from '@/composables/providerRepositoryMappingCache'
 import type { ProviderMapping } from '@/composables/providerRepositoryMappingCache'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
@@ -24,7 +24,6 @@ import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
 import type { ProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
@@ -48,10 +47,11 @@ const state = computed<PanelState>(() => {
   if (props.repoPath === null) return { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }
   return { kind: 'loading' }
 })
-watch(() => state.value.kind === 'resolved' ? state.value.staleRemoteUrl : null, stale => {
-  if (stale === null || stale === undefined || props.repoPath === null) return
-  backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repoPath,
-    subject: COPY.heading, identityKey: 'stale-remote-url' }, COPY.staleRemoteUrl(stale.remoteFullPath, stale.currentFullPath))
+backgroundTasks.observeNotices(() => state.value.kind === 'resolved' ? state.value.staleRemoteUrl : null, stale => {
+  if (stale === null || stale === undefined || props.repoPath === null) return []
+  return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repoPath,
+    subject: COPY.heading, identityKey: 'stale-remote-url' },
+  message: COPY.staleRemoteUrl(stale.remoteFullPath, stale.currentFullPath) }]
 })
 const revalidating = ref(false)
 function mappingFailure(reason: unknown): PanelState {
@@ -66,11 +66,11 @@ function mappingFailure(reason: unknown): PanelState {
     ? { kind: 'notLinked', reason: 'unavailable' }
     : { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
 }
-useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
+useStoreStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.loading,
   failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
   cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
-useBackgroundStatusTask({ kind: 'component-progress', active: () => revalidating.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => revalidating.value,
   repoPath: () => props.repoPath, subject: () => COPY.revalidating,
   failure: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization' ? state.value.message : null,
   cancelled: () => state.value.kind === 'credentialStoreUnavailable' })
@@ -99,9 +99,7 @@ function scheduleExpiry(repoPath: string, identity: string, key: string, signatu
 
 function showState(repoPath: string | null, value: PanelState): void {
   snapshot.value = { repoPath, state: value }
-  if (value.kind === 'credentialStoreUnavailable') useMessagesStore().add({ key: 'credential-store:provider',
-    failure: { kind: 'repository-provider-link', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'provider' },
-    severity: 'error', source: COPY.heading, text: CREDENTIAL_STORE_COPY.unavailable })
+  if (value.kind === 'credentialStoreUnavailable') useProvidersStore().reportProviderCredentialUnavailable()
   if (repoPath !== null && value.kind === 'notLinked') backgroundTasks.warn({ kind: 'component-progress',
     repoPath, subject: COPY.notLinkedHeading, identityKey: value.reason }, COPY.notLinkedReason[value.reason])
 }

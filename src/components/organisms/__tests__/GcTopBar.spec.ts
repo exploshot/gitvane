@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
+import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 import { CLASS_SEPARATOR, WORKSPACE_TABS_LAYOUT_CLASSES } from '@/constants/workspace'
@@ -14,9 +15,10 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useMessagesStore } from '@/stores/messages'
 
 const openRepositoryMock = vi.hoisted(() => vi.fn())
-const repositoryOpenError = ref<string | null>(null)
-vi.mock('@/composables/useOpenRepository', () => ({
-  useOpenRepository: () => ({ openRepository: openRepositoryMock, opening: ref(false), error: repositoryOpenError }),
+vi.mock('@/stores/openRepository', () => ({
+  useOpenRepositoryStore: () => ({ createSession: () => ({
+    openRepository: openRepositoryMock, opening: ref(false), openResult: ref('idle'),
+  }) }),
 }))
 
 const commands = vi.hoisted(() => ({
@@ -98,7 +100,6 @@ type TauriConfig = { app: { windows: WindowConfig[] } }
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   openRepositoryMock.mockReset()
-  repositoryOpenError.value = null
   vi.resetAllMocks()
   navigationMock.openPath.mockResolvedValue(undefined)
   commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
@@ -114,6 +115,14 @@ function setup() {
   const wrapper = mount(GcTopBar, { attachTo: document.body, global: { plugins: [pinia] } })
   return { wrapper, workspace }
 }
+
+it('publishes one window control failure from the shell store', async () => {
+  const { wrapper } = setup()
+  const failure = 'Window unavailable'
+  wrapper.getComponent(GcWindowControls).vm.$emit('failure', failure)
+  await nextTick()
+  expect(useMessagesStore().items.filter(item => item.text === failure)).toHaveLength(1)
+})
 
 function readRepositoryFile(path: string): string {
   return readFileSync(resolve(ROOT, path), 'utf8')
@@ -243,7 +252,6 @@ describe('repository source control', () => {
     openRepositoryMock.mockImplementation(() => {
       useMessagesStore().add({ key: 'repository-open:picker', severity: 'error',
         source: SHELL_COPY.repository, text: SHELL_COPY.ipcFailed })
-      repositoryOpenError.value = SHELL_COPY.ipcFailed
     })
     const { wrapper } = setup()
     await wrapper.get(REPO_SOURCE_OPEN_SELECTOR).trigger('click')

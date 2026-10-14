@@ -181,45 +181,42 @@ const adapterMessage = computed(() => {
     default: return copy.adapterAbsent
   }
 })
-watch(visibleRouteResult, result => {
-  if (result === null || result.availability === 'available') return
-  backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+backgroundTasks.observeNotices(() => visibleRouteResult.value, result => {
+  if (result === null || result.availability === 'available') return []
+  return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
     subject: copy.route, identityKey: JSON.stringify([props.tabId, result.route]), detail: result.route },
-  result.availability === 'notFoundByProbe' ? copy.routeNotFoundByProbe(result.route)
-    : result.availability === 'unknown' ? copy.routeUnknown : copy.routeUnavailable)
+  message: result.availability === 'notFoundByProbe' ? copy.routeNotFoundByProbe(result.route)
+    : result.availability === 'unknown' ? copy.routeUnknown : copy.routeUnavailable }]
 })
-watch(browserUnavailable, unavailable => {
-  if (unavailable) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.title, identityKey: `${props.tabId}:browser` }, copy.browserUnavailable)
-})
-watch(visibleAdapter, snapshot => {
-  if (snapshot?.status !== 'error' && snapshot?.status !== 'unavailable' && snapshot?.status !== 'unsupported') return
-  backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
+backgroundTasks.observeNotices(() => browserUnavailable.value, unavailable => unavailable ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.title, identityKey: `${props.tabId}:browser` }, message: copy.browserUnavailable,
+}] : [])
+backgroundTasks.observeNotices(() => visibleAdapter.value, snapshot => {
+  if (snapshot?.status !== 'error' && snapshot?.status !== 'unavailable' && snapshot?.status !== 'unsupported') return []
+  return [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
     subject: copy.adapter, identityKey: `${props.tabId}:adapter` },
-  snapshot.status === 'error' ? copy.adapterError : snapshot.status === 'unsupported' ? copy.adapterUnsupported : copy.adapterUnavailable)
+  message: snapshot.status === 'error' ? copy.adapterError : snapshot.status === 'unsupported' ? copy.adapterUnsupported : copy.adapterUnavailable }]
 })
-watch(() => {
+backgroundTasks.observeNotices(() => {
   const snapshot = visibleAdapter.value
   return snapshot?.status === 'available' && (changedFilesUnavailable.value
     || snapshot.adapterName === 'svelte' && svelteChangedPaths.value === null
     || snapshot.adapterName !== 'svelte' && props.changedPaths === null)
-}, unavailable => {
-  if (unavailable) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.title, identityKey: 'changed-files' }, copy.adapterChangedFilesUnavailable)
-}, { immediate: true })
-watch(() => visibleAdapter.value?.adapterName === 'svelte' && state.value?.settings?.proposal.projectRoot == null,
-  unavailable => {
-    if (unavailable) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
-      subject: copy.title, identityKey: 'project-root' }, copy.adapterUnavailable)
-  }, { immediate: true })
-watch(selectedSourceAbsentPath, path => {
-  if (path !== null) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.adapter, identityKey: JSON.stringify([props.tabId, path]), detail: path }, copy.sourceAbsentAtRevision(path))
-}, { immediate: true })
-watch(stale, unavailable => {
-  if (unavailable) backgroundTasks.warn({ kind: 'component-progress', repoPath: props.repositoryPath,
-    subject: copy.title, identityKey: `${props.tabId}:stale` }, copy.stale)
-}, { immediate: true })
+}, unavailable => unavailable ? [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
+  subject: copy.title, identityKey: 'changed-files' }, message: copy.adapterChangedFilesUnavailable }] : [], { immediate: true })
+backgroundTasks.observeNotices(() => visibleAdapter.value?.adapterName === 'svelte' && state.value?.settings?.proposal.projectRoot == null,
+  unavailable => unavailable ? [{ kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.title, identityKey: 'project-root' }, message: copy.adapterUnavailable }] : [], { immediate: true })
+backgroundTasks.observeNotices(() => selectedSourceAbsentPath.value, path => path !== null ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.adapter, identityKey: JSON.stringify([props.tabId, path]), detail: path },
+  message: copy.sourceAbsentAtRevision(path),
+}] : [], { immediate: true })
+backgroundTasks.observeNotices(() => stale.value, unavailable => unavailable ? [{
+  kind: 'warning', start: { kind: 'component-progress', repoPath: props.repositoryPath,
+    subject: copy.title, identityKey: `${props.tabId}:stale` }, message: copy.stale,
+}] : [], { immediate: true })
 const unreportedSveltePaths = computed(() => {
   const paths = svelteChangedPaths.value
   if (paths === null) return []

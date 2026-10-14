@@ -100,7 +100,7 @@ describe('useRemoteCloneStore startClone', () => {
     const store = useRemoteCloneStore()
     const jobId = await store.startClone(SESSION, INCARNATION, DRAFT)
     expect(jobId).toBeNull()
-    expect(store.startError).toEqual(error)
+    expect(useMessagesStore().items.filter(item => item.key === 'clone:remote-start')).toHaveLength(1)
     expect(store.jobFor(JOB)).toBeNull()
   })
 
@@ -214,7 +214,6 @@ describe('useRemoteCloneStore cancelClone', () => {
     resolveCancel({ status: 'ok', data: { jobId: JOB, accepted: true } })
     expect(await cancelPromise).toBe(false)
     expect(store.jobFor(JOB)?.status).toBe('succeeded')
-    expect(store.cancelErrorFor(JOB)).toBeNull()
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
@@ -228,7 +227,6 @@ describe('useRemoteCloneStore cancelClone', () => {
     store.applyProgressFrame(frame({ update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } } }))
     rejectCancel({ code: 'git', message: 'Late cancellation failure' })
     expect(await pending).toBe(false)
-    expect(store.cancelErrorFor(JOB)).toBeNull()
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
@@ -244,17 +242,32 @@ describe('useRemoteCloneStore cancelClone', () => {
     store.jobs[JOB] = { ...original }
     finishCancel({ status: 'error', error: { code: 'git', message: 'Replaced cancellation failure' } })
     expect(await pending).toBe(false)
-    expect(store.cancelErrorFor(JOB)).toBeNull()
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('retains a rejected cancellation message for the modal', async () => {
+  it('ignores an accepted cancellation response after the job is replaced', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    let finishCancel!: (value: { status: 'ok'; data: { jobId: string; accepted: boolean } }) => void
+    commands.cancelRemoteClone.mockImplementation(() => new Promise(resolve => { finishCancel = resolve }))
+    const store = useRemoteCloneStore()
+    await store.startClone(SESSION, INCARNATION, DRAFT)
+    const pending = store.cancelClone(JOB)
+    const original = store.jobs[JOB]
+    if (original === undefined) throw new Error('Job missing')
+    store.jobs[JOB] = { ...original, status: 'running' }
+    finishCancel({ status: 'ok', data: { jobId: JOB, accepted: true } })
+    expect(await pending).toBe(false)
+    expect(store.jobFor(JOB)?.status).toBe('running')
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('publishes a rejected cancellation message', async () => {
     commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     commands.cancelRemoteClone.mockRejectedValue({ code: 'git', message: 'Remote cancellation timed out' })
     const store = useRemoteCloneStore()
     await store.startClone(SESSION, INCARNATION, DRAFT)
     expect(await store.cancelClone(JOB)).toBe(false)
-    expect(store.cancelErrorFor(JOB)?.message).toBe('Remote cancellation timed out')
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({ text: 'Remote cancellation timed out', count: 1 })])
     expect(store.jobFor(JOB)?.status).toBe('starting')
   })
   it('marks the job cancelling when the backend accepts the cancel request', async () => {
@@ -265,6 +278,24 @@ describe('useRemoteCloneStore cancelClone', () => {
     const accepted = await store.cancelClone(JOB)
     expect(accepted).toBe(true)
     expect(store.jobFor(JOB)?.status).toBe('cancelling')
+  })
+
+  it('keeps an accepted cancellation through later progress until completion', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    commands.cancelRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, accepted: true } })
+    const store = useRemoteCloneStore()
+    await store.startClone(SESSION, INCARNATION, DRAFT)
+    expect(await store.cancelClone(JOB)).toBe(true)
+
+    store.applyProgressFrame(frame({ sequence: '1', update: { kind: 'progress', value: {
+      stage: 'receiving', completedUnits: 3, totalUnits: 9,
+    } } }))
+    expect(store.jobFor(JOB)).toMatchObject({ status: 'cancelling', stage: 'receiving', completedUnits: 3, totalUnits: 9 })
+    expect(await store.cancelClone(JOB)).toBe(false)
+    expect(commands.cancelRemoteClone).toHaveBeenCalledOnce()
+
+    store.applyProgressFrame(frame({ sequence: '2', update: { kind: 'finished', value: { type: 'cancelled' } } }))
+    expect(store.jobFor(JOB)?.status).toBe('cancelled')
   })
 
   it('leaves the job unchanged when the backend rejects the cancel request', async () => {

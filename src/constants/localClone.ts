@@ -1,6 +1,7 @@
 import type { CloneFailure } from '@/types/generated/bindings'
 
 export const LOCAL_CLONE_TASK_SCOPE = 'local'
+export const LOCAL_CLONE_LISTENER_TASK_KEY = 'local-clone-progress-listener'
 
 // see NGG-335 review B/N1: local_clone.rs clones onto this machine, not a
 // remote host - constants/remoteClone.ts copy that names "the remote host"
@@ -9,6 +10,7 @@ export const LOCAL_CLONE_COPY = {
   destinationPlaceholder: '/path/to/repo',
   destinationInvalid: 'Enter an absolute destination path on this machine.',
   notificationsUnavailable: 'Local clone progress notifications unavailable.',
+  progressListener: 'Local clone progress notifications',
   jobInsertMissing: 'Local clone job was not readable immediately after insertion.',
   backgroundTaskInsertMissing: 'Local clone background task was not readable immediately after insertion.',
   open: 'Open cloned repository',

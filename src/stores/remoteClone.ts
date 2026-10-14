@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
 import { toIpcError } from '@/utils/ipcError'
 import { CLONE_MODAL_COPY, CLONE_REMOTE_CONNECT_RETURN_INTENT } from '@/constants/clone'
-import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
+import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_LISTENER_TASK_KEY, remoteCloneErrorMessage } from '@/constants/remoteClone'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
@@ -47,26 +47,26 @@ interface RemoteCloneState {
   pendingIncarnation: string | null
   starting: boolean
   cancelling: Record<string, boolean>
-  startError: IpcError | null
-  cancelErrors: Record<string, IpcError>
   remoteConnectReturnIntent: string | null
 }
 
 export const useRemoteCloneStore = defineStore('remoteClone', {
-  state: (): RemoteCloneState => ({ jobs: {}, backgroundTaskIds: {}, pendingFrames: {}, pendingSessionId: null, pendingIncarnation: null, starting: false, cancelling: {}, startError: null, cancelErrors: {}, remoteConnectReturnIntent: null }),
+  state: (): RemoteCloneState => ({ jobs: {}, backgroundTaskIds: {}, pendingFrames: {}, pendingSessionId: null, pendingIncarnation: null, starting: false, cancelling: {}, remoteConnectReturnIntent: null }),
   getters: {
     jobFor(state) {
       return (jobId: string): CloneJobRecord | null => state.jobs[jobId] ?? null
     },
-    cancelErrorFor(state) {
-      return (jobId: string): IpcError | null => state.cancelErrors[jobId] ?? null
-    },
   },
   actions: {
     reportStartFailure(error: IpcError): void {
-      this.startError = error
       useMessagesStore().add({ key: 'clone:remote-start', severity: 'error', source: CLONE_MODAL_COPY.title,
         text: remoteCloneErrorMessage(error.remoteClone?.code, error.message) })
+    },
+    reportListenerFailure(): void {
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ kind: 'component-progress', phase: 'running',
+        subject: REMOTE_CLONE_COPY.progressListener, identityKey: REMOTE_CLONE_LISTENER_TASK_KEY })
+      tasks.finishClone(taskId, 'failed', REMOTE_CLONE_COPY.notificationsUnavailable)
     },
     requestRemoteConnectReturn(): void {
       this.remoteConnectReturnIntent = CLONE_REMOTE_CONNECT_RETURN_INTENT
@@ -77,7 +77,6 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       return pending
     },
     async startClone(sessionId: string, incarnation: string, draft: CloneDraft): Promise<string | null> {
-      this.startError = null
       if (this.starting) return null
       this.pendingSessionId = sessionId
       this.pendingIncarnation = incarnation
@@ -126,7 +125,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       const job = this.jobs[jobId]
       const identity = job === undefined ? null : { sessionId: job.sessionId, incarnation: job.incarnation }
       return cancelCloneJob({
-        jobId, job, cancelling: this.cancelling, cancelErrors: this.cancelErrors,
+        jobId, job, cancelling: this.cancelling,
         scope: 'remote', failureLabel: REMOTE_CLONE_COPY.cancelFailed,
         call: candidate => commands.cancelRemoteClone(candidate.sessionId, candidate.incarnation, jobId),
         isCurrent: candidate => this.jobs[jobId] === candidate
@@ -172,7 +171,6 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         const oldestJobId = terminalJobIds.shift()
         if (oldestJobId !== undefined) {
           delete this.jobs[oldestJobId]
-          delete this.cancelErrors[oldestJobId]
         }
       }
     },

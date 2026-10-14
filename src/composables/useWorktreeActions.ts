@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import { ReportedDestructiveFailure, useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
+import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
+import { ReportedDestructiveFailure } from '@/stores/destructiveConfirmation'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import { isLiveTabOwner } from '@/stores/tabScope'

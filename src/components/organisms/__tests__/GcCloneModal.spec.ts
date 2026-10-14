@@ -7,11 +7,11 @@ import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import { CLONE_MODAL_COPY } from '@/constants/clone'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
-import { REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
+import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_LISTENER_TASK_KEY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
 
@@ -184,7 +184,8 @@ describe('GcCloneModal', () => {
     await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
     await wrapper.get('[data-ui="clone-modal.local-browse"]').trigger('click')
     await flushPromises()
-    expect(useMessagesStore(pinia).items.at(-1)?.text).toBe('Folder unavailable')
+    expect(useMessagesStore(pinia).items).toHaveLength(1)
+    expect(useMessagesStore(pinia).items[0]).toMatchObject({ text: 'Folder unavailable', count: 1 })
   })
 
   it('starts a local clone from valid form input and tracks its running stage in Background jobs', async () => {
@@ -351,7 +352,7 @@ describe('GcCloneModal', () => {
     const { wrapper, pinia } = mountModal()
     const { useLocalCloneStore } = await import('@/stores/localClone')
     const localClones = useLocalCloneStore(pinia)
-    localClones.reportListenerFailure(LOCAL_CLONE_COPY.notificationsUnavailable)
+    localClones.reportListenerFailure()
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
@@ -363,6 +364,25 @@ describe('GcCloneModal', () => {
     await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
     await flushPromises()
     expect(useMessagesStore(pinia).items.filter(item => item.text === LOCAL_CLONE_COPY.notificationsUnavailable)).toHaveLength(1)
+  })
+
+  it('keeps a remote listener failure in messages and Background jobs across form resets', async () => {
+    const { wrapper, pinia } = mountModal()
+    const { useRemoteCloneStore } = await import('@/stores/remoteClone')
+    useRemoteCloneStore(pinia).reportListenerFailure()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    const entries = useMessagesStore(pinia).items.filter(item => item.text === REMOTE_CLONE_COPY.notificationsUnavailable)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+    expect(useBackgroundTasksStore(pinia).completed.filter(task =>
+      task.identityKey === REMOTE_CLONE_LISTENER_TASK_KEY && task.outcome === 'failed')).toHaveLength(1)
+    const background = mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [pinia] } })
+    await background.get('[data-ui="background-tasks.trigger"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelectorAll('[data-ui="background-tasks.completed-task"]')).toHaveLength(1)
+    background.unmount()
   })
 
   it('shows the consent-declined failure reason for a refused local clone start', async () => {

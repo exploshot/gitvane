@@ -10,7 +10,6 @@ import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentCon
 import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, remoteContainedTaskAvailability, remoteDeploymentConsentKey, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
 import { UI_LOCALE } from '@/constants/locale'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
-import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
 
@@ -18,12 +17,6 @@ const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null
 const emit = defineEmits<{ approve: []; decline: [] }>()
 
 const { preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest, granting, grant } = useRemoteDeploymentConsent()
-const messages = useMessagesStore()
-watch(request, preview => {
-  if (preview?.resourceBundleStatus !== 'failedVerification') return
-  messages.add({ key: `remote-consent:bundle:${props.target === null ? '' : remoteDeploymentConsentKey(props.target)}`,
-    severity: 'error', source: copy.title, text: copy.containedFailedVerification })
-})
 const digestFeedback = ref<Record<string, 'idle' | 'copied'>>({})
 let approvalGeneration = 0
 
@@ -117,7 +110,7 @@ async function onApprove(): Promise<void> {
                 <code :title="artifact.sha256" data-ui="remote-consent.artifact-digest" class="truncate font-mono text-tx">{{ truncatedSha256(artifact.sha256) }}</code>
                 <GcButton size="iconSmall" variant="mutedIcon"
                   type="button" data-ui="remote-consent.copy-digest" :aria-label="`${copy.copyDigest}: ${artifact.sha256}`"
-                 
+
                   @click="copyDigest(artifact.sha256)"
                 >
                   <GcIcon :name="digestFeedback[artifact.sha256] === 'copied' ? 'check' : 'copy'" size="tiny" />

@@ -28,7 +28,6 @@ import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
-import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { errorMessage } from '@/utils/ipcError'
 
@@ -94,11 +93,7 @@ const selectedFilePath = computed(() => {
 const selectedCommitTarget = computed(() => selectedCommit.value === undefined
   ? undefined : commitDiffTarget(selectedCommit.value))
 
-const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
-const messages = useMessagesStore()
-watch(() => workdirFileError.value?.message, failure => {
-  if (failure) messages.add({ key: `${store.repoPath}:${failure}`, severity: 'error', source: REPOSITORY_INSPECTOR_COPY.changedFiles, text: failure, detail: workdirFileError.value?.code })
-})
+const { open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener(REPOSITORY_INSPECTOR_COPY.changedFiles)
 
 const { labels, unavailable } = CONTEXT_MENU_COPY
 

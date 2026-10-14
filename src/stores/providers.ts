@@ -14,10 +14,16 @@ import {
 } from '@/constants/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
+import { REPOSITORY_ISSUES_COPY, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { commands } from '@/api/ipcCommands'
+import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
+import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import type {
   ProviderAccountView, ProviderConnectRequest, ProviderAccountUnavailable,
   ProviderKind, ProviderOAuthAvailability, ProviderRepository, ProviderScopeProfile, ProviderSignInState, ProviderSignInStatus,
+  ResolveRemoteBranchReviewRequest,
+  WorkspaceReview,
 } from '@/types/generated/bindings'
 
 interface ProviderState {
@@ -47,6 +53,8 @@ type AccountState =
   | { kind: 'credentialLocked'; account: ProviderAccountUnavailable }
   | { kind: 'credentialDenied'; account: ProviderAccountUnavailable }
   | { kind: 'unavailable'; account: ProviderAccountUnavailable; code: string }
+
+type ProviderFailureOperation = 'connect' | 'sign-in' | 'sign-in-poll' | 'sign-in-cancel' | 'disconnect'
 
 function unavailableAccountState(account: ProviderAccountUnavailable): AccountState {
   if (account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
@@ -96,6 +104,91 @@ export const useProvidersStore = defineStore('providers', {
     },
   },
   actions: {
+    publishAccountFailure(operation: ProviderFailureOperation, message: string): void {
+      this.error = message
+      useMessagesStore().add({ key: `provider-account:${operation}`, severity: 'error',
+        source: PROVIDER_COPY.operationFailedTitle, text: message })
+    },
+    reportIssueLoadFailure(path: string, code: string | undefined, detail: string): void {
+      useMessagesStore().add({ key: `repository-issues:${path}`,
+        failure: { kind: 'issues', repository: path, code }, severity: 'error',
+        source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.loadFailed, detail })
+    },
+    reportIssueCredentialUnavailable(account: string): void {
+      useMessagesStore().add({ key: `credential-store:${account}`,
+        failure: { kind: 'issues', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
+        severity: 'error', source: REPOSITORY_ISSUES_COPY.title, text: CREDENTIAL_STORE_COPY.unavailable })
+    },
+    reportTrackerIssueFailure(path: string, connectionId: string, detail: string): void {
+      useMessagesStore().add({ key: trackerIssueToastKey(path, connectionId), severity: 'error',
+        source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.trackerFailed, detail })
+    },
+    reportIssueMentionLimit(path: string): void {
+      useMessagesStore().add({ key: `repository-issues:mentions:${path}`, severity: 'error',
+        source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.loadFailed,
+        detail: REPOSITORY_ISSUES_COPY.mentionLimit })
+    },
+    reportIssueLink(path: string, message: string): void {
+      useMessagesStore().add({ key: `repository-issues:link:${path}`,
+        identity: { kind: 'repository-provider-link', subject: path }, severity: 'warning',
+        source: REPOSITORY_ISSUES_COPY.title, text: message })
+    },
+    reportIssueBranch(path: string, outcome: 'invalid' | 'failed' | 'created'): void {
+      const copy = REPOSITORY_ISSUES_COPY
+      useMessagesStore().add({ key: `issue-branch:${path}`, severity: outcome === 'created' ? 'info' : 'error',
+        source: copy.title, text: outcome === 'created' ? copy.branchCreated : copy.branchFailed,
+        detail: outcome === 'invalid' ? copy.invalidIssueId : undefined })
+    },
+    reportIssueOpenFailure(): void {
+      useMessagesStore().add({ key: 'repository-issue-open', severity: 'error',
+        source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.openFailed })
+    },
+    reportTrackerUnconfigured(path: string): void {
+      useMessagesStore().add({ key: `repository-issues:tracker:${path}`,
+        identity: { kind: 'repository-provider-link', subject: `${path}:tracker` },
+        severity: 'warning', source: REPOSITORY_ISSUES_COPY.title,
+        text: REPOSITORY_ISSUES_COPY.trackerUnconfigured })
+    },
+    reportStartPullRequestFailure(repoPath: string | null, failure: string): void {
+      useMessagesStore().add({ key: `${repoPath}:${failure}`, severity: 'error',
+        source: CONTEXT_MENU_COPY.labels.startPullRequest, text: failure })
+    },
+    async startPullRequestInBrowser(candidate: ResolveRemoteBranchReviewRequest, isCurrent: () => boolean) {
+      try {
+        const result = await commands.startPullRequestInBrowser(candidate)
+        if (isCurrent() && result.status === 'error') this.reportStartPullRequestFailure(candidate.repoPath, result.error.message)
+        return result
+      } catch (reason: unknown) {
+        if (isCurrent()) this.reportStartPullRequestFailure(candidate.repoPath,
+          reason instanceof Error && reason.message.length > 0 ? reason.message : CONTEXT_MENU_COPY.unavailable.startPrCheckFailed)
+        throw reason
+      }
+    },
+    async openRemoteBranchReviewInBrowser(target: WorkspaceReview, isCurrent: () => boolean): Promise<void> {
+      try {
+        const result = await commands.openChangeRequestInBrowser(target.connectionId, target.remoteId, target.number)
+        if (isCurrent() && result.status === 'error') useMessagesStore().add({
+          key: `branch-action:review:${target.connectionId}:${target.remoteId}:${target.number}`, severity: 'error',
+          source: BRANCH_ACTION_COPY.outcomeTitle, text: result.error.message,
+        })
+      } catch (reason: unknown) {
+        if (isCurrent()) useMessagesStore().add({
+          key: `branch-action:review:${target.connectionId}:${target.remoteId}:${target.number}`, severity: 'error',
+          source: BRANCH_ACTION_COPY.outcomeTitle, text: errorMessage(reason, BRANCH_ACTION_COPY.failed),
+        })
+      }
+    },
+    reportProviderCredentialUnavailable(): void {
+      useMessagesStore().add({ key: 'credential-store:provider',
+        failure: { kind: 'repository-provider-link', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'provider' },
+        severity: 'error', source: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, text: CREDENTIAL_STORE_COPY.unavailable })
+    },
+    reportIssueIntakeUnavailable(repoPath: string | null, message: string): void {
+      const messages = useMessagesStore()
+      if (messages.items.some(item => item.text === message)) return
+      messages.add({ key: `repository-issues:state:${repoPath ?? ''}`,
+        severity: repoPath === null ? 'warning' : 'error', source: REPOSITORY_ISSUES_COPY.title, text: message })
+    },
     transitionAccount(connectionId: string, next: AccountState | null): void {
       const previous = this.accountStates.find(state => state.account.connectionId === connectionId)
       const sameFailure = previous !== undefined && next !== null && next.kind !== 'available' && previous.kind === next.kind
@@ -157,7 +250,8 @@ export const useProvidersStore = defineStore('providers', {
           this.accountLoadDetails = result.error.message
           this.accountLoadCode = ipcErrorCode(result.error) ?? null
           this.error = message
-          toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
+          useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
+            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: result.error.message })
           return
         }
         const previousAccounts = JSON.stringify(this.accounts)
@@ -196,7 +290,8 @@ export const useProvidersStore = defineStore('providers', {
           this.accountLoadDetails = errorMessage(reason, message)
           this.accountLoadCode = ipcErrorCode(reason) ?? null
           this.error = message
-          toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
+          useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
+            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails })
         }
       } finally {
         if (request === this.accountLoadGeneration) this.accountsLoading = false
@@ -218,14 +313,14 @@ export const useProvidersStore = defineStore('providers', {
           if (result.status === 'ok') await this.loadAccounts()
           return result.status === 'ok'
         }
-        if (result.status === 'error') { this.error = result.error.message; return false }
+        if (result.status === 'error') { this.publishAccountFailure('connect', result.error.message); return false }
         ++this.accountLoadGeneration
         this.transitionAccount(result.data.connectionId, { kind: 'available', account: result.data })
         this.accountChangeRevision += 1
         invalidateProviderMapping()
         return true
       } catch {
-        if (generation === this.accountMutationGeneration) this.error = PROVIDER_COPY.connectFailed
+        if (generation === this.accountMutationGeneration) this.publishAccountFailure('connect', PROVIDER_COPY.connectFailed)
         return false
       }
       finally { this.connecting = false }
@@ -268,12 +363,12 @@ export const useProvidersStore = defineStore('providers', {
           if (result.status === 'ok') await this.cancelAttempt(result.data)
           return
         }
-        if (result.status === 'error') { this.error = result.error.message; return }
+        if (result.status === 'error') { this.publishAccountFailure('sign-in', result.error.message); return }
         this.signIn = result.data
         if (this.signInStarting === generation) this.signInStarting = null
         await this.followSignIn(generation, result.data.attemptId)
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in', errorMessage(reason, PROVIDER_COPY.operationFailed))
       } finally {
         if (this.signInStarting === generation) this.signInStarting = null
       }
@@ -288,19 +383,19 @@ export const useProvidersStore = defineStore('providers', {
             return
           }
           if (!active(current.state)) {
-            if (current.failure !== null) this.error = current.failure.message
+            if (current.failure !== null) this.publishAccountFailure('sign-in-poll', current.failure.message)
             return
           }
           await pause(pollDelay(current))
           if (generation !== this.signInGeneration) return
           const result = await commands.pollProviderSignIn(attemptId)
           if (generation !== this.signInGeneration) return
-          if (result.status === 'error') { this.error = result.error.message; return }
-          if (result.data.attemptId !== attemptId) { this.error = PROVIDER_COPY.signInMismatch; return }
+          if (result.status === 'error') { this.publishAccountFailure('sign-in-poll', result.error.message); return }
+          if (result.data.attemptId !== attemptId) { this.publishAccountFailure('sign-in-poll', PROVIDER_COPY.signInMismatch); return }
           this.signIn = result.data
         }
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in-poll', errorMessage(reason, PROVIDER_COPY.operationFailed))
       }
     },
     adoptSignedInAccount(account: ProviderAccountView): void {
@@ -315,13 +410,13 @@ export const useProvidersStore = defineStore('providers', {
       try {
         const result = await commands.cancelProviderSignIn(current.attemptId)
         if (generation !== this.signInGeneration) return
-        if (result.status === 'error') { this.error = result.error.message; return }
-        if (result.data.attemptId !== current.attemptId) { this.error = PROVIDER_COPY.signInMismatch; return }
+        if (result.status === 'error') { this.publishAccountFailure('sign-in-cancel', result.error.message); return }
+        if (result.data.attemptId !== current.attemptId) { this.publishAccountFailure('sign-in-cancel', PROVIDER_COPY.signInMismatch); return }
         this.signIn = result.data
         this.signInCancelling = false
         await this.followSignIn(generation, current.attemptId)
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        if (generation === this.signInGeneration) this.publishAccountFailure('sign-in-cancel', errorMessage(reason, PROVIDER_COPY.operationFailed))
       } finally {
         if (generation === this.signInGeneration) this.signInCancelling = false
       }
@@ -361,7 +456,7 @@ export const useProvidersStore = defineStore('providers', {
         const result = await commands.disconnectProvider(connectionId)
         if (result.status === 'error') {
           if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
-          this.error = result.error.message
+          this.publishAccountFailure('disconnect', result.error.message)
           return
         }
         if (mutationGeneration !== this.accountMutationGeneration) {
@@ -374,7 +469,7 @@ export const useProvidersStore = defineStore('providers', {
         invalidateProviderMapping()
       } catch (reason: unknown) {
         if (mutationGeneration === this.accountMutationGeneration) await this.loadAccounts()
-        this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        this.publishAccountFailure('disconnect', errorMessage(reason, PROVIDER_COPY.operationFailed))
       }
       finally { this.busy = false }
     },

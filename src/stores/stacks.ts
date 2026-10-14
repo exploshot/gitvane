@@ -46,15 +46,14 @@ import {
   STACK_UNIMPORTABLE_REASON_LABELS,
   STACK_REFRESH_FAILURE_COPY,
   STACK_STALE_CHECKOUT_REFUSAL,
-  STACK_SUBMISSION_RECOVERY_TOAST_PREFIX,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
 import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS, STACK_BRANCH_UNAVAILABLE_COPY } from '@/constants/stackView'
 import { STACK_OVERRIDE_REJECTION_LABELS, STACK_UNPROJECTED_LABELS } from '@/constants/stackModes'
 import { useRepositoryStore } from '@/stores/repository'
 import { REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
-import { useToastStore } from '@/stores/toasts'
-import { useMessagesStore } from '@/stores/messages'
+import { useMessagesStore, type MessageInput } from '@/stores/messages'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import type {
   ForeignStackTool,
@@ -62,14 +61,12 @@ import type {
   JobId,
   Stack,
   StackBackupRestore,
-  StackCheckoutRefresh,
   StackSubmissionAction,
   StackSubmissionPreview,
   StackSubmissionReceipt,
   StackSubmissionRemoteTip,
   StackEdge,
   StackImportPreview,
-  StackImportVerificationIssue,
   StackMembershipChoice,
   StackMergeDetection,
   StackMergeProviderHint,
@@ -102,13 +99,11 @@ export interface UpstreamMergeBanner {
 
 interface StackRepoState {
   overlapReport: WorktreeOverlapReport | null
-  overlapError: IpcError | null
   loadState: StackLoadState
   stacks: Stack[]
   discoveryCandidates: StackListingPayload['candidates']
   adoptionBusy: boolean
   adoptionError: IpcError | null
-  discoveryRejected: StackListingPayload['rejected']
   discoveryState: StackListingPayload['discoveryState']
   loadError: IpcError | null
   repositoryUnavailableError: IpcError | null
@@ -119,10 +114,8 @@ interface StackRepoState {
   branchSummaryState: StackLoadState
   branchSummaries: StackBranchSummary[]
   branchSummaryError: IpcError | null
-  branchActionErrors: Record<string, IpcError>
   branchActionBusy: string | null
   renameBusy: boolean
-  renameError: IpcError | null
   createBusy: boolean
   createError: IpcError | null
   lastRefreshedAt: number | null
@@ -130,23 +123,18 @@ interface StackRepoState {
 
   previewState: StackLoadState
   preview: StackPreview | null
-  previewError: IpcError | null
 
   submissionPreviewState: StackLoadState
   submissionPreview: StackSubmissionPreview | null
-  submissionPreviewError: IpcError | null
   submissionBusy: boolean
-  submissionError: IpcError | null
   submissionReceipt: StackSubmissionReceipt | null
 
   applyBusy: boolean
-  applyError: IpcError | null
 
   operation: StackOperation | null
   operationsByStack: Record<string, StackOperation[]>
   restoresByStack: Record<string, StackBackupRestore>
   operationBusy: boolean
-  operationError: IpcError | null
   selectedPauseBranch: string | null
 
   restoreBusy: boolean
@@ -159,70 +147,59 @@ interface StackRepoState {
   restorePoints: StackRestorePoint[]
 
   checkoutRefreshBusy: boolean
-  checkoutRefreshError: IpcError | null
-  checkoutRefresh: StackCheckoutRefresh | null
 
-  recoveryLoadState: StackLoadState
-  recoveryError: IpcError | null
   incompleteOperations: StackOperation[]
   recoverableOperations: StackOperation[]
 
   joinNavigation: Record<string, StackNavigationView>
-  joinNavigationError: IpcError | null
 
   upstreamMergeBanner: UpstreamMergeBanner | null
   upstreamMergeError: IpcError | null
   upstreamMergeChecked: Set<string>
   upstreamMergeScanIncomplete: boolean
   upstreamMergeReparentBusy: boolean
-  upstreamMergeReparentError: IpcError | null
   upstreamMergeReparentedEdge: StackEdge | null
 
   importDetection: ForeignStackDetection
   importDetectionError: IpcError | null
   importDetectionBusy: boolean
-  importDismissed: boolean
   dismissedImports: Partial<Record<ForeignStackTool, string | null>>
   pendingImports: ForeignStackDetection[]
   importReoffered: boolean
   importBusy: boolean
-  importError: IpcError | null
   showHandoffNotice: boolean
   handoffTool: ForeignStackTool | null
-  unverifiedImportHintCount: number
-  verificationIssues: StackImportVerificationIssue[]
 }
 
 function initialRepoState(): StackRepoState {
   return {
-    overlapReport: null, overlapError: null,
-    loadState: 'idle', stacks: [], discoveryCandidates: [], discoveryRejected: [], discoveryState: 'available',
+    overlapReport: null,
+    loadState: 'idle', stacks: [], discoveryCandidates: [], discoveryState: 'available',
     adoptionBusy: false, adoptionError: null, loadError: null, selectedStackId: null,
     repositoryUnavailableError: null, repositoryLoadGeneration: 0,
     reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
-    branchActionErrors: {}, branchActionBusy: null, renameBusy: false, renameError: null,
+    branchActionBusy: null, renameBusy: false,
     createBusy: false, createError: null, lastRefreshedAt: null,
-    previewState: 'idle', preview: null, previewError: null,
+    previewState: 'idle', preview: null,
     submissionPreviewState: 'idle', submissionPreview: null,
-    submissionPreviewError: null, submissionBusy: false,
-    submissionError: null, submissionReceipt: null,
-    applyBusy: false, applyError: null,
+    submissionBusy: false,
+    submissionReceipt: null,
+    applyBusy: false,
     operationsByStack: {}, restoresByStack: {},
-    operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
+    operation: null, operationBusy: false, selectedPauseBranch: null,
     restoreBusy: false, restoreError: null, restoreAttemptOperationId: null, restore: null,
     restorePointLoadState: 'idle', restorePointError: null, restorePointOperationErrors: {}, restorePoints: [],
-    checkoutRefreshBusy: false, checkoutRefreshError: null, checkoutRefresh: null,
-    recoveryLoadState: 'idle', recoveryError: null, incompleteOperations: [], recoverableOperations: [],
-    joinNavigation: {}, joinNavigationError: null,
+    checkoutRefreshBusy: false,
+    incompleteOperations: [], recoverableOperations: [],
+    joinNavigation: {},
     upstreamMergeBanner: null, upstreamMergeError: null, upstreamMergeChecked: new Set<string>(),
     upstreamMergeScanIncomplete: false,
-    upstreamMergeReparentBusy: false, upstreamMergeReparentError: null, upstreamMergeReparentedEdge: null,
-    importDetection: { kind: 'none' }, importDismissed: false, dismissedImports: {}, pendingImports: [],
-    importReoffered: false, importBusy: false, importError: null, importDetectionError: null,
+    upstreamMergeReparentBusy: false, upstreamMergeReparentedEdge: null,
+    importDetection: { kind: 'none' }, dismissedImports: {}, pendingImports: [],
+    importReoffered: false, importBusy: false, importDetectionError: null,
     importDetectionBusy: false,
-    showHandoffNotice: false, handoffTool: null, unverifiedImportHintCount: 0,
-    verificationIssues: [],
+    showHandoffNotice: false, handoffTool: null,
   }
 }
 
@@ -362,9 +339,20 @@ function publishUpstreamMergeReparentFailure(repoPath: string, stackId: string, 
     detail: stackRefusalMessage(error) })
 }
 
-function publishStackError(repoPath: string, subject: string, source: string, error: IpcError): void {
-  useMessagesStore().add({ key: `stack:${repoPath}:${subject}`, severity: 'error', source,
-    text: stackRefusalMessage(error) })
+function publishStackFailure(repoPath: string, subject: string, source: string, error: IpcError,
+  action?: MessageInput['action']): void {
+  useMessagesStore().add({ key: subject === 'load' ? `stack:${repoPath}:${subject}:${error.code}` : `stack:${repoPath}:${subject}`,
+    identity: { kind: 'message', subject: JSON.stringify([repoPath, subject, error.code]) },
+    failure: { kind: 'stack', code: error.code, repository: repoPath },
+    severity: 'error', source, text: stackRefusalMessage(error), action })
+}
+
+function stackLoadRetry(repoPath: string): MessageInput['action'] {
+  return { label: BACKGROUND_TASK_COPY.retry, run: async () => {
+    const repository = useRepositoryStore()
+    if (repository.loadState === 'error') await repository.loadRepository(repoPath)
+    await useStacksStore().reload(repoPath)
+  } }
 }
 
 function publishRestoreOutcome(repoPath: string, operationId: string, text: string, failed: boolean): void {
@@ -373,10 +361,20 @@ function publishRestoreOutcome(repoPath: string, operationId: string, text: stri
     severity: failed ? 'error' : 'info', source: STACK_COPY.undo, text })
 }
 
+function publishRestoreFailure(repoPath: string, operationId: string, error: IpcError): void {
+  publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(error), true)
+}
+
 function submissionRecoveryErrorMessage(error: IpcError): string {
   if (error.code === 'worktree_occupied_by_agent') return STACK_VIEW_COPY.recoverSubmissionLeaseHeld
   if (error.refusal?.kind === 'stack') return stackRefusalMessage(error)
   return STACK_VIEW_COPY.recoverSubmissionFailed
+}
+
+function publishSubmissionRecoveryFailure(repoPath: string, operationId: string, error: IpcError): void {
+  useMessagesStore().add({ key: `stack-submission-recovery:${repoPath}:${operationId}`,
+    severity: 'error', source: STACK_VIEW_COPY.recoverSubmissionFailed,
+    text: submissionRecoveryErrorMessage(error) })
 }
 
 function isRestackPreviewStaleRefusal(error: IpcError): boolean {
@@ -522,6 +520,10 @@ export const useStacksStore = defineStore('stacks', {
     },
   },
   actions: {
+    reportStackNameRequired(repoPath: string, stackId: string): void {
+      useMessagesStore().add({ key: `stack-name:${repoPath}:${stackId}`, severity: 'error',
+        source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.nameRequired })
+    },
     ensureOverlapListener(): void {
       if (!isTauri() || overlapListeners.has(this)) return
       const listener: { active: boolean; unlisten?: UnlistenFn } = { active: true }
@@ -552,7 +554,7 @@ export const useStacksStore = defineStore('stacks', {
         if (!listener.active) return
         overlapListeners.delete(this)
         for (const repoPath of Object.keys(this.repos)) {
-          this.repoState(repoPath).overlapError = toIpcError(reason, STACK_COPY.ipcFailed)
+          publishStackFailure(repoPath, 'overlap-listener', STACK_VIEW_COPY.stacks, toIpcError(reason, STACK_COPY.ipcFailed))
         }
       })
     },
@@ -567,10 +569,9 @@ export const useStacksStore = defineStore('stacks', {
         if (result.status === 'error') throw result.error
         if (!isWorktreeOverlapReport(result.data)) throw malformedPayloadError()
         state.overlapReport = result.data
-        state.overlapError = null
       } catch (reason: unknown) {
         if (this.overlapGenerations[repoPath] !== generation) return
-        state.overlapError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackFailure(repoPath, 'overlap', STACK_VIEW_COPY.stacks, toIpcError(reason, STACK_COPY.ipcFailed))
       }
     },
     async getStackProviderProjection(repoPath: string, stack: Stack) {
@@ -608,7 +609,7 @@ export const useStacksStore = defineStore('stacks', {
           result.data.trunkBranch !== trunkBranch || result.data.nodes.length !== STACK_INITIAL_NODE_COUNT ||
           result.data.nodes[0]?.branchName !== initialBranch) {
           state.createError = malformedPayloadError()
-          publishStackError(repoPath, 'create', STACK_VIEW_COPY.createStack, state.createError)
+          publishStackFailure(repoPath, 'create', STACK_VIEW_COPY.createStack, state.createError)
           return false
         }
         try {
@@ -617,12 +618,14 @@ export const useStacksStore = defineStore('stacks', {
           state.loadError = stackIpcError(reason)
           recordRepositoryUnavailable(state, state.loadError)
           state.loadState = 'error'
+          publishStackFailure(repoPath, 'create-reload', STACK_COPY.loading, state.loadError)
         }
         if (state.loadState === 'ready') {
           if (state.stacks.some((candidate) => candidate.id === result.data.id)) this.selectStack(repoPath, result.data.id)
           else {
             state.loadError = malformedPayloadError()
             state.loadState = 'error'
+            publishStackFailure(repoPath, 'create-reload', STACK_COPY.loading, state.loadError)
           }
         }
         return true
@@ -630,7 +633,7 @@ export const useStacksStore = defineStore('stacks', {
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         state.createError = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.createError)
-        publishStackError(repoPath, 'create', STACK_VIEW_COPY.createStack, state.createError)
+        publishStackFailure(repoPath, 'create', STACK_VIEW_COPY.createStack, state.createError)
         return false
       } finally {
         state.createBusy = false
@@ -641,7 +644,6 @@ export const useStacksStore = defineStore('stacks', {
       if (state.renameBusy || state.loadState !== 'ready' ||
         !state.stacks.some((candidate) => candidate.id === stack.id)) return false
       state.renameBusy = true
-      state.renameError = null
       const repositoryLoadGeneration = state.repositoryLoadGeneration
       try {
         const result = await commands.updateStack(repoPath, stack, displayName)
@@ -655,7 +657,6 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         const error = stackIpcError(reason)
-        state.renameError = error
         recordRepositoryUnavailable(state, error)
         useMessagesStore().add({ key: `stack-rename:${repoPath}:${stack.id}`, severity: 'error',
           source: STACK_VIEW_COPY.renameStack, text: STACK_VIEW_COPY.renameFailed,
@@ -702,6 +703,7 @@ export const useStacksStore = defineStore('stacks', {
         state.branchSummaryError = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.branchSummaryError)
         state.branchSummaryState = 'error'
+        publishStackFailure(repoPath, `branch-summary:${stack.id}`, STACK_ROW_COPY.branchDetailsLoading, state.branchSummaryError)
       }
     },
     async adoptBranchTip(repoPath: string, stack: Stack, branchName: string): Promise<boolean> {
@@ -713,7 +715,6 @@ export const useStacksStore = defineStore('stacks', {
         row.tipOid === null || node === undefined || (outcome !== 'tipMovedExternally' && outcome !== 'parentMovedAndTipMovedExternally')) return false
       const observedTip = row.tipOid
       state.branchActionBusy = branchName
-      delete state.branchActionErrors[branchName]
       try {
         const changed: Stack = { ...stack, nodes: stack.nodes.map((candidate) =>
           candidate.branchName === branchName ? { ...candidate, tipOid: observedTip } : candidate) }
@@ -725,7 +726,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.reload(repoPath)
         return true
       } catch (reason: unknown) {
-        state.branchActionErrors[branchName] = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackFailure(repoPath, `adopt:${branchName}`, STACK_ROW_COPY.summary, toIpcError(reason, STACK_COPY.ipcFailed))
         return false
       } finally {
         state.branchActionBusy = null
@@ -742,12 +743,10 @@ export const useStacksStore = defineStore('stacks', {
       this.invalidateSubmissionPreview(repoPath)
       state.preview = null
       state.previewState = 'idle'
-      state.previewError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
       state.upstreamMergeChecked.clear()
       state.submissionPreview = null
       state.submissionPreviewState = 'idle'
-      state.submissionPreviewError = null
       const repository = useRepositoryStore()
       const tabId = Object.keys(repository.tabStates).find((candidate) => repository.tabStates[candidate].repoPath === repoPath) ?? null
       await repository.refreshRepository(tabId)
@@ -759,26 +758,17 @@ export const useStacksStore = defineStore('stacks', {
       state.branchSummaries = []
       state.branchSummaryState = 'idle'
       state.branchSummaryError = null
-      state.branchActionErrors = {}
       state.operation = stackId === null ? null : state.operationsByStack[stackId]?.[0] ?? null
       state.selectedPauseBranch = null
-      state.operationError = null
-      state.applyError = null
       state.preview = null
       state.previewState = 'idle'
-      state.previewError = null
       state.submissionPreviewState = 'idle'
       state.submissionPreview = null
-      state.submissionPreviewError = null
-      state.submissionError = null
       state.submissionReceipt = null
       state.restore = stackId === null ? null : state.restoresByStack[stackId] ?? null
       state.restoreError = null
       state.restoreAttemptOperationId = null
-      state.checkoutRefresh = null
-      state.checkoutRefreshError = null
       state.joinNavigation = {}
-      state.joinNavigationError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
     },
     invalidateSubmissionPreview(repoPath: string): void {
@@ -831,6 +821,7 @@ export const useStacksStore = defineStore('stacks', {
         if (this.generations[repoPath] !== observedGeneration) return false
         if (result.status === 'error') {
           state.adoptionError = result.error
+          publishStackFailure(repoPath, `adopt:${candidateId}`, STACK_COPY.discoveryAdopt, result.error)
           return false
         }
         const reloading = this.load(repoPath)
@@ -843,6 +834,7 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== observedGeneration) return false
         state.adoptionError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackFailure(repoPath, `adopt:${candidateId}`, STACK_COPY.discoveryAdopt, state.adoptionError)
         return false
       } finally {
         state.adoptionBusy = false
@@ -862,9 +854,9 @@ export const useStacksStore = defineStore('stacks', {
           state.loadError = result.error
           recordRepositoryUnavailable(state, result.error)
           state.loadState = 'error'
+          publishStackFailure(repoPath, 'load', STACK_COPY.loading, result.error, stackLoadRetry(repoPath))
           state.stacks = []
           state.discoveryCandidates = []
-          state.discoveryRejected = []
           if (!REPOSITORY_GONE_ERROR_CODES.has(result.error.code)) this.selectStack(repoPath, null)
           return
         }
@@ -872,16 +864,15 @@ export const useStacksStore = defineStore('stacks', {
         if (!isStackListingPayload(listing)) {
           state.loadError = malformedPayloadError()
           state.loadState = 'error'
+          publishStackFailure(repoPath, 'load', STACK_COPY.loading, state.loadError, stackLoadRetry(repoPath))
           state.discoveryState = 'repositoryUnavailable'
           state.stacks = []
           state.discoveryCandidates = []
-          state.discoveryRejected = []
           this.selectStack(repoPath, null)
           return
         }
         state.stacks = listing.stacks
         state.discoveryCandidates = listing.candidates
-        state.discoveryRejected = listing.rejected
         for (const rejected of listing.rejected) useMessagesStore().add({
           key: `stack-discovery:${repoPath}:${rejected.branchNames.join(',')}`,
           identity: { kind: 'stack-discovery', subject: `${repoPath}:${rejected.branchNames.join(',')}` },
@@ -902,7 +893,6 @@ export const useStacksStore = defineStore('stacks', {
         state.branchSummaries = []
         state.branchSummaryError = null
         if (state.createError !== null && REPOSITORY_GONE_ERROR_CODES.has(state.createError.code)) state.createError = null
-        if (state.renameError !== null && REPOSITORY_GONE_ERROR_CODES.has(state.renameError.code)) state.renameError = null
         for (const [stackId, error] of Object.entries(state.reconciliationErrors)) {
           if (REPOSITORY_GONE_ERROR_CODES.has(error.code)) delete state.reconciliationErrors[stackId]
         }
@@ -910,7 +900,6 @@ export const useStacksStore = defineStore('stacks', {
         else {
           this.selectStack(repoPath, state.selectedStackId)
           state.overlapReport = null
-          state.overlapError = null
           this.overlapGenerations[repoPath] = (this.overlapGenerations[repoPath] ?? 0) + 1
           state.reconciliationByStack = {}
           state.reconciliationErrors = {}
@@ -921,10 +910,7 @@ export const useStacksStore = defineStore('stacks', {
           state.upstreamMergeChecked.clear()
           state.upstreamMergeScanIncomplete = false
           state.joinNavigation = {}
-          state.joinNavigationError = null
           this.joinGenerations[repoPath] = (this.joinGenerations[repoPath] ?? 0) + 1
-          state.recoveryLoadState = 'idle'
-          state.recoveryError = null
           state.incompleteOperations = []
           state.recoverableOperations = []
           state.importDetection = { kind: 'none' }
@@ -938,9 +924,9 @@ export const useStacksStore = defineStore('stacks', {
         state.loadError = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.loadError)
         state.loadState = 'error'
+        publishStackFailure(repoPath, 'load', STACK_COPY.loading, state.loadError, stackLoadRetry(repoPath))
         state.stacks = []
         state.discoveryCandidates = []
-        state.discoveryRejected = []
         if (!REPOSITORY_GONE_ERROR_CODES.has(state.loadError.code)) this.selectStack(repoPath, null)
       } finally {
         if (this.generations[repoPath] === generation) state.repositoryLoadGeneration += 1
@@ -979,6 +965,7 @@ export const useStacksStore = defineStore('stacks', {
           state.loadError = stackIpcError(reason)
           recordRepositoryUnavailable(state, state.loadError)
           state.loadState = 'error'
+          publishStackFailure(repoPath, 'reload', STACK_COPY.loading, state.loadError)
         } finally {
           delete this.reloading[repoPath]
         }
@@ -1008,10 +995,12 @@ export const useStacksStore = defineStore('stacks', {
         if (result.status === 'error') {
           state.reconciliationErrors[stack.id] = result.error
           recordRepositoryUnavailable(state, result.error)
+          publishStackFailure(repoPath, `reconcile:${stack.id}`, STACK_ROW_COPY.checkingStates, result.error)
           return
         }
         if (!isStackReconciliation(result.data, stack)) {
           state.reconciliationErrors[stack.id] = malformedPayloadError()
+          publishStackFailure(repoPath, `reconcile:${stack.id}`, STACK_ROW_COPY.checkingStates, state.reconciliationErrors[stack.id])
           return
         }
         delete state.reconciliationErrors[stack.id]
@@ -1027,6 +1016,7 @@ export const useStacksStore = defineStore('stacks', {
           || state.repositoryLoadGeneration !== repositoryLoadGeneration || state.discoveryState !== 'available') return
         state.reconciliationErrors[stack.id] = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.reconciliationErrors[stack.id])
+        publishStackFailure(repoPath, `reconcile:${stack.id}`, STACK_ROW_COPY.checkingStates, state.reconciliationErrors[stack.id])
       } finally {
         if (this.reconciliationGenerations[key] === generation && state.repositoryLoadGeneration === repositoryLoadGeneration) {
           delete state.reconciliationPending[stack.id]
@@ -1038,17 +1028,16 @@ export const useStacksStore = defineStore('stacks', {
       const generation = (this.previewGenerations[repoPath] ?? 0) + 1
       this.previewGenerations[repoPath] = generation
       state.previewState = 'loading'
-      state.previewError = null
       try {
         const result = await commands.previewStackRestack(repoPath, stack, rootBranch)
         if (this.previewGenerations[repoPath] !== generation) return false
         if (result.status === 'error') {
-          state.previewError = result.error
+          publishStackFailure(repoPath, 'preview', STACK_COPY.operationHistory, result.error)
           state.previewState = 'error'
           return false
         }
         if (!isStackPreview(result.data) || result.data.stackId !== stack.id || result.data.rootBranch !== rootBranch) {
-          state.previewError = malformedPayloadError()
+          publishStackFailure(repoPath, 'preview', STACK_COPY.operationHistory, malformedPayloadError())
           state.previewState = 'error'
           return false
         }
@@ -1057,7 +1046,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         if (this.previewGenerations[repoPath] !== generation) return false
-        state.previewError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackFailure(repoPath, 'preview', STACK_COPY.operationHistory, toIpcError(reason, STACK_COPY.ipcFailed))
         state.previewState = 'error'
         return false
       }
@@ -1077,8 +1066,6 @@ export const useStacksStore = defineStore('stacks', {
       this.submissionPreviewTaskIds[identityKey] = taskId
       state.submissionPreviewState = 'loading'
       state.submissionPreview = null
-      state.submissionPreviewError = null
-      state.submissionError = null
       state.submissionReceipt = null
       const current = (): boolean => this.activeSubmissionPreviewKeys[repoPath] === identityKey &&
         this.submissionPreviewGenerations[identityKey] === generation && state.selectedStackId === stack.id
@@ -1096,7 +1083,6 @@ export const useStacksStore = defineStore('stacks', {
         const result = await commands.previewStackSubmission({ repoPath, stackId: stack.id, rootBranch })
         if (!current()) return false
         if (result.status === 'error') {
-          state.submissionPreviewError = result.error
           state.submissionPreviewState = 'error'
           failTask(result.error)
           publishSubmissionPreviewFailure(repoPath, stack.id, result.error)
@@ -1104,7 +1090,6 @@ export const useStacksStore = defineStore('stacks', {
         }
         if (!isSubmissionPreview(result.data, stack) || result.data.stackId !== stack.id || result.data.rootBranch !== rootBranch) {
           const error = malformedPayloadError()
-          state.submissionPreviewError = error
           state.submissionPreviewState = 'error'
           failTask(error)
           publishSubmissionPreviewFailure(repoPath, stack.id, error)
@@ -1130,7 +1115,6 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (!current()) return false
         const error = toIpcError(reason, STACK_COPY.ipcFailed)
-        state.submissionPreviewError = error
         state.submissionPreviewState = 'error'
         failTask(error)
         publishSubmissionPreviewFailure(repoPath, stack.id, error)
@@ -1149,7 +1133,6 @@ export const useStacksStore = defineStore('stacks', {
       this.activeSubmissionPreviewKeys[repoPath] = null
       state.submissionPreview = null
       state.submissionPreviewState = 'idle'
-      state.submissionPreviewError = null
     },
     async confirmSubmission(repoPath: string, preview: StackSubmissionPreview): Promise<boolean> {
       const state = this.repoState(repoPath)
@@ -1157,7 +1140,6 @@ export const useStacksStore = defineStore('stacks', {
         state.submissionPreviewState !== 'ready' ||
         this.activeSubmissionPreviewKeys[repoPath] !== submissionPreviewIdentity(repoPath, preview.stackId, preview.rootBranch)) return false
       state.submissionBusy = true
-      state.submissionError = null
       try {
         const request = { repoPath, preview }
         const result = await commands.confirmStackSubmission(
@@ -1165,15 +1147,13 @@ export const useStacksStore = defineStore('stacks', {
           await newJobId(STACK_JOB_SUBMISSION_PREFIX),
         )
         if (result.status === 'error') {
-          state.submissionError = result.error
           publishSubmissionFailure(repoPath, preview.stackId, result.error.message, result.error.code)
           state.submissionPreview = null
           state.submissionPreviewState = 'idle'
           return false
         }
         if (!isSubmissionReceipt(result.data)) {
-          state.submissionError = malformedPayloadError()
-          publishSubmissionFailure(repoPath, preview.stackId, state.submissionError.message)
+          publishSubmissionFailure(repoPath, preview.stackId, malformedPayloadError().message)
           state.submissionPreview = null
           state.submissionPreviewState = 'idle'
           return false
@@ -1186,8 +1166,7 @@ export const useStacksStore = defineStore('stacks', {
         state.submissionPreviewState = 'idle'
         return true
       } catch (reason: unknown) {
-        state.submissionError = toIpcError(reason, STACK_COPY.ipcFailed)
-        publishSubmissionFailure(repoPath, preview.stackId, state.submissionError.message)
+        publishSubmissionFailure(repoPath, preview.stackId, toIpcError(reason, STACK_COPY.ipcFailed).message)
         state.submissionPreview = null
         state.submissionPreviewState = 'idle'
         return false
@@ -1199,29 +1178,22 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.operationBusy) return false
       state.operationBusy = true
-      state.operationError = null
-      const toastKey = `${STACK_SUBMISSION_RECOVERY_TOAST_PREFIX}${repoPath}:${operationId}`
-      const toasts = useToastStore()
-      toasts.remove(toastKey)
       try {
         const result = await commands.recoverUncertainStackSubmission(repoPath, operationId)
         if (result.status === 'error') {
-          toasts.show({
-            key: toastKey,
-            kind: 'error',
-            message: submissionRecoveryErrorMessage(result.error),
-          })
+          publishSubmissionRecoveryFailure(repoPath, operationId, result.error)
           return false
         }
         if (!isStackOperation(result.data) || result.data.id !== operationId) {
-          toasts.show({ key: toastKey, kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionFailed })
+          publishSubmissionRecoveryFailure(repoPath, operationId, malformedPayloadError())
           return false
         }
         this.recordOperation(repoPath, result.data)
         await this.loadRecoveries(repoPath)
         return true
-      } catch {
-        toasts.show({ key: toastKey, kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionFailed })
+      } catch (reason: unknown) {
+        publishSubmissionRecoveryFailure(repoPath, operationId,
+          toIpcError(reason, STACK_COPY.ipcFailed))
         return false
       } finally {
         state.operationBusy = false
@@ -1233,13 +1205,11 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.applyBusy) return false
       state.applyBusy = true
-      state.applyError = null
       try {
         const job = await newJobId(STACK_JOB_RESTACK_PREFIX)
         const result = await commands.applyStackRestack(repoPath, stack, preview, job)
         if (result.status === 'error') {
-          state.applyError = result.error
-          publishStackError(repoPath, 'apply', STACK_COPY.operationHistory, result.error)
+          publishStackFailure(repoPath, 'apply', STACK_COPY.operationHistory, result.error)
           if (isRestackPreviewStaleRefusal(result.error)) {
             state.preview = null
             state.previewState = 'idle'
@@ -1247,8 +1217,7 @@ export const useStacksStore = defineStore('stacks', {
           return false
         }
         if (!isStackOperation(result.data)) {
-          state.applyError = malformedPayloadError()
-          publishStackError(repoPath, 'apply', STACK_COPY.operationHistory, state.applyError)
+          publishStackFailure(repoPath, 'apply', STACK_COPY.operationHistory, malformedPayloadError())
           return false
         }
         this.recordOperation(repoPath, result.data)
@@ -1258,16 +1227,13 @@ export const useStacksStore = defineStore('stacks', {
         if (state.selectedStackId === null || state.selectedStackId === result.data.stackId) {
           state.restore = null
           state.restoreError = null
-          state.checkoutRefresh = null
-          state.checkoutRefreshError = null
         }
         await this.load(repoPath)
         await this.loadRestorePoints(repoPath)
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.applyError = toIpcError(reason, STACK_COPY.ipcFailed)
-        publishStackError(repoPath, 'apply', STACK_COPY.operationHistory, state.applyError)
+        publishStackFailure(repoPath, 'apply', STACK_COPY.operationHistory, toIpcError(reason, STACK_COPY.ipcFailed))
         return false
       } finally {
         state.applyBusy = false
@@ -1292,19 +1258,19 @@ export const useStacksStore = defineStore('stacks', {
         const result = await commands.restoreStackBackup(repoPath, operationId, await newJobId(STACK_JOB_RESTORE_PREFIX))
         if (result.status === 'error') {
           state.restoreError = result.error
-          publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(result.error), true)
+          publishRestoreFailure(repoPath, operationId, result.error)
           return false
         }
         if (!isStackBackupRestore(result.data)) {
           state.restoreError = malformedPayloadError()
-          publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(state.restoreError), true)
+          publishRestoreFailure(repoPath, operationId, state.restoreError)
           return false
         }
         const point = state.restorePoints.find((entry) => entry.operationId === operationId)
         const expectedStackId = point?.stackId ?? (state.operation?.id === operationId ? state.operation.stackId : null)
         if (result.data.operationId !== operationId || (expectedStackId !== null && result.data.stackId !== expectedStackId)) {
           state.restoreError = malformedPayloadError()
-          publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(state.restoreError), true)
+          publishRestoreFailure(repoPath, operationId, state.restoreError)
           return false
         }
         state.restoresByStack[result.data.stackId] = result.data
@@ -1312,8 +1278,6 @@ export const useStacksStore = defineStore('stacks', {
         state.restoreAttemptOperationId = null
         state.preview = null
         state.previewState = 'idle'
-        state.checkoutRefresh = null
-        state.checkoutRefreshError = null
         await this.load(repoPath)
         if (state.loadState === 'error') state.restore = result.data
         await this.loadRecoveries(repoPath)
@@ -1324,7 +1288,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         state.restoreError = toIpcError(reason, STACK_COPY.ipcFailed)
-        publishRestoreOutcome(repoPath, operationId, stackRefusalMessage(state.restoreError), true)
+        publishRestoreFailure(repoPath, operationId, state.restoreError)
         return false
       } finally {
         state.restoreBusy = false
@@ -1336,27 +1300,22 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.checkoutRefreshBusy) return false
       state.checkoutRefreshBusy = true
-      state.checkoutRefreshError = null
       try {
         const result = await commands.refreshStackRestoreCheckouts(repoPath, operationId, await newJobId(STACK_JOB_RESTORE_PREFIX))
         if (result.status === 'error') {
-          state.checkoutRefreshError = result.error
-          publishStackError(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, result.error)
+          publishStackFailure(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, result.error)
           return false
         }
         if (!isStackCheckoutRefresh(result.data)) {
-          state.checkoutRefreshError = malformedPayloadError()
-          publishStackError(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, state.checkoutRefreshError)
+          publishStackFailure(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, malformedPayloadError())
           return false
         }
         const point = state.restorePoints.find((entry) => entry.operationId === operationId)
         const expectedStackId = point?.stackId ?? (state.operation?.id === operationId ? state.operation.stackId : null)
         if (result.data.operationId !== operationId || (expectedStackId !== null && result.data.stackId !== expectedStackId)) {
-          state.checkoutRefreshError = malformedPayloadError()
-          publishStackError(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, state.checkoutRefreshError)
+          publishStackFailure(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, malformedPayloadError())
           return false
         }
-        state.checkoutRefresh = result.data
         state.restoreError = null
         state.restoreAttemptOperationId = null
         await this.load(repoPath)
@@ -1367,8 +1326,7 @@ export const useStacksStore = defineStore('stacks', {
           source: STACK_COPY.refreshCheckout, text: STACK_COPY.refreshCheckoutDone(result.data.refreshedCheckouts.length) })
         return true
       } catch (reason: unknown) {
-        state.checkoutRefreshError = toIpcError(reason, STACK_COPY.ipcFailed)
-        publishStackError(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, state.checkoutRefreshError)
+        publishStackFailure(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, toIpcError(reason, STACK_COPY.ipcFailed))
         return false
       } finally {
         state.checkoutRefreshBusy = false
@@ -1378,17 +1336,14 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.operationBusy) return false
       state.operationBusy = true
-      state.operationError = null
       try {
         const result = await call()
         if (result.status === 'error') {
-          state.operationError = result.error
-          publishStackError(repoPath, 'operation', STACK_COPY.operationHistory, result.error)
+          publishStackFailure(repoPath, 'operation', STACK_COPY.operationHistory, result.error)
           return false
         }
         if (!isStackOperation(result.data)) {
-          state.operationError = malformedPayloadError()
-          publishStackError(repoPath, 'operation', STACK_COPY.operationHistory, state.operationError)
+          publishStackFailure(repoPath, 'operation', STACK_COPY.operationHistory, malformedPayloadError())
           return false
         }
         this.recordOperation(repoPath, result.data)
@@ -1400,8 +1355,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.operationError = toIpcError(reason, STACK_COPY.ipcFailed)
-        publishStackError(repoPath, 'operation', STACK_COPY.operationHistory, state.operationError)
+        publishStackFailure(repoPath, 'operation', STACK_COPY.operationHistory, toIpcError(reason, STACK_COPY.ipcFailed))
         return false
       } finally {
         state.operationBusy = false
@@ -1424,11 +1378,13 @@ export const useStacksStore = defineStore('stacks', {
         if (result.status === 'error') {
           state.restorePointError = result.error
           state.restorePointLoadState = 'error'
+          publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, result.error)
           return
         }
         if (!isStackRestorePointList(result.data)) {
           state.restorePointError = malformedPayloadError()
           state.restorePointLoadState = 'error'
+          publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, state.restorePointError)
           return
         }
         state.restorePoints = [...result.data].sort((left, right) => {
@@ -1471,14 +1427,13 @@ export const useStacksStore = defineStore('stacks', {
         if (this.restorePointGenerations[repoPath] !== generation) return
         state.restorePointError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.restorePointLoadState = 'error'
+        publishStackFailure(repoPath, 'restore-points', STACK_COPY.restorePointsLoading, state.restorePointError)
       }
     },
     async loadRecoveries(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
       if (state.discoveryState !== 'available') return
       const repositoryGeneration = this.generations[repoPath]
-      state.recoveryLoadState = 'loading'
-      state.recoveryError = null
       try {
         const [incomplete, recoverable] = await Promise.all([
           commands.listIncompleteStackOperations(repoPath),
@@ -1486,29 +1441,24 @@ export const useStacksStore = defineStore('stacks', {
         ])
         if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return
         if (incomplete.status === 'error') {
-          state.recoveryError = incomplete.error
-          state.recoveryLoadState = 'error'
+          publishStackFailure(repoPath, 'recovery', STACK_COPY.operationHistory, incomplete.error)
           return
         }
         if (recoverable.status === 'error') {
-          state.recoveryError = recoverable.error
-          state.recoveryLoadState = 'error'
+          publishStackFailure(repoPath, 'recovery', STACK_COPY.operationHistory, recoverable.error)
           return
         }
         if (!isStackOperationList(incomplete.data) || !isStackOperationList(recoverable.data)) {
-          state.recoveryError = malformedPayloadError()
-          state.recoveryLoadState = 'error'
+          publishStackFailure(repoPath, 'recovery', STACK_COPY.operationHistory, malformedPayloadError())
           return
         }
         this.rememberOperations(repoPath, [...incomplete.data, ...recoverable.data])
         state.incompleteOperations = incomplete.data
         const incompleteIds = new Set(incomplete.data.map((operation) => operation.id))
         state.recoverableOperations = recoverable.data.filter((operation) => !incompleteIds.has(operation.id))
-        state.recoveryLoadState = 'ready'
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return
-        state.recoveryError = toIpcError(reason, STACK_COPY.ipcFailed)
-        state.recoveryLoadState = 'error'
+        publishStackFailure(repoPath, 'recovery', STACK_COPY.operationHistory, toIpcError(reason, STACK_COPY.ipcFailed))
       }
     },
     // NGG-379: read-only probe; it only opens the restack preview affordance
@@ -1527,10 +1477,12 @@ export const useStacksStore = defineStore('stacks', {
         if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return false
         if (result.status === 'error') {
           state.upstreamMergeError = result.error
+          publishStackFailure(repoPath, `upstream-merge:${stackId}`, STACK_COPY.upstreamMergeBannerHeading, result.error)
           return false
         }
         if (!isStackMergeDetection(result.data)) {
           state.upstreamMergeError = malformedPayloadError()
+          publishStackFailure(repoPath, `upstream-merge:${stackId}`, STACK_COPY.upstreamMergeBannerHeading, state.upstreamMergeError)
           return false
         }
         if (result.data.kind === 'notMerged') return true
@@ -1547,6 +1499,7 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== repositoryGeneration || state.discoveryState !== 'available') return false
         state.upstreamMergeError = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishStackFailure(repoPath, `upstream-merge:${stackId}`, STACK_COPY.upstreamMergeBannerHeading, state.upstreamMergeError)
         return false
       }
     },
@@ -1589,31 +1542,27 @@ export const useStacksStore = defineStore('stacks', {
       if (state.discoveryState !== 'available') return
       const generation = (this.joinGenerations[repoPath] ?? 0) + 1
       this.joinGenerations[repoPath] = generation
-      state.joinNavigationError = null
       state.joinNavigation = {}
       try {
         for (const branchName of stackJoinBranchNames(stack)) {
           const result = await commands.getStackNavigationView(repoPath, stack, branchName)
           if (this.joinGenerations[repoPath] !== generation) return
           if (result.status === 'error') {
-            state.joinNavigationError = result.error
             useMessagesStore().add({ key: `stack-join:${repoPath}:${branchName}`, severity: 'error',
               source: STACK_VIEW_COPY.stacks, text: STACK_COPY.joinNavigationFailed, detail: result.error.message })
             return
           }
           if (!isStackNavigationView(result.data)) {
-            state.joinNavigationError = malformedPayloadError()
             useMessagesStore().add({ key: `stack-join:${repoPath}:${branchName}`, severity: 'error',
-              source: STACK_VIEW_COPY.stacks, text: STACK_COPY.joinNavigationFailed, detail: state.joinNavigationError.message })
+              source: STACK_VIEW_COPY.stacks, text: STACK_COPY.joinNavigationFailed, detail: malformedPayloadError().message })
             return
           }
           state.joinNavigation[branchName] = result.data
         }
       } catch (reason: unknown) {
         if (this.joinGenerations[repoPath] !== generation) return
-        state.joinNavigationError = toIpcError(reason, STACK_COPY.ipcFailed)
         useMessagesStore().add({ key: `stack-join:${repoPath}`, severity: 'error',
-          source: STACK_VIEW_COPY.stacks, text: STACK_COPY.joinNavigationFailed, detail: state.joinNavigationError.message })
+          source: STACK_VIEW_COPY.stacks, text: STACK_COPY.joinNavigationFailed, detail: toIpcError(reason, STACK_COPY.ipcFailed).message })
       }
     },
     dismissUpstreamMergeBanner(repoPath: string): void {
@@ -1634,33 +1583,28 @@ export const useStacksStore = defineStore('stacks', {
       const stack = state.stacks.find((candidate) => candidate.id === banner.stackId) ?? null
       if (stack === null) return false
       if (stack.edges.filter((edge) => sameStackEdge(edge, banner.edge)).length !== 1) {
-        state.upstreamMergeReparentError = malformedPayloadError()
-        publishUpstreamMergeReparentFailure(repoPath, stack.id, state.upstreamMergeReparentError)
+        publishUpstreamMergeReparentFailure(repoPath, stack.id, malformedPayloadError())
         return false
       }
       state.upstreamMergeReparentBusy = true
-      state.upstreamMergeReparentError = null
       state.upstreamMergeReparentedEdge = null
       try {
         const result = await commands.reparentStackOntoMergedUpstream(
           repoPath, stack.id, banner.edge, banner.newBaseBranch, banner.parentTipOid, banner.detection,
         )
         if (result.status === 'error') {
-          state.upstreamMergeReparentError = result.error
           publishUpstreamMergeReparentFailure(repoPath, stack.id, result.error)
           return false
         }
         if (!isStack(result.data) || result.data.id !== stack.id
           || result.data.repositoryIdentity !== stack.repositoryIdentity) {
-          state.upstreamMergeReparentError = malformedPayloadError()
-          publishUpstreamMergeReparentFailure(repoPath, stack.id, state.upstreamMergeReparentError)
+          publishUpstreamMergeReparentFailure(repoPath, stack.id, malformedPayloadError())
           return false
         }
         const reparentedEdges = result.data.edges.filter((edge) => edge.childBranch === banner.edge.childBranch
           && edge.parentBranch === banner.newBaseBranch && edge.primary === banner.edge.primary)
         if (reparentedEdges.length !== 1) {
-          state.upstreamMergeReparentError = malformedPayloadError()
-          publishUpstreamMergeReparentFailure(repoPath, stack.id, state.upstreamMergeReparentError)
+          publishUpstreamMergeReparentFailure(repoPath, stack.id, malformedPayloadError())
           return false
         }
         const reparented = reparentedEdges[0]
@@ -1670,8 +1614,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.upstreamMergeReparentError = toIpcError(reason, STACK_COPY.ipcFailed)
-        publishUpstreamMergeReparentFailure(repoPath, stack.id, state.upstreamMergeReparentError)
+        publishUpstreamMergeReparentFailure(repoPath, stack.id, toIpcError(reason, STACK_COPY.ipcFailed))
         return false
       } finally {
         state.upstreamMergeReparentBusy = false
@@ -1734,10 +1677,8 @@ export const useStacksStore = defineStore('stacks', {
     advanceImportOffer(repoPath: string): void {
       const state = this.repoState(repoPath)
       state.importDetection = state.pendingImports.shift() ?? { kind: 'none' }
-      state.importDismissed = state.importDetection.kind === 'none'
       state.importReoffered = state.importDetection.kind !== 'none' &&
         state.importDetection.tool in state.dismissedImports
-      state.importError = null
     },
     dismissImportOffer(repoPath: string): void {
       const state = this.repoState(repoPath)
@@ -1757,23 +1698,19 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (state.importBusy) return false
       if (!isStackImportPreview(preview)) {
-        state.importError = malformedPayloadError()
+        publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, malformedPayloadError())
         return false
       }
       state.importBusy = true
-      state.importError = null
       try {
         const result = await commands.confirmStackImport(repoPath, tool, preview, [...choices])
         if (result.status === 'error') {
-          state.importError = result.error
-          publishStackError(repoPath, 'import', STACK_COPY.importPreviewHeading, result.error)
+          publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, result.error)
           await this.load(repoPath)
           return false
         }
         state.showHandoffNotice = true
         state.handoffTool = tool
-        state.unverifiedImportHintCount = result.data.verificationIssues.length
-        state.verificationIssues = result.data.verificationIssues
         for (const issue of result.data.verificationIssues) useMessagesStore().add({
           key: `stack-import-verification:${repoPath}:${issue.hint.branchName}:${issue.hint.changeRequestNumber}`,
           identity: { kind: 'stack-import', subject: `${repoPath}:verification:${issue.hint.branchName}:${issue.hint.changeRequestNumber}` },
@@ -1787,8 +1724,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.detectImportable(repoPath)
         return true
       } catch (reason: unknown) {
-        state.importError = toIpcError(reason, STACK_COPY.ipcFailed)
-        publishStackError(repoPath, 'import', STACK_COPY.importPreviewHeading, state.importError)
+        publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, toIpcError(reason, STACK_COPY.ipcFailed))
         return false
       } finally {
         state.importBusy = false

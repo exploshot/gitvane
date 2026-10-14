@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules, fetchSubtrees } from '@/composables/useRepository';
 import { SUBMODULE_COPY, SUBMODULE_DIRTY_UNKNOWN_LABELS, SUBMODULE_INSPECT_JOB_PREFIX, SUBMODULE_ISSUE_LABELS, SUBMODULE_LIST_JOB_PREFIX, SUBMODULE_OPEN_FAILURE_LABELS, SUBMODULE_REFUSAL_LABELS, SUBMODULE_TRUNCATION_LABELS, SUBTREE_ADD_ACTION_KEY, SUBTREE_LIST_JOB_PREFIX, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules';
 import { useRepositoryStore } from '@/stores/repository';
-import { useMessagesStore } from '@/stores/messages';
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { commands } from '@/api/ipcCommands';
 import { isSuperseded } from '@/utils/superseded';
 import { issueJobId } from '@/utils/jobId';
@@ -32,12 +32,13 @@ export function useSubmodules() {
   const pendingActionPaths = shallowRef<ReadonlySet<string>>(new Set())
   const actionError = ref<IpcError | null>(null)
   const uncancelledJobs = shallowRef<JobId[]>([])
-  watch(subtreeError, error => {
+  useBackgroundTasksStore().observeNotices(() => subtreeError.value, error => {
     const path = repository.repoPath
-    if (error !== null && path !== null && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) useMessagesStore().add({ key: `subtree-list:${path}`,
+    if (error === null || path === null || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return []
+    return [{ kind: 'message', input: { key: `subtree-list:${path}`,
       identity: { kind: 'submodule-inspection', subject: `${path}:subtree-list` },
       failure: { kind: 'submodule-inspection', code: error.code, repository: path },
-      severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message })
+      severity: 'error', source: SUBMODULE_COPY.subtreesHeading, text: error.message } }]
   })
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`

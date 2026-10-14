@@ -2,7 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcRadio from '@/components/atoms/GcRadio.vue'
-import { computed, useId, watch } from 'vue'
+import { computed, useId } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -11,7 +11,7 @@ import {
   consequenceSections,
   DESTRUCTIVE_CONFIRMATION_COPY,
   destructiveOperationDescription,
-  destructiveOperationTitle,
+  destructiveConfirmationTitle,
   LOCAL_MERGE_CONFIRMATION_COPY,
   LOCAL_DELETE_COPY,
   MAINLINE_PICKER_MINIMUM,
@@ -20,7 +20,7 @@ import {
 import type { ConfirmationOperation, DestructiveConfirmationFailure, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { OperationConsequence } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
+import type { BackgroundTaskNotice } from '@/stores/backgroundTasks'
 
 const props = defineProps<{
   operation: ConfirmationOperation
@@ -31,16 +31,10 @@ const props = defineProps<{
   pending: boolean
 }>()
 const backgroundTasks = useBackgroundTasksStore()
-const messages = useMessagesStore()
 const emit = defineEmits<{ cancel: []; 'update:selectedMainlineIndex': [index: number]; confirm: [] }>()
 
 const mainlineName = `gc-destructive-mainline-${useId()}`
-const title = computed(() => {
-  if (props.operation.kind === 'deleteRemoteBranch') return REMOTE_DELETE_COPY.title
-  if (props.operation.kind === 'deleteLocalBranch') return LOCAL_DELETE_COPY.title
-  if (props.operation.kind === 'mergeLocalPullRequest') return LOCAL_MERGE_CONFIRMATION_COPY.title
-  return destructiveOperationTitle(props.operation)
-})
+const title = computed(() => destructiveConfirmationTitle(props.operation))
 const description = computed(() => {
   if (props.operation.kind === 'deleteRemoteBranch') return REMOTE_DELETE_COPY.description(props.operation.remoteName, props.operation.branchName, props.operation.expectedRemoteOid)
   if (props.operation.kind === 'deleteLocalBranch') return LOCAL_DELETE_COPY.description(props.operation.branchName)
@@ -52,21 +46,20 @@ const blockers = computed(() => props.consequence === null ? [] : props.conseque
 const truncated = computed(() => props.consequence !== null && props.consequence.truncated)
 const showMainlinePicker = computed(() => props.mainlineCandidates.length >= MAINLINE_PICKER_MINIMUM)
 const confirmDisabled = computed(() => props.pending || (!['deleteRemoteBranch', 'deleteLocalBranch', 'mergeLocalPullRequest'].includes(props.operation.kind) && (props.consequence === null || props.consequence.blockers.length > 0)))
-watch([() => props.operation, () => props.consequence], () => {
-  backgroundTasks.warn({ kind: 'component-progress', subject: title.value,
-    identityKey: props.operation.kind }, DESTRUCTIVE_CONFIRMATION_COPY.warning)
-  if (props.operation.kind === 'deleteLocalBranch' && !props.operation.merged) backgroundTasks.warn({
-    kind: 'component-progress', subject: title.value, identityKey: props.operation.branchName,
-  }, LOCAL_DELETE_COPY.unmerged(props.operation.branchName))
-  if (truncated.value) backgroundTasks.warn({ kind: 'component-progress', subject: title.value,
-    identityKey: 'truncated' }, DESTRUCTIVE_CONFIRMATION_COPY.truncated)
-  for (const [index, blocker] of blockers.value.entries()) backgroundTasks.warn({
-    kind: 'component-progress', subject: title.value, identityKey: JSON.stringify([props.operation.kind, index]),
-  }, blocker)
-}, { immediate: true })
-watch(() => props.error, failure => {
-  if (failure !== null && failure.alreadyPublished !== true) messages.add({ key: `destructive-confirmation:${props.operation.kind}:${failure.code}`,
-    severity: 'error', source: title.value, text: failure.message })
+backgroundTasks.observeNotices(() => [props.operation, props.consequence] as const, () => {
+  const notices: BackgroundTaskNotice[] = [{ kind: 'warning', start: { kind: 'component-progress', subject: title.value,
+    identityKey: props.operation.kind }, message: DESTRUCTIVE_CONFIRMATION_COPY.warning }]
+  if (props.operation.kind === 'deleteLocalBranch' && !props.operation.merged) notices.push({
+    kind: 'warning', start: { kind: 'component-progress', subject: title.value,
+      identityKey: props.operation.branchName }, message: LOCAL_DELETE_COPY.unmerged(props.operation.branchName),
+  })
+  if (truncated.value) notices.push({ kind: 'warning', start: { kind: 'component-progress', subject: title.value,
+    identityKey: 'truncated' }, message: DESTRUCTIVE_CONFIRMATION_COPY.truncated })
+  for (const [index, blocker] of blockers.value.entries()) notices.push({
+    kind: 'warning', start: { kind: 'component-progress', subject: title.value,
+      identityKey: JSON.stringify([props.operation.kind, index]) }, message: blocker,
+  })
+  return notices
 }, { immediate: true })
 </script>
 
@@ -74,7 +67,7 @@ watch(() => props.error, failure => {
   <GcModal open role="alertdialog" :title="title" @close="emit('cancel')">
     <div class="flex flex-col gap-gc-8">
       <p data-ui="destructive-confirmation.description" class="text-gc-13 text-tx">{{ description }}</p>
-      
+
       <p v-if="pending" role="status" data-ui="destructive-confirmation.pending" class="text-gc-11 text-tx2">{{ DESTRUCTIVE_CONFIRMATION_COPY.pending }}</p>
 
       <fieldset v-if="showMainlinePicker" data-ui="destructive-confirmation.mainline" class="flex flex-col gap-gc-4">
@@ -87,7 +80,7 @@ watch(() => props.error, failure => {
             :checked="candidate.index === selectedMainlineIndex"
             @change="emit('update:selectedMainlineIndex', candidate.index)"
           />
-          
+
         </GcFormField>
       </fieldset>
 

@@ -23,7 +23,7 @@ import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { commands } from '@/types/generated/bindings'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useRepositoryStore } from '@/stores/repository'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useSettingsStore } from '@/stores/settings'
 
 enableAutoUnmount(afterEach)

@@ -1158,7 +1158,7 @@ impl GuestLayerCache {
         let mut candidates = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|_| unavailable())?;
-            let name = entry.file_name().to_str().ok_or_else(invalid)?.to_owned();
+            let name = entry.file_name().to_str().map_err(|_| invalid())?.to_owned();
             if valid_digest(&name) && !referenced.contains(name.as_str()) {
                 candidates.push(name);
             }

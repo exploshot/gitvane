@@ -1390,11 +1390,11 @@ fn collect_diff_files_with_progress(
         if !check() {
             return false;
         }
-        if completed > 0 {
-            if let Err(error) = progress(completed, total) {
-                accumulator.borrow_mut().error = Some(error);
-                return false;
-            }
+        if completed > 0
+            && let Err(error) = progress(completed, total)
+        {
+            accumulator.borrow_mut().error = Some(error);
+            return false;
         }
         accumulator.borrow_mut().push_file(&delta);
         completed += 1;

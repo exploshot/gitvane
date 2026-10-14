@@ -4,7 +4,7 @@ use git2::{ErrorCode, Oid, Sort};
 use shared_errors::Error;
 use shared_types::repository_insights::CouplingCommit;
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 
 const PATH_ENCODING: &str = "commit contains a path that is not UTF-8";
 const HEAD_OPERATION: &str = "coupling_head";
@@ -77,17 +77,10 @@ pub fn coupling_commits(
             continue;
         }
         let tree = commit.tree().map_err(|error| git_err(TREE_OPERATION, error))?;
-        let parent_tree = if commit.parent_count() == 0 {
-            None
-        } else {
-            Some(
-                commit
-                    .parent(0)
-                    .map_err(|error| git_err(COMMIT_OPERATION, error))?
-                    .tree()
-                    .map_err(|error| git_err(TREE_OPERATION, error))?,
-            )
-        };
+        let parent_tree = first_parent_tree(&commit).map_err(|error| match error {
+            FirstParentTreeError::Parent(error) => git_err(COMMIT_OPERATION, error),
+            FirstParentTreeError::Tree(error) => git_err(TREE_OPERATION, error),
+        })?;
         let diff = repo
             .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(DIFF_OPERATION, error))?;

@@ -3,10 +3,10 @@
 #[cfg(target_os = "macos")]
 use super::pinned_repository_config_after_pin;
 use super::{
-    CORE_SYMLINKS_KEY, MetadataCause, across_filesystem_enabled, core_symlinks_enabled,
-    core_symlinks_enabled_from_config, metadata_changed, observed_ref_target, open_repository,
-    open_repository_directory, open_repository_worktree, repository_directories,
-    subprocess_git_directory, with_repository_binding,
+    CORE_SYMLINKS_KEY, FirstParentTreeError, MetadataCause, across_filesystem_enabled,
+    core_symlinks_enabled, core_symlinks_enabled_from_config, first_parent_tree, metadata_changed,
+    observed_ref_target, open_repository, open_repository_directory, open_repository_worktree,
+    repository_directories, subprocess_git_directory, with_repository_binding,
 };
 #[cfg(unix)]
 use super::{MetadataMismatchContext, repository_metadata_mismatch};
@@ -53,6 +53,10 @@ const EXPECTED_METADATA_CAUSE_COUNT: usize = 61;
 const EXPECTED_METADATA_CAUSE_COUNT: usize = 59;
 #[cfg(not(unix))]
 const EXPECTED_METADATA_CAUSE_COUNT: usize = 42;
+const EXPECTED_FIRST_PARENT_TREE_CASES: usize = 3;
+const FILE_MODE: i32 = 0o100644;
+const FIRST_PARENT_TREE_FILE: &str = "first-parent.txt";
+const SECOND_PARENT_TREE_FILE: &str = "second-parent.txt";
 
 fn assert_metadata_mismatch_detail(
     result: Result<(), Error>,
@@ -68,6 +72,50 @@ fn assert_metadata_mismatch_detail(
         reason,
         format!("repository metadata changed: {cause} for {role} at {}", path.display())
     );
+}
+
+#[test]
+fn first_parent_tree_selects_empty_root_and_first_parent_for_other_commits() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repository = git2::Repository::init(directory.path()).expect("repository");
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
+    let root_tree_id =
+        repository.treebuilder(None).expect("root tree builder").write().expect("root tree id");
+    let root_tree = repository.find_tree(root_tree_id).expect("root tree");
+    let root_oid = repository
+        .commit(None, &signature, &signature, "root", &root_tree, &[])
+        .expect("root commit");
+    let root = repository.find_commit(root_oid).expect("root");
+    let mut first_builder = repository.treebuilder(Some(&root_tree)).expect("first tree builder");
+    let first_blob = repository.blob(FIRST_PARENT_TREE_FILE.as_bytes()).expect("first blob");
+    first_builder.insert(FIRST_PARENT_TREE_FILE, first_blob, FILE_MODE).expect("first entry");
+    let first_tree_id = first_builder.write().expect("first tree id");
+    let first_tree = repository.find_tree(first_tree_id).expect("first tree");
+    let first_oid = repository
+        .commit(None, &signature, &signature, "first", &first_tree, &[&root])
+        .expect("first commit");
+    let first = repository.find_commit(first_oid).expect("first");
+    let mut second_builder = repository.treebuilder(Some(&root_tree)).expect("second tree builder");
+    let second_blob = repository.blob(SECOND_PARENT_TREE_FILE.as_bytes()).expect("second blob");
+    second_builder.insert(SECOND_PARENT_TREE_FILE, second_blob, FILE_MODE).expect("second entry");
+    let second_tree_id = second_builder.write().expect("second tree id");
+    let second_tree = repository.find_tree(second_tree_id).expect("second tree");
+    let second_oid = repository
+        .commit(None, &signature, &signature, "second", &second_tree, &[&root])
+        .expect("second commit");
+    let second = repository.find_commit(second_oid).expect("second");
+    let merge_oid = repository
+        .commit(None, &signature, &signature, "merge", &first_tree, &[&first, &second])
+        .expect("merge commit");
+    let merge = repository.find_commit(merge_oid).expect("merge");
+    let cases = [(&root, None), (&first, Some(root_tree_id)), (&merge, Some(first_tree_id))];
+    assert_eq!(cases.len(), EXPECTED_FIRST_PARENT_TREE_CASES);
+    for (commit, expected_tree_id) in cases {
+        let selected = first_parent_tree(commit).map_err(|error| match error {
+            FirstParentTreeError::Parent(error) | FirstParentTreeError::Tree(error) => error,
+        });
+        assert_eq!(selected.expect("first parent tree").map(|tree| tree.id()), expected_tree_id);
+    }
 }
 
 #[cfg(unix)]

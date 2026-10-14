@@ -2155,6 +2155,26 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-submission-completed]').text()).toContain(STACK_COPY.submissionCompleted)
   })
 
+  it('keeps the submission action label while preview generation runs as a Background task', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    let release: ((value: unknown) => void) | undefined
+    mockCommands.previewStackSubmission.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    const request = wrapper.get('[data-stack-submission-preview-open]')
+    await request.trigger('click')
+
+    expect(request.text()).toBe(STACK_COPY.submissionPreview)
+    expect(request.attributes('disabled')).toBeDefined()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+    expect(useBackgroundTasksStore().tasks[0]?.kind).toBe('stack-submission-preview')
+    release?.(ok(submissionPreviewFixture(stack)))
+    await flushPromises()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+
   it('routes submission confirmation failures to the message centre', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))

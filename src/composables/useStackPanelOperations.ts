@@ -83,7 +83,8 @@ export function useStackPanelOperations(context: StackPanelOperationsContext) {
 
   function cancelSubmissionPreview(): void {
     if (props.repoPath === null) return
-    stacks.cancelSubmissionPreview(props.repoPath)
+    const preview = state.value.submissionPreview
+    stacks.cancelSubmissionPreview(props.repoPath, preview?.stackId, preview?.rootBranch)
   }
 
   async function continueNode(branchName: string): Promise<void> {

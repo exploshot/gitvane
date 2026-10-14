@@ -11,6 +11,7 @@ export type BackgroundTaskKind =
   | 'repository-load' | 'repository-status'
   | 'history-search' | 'worktree-prune'
   | 'history-purge'
+  | 'stack-submission-preview'
   | 'clone'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
@@ -37,6 +38,8 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'history-search': return 'Searching code history'
     case 'worktree-prune': return 'Pruning stale worktrees'
     case 'history-purge': return 'Purging history'
+    case 'stack-submission-preview': return subject === null
+      ? 'Building stack submission preview' : `Building submission preview for ${subject}`
     case 'clone': return subject === null ? 'Cloning repository' : `Cloning ${subject}`
     case 'localPullRequests': return 'Loading local pull requests'
     case 'pr-sync': return subject === null ? 'Syncing pull requests' : `Syncing pull requests for ${subject}`

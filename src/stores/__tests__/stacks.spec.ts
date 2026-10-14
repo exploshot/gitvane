@@ -8,6 +8,7 @@ import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -643,6 +644,73 @@ describe('useStacksStore', () => {
     expect(mockCommands.previewStackSubmission).toHaveBeenCalledWith({ repoPath, stackId: stack.id, rootBranch: null })
     expect(store.stateFor(repoPath).submissionPreview).toEqual(preview)
     expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+
+  it('tracks full-stack and subtree preview identities and abandons a superseded generation', async () => {
+    const stack = diamondStackFixture()
+    const full = submissionPreviewFixture(stack)
+    const subtree = { ...submissionPreviewFixture(stack), rootBranch: 'feature/a' }
+    const store = useStacksStore()
+    const tasks = useBackgroundTasksStore()
+    store.repoState(repoPath).selectedStackId = stack.id
+    let releaseFull: ((value: unknown) => void) | undefined
+    let releaseSubtree: ((value: unknown) => void) | undefined
+    mockCommands.previewStackSubmission
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseFull = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseSubtree = resolve }))
+
+    const fullRequest = store.previewSubmission(repoPath, stack)
+    const fullTask = tasks.tasks[0]
+    expect(fullTask?.kind).toBe('stack-submission-preview')
+    expect(fullTask?.identityKey).toBe(JSON.stringify([repoPath, stack.id, null]))
+
+    const subtreeRequest = store.previewSubmission(repoPath, stack, 'feature/a')
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.identityKey).toBe(JSON.stringify([repoPath, stack.id, 'feature/a']))
+    releaseFull?.(ok(full))
+    expect(await fullRequest).toBe(false)
+    releaseSubtree?.(ok(subtree))
+
+    expect(await subtreeRequest).toBe(true)
+    expect(store.stateFor(repoPath).submissionPreview).toEqual(subtree)
+    expect(await store.confirmSubmission(repoPath, full)).toBe(false)
+    expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('cancels the identified submission preview task and rejects its late result', async () => {
+    const stack = diamondStackFixture()
+    const preview = submissionPreviewFixture(stack)
+    const store = useStacksStore()
+    const tasks = useBackgroundTasksStore()
+    store.repoState(repoPath).selectedStackId = stack.id
+    let release: ((value: unknown) => void) | undefined
+    mockCommands.previewStackSubmission.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+
+    const pending = store.previewSubmission(repoPath, stack, 'feature/a')
+    const task = tasks.tasks[0]
+    expect(task?.identityKey).toBe(JSON.stringify([repoPath, stack.id, 'feature/a']))
+    if (task !== undefined) tasks.cancel(task.id)
+    release?.(ok({ ...preview, rootBranch: 'feature/a' }))
+
+    expect(await pending).toBe(false)
+    expect(store.stateFor(repoPath).submissionPreviewState).toBe('idle')
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('keeps submission preview errors in Messages and records the Background failure', async () => {
+    const stack = diamondStackFixture()
+    const error: IpcError = { code: 'provider', message: 'Provider unavailable' }
+    const store = useStacksStore()
+    const tasks = useBackgroundTasksStore()
+    store.repoState(repoPath).selectedStackId = stack.id
+    mockCommands.previewStackSubmission.mockResolvedValue({ status: 'error', error })
+
+    expect(await store.previewSubmission(repoPath, stack, 'feature/a')).toBe(false)
+
+    expect(tasks.failures).toMatchObject([{ kind: 'stack-submission-preview', message: error.message }])
+    expect(useMessagesStore().items).toMatchObject([{ source: STACK_COPY.submissionPreviewHeading, text: error.message }])
   })
 
   it('confirmSubmission sends exactly the previewed plan once', async () => {

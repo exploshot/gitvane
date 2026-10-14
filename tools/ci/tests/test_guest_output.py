@@ -34,6 +34,15 @@ class GuestOutputTests(unittest.TestCase):
         self.assertIn('if (kill(-child, SIGKILL) != 0', service)
         self.assertIn('return send_timeout_frame(channel, terminal_deadline_ms);', service)
 
+    def test_exec_failure_uses_service_diagnostic_fd(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        child = service.split('if (child == 0) {', 1)[1].split('close(input[0]); close(standard[1]); close(error[1]);', 1)[0]
+        self.assertIn('fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, STDERR_FILENO + 1)', child)
+        self.assertLess(child.index('F_DUPFD_CLOEXEC'), child.index('dup2(error[1], STDERR_FILENO)'))
+        self.assertIn('report_step_to(diagnostic, "exec failed");', service)
+        redirected = service.split('dup2(error[1], STDERR_FILENO)', 1)[1].split('if (child < 0)', 1)[0]
+        self.assertNotIn('report_step(', redirected)
+
     def test_guest_output_writer_is_nonblocking_framed_and_deadline_bounded(self):
         service = (ROOT / 'nix/guest-task-service.c').read_text()
         checks = (ROOT / 'crates/workspace-runtime/src/local_checks.rs').read_text()

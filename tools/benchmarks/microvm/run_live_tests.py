@@ -1,5 +1,10 @@
+import hashlib
 import os
+from pathlib import Path
+import re
+import stat
 import subprocess
+import sys
 
 
 LIVE_TESTS = (
@@ -10,11 +15,104 @@ LIVE_TESTS = (
     'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
 )
 
+ARTIFACTS = (
+    ('NGG_MICROVM_BENCH_MANIFEST', 'NGG_MICROVM_BENCH_MANIFEST_SHA256'),
+    ('NGG_MICROVM_BENCH_KERNEL', 'NGG_MICROVM_BENCH_KERNEL_SHA256'),
+    ('NGG_MICROVM_BENCH_ROOTFS', 'NGG_MICROVM_BENCH_ROOTFS_SHA256'),
+)
+READ_ONLY_FILE_MODE = 0o444
+WRITABLE_MODE_BITS = 0o222
+RUN_LABEL = re.compile(r'[A-Za-z0-9-]+\Z')
+DIGEST = re.compile(r'[0-9a-f]{64}\Z')
+HASH_BYTES = 1024 * 1024
+MAX_BASE_IMAGE_BYTES = 16 * 1024 * 1024 * 1024
+SINGLE_LINK = 1
+
+
+def required(environment, name):
+    value = environment.get(name)
+    if not value:
+        raise ValueError(f'{name} must be set and nonempty')
+    return value
+
+
+def absolute_path(environment, name):
+    path = Path(required(environment, name))
+    if not path.is_absolute():
+        raise ValueError(f'{name} must be an absolute path: {path}')
+    return path
+
+
+def digest(environment, name):
+    value = required(environment, name)
+    if DIGEST.fullmatch(value) is None:
+        raise ValueError(f'{name} must be 64 lowercase hexadecimal characters')
+    return value
+
+
+def verify_artifact(environment, path_name, digest_name):
+    path = absolute_path(environment, path_name)
+    metadata = path.lstat()
+    if not stat.S_ISREG(metadata.st_mode):
+        raise ValueError(f'{path_name} must name a regular file, not a symlink: {path}')
+    if metadata.st_nlink != SINGLE_LINK:
+        raise ValueError(f'{path_name} must have one link: {path}')
+    if not 0 < metadata.st_size <= MAX_BASE_IMAGE_BYTES:
+        raise ValueError(f'{path_name} must be nonempty and at most {MAX_BASE_IMAGE_BYTES} bytes: {path}')
+    mode = stat.S_IMODE(metadata.st_mode)
+    if mode != READ_ONLY_FILE_MODE:
+        raise ValueError(f'{path_name} must have mode 0444; found {mode:04o}: {path}')
+    parent = path.parent
+    if parent.is_symlink() or not parent.is_dir():
+        raise ValueError(f'{path_name} parent must be a real directory: {parent}')
+    parent_mode = stat.S_IMODE(parent.stat().st_mode)
+    if parent_mode & WRITABLE_MODE_BITS:
+        raise ValueError(f'{path_name} parent must be non-writable; found {parent_mode:04o}: {parent}')
+    expected = digest(environment, digest_name)
+    actual = hashlib.sha256()
+    bytes_read = 0
+    with path.open('rb') as source:
+        for block in iter(lambda: source.read(HASH_BYTES), b''):
+            bytes_read += len(block)
+            if bytes_read > metadata.st_size:
+                raise ValueError(f'{path_name} changed while hashing: {path}')
+            actual.update(block)
+    if bytes_read != metadata.st_size:
+        raise ValueError(f'{path_name} changed while hashing: {path}')
+    if actual.hexdigest() != expected:
+        raise ValueError(f'{digest_name} does not match {path_name}: {path}')
+    return path
+
+
+def validate_environment(environment):
+    binary = absolute_path(environment, 'MICROVM_TEST_BIN')
+    if binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
+        raise ValueError(f'MICROVM_TEST_BIN must be an executable regular file: {binary}')
+    label = required(environment, 'NGG_MICROVM_BENCH_RUN')
+    if RUN_LABEL.fullmatch(label) is None:
+        raise ValueError('NGG_MICROVM_BENCH_RUN must contain only letters, digits, and hyphens')
+    paths = [verify_artifact(environment, name, sha) for name, sha in ARTIFACTS]
+    if len({path.parent for path in paths}) != 1:
+        raise ValueError('manifest, kernel, and rootfs must share one non-writable staging directory')
+    if sys.platform.startswith('linux'):
+        sidecar = absolute_path(environment, 'NGG_MICROVM_BENCH_SIDECAR_DIR')
+        if sidecar.is_symlink() or not sidecar.is_dir():
+            raise ValueError(f'NGG_MICROVM_BENCH_SIDECAR_DIR must be a directory: {sidecar}')
+        digest(environment, 'NGG_MICROVM_BENCH_SIDECAR_SHA256')
+    if 'NGG_MICROVM_BENCH_KEEP_DIR' in environment:
+        keep = absolute_path(environment, 'NGG_MICROVM_BENCH_KEEP_DIR')
+        if keep.exists() and not keep.is_dir():
+            raise ValueError(f'NGG_MICROVM_BENCH_KEEP_DIR must be a directory: {keep}')
+    return binary
+
 
 def run_live_tests(binary):
     for name in LIVE_TESTS:
-        subprocess.run([binary, '--ignored', '--exact', name, '--nocapture'], check=True)
+        subprocess.run([str(binary), '--ignored', '--exact', name, '--nocapture'], check=True)
 
 
 if __name__ == '__main__':
-    run_live_tests(os.environ['MICROVM_TEST_BIN'])
+    try:
+        run_live_tests(validate_environment(os.environ))
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'microVM live preflight: {error}') from error

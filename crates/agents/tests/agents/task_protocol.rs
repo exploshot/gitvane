@@ -431,7 +431,7 @@ fn terminal_eof_after_deadline_maps_to_timeout() {
         before.next(&mut early_eof, Instant::now() + TEST_WINDOW),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
+            reason: MicroVmRefusal::GuestStreamClosed,
         })
     ));
     let mut near = GuestTaskProtocol::new();
@@ -443,7 +443,7 @@ fn terminal_eof_after_deadline_maps_to_timeout() {
         ),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Stream,
-            reason: MicroVmRefusal::GuestTaskTimedOut,
+            reason: MicroVmRefusal::GuestStreamClosed,
         })
     ));
     let mut after = GuestTaskProtocol::new();

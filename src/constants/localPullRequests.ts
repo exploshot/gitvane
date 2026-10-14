@@ -10,6 +10,7 @@ import type {
   LocalPullRequestState,
   LocalReviewThreadRefusal,
 } from '@/types/generated/bindings'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 
 export const LOCAL_PULL_REQUEST_SESSION_PREFIX = 'localReview:'
 export const LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX = 'local-pull-request-open:'
@@ -18,7 +19,6 @@ export const LOCAL_PULL_REQUEST_ID_MAX_LENGTH = 64
 export const LOCAL_PULL_REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
 export const LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH = 1024
 export const LOCAL_PULL_REQUEST_MIN_BRANCHES = 2
-export const LOCAL_PULL_REQUEST_BRANCH_PREFIX = 'refs/heads/'
 export const LOCAL_REVIEW_REPLY_ID_PREFIX = 'reply-'
 export const LOCAL_PULL_REQUEST_LOAD_TOAST_KEY = 'local-pull-requests-load'
 
@@ -162,7 +162,7 @@ export function localCheckReason(status: LocalCheckStatus): string | null {
 }
 
 export function localMergeTargetBranch(value: string): string {
-  return value.startsWith(LOCAL_PULL_REQUEST_BRANCH_PREFIX)
+  return value.startsWith(LOCAL_BRANCH_REF_PREFIX)
     ? value
-    : `${LOCAL_PULL_REQUEST_BRANCH_PREFIX}${value}`
+    : `${LOCAL_BRANCH_REF_PREFIX}${value}`
 }

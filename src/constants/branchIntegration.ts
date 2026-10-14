@@ -1,11 +1,11 @@
 import type { BranchIntegrationBlockReason, BranchIntegrationOperation } from '@/types/generated/bindings'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import { pluralize } from '@/utils/pluralize'
 
-const LOCAL_BRANCH_PREFIX = 'refs/heads/'
 const REMOTE_BRANCH_PREFIX = 'refs/remotes/'
 
 export function integrationBranchName(reference: string): string {
-  if (reference.startsWith(LOCAL_BRANCH_PREFIX)) return reference.slice(LOCAL_BRANCH_PREFIX.length)
+  if (reference.startsWith(LOCAL_BRANCH_REF_PREFIX)) return reference.slice(LOCAL_BRANCH_REF_PREFIX.length)
   if (reference.startsWith(REMOTE_BRANCH_PREFIX)) return reference.slice(REMOTE_BRANCH_PREFIX.length)
   return reference
 }

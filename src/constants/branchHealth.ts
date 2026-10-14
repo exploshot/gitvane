@@ -1,7 +1,6 @@
 export const DEFAULT_STALE_AFTER_DAYS = 30
 export const MIN_STALE_AFTER_DAYS = 1
 export const MAX_STALE_AFTER_DAYS = 3650
-export const BRANCH_HEALTH_LOCAL_REF_PREFIX = 'refs/heads/'
 export const BRANCH_HEALTH_SKELETON_ROWS = 6
 
 export const BRANCH_HEALTH_COPY = {

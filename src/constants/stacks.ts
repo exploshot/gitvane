@@ -418,6 +418,7 @@ export const STACK_COPY = {
   restorePointsHeading: 'Restore points',
   restorePointOperation: 'Before restack',
   restorePointsEmpty: 'No restore points yet.',
+  restorePointsNotLoaded: 'Restore points have not loaded.',
   restorePointsLoading: 'Loading restore points…',
   restorePointsLoadFailed: 'Restore points could not be loaded.',
   restorePointStackChanged: 'Stack changed',

@@ -5,15 +5,25 @@ import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { DESTRUCTIVE_CONFIRMATION_COPY, MAINLINE_PICKER_MINIMUM } from '@/constants/destructiveConfirmation'
-import type { DestructiveConfirmationState, MainlineCandidate } from '@/constants/destructiveConfirmation'
+import type { DestructiveConfirmationFailure, DestructiveConfirmationState, MainlineCandidate } from '@/constants/destructiveConfirmation'
 import { commands } from '@/api/ipcCommands'
 import type { DestructiveOperation, IpcError } from '@/types/generated/bindings'
 
 const NO_MAINLINE_CANDIDATES: readonly MainlineCandidate[] = []
 
-function destructiveError(reason: unknown, fallback: string): IpcError {
+export class ReportedDestructiveFailure extends Error {
+  readonly code: IpcError['code']
+
+  constructor(failure: IpcError) {
+    super(failure.message)
+    this.code = failure.code
+  }
+}
+
+function destructiveError(reason: unknown, fallback: string): DestructiveConfirmationFailure {
   if (isRecord(reason) && typeof reason.code === 'string' && typeof reason.message === 'string') {
-    return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message }
+    return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message,
+      ...(reason instanceof ReportedDestructiveFailure ? { alreadyPublished: true as const } : {}) }
   }
   return toIpcError(reason, fallback)
 }

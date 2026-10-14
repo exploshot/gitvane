@@ -4,7 +4,6 @@ import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
 export const REPOSITORY_COMMAND_LOCK = 'repository-command'
-export const SIGNATURE_MILLISECONDS_PER_SECOND = 1000
 export const MESSAGE_INSIGHTS_DEBOUNCE_MS = 250
 export const MESSAGE_INSIGHTS_RETRY_MS = 1000
 export const REPOSITORY_COMMAND_GROUPS = [

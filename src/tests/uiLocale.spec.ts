@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -23,7 +24,6 @@ const germanHost = vi.hoisted(() => {
 
 const DAYS_AGO = 21
 const SECONDS_PER_DAY = 86_400
-const MILLISECONDS_PER_SECOND = 1_000
 const NOW_MILLISECONDS = 1_700_000_000_000
 
 afterEach(() => {

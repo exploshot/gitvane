@@ -1513,7 +1513,7 @@ impl RunServices {
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        self.drain_queue_locked(Some(run.run_id)).await?;
+        Box::pin(self.drain_queue_locked(Some(run.run_id))).await?;
         Ok(self.store.get_agent_run(run.run_id).await?.run)
     }
 
@@ -1523,7 +1523,7 @@ impl RunServices {
                 reason: ConflictAgentRefusal::InvalidBundle,
             });
         }
-        self.submit(request).await
+        Box::pin(self.submit(request)).await
     }
 
     #[cfg(feature = "test-support")]
@@ -1822,7 +1822,7 @@ impl RunServices {
                 Err(error) => return Err(error),
             }
         }
-        match self.dispatch(run.clone(), launch, account_lease, lane_launch).await {
+        match Box::pin(self.dispatch(run.clone(), launch, account_lease, lane_launch)).await {
             Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                 Err(error)
             }
@@ -1939,7 +1939,7 @@ impl RunServices {
             .map_err(map_lease_conflict)?,
         );
         let grant = RunGrant { permit, admission, repository_path, owner };
-        self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch).await
+        Box::pin(self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch)).await
     }
 
     async fn dispatch_with_permit(
@@ -1974,9 +1974,8 @@ impl RunServices {
         } else {
             Vec::new()
         };
-        let prepared = match self
-            .lifecycle
-            .prepare(
+        let prepared = match Box::pin(
+            self.lifecycle.prepare(
                 run_id,
                 run.revision,
                 permit.as_ref(),
@@ -1995,8 +1994,9 @@ impl RunServices {
                         self.retained_outputs.lock().await.values().map(VecDeque::len).sum(),
                     )
                     .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?,
-            )
-            .await
+            ),
+        )
+        .await
         {
             Ok(prepared) => prepared,
             Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
@@ -2008,15 +2008,14 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        let started = self
-            .start_prepared(
-                prepared.clone(),
-                grant,
-                launch,
-                account_lease.as_ref().map(|guard| guard.lease()).transpose()?.cloned(),
-                lane_launch,
-            )
-            .await;
+        let started = Box::pin(self.start_prepared(
+            prepared.clone(),
+            grant,
+            launch,
+            account_lease.as_ref().map(|guard| guard.lease()).transpose()?.cloned(),
+            lane_launch,
+        ))
+        .await;
         match started {
             Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
@@ -2910,15 +2909,14 @@ impl RunServices {
         let prepared = if prepared.run.worktree_id.is_some() {
             prepared
         } else {
-            self.lifecycle
-                .create_worktree(
-                    run_id,
-                    prepared.run.revision,
-                    RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
-                    WorktreeId::generate()?,
-                    now_ms()?.max(prepared.run.updated_at_ms),
-                )
-                .await?
+            Box::pin(self.lifecycle.create_worktree(
+                run_id,
+                prepared.run.revision,
+                RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
+                WorktreeId::generate()?,
+                now_ms()?.max(prepared.run.updated_at_ms),
+            ))
+            .await?
         };
         let identity = AgentWorktreeIdentity {
             repository_id: prepared.run.repository_id.clone(),
@@ -2969,14 +2967,14 @@ impl RunServices {
         let guest_mcp = if prepared.run.required_isolation == IsolationClass::MicroVm
             || prepared.run.kind == RunKind::LocalTask
         {
-            self.guest_mcp_admission(
+            Box::pin(self.guest_mcp_admission(
                 GuestMcpRun { run_id, run_kind: prepared.run.kind },
                 repository_identity.as_str(),
                 &repository_path,
                 &identity.canonical_path,
                 permit.grant().record().fence().get(),
                 launch.limits.max_runtime,
-            )
+            ))
             .await?
         } else {
             None
@@ -3004,16 +3002,14 @@ impl RunServices {
             lane_launch,
             guest_mcp,
         };
-        let (record, handle) = self
-            .lifecycle
-            .start(
-                run_id,
-                prepared.run.revision,
-                &permit,
-                context,
-                now_ms()?.max(prepared.run.updated_at_ms),
-            )
-            .await?;
+        let (record, handle) = Box::pin(self.lifecycle.start(
+            run_id,
+            prepared.run.revision,
+            &permit,
+            context,
+            now_ms()?.max(prepared.run.updated_at_ms),
+        ))
+        .await?;
         Ok((record, handle, host_mcp))
     }
 
@@ -4090,20 +4086,22 @@ impl RunServices {
                 if Arc::strong_count(&services.queue_lifetime) == 1 {
                     break;
                 }
-                if let Err(error) = services.reconcile_terminal_recovery().await {
+                if let Err(error) = Box::pin(services.reconcile_terminal_recovery()).await {
                     eprintln!("agent run terminal recovery retry failed: {error}");
                 }
                 services.retry_pending_recovery_proofs().await;
-                if let Err(error) = services.retry_unsettled_microvm_recoveries().await {
+                if let Err(error) = Box::pin(services.retry_unsettled_microvm_recoveries()).await {
                     eprintln!("agent run microVM retirement retry failed: {error}");
                 }
-                if let Err(error) = services.retry_terminal_direct_recoveries().await {
+                if let Err(error) = Box::pin(services.retry_terminal_direct_recoveries()).await {
                     eprintln!("agent run direct retirement retry failed: {error}");
                 }
-                let interval = match services.drain_queue().await {
+                let interval = match Box::pin(services.drain_queue()).await {
                     Ok((queued, blocked)) => {
                         let recovery = if blocked {
-                            services.reconcile_inner(ReconcileScope::Blocked).await.map(|_| ())
+                            Box::pin(services.reconcile_inner(ReconcileScope::Blocked))
+                                .await
+                                .map(|_| ())
                         } else {
                             Ok(())
                         };
@@ -4134,7 +4132,7 @@ impl RunServices {
         if Arc::strong_count(&self.queue_lifetime) == 1 {
             return Ok((false, false));
         }
-        self.drain_queue_locked(None).await
+        Box::pin(self.drain_queue_locked(None)).await
     }
 
     async fn drain_queue_locked(&self, submitted_run: Option<AgentRunId>) -> Result<(bool, bool)> {
@@ -4222,7 +4220,9 @@ impl RunServices {
                 continue;
             }
             let run_id = record.run.run_id;
-            match self.try_dispatch_locked(record.run, launch, &in_flight_admissions).await {
+            match Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions))
+                .await
+            {
                 Ok(run) => pending |= run.state == RunState::Queued,
                 Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { owner, .. } }) => {
                     pending = true;

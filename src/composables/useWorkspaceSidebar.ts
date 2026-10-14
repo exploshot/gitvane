@@ -27,7 +27,7 @@ import { EXPLORER_COPY, EXPLORER_FETCH_DOWNLOAD_TAGS, EXPLORER_FETCH_PRUNE, EXPL
 import type { ExplorerSectionId } from '@/constants/explorer';
 import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView';
 import type { SubmoduleLoadState } from '@/composables/useSubmodules';
-import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules';
+import { SUBMODULE_COPY, SUBMODULE_PRESENCE_LABELS } from '@/constants/submodules';
 import { STASH_COPY } from '@/constants/stash';
 import { WORKTREE_COPY } from '@/constants/worktrees';
 import { AGENT_RUN_COPY } from '@/constants/agentRuns';
@@ -39,7 +39,6 @@ import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegrat
 import { useBranchIntegrationStore } from '@/stores/branchIntegration';
 import type { StashLoadState } from '@/stores/stash';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { useMessagesStore } from '@/stores/messages';
 import type { BranchRef, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings';
 import { diffFilePath } from '@/composables/useDiffStats';
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText';
@@ -156,9 +155,6 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
   useBackgroundStatusTask({ kind: 'component-progress', active: () => props.stashState === 'loading',
     repoPath: () => repoPath.value, subject: () => STASH_COPY.loading,
     failure: () => schedulerFailureMessage(props.stashError) })
-  useBackgroundStatusTask({ kind: 'component-progress', active: () => worktreeLoadState.value === 'loading' && !props.managingWorktrees,
-    repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
-    failure: () => schedulerFailureMessage(worktreeError.value) })
   const shell = useShellStore()
   const { agentRunOwners, openOwnerRun } = useSidebarWorktreeOwners(store, shell)
   const { accountId: prViewAccountId } = useRepositoryProviderAccount(() => repoPath.value)
@@ -290,36 +286,6 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
     subtreeState: () => props.subtreeState,
     subtreeError: () => props.subtreeError,
   })
-  const messageStore = useMessagesStore()
-  watch(comparisonError, failure => {
-    if (failure) messageStore.add({ key: `${repoPath.value}:${comparisonPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure })
-  })
-  const transientMessages = computed(() => [
-    ...messages.value.filter(entry => entry.tone === 'alert' || entry.tone === 'warning'),
-    ...(props.submoduleTruncation === null || props.submoduleTruncation === undefined ? [] : [{
-      key: 'explorer-submodules-truncated', tone: 'warning' as const,
-      text: SUBMODULE_TRUNCATION_LABELS[props.submoduleTruncation], detail: null, action: null,
-    }]),
-  ])
-  let seenMessages = new Set<string>()
-  watch(() => JSON.stringify(transientMessages.value.map(entry => [entry.key, entry.text, entry.detail, repoPath.value])), () => {
-    const current = new Set<string>()
-    for (const entry of transientMessages.value) {
-      const signature = JSON.stringify([repoPath.value, entry.key, entry.text, entry.detail])
-      current.add(signature)
-      if (seenMessages.has(signature) || repoPath.value === null) continue
-      messageStore.add({
-        key: `${repoPath.value}:${entry.detail ?? entry.text}`,
-        severity: entry.tone === 'warning' ? 'warning' : 'error',
-        source: EXPLORER_COPY.references,
-        text: entry.text,
-        ...(entry.detail === null ? {} : { detail: entry.detail }),
-        ...(entry.action === null ? {} : { action: { label: NOTE_ACTIONS[entry.action].label,
-          run: async () => { if (entry.action !== null) runNoteAction(entry.action) } } }),
-      })
-    }
-    seenMessages = current
-  }, { immediate: true, flush: 'sync' })
   const { scrollBody, scrollElement, visibleRows, range, totalHeightPx, overflowCue, sticky,
     treeItem, trackTreeFocus, rowIndent, onTreeScroll, toggleRow, toggleStickySection,
     navigateTree, filterInput, cancelScrollRestore, openSection } = useSidebarTreeNavigation({
@@ -403,8 +369,12 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
   async function openWorktreeInNewTab(path: string): Promise<void> {
     worktreeOpenFailure.value = null
     if (repoPath.value === null) return
-    const failure = await navigation.openWorktree(repoPath.value, path)
-    if (failure !== null) worktreeOpenFailure.value = failure.message
+    const repositoryPath = repoPath.value
+    const failure = await store.openWorktreeWithNavigation(repositoryPath, path,
+      () => navigation.openWorktree(repositoryPath, path))
+    if (failure !== null) {
+      worktreeOpenFailure.value = failure.message
+    }
   }
 
   async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {

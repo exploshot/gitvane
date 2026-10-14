@@ -20,8 +20,6 @@ export const HUNK_STEP = 1
 export const HUNK_LABEL_OFFSET = 1
 export const FIRST_LINE_NUMBER = 1
 export const EMPTY_COUNT = 0
-export const PROGRESS_MIN = 0
-export const PROGRESS_MAX = 100
 export const CONFLICT_WORD_TOKENS = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu
 export const CONFLICT_WORD_DIFF_TOKEN_BUDGET = 512
 export const CONFLICT_WORD_DIFF_DISTANCE_LIMIT = 64
@@ -56,6 +54,7 @@ export const CONFLICT_COPY = {
   binaryMerge: 'A binary conflict has no mergeable text. Choose a side instead.',
   submitFailed: 'Applying the resolutions failed. Your merged edits are kept.',
   loadFailed: 'The merge conflict request failed.',
+  retryLoad: 'Retry loading conflicts',
   merging: (theirs: string, ours: string) => `merging ${theirs} into ${ours}`,
   mergingInto: (ours: string) => `merging into ${ours}`,
   sideWithBranch: (side: string, branch: string) => `${side}: ${branch}`,
@@ -164,7 +163,6 @@ export const CONFLICT_RESULT_TONES = {
 export const CONFLICT_LAYOUT = {
   bar: 'h-gc-56',
   sidebar: 'w-gc-238',
-  progressTrack: 'h-gc-6 w-gc-120',
   paneHeader: 'h-gc-34',
   gutter: 'w-gc-30',
   provenanceGutter: 'w-gc-20',

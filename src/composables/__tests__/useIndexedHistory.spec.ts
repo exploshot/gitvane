@@ -30,8 +30,9 @@ it.each(['repository_not_in_session', 'index'])('publishes indexing failures by 
   const scope = effectScope()
   scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))
   await vi.advanceTimersByTimeAsync(350)
-  expect(useMessagesStore().items).toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
-  expect(useBackgroundTasksStore().failures).toHaveLength(code === 'repository_not_in_session' ? 0 : 1)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
   scope.stop()
 })
 

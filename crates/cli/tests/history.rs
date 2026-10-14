@@ -125,8 +125,12 @@ fn insights_size_text_marks_scoped_blob_retained_at_another_head_path() {
     let output = gv_in(&fixture.path, ["insights", "size", "--ref", "refs/custom/audit"]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("old.bin\\t"), "{text}");
-    assert!(text.contains("retained at HEAD under another path"), "{text}");
+    assert!(
+        text.lines().any(|line| {
+            line.contains("old.bin") && line.contains("retained at HEAD under another path")
+        }),
+        "{text}"
+    );
     assert!(text.contains("Estimated recoverable bytes for listed unique blobs: 0"), "{text}");
 }
 

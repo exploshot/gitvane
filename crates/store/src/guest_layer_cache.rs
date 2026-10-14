@@ -3,8 +3,8 @@ use rustix::fs::{
     openat, renameat_with, statat, unlinkat,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::microvm::read_bounded_sha256;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
@@ -864,22 +864,8 @@ fn verify_open_file(file: &mut File, expected: &str, bytes: u64) -> Result<()> {
     if bytes == 0 || !metadata.is_file() || metadata.len() != bytes {
         return Err(invalid());
     }
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-    let mut bounded = file.take(bytes.checked_add(1).ok_or_else(invalid)?);
-    let mut read = 0_u64;
-    loop {
-        let count = bounded.read(&mut buffer).map_err(|_| invalid())?;
-        if count == 0 {
-            break;
-        }
-        read = read.checked_add(count as u64).ok_or_else(invalid)?;
-        if read > bytes {
-            return Err(invalid());
-        }
-        hasher.update(&buffer[..count]);
-    }
-    if read != bytes || format!("{:x}", hasher.finalize()) != expected {
+    let actual = read_bounded_sha256(file, bytes, bytes).map_err(|_| invalid())?;
+    if actual.hex_digest() != expected {
         return Err(invalid());
     }
     Ok(())

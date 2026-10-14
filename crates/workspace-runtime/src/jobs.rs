@@ -1713,23 +1713,24 @@ async fn join_result<T: Clone + Send + 'static>(
         let notified = record.result_notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        let state = lock(&record.state)?;
-        if state.detached.contains(job) {
-            return Err(cancelled_error(job, JobCancellationReason::RequestedByUser));
-        }
-        if let Some(result) = &state.result {
-            return result
-                .downcast_ref::<Result<T, Error>>()
-                .ok_or_else(|| invalid("running job result type does not match query key"))?
-                .clone();
-        }
-        if state.finished {
-            if let Some(reason) = state.cancellation {
-                return Err(cancelled_error(&state.progress.job, reason));
+        {
+            let state = lock(&record.state)?;
+            if state.detached.contains(job) {
+                return Err(cancelled_error(job, JobCancellationReason::RequestedByUser));
             }
-            return Err(invalid("running job finished without a result"));
+            if let Some(result) = &state.result {
+                return result
+                    .downcast_ref::<Result<T, Error>>()
+                    .ok_or_else(|| invalid("running job result type does not match query key"))?
+                    .clone();
+            }
+            if state.finished {
+                if let Some(reason) = state.cancellation {
+                    return Err(cancelled_error(&state.progress.job, reason));
+                }
+                return Err(invalid("running job finished without a result"));
+            }
         }
-        drop(state);
         notified.await;
     }
 }

@@ -17,7 +17,7 @@ mod wire;
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository transport response does not match its operation";
 const PUBLICATION_MISSING_RESULT: &str = "repository transport publication returned no result";
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
     UpdateSubmodule { submodule_path: String },

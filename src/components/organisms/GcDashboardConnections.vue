@@ -121,18 +121,21 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
         <div class="dashboard-pr-list px-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac" role="region" :aria-label="copy.heading[group.bucket]" tabindex="0">
           <ul v-if="group.page && group.page.items.length">
             <li v-for="row in group.page.items" :key="JSON.stringify([row.connectionId, row.repositoryRemoteId, row.pullRequest.number])" class="dashboard-pr-item">
-              <GcListRow density="compact" data-ui="dashboard-pr.row" class="rounded-gc-6" :title="row.pullRequest.title" @click="inbox.openRow(row)">
-                <template #title><span class="dashboard-pr-title text-gc-13 font-semibold">{{ row.pullRequest.title }}</span></template>
-                <template #subtitle><span class="dashboard-pr-meta flex min-w-0 flex-wrap items-center gap-x-gc-8 gap-y-gc-2">
-                  <span class="min-w-0 break-words" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
-                  <span class="shrink-0 font-semibold">#{{ row.pullRequest.number }}</span>
-                  <span :class="accounts.length > 1 ? 'min-w-0 break-words' : 'sr-only'" :title="copy.account(accountLabel(row.connectionId))">{{ copy.account(accountLabel(row.connectionId)) }}</span>
-                  <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
-                </span><span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
-                  <GcStatusPill v-if="row.isDraft" tone="neutral" :label="copy.draft" />
-                  <GcStatusPill v-if="row.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]" />
-                </span></template>
-                <template #meta><GcIcon name="chevronRight" size="branch" class="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" /></template>
+              <GcListRow :full-title="row.pullRequest.title" density="compact" data-ui="dashboard-pr.row" class="rounded-gc-6" @click="inbox.openRow(row)">
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span class="dashboard-pr-title text-gc-13 font-semibold">{{ row.pullRequest.title }}</span>
+                  <span class="dashboard-pr-meta flex min-w-0 flex-wrap items-center gap-x-gc-8 gap-y-gc-2">
+                    <span class="min-w-0 break-words" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
+                    <span class="shrink-0 font-semibold">#{{ row.pullRequest.number }}</span>
+                    <span :class="accounts.length > 1 ? 'min-w-0 break-words' : 'sr-only'" :title="copy.account(accountLabel(row.connectionId))">{{ copy.account(accountLabel(row.connectionId)) }}</span>
+                    <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
+                  </span>
+                  <span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
+                    <GcStatusPill v-if="row.isDraft" tone="neutral" :label="copy.draft" />
+                    <GcStatusPill v-if="row.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]" />
+                  </span>
+                </span>
+                <GcIcon name="chevronRight" size="branch" class="shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
               </GcListRow>
             </li>
           </ul>

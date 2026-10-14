@@ -102,7 +102,7 @@ defineExpose({ show, close })
         <div v-if="hasResults" :id="listboxId" role="listbox" :aria-label="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" data-ui="global-search.listbox">
           <div v-for="section in sections" :key="section.id" role="group" :aria-label="section.label" data-ui="global-search.section" :data-section="section.id">
             <GcSectionHeader aria-hidden="true" variant="eyebrow" as="h3" :title="section.label" class="px-gc-4 py-gc-4" />
-            <GcListRow
+            <GcListRow :full-title="result.label"
               v-for="result in section.results" :id="optionId(indexOf(result.id))" :key="result.id" role="option" data-ui="global-search.result"
               as="div" density="compact" tabindex="-1" :selected="activeResult?.id === result.id" :disabled="result.disabled"
               :data-active="activeResult?.id === result.id" class="rounded-gc-6"

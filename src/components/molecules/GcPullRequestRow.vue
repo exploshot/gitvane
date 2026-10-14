@@ -12,9 +12,9 @@ defineEmits<{ open: [] }>()
 </script>
 
 <template>
-  <GcListRow data-ui="pr-inbox.row" density="compact" @click="$emit('open')">
+  <GcListRow :full-title="provider?.pullRequest.title ?? local?.title ?? ''" data-ui="pr-inbox.row" density="compact" @click="$emit('open')">
     <template #leading><span class="pr-number">{{ provider ? `#${provider.pullRequest.number}` : '' }}</span></template>
-    <template #title><span class="pr-title" :title="provider?.pullRequest.title ?? local?.title">{{ provider?.pullRequest.title ?? local?.title }}</span></template>
+    <template #title><span class="pr-title">{{ provider?.pullRequest.title ?? local?.title }}</span></template>
     <template #subtitle><span class="pr-meta">
         <template v-if="provider">
           <span data-ui="pr-inbox.repository">{{ provider.repositoryFullPath }}</span>
@@ -42,7 +42,7 @@ defineEmits<{ open: [] }>()
 
 <style scoped>
 .pr-number { width: var(--gc-size-44); flex: none; color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11_5); }
-.pr-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
+.pr-title { font-size: var(--gc-size-12); font-weight: 550; }
 .pr-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .pr-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-ci-failed { color: var(--gc-red); }

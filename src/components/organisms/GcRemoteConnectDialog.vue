@@ -260,7 +260,7 @@ defineExpose({ show, close })
               ref="hostListRoot" role="listbox" :aria-label="copy.hostsHeading" data-ui="remote-connect.host-list"
               class="flex max-h-gc-238 min-w-0 flex-col gap-gc-2 overflow-y-auto" @keydown="moveHostFocus"
             >
-              <GcListRow
+              <GcListRow :full-title="host.alias"
                 v-for="host in filteredHosts" :key="host.alias" role="option"
                 data-ui="remote-connect.host-option" :data-host-alias="host.alias"
                 density="compact" class="rounded-gc-6"

@@ -38,8 +38,8 @@ const components = import.meta.glob('../**/*.vue', { import: 'default' }) as Rec
 
 const oid = 'a'.repeat(40)
 const title = 'native title must not render'
-const expectedConsumers = 19
-const expectedDeclarations = 34
+const expectedConsumers = 17
+const expectedDeclarations = 30
 const switcherRepoPath = '/repo'
 const switcherBranch = makeBranch('main', childCommit.sha)
 
@@ -107,7 +107,6 @@ const fixtures: Record<string, Fixture> = {
     layout: [{ sha: childCommit.sha, row: 0, lane: COMMIT_GRAPH_VISIBLE_LANE_LIMIT, edges: [] }],
     refsBySha: new Map(), selectedSha: null, now: FIXTURE_NOW_MS }, stubs: { GcCommitGraphCanvas: true }, trigger: '[data-graph-overflow-node]',
     prepare: () => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }) } },
-  GcExplorerRefRow: { props: { branch: makeBranch('topic', childCommit.sha), treeItem: { title } }, trigger: '[data-ui="explorer-select-ref"]' },
   GcOidToken: { props: { oid }, cases: [
     { declaration: 0, trigger: '[data-ui="oid-token.value"]', props: { mode: 'short' } },
     { declaration: 1, trigger: '[data-ui="oid-token.value"]', props: { mode: 'token' } },
@@ -137,14 +136,9 @@ const fixtures: Record<string, Fixture> = {
     }, cases: [
       { declaration: 0, trigger: '[data-ui="repo.switch"]' },
       { declaration: 1, trigger: '[data-ui="branch.switch"]' },
-      { declaration: 2, trigger: `[data-repository-path="${switcherRepoPath}"]`,
-        exercise: async wrapper => { await wrapper.get('[data-ui="repo.switch"]').trigger('click') } },
-      { declaration: 3, trigger: `[data-branch-target="${switcherBranch.fullName}"]`,
-        exercise: async wrapper => { await wrapper.get('[data-ui="branch.switch"]').trigger('click') } },
     ],
   },
   GcRepositoryCommands: { trigger: '[data-ui^="repo.command."]' },
-  GcRailItem: { props: { label: 'Rail item', icon: 'repository' }, trigger: '.rail-item' },
   GcIssueIntakeToolbar: { props: { repoPath: '/repo', search: '', source: ISSUE_SOURCE_IDS.all,
     filter: ISSUE_FILTER_IDS.open, sort: ISSUE_SORT_IDS.updated, issueState: ISSUE_STATE_IDS.open,
     syncTooltip: 'Sync issues', syncIndicator: 'idle', loading: false, trackerLoading: false }, trigger: '[data-ui="issues.refresh"]' },

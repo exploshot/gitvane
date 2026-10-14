@@ -25,7 +25,7 @@ const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.
 </script>
 
 <template>
-  <GcListRow :density="compact ? 'compact' : 'comfortable'" :selected="selected" :data-execution="execution.id" @click="emit('select', execution.id)">
+  <GcListRow :full-title="execution.package.title" :density="compact ? 'compact' : 'comfortable'" :selected="selected" :data-execution="execution.id" @click="emit('select', execution.id)">
     <template #leading><GcStatusPill :tone="tone" :label="FLOW_COPY.executionStates[execution.state]" /></template>
     <template #title><span class="font-semibold">{{ execution.package.title }}</span></template>
     <template v-if="!compact" #subtitle>{{ nodeLabel }}</template>

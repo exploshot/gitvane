@@ -414,9 +414,9 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
         <GcEmptyState v-if="available.largest.length === 0" icon="clock" :line="copy.empty" />
         <ul v-else class="insights-largest-list">
           <li v-for="commit in visibleLargest" :key="commit.sha">
-            <GcListRow density="compact" @click="emit('openCommit', commit.sha)">
+            <GcListRow :full-title="commit.summary" density="compact" @click="emit('openCommit', commit.sha)">
               <template #leading><GcOidToken :oid="commit.sha" mode="short" /></template>
-              <template #title><span class="insights-commit-subject" :title="commit.summary">{{ commit.summary }}</span></template>
+              <template #title>{{ commit.summary }}</template>
               <template #subtitle>{{ commit.author }} · {{ relativeShort(commit.timestamp, Date.now()) }}</template>
               <template #meta><span class="insights-line-count text-green">+{{ number.format(commit.additions) }}</span><span class="insights-line-count text-red">−{{ number.format(commit.deletions) }}</span></template>
             </GcListRow>
@@ -483,7 +483,6 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
 .insights-punch-cell { display: block; margin: auto; padding: 0; border: 0; border-radius: 50%; background: var(--gc-green); }
 .insights-churn-legend { display: flex; gap: var(--gc-size-10); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .insights-largest-list { display: grid; gap: var(--gc-size-2); }
-.insights-commit-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insights-line-count { display: inline-block; min-width: var(--gc-size-90); text-align: right; font-variant-numeric: tabular-nums; }
 .insights-skeleton { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-size-14); }
 .insights-skeleton span { min-height: var(--gc-size-120); border-radius: var(--gc-size-8); background: var(--gc-elev2); }

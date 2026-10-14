@@ -10,7 +10,7 @@ const emit = defineEmits<{ select: [path: string] }>()
 </script>
 
 <template>
-  <GcListRow
+  <GcListRow :full-title="row.conflict.path"
     :data-path="row.conflict.path"
     :data-resolved="resolved"
     :selected="selected"
@@ -19,7 +19,7 @@ const emit = defineEmits<{ select: [path: string] }>()
     @click="emit('select', row.conflict.path)"
   >
     <template #leading><GcIcon :name="resolved ? 'check' : 'file'" size="status" :class="resolved ? 'text-green' : 'text-amber'" /></template>
-    <template #title><span :title="row.conflict.path" :class="resolved ? 'text-tx3 line-through' : 'text-tx'" class="font-mono text-gc-12">{{ row.conflict.path }}</span></template>
+    <template #title><span :class="resolved ? 'text-tx3 line-through' : 'text-tx'" class="font-mono text-gc-12">{{ row.conflict.path }}</span></template>
     <template #meta><GcStatusPill :tone="CONFLICT_CASE_TONES[row.kind]" :label="CONFLICT_COPY.hunkCount(row.conflict.hunks.length)" /></template>
   </GcListRow>
 </template>

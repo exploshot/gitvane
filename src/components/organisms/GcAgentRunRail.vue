@@ -88,7 +88,7 @@ defineEmits<{
                   <GcSectionHeader variant="eyebrow" as="h4" class="px-gc-4 pt-gc-12 pb-gc-6"
                     :title="group === 'failed' || group === 'blocked' ? '' : AGENT_RUN_COPY.groups[group]"
                     :count="matchingRuns.filter(run => agentRuns.groupedRuns[group].some(row => row.runId === run.runId)).length" />
-                  <GcListRow
+                  <GcListRow :full-title="runTitle(run)"
                     v-for="run in matchingRuns.filter(row => agentRuns.groupedRuns[group].some(item => item.runId === row.runId))"
                     :key="run.runId"
                     :selected="selectedRunId === run.runId"

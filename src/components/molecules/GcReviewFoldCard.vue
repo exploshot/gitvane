@@ -20,7 +20,7 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
 </script>
 
 <template>
-  <GcListRow
+  <GcListRow :full-title="REVIEW_CANVAS_CARD_COPY.folded(group.sectionCount)"
     density="compact"
     class="review-fold-card"
     :data-review-fold="group.id"

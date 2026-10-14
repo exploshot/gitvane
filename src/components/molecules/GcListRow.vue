@@ -5,6 +5,7 @@ import { LIST_ROW_BASE_CLASSES, LIST_ROW_DENSITIES, LIST_ROW_LAYOUTS, LIST_ROW_S
 defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(defineProps<{
+  fullTitle: string
   selected?: boolean
   density?: keyof typeof LIST_ROW_DENSITIES
   layout?: keyof typeof LIST_ROW_LAYOUTS
@@ -61,6 +62,7 @@ function onKeydown(event: KeyboardEvent): void {
     :is="as"
     ref="element"
     v-bind="attrs"
+    :title="fullTitle"
     :type="as === 'button' ? 'button' : undefined"
     :disabled="as === 'button' ? disabled : undefined"
     :aria-disabled="disabled || undefined"
@@ -76,10 +78,10 @@ function onKeydown(event: KeyboardEvent): void {
     <template v-else>
       <span v-if="$slots.leading" class="flex shrink-0 items-center gap-gc-4"><slot name="leading" /></span>
       <span class="flex min-w-0 flex-1 flex-col">
-        <span class="min-w-0 overflow-hidden"><slot name="title" /></span>
+        <span class="min-w-0 truncate"><slot name="title" /></span>
         <span v-if="$slots.subtitle" class="min-w-0 truncate text-gc-11 text-tx3"><slot name="subtitle" /></span>
       </span>
-      <span v-if="$slots.meta" class="flex shrink-0 items-center gap-gc-6 text-gc-11 text-tx3"><slot name="meta" /></span>
+      <span v-if="$slots.meta" class="flex min-w-0 max-w-full shrink items-center gap-gc-6 text-gc-11 text-tx3"><slot name="meta" /></span>
       <span v-if="$slots.actions" class="flex shrink-0 items-center gap-gc-6"><slot name="actions" /></span>
     </template>
   </component>

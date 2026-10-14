@@ -197,7 +197,7 @@ watch(() => props.selectedStackId, (id) => {
     <div ref="rail" class="review-stack-list" :class="{ 'review-stack-list--virtual': rows.length > REVIEW_STACK_WINDOW_THRESHOLD }"
       :style="rows.length > REVIEW_STACK_WINDOW_THRESHOLD ? { maxHeight: `min(${REVIEW_STACK_LIST_MAX_HEIGHT_PX}px, ${REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT})` } : undefined" @scroll="onScroll">
       <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-      <GcListRow
+      <GcListRow :full-title="row.stack ? `${row.stack.title}\n${row.stack.explanation}` : row.summary?.title ?? row.id"
         v-for="row in visibleRows"
         :key="row.id"
         class="review-stack-row"
@@ -208,23 +208,22 @@ watch(() => props.selectedStackId, (id) => {
         :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending || pageLoading[row.index] ? row.summary?.title ?? row.id : pageRecoveries[row.index] === 'reanalyze' || pageErrors[row.index] ? routeCopy.pageRetry : routeCopy.pageLoad"
         :aria-busy="row.stack === null && (row.pending || pageLoading[row.index])"
         :disabled="row.stack === null && (row.pending || pageRecoveries[row.index] === 'reanalyze')"
-        :title="row.stack ? `${row.stack.title}\n${row.stack.explanation}` : row.summary?.title ?? row.id"
         :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
         @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
       >
-        <template #leading><span class="review-stack-bar h-gc-32" aria-hidden="true" /></template>
-        <template #title><span class="review-stack-copy">
-          <span class="review-stack-title" :title="row.stack?.title ?? row.summary?.title ?? row.id">
+        <span class="review-stack-bar h-gc-32 shrink-0" aria-hidden="true" />
+        <span class="review-stack-copy flex-1">
+          <span class="review-stack-title">
             <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
           </span>
-          <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
+          <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation">{{ row.stack.explanation }}</span>
           <span v-if="row.stack === null && !row.pending && !pageLoading[row.index]" class="review-stack-counts" :title="routeCopy.pageLoad">{{ routeCopy.pageLoad }}</span>
           <span v-if="row.stack" class="review-stack-meta">
             <GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.priority]" :label="REVIEW_PRIORITY_LABELS[row.priority]" :data-review-priority="row.priority" />
             <GcCountBadge :title="copy.stackCounts(row.fileCount, row.changedLineCount)" :count="copy.stackCounts(row.fileCount, row.changedLineCount)" />
             <GcCountBadge data-review-progress :title="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" :count="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
           </span>
-        </span></template>
+        </span>
       </GcListRow>
       <div v-if="windowEnd < rows.length" :style="{ height: `${(rows.length - windowEnd) * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     </div>
@@ -233,8 +232,8 @@ watch(() => props.selectedStackId, (id) => {
       :style="currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD ? { maxHeight: `min(${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px, ${REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT})` } : undefined" @scroll="onFilesScroll">
       <GcSectionHeader variant="eyebrow" as="h3" :title="REVIEW_DETAIL_PANE_COPY.files" class="mb-gc-8" />
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-      <GcListRow v-for="row in visibleFiles" :key="row.file.id" density="compact" :data-review-file="row.file.id" :data-reviewed="row.read" :selected="row.file.id === selectedFileId" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
-        <template #title><span class="review-stack-file-copy"><span class="review-stack-file-path"><span v-if="row.hasDirectory" class="review-stack-file-directory">{{ row.directory }}</span><span v-if="row.hasDirectory" class="review-stack-file-separator">{{ REVIEW_STACK_PATH_SEPARATOR }}</span><strong class="review-stack-file-basename">{{ row.basename }}</strong></span><span class="review-stack-file-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span></span></template>
+      <GcListRow :full-title="row.file.path" v-for="row in visibleFiles" :key="row.file.id" density="compact" :data-review-file="row.file.id" :data-reviewed="row.read" :selected="row.file.id === selectedFileId" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" @click="emit('selectFile', row.file)">
+        <span class="review-stack-file-copy flex-1"><span class="review-stack-file-path"><span v-if="row.hasDirectory" class="review-stack-file-directory">{{ row.directory }}</span><span v-if="row.hasDirectory" class="review-stack-file-separator">{{ REVIEW_STACK_PATH_SEPARATOR }}</span><strong class="review-stack-file-basename">{{ row.basename }}</strong></span><span class="review-stack-file-meta"><GcStatusPill :tone="REVIEW_PRIORITY_TONES[row.file.reviewPriority]" :label="REVIEW_PRIORITY_LABELS[row.file.reviewPriority]" :data-review-priority="row.file.reviewPriority" /><GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[row.file.changeKind]" :data-review-kind="row.file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[row.file.changeKind]" /><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span></span>
       </GcListRow>
       <div v-if="fileWindowEnd < currentFiles.length" :style="{ height: `${(currentFiles.length - fileWindowEnd) * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     </section>

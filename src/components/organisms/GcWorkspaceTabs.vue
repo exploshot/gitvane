@@ -228,13 +228,12 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
     >
       <GcIcon name="moreHorizontal" size="branch" />
       <template #panel>
-        <GcListRow
+        <GcListRow :full-title="tabDisplayLabel(tab)"
           v-for="tab in tabs"
           :key="tab.id"
           role="menuitem"
           :data-tab-id="tab.id"
           :selected="isTabCurrent(tab.id)"
-          :title="tabDisplayLabel(tab)"
           density="compact" class="rounded-gc-4"
           @click="selectTab(tab.id)"
         >

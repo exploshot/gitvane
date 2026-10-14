@@ -22,7 +22,7 @@ const steps = computed(() => props.events.map((event, index) => {
 <template>
   <ol class="flow-step-list" data-ui="flow.simulation-steps">
     <li v-for="(step, index) in steps" :key="index">
-      <GcListRow :selected="currentStep === index" :aria-current="currentStep === index ? 'step' : undefined"
+      <GcListRow :full-title="step.label" :selected="currentStep === index" :aria-current="currentStep === index ? 'step' : undefined"
         :aria-label="`${FLOW_COPY.step} ${step.number}: ${step.label}`"
         :data-ui="currentStep === index ? 'flow.simulation-step' : undefined" @click="emit('select', index)">
         <template #leading><span class="flow-step-number" aria-hidden="true">{{ step.number }}</span></template>

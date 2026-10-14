@@ -34,8 +34,7 @@ describe('GcExplorerStashRow', () => {
     const message = 'Automatic stash before checkout with a long description\nand another line of detail'
     const wrapper = mountRow({ entry: stashEntry({ message }) })
     const messageElement = wrapper.get(hook('message')).element
-    expect(messageElement.classList).toContain('block')
-    expect(messageElement.classList).toContain('truncate')
+    expect(messageElement.parentElement?.classList).toContain('truncate')
     expect(messageElement.textContent).toBe(message)
     expect(wrapper.get(hook('select')).attributes('title')).toContain(message)
   })

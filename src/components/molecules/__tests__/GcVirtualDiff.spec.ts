@@ -60,6 +60,15 @@ function withoutVueScope(element: Element): string {
 }
 
 describe('GcVirtualDiff', () => {
+  it('lets an external diff pane own vertical scrolling', () => {
+    const { descriptor } = parseSfc(readFileSync(resolve('src/components/organisms/GcVirtualDiff.vue'), 'utf8'))
+    expect(descriptor.styles.length).toBeGreaterThan(0)
+    const styles = parseCss(descriptor.styles.map(style => style.content).join('\n'))
+    const declarations: string[] = []
+    styles.walkRules('.external', rule => rule.walkDecls('overflow-y', declaration => { declarations.push(declaration.value) }))
+    expect(declarations.length).toBeGreaterThan(0)
+    expect(declarations).toEqual(['hidden'])
+  })
   it('wraps split code within each side while keeping line numbers fixed', () => {
     const { descriptor } = parseSfc(readFileSync(resolve('src/components/organisms/GcVirtualDiff.vue'), 'utf8'))
     expect(descriptor.styles.length).toBeGreaterThan(0)

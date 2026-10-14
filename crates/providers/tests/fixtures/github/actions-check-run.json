@@ -1,0 +1,13 @@
+{
+  "id": 72021876181,
+  "name": "repo-guard advisory check",
+  "workflow_name": "Repo Guard",
+  "head_sha": "2a20ba5eda32d793be4a29ea1ca6744865969d92",
+  "status": "completed",
+  "conclusion": "success",
+  "html_url": "https://github.com/netkeep80/PersistMemoryManager/actions/runs/24632375728/job/72021876181",
+  "details_url": "https://github.com/netkeep80/PersistMemoryManager/actions/runs/24632375728/job/72021876181",
+  "started_at": "2026-04-19T15:19:24Z",
+  "completed_at": "2026-04-19T15:19:35Z",
+  "app": { "slug": "github-actions" }
+}

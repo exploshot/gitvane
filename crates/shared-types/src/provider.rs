@@ -338,10 +338,18 @@ pub struct ProviderCommentPage {
 pub struct ProviderCheck {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub workflow: Option<String>,
+    #[serde(default)]
+    pub job_id: Option<String>,
     pub status: String,
     pub conclusion: Option<String>,
     pub head_oid: String,
     pub web_url: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -349,6 +357,7 @@ pub struct ProviderCheck {
 pub struct ProviderCheckPage {
     pub items: Vec<ProviderCheck>,
     pub next_cursor: Option<String>,
+    pub diagnostics: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

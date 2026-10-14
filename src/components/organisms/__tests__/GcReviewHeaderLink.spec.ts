@@ -14,8 +14,8 @@ const detail: ProviderReviewDetail = {
   },
   files: { items: [], nextCursor: null },
   comments: { items: [], nextCursor: null },
-  checks: { items: [], nextCursor: null },
-  statuses: { items: [], nextCursor: null },
+  checks: { items: [], nextCursor: null, diagnostics: [] },
+  statuses: { items: [], nextCursor: null, diagnostics: [] },
   actions: [], diagnostics: [],
 }
 

@@ -437,6 +437,23 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('uses the file diff pane as the only vertical scroll owner', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/b.ts' } })
+    await wrapper.vm.$nextTick()
+    const hunks = wrapper.findAllComponents(GcDiffHunk)
+    expect(hunks.length).toBeGreaterThan(0)
+    const pane = wrapper.get('[data-ui="pr-diff-pane"]').element
+    for (const hunk of hunks) {
+      expect(hunk.props('bounded')).toBe(false)
+      expect(hunk.props('scrollContainer')).toBe(pane)
+      const viewport = hunk.get('.diff-viewport')
+      expect(viewport.classes()).toContain('external')
+      expect(viewport.classes()).not.toContain('bounded')
+      expect(viewport.attributes('style')).not.toContain('max-height')
+    }
+    wrapper.unmount()
+  })
+
   it('loads a missing provider patch from the linked repository diff', async () => {
     const localFile: DiffFile = {
       context: null,

@@ -419,6 +419,9 @@ pub enum Error {
     #[error("provider '{provider}' request failed: {detail}")]
     Provider { provider: String, detail: String },
 
+    #[error("the provider cannot serve this job log")]
+    ProviderJobLogUnavailable,
+
     #[error(
         "provider '{provider}': the token belongs to a different account than the linked connection"
     )]

@@ -11,7 +11,7 @@ const detail: ProviderReviewDetail = {
     author: 'reviewer', sourceBranch: 'topic', targetBranch: 'main', headOid: 'a'.repeat(40), baseOid: null,
     fromFork: false, webUrl: 'https://gitlab.com/group/project/-/merge_requests/1', updatedAt: '', changedFiles: null },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
-  checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
+  checks: { items: [], nextCursor: null, diagnostics: [] }, statuses: { items: [], nextCursor: null, diagnostics: [] }, actions: [], diagnostics: [],
 }
 describe('provider review permissions', () => {
   it('disables the submit action when the connected account has read-only capabilities', async () => {

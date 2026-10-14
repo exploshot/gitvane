@@ -1422,6 +1422,10 @@ fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> 
         _ => return Err(wire::rejected("pipeline status")),
     })
 }
+fn pipeline_name(id: impl std::fmt::Display) -> String {
+    format!("Pipeline {id}")
+}
+
 pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
     let head_oid = wire::commit_oid_field(value, "sha")?;
     if head_oid != expected_head {
@@ -1429,9 +1433,12 @@ pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
     }
     let (status, conclusion) = check_state(value)?;
     let id = wire::count(value, "id")?.to_string();
+    let name = pipeline_name(&id);
     Ok(CheckRun {
-        name: format!("Pipeline {id}"),
+        name: name.clone(),
         id,
+        workflow: Some(name),
+        job_id: None,
         status,
         conclusion,
         head_oid,
@@ -1462,9 +1469,17 @@ pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
         return Err(wire::rejected("job commit SHA"));
     }
     let (status, conclusion) = check_state(value)?;
+    let workflow = value
+        .get("pipeline")
+        .filter(|pipeline| !pipeline.is_null())
+        .map(|pipeline| wire::count(pipeline, "id").map(pipeline_name))
+        .transpose()?;
+    let id = wire::count(value, "id")?.to_string();
     Ok(CheckRun {
-        id: wire::count(value, "id")?.to_string(),
+        id: id.clone(),
         name: wire::text(value, "name")?,
+        workflow,
+        job_id: Some(id),
         status,
         conclusion,
         head_oid,
@@ -1483,6 +1498,8 @@ pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRu
     Ok(CheckRun {
         id: wire::count(value, "id")?.to_string(),
         name: wire::text(value, "name")?,
+        workflow: None,
+        job_id: None,
         status,
         conclusion,
         head_oid,

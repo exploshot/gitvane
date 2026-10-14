@@ -201,6 +201,8 @@ pub enum CheckConclusion {
 pub struct CheckRun {
     pub id: String,
     pub name: String,
+    pub workflow: Option<String>,
+    pub job_id: Option<String>,
     pub status: CheckStatus,
     pub conclusion: Option<CheckConclusion>,
     pub head_oid: String,

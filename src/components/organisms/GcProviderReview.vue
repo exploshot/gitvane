@@ -10,17 +10,19 @@ import { computed, nextTick, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
+import GcProviderCheckGroup from '@/components/molecules/GcProviderCheckGroup.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
+import { groupChecks } from '@/composables/providerChecks'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { bridgeReviewBusComment } from '@/api/agentBus'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { useMessagesStore } from '@/stores/messages'
 import { useShellStore } from '@/stores/shell'
-import { PROVIDER_COPY as copy, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
+import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
@@ -29,7 +31,7 @@ import type { PendingCommentSummary, SelectableVerdict } from '@/constants/revie
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import type { ReviewTabSection } from '@/stores/reviewTabs'
-import type { BusReviewBridge, ProviderCheck, ProviderKind, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
+import type { BusReviewBridge, ProviderKind, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind | null;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
@@ -49,9 +51,10 @@ const reviewSectionTabs = computed(() => [
 const drafts = useReviewDraftsStore()
 const reviews = useReviewTabsStore()
 const jobLog = computed(() => reviews.jobLogs[props.id] ?? null)
+const unavailableJobLogs = computed(() => reviews.records[props.id]?.unavailableJobLogs ?? {})
 useBackgroundStatusTask({ kind: 'component-progress', active: () => jobLog.value?.loading === true,
   repoPath: () => props.linkedRepositoryPath ?? null, subject: () => copy.jobLogLoading,
-  identityKey: () => props.id, failure: () => jobLog.value?.error ?? null })
+  identityKey: () => props.id })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => {
   const state = drafts.records[props.id]?.syncState
   return state === 'resolving' || state === 'saving'
@@ -182,6 +185,8 @@ function closeReviewComposer(): void {
 function stepFile(delta: number): void { diffViewer.value?.stepFile(delta) }
 defineExpose({ showSection, focusReview, stepFile, requestDiscardReview })
 const checks = computed(() => [...props.detail.checks.items, ...props.detail.statuses.items])
+const checkGroups = computed(() => groupChecks(props.detail.checks.items, props.detail.statuses.items))
+const ciTrendsOpen = ref(false)
 const ciRepository = computed(() => {
   const context = reviews.records[props.id]?.context
   return context === undefined ? null : {
@@ -189,10 +194,7 @@ const ciRepository = computed(() => {
     fullPath: context.fullPath, webUrl: '', canWrite: false,
   }
 })
-function canOpenJobLog(check: ProviderCheck, index: number): boolean {
-  return index < props.detail.checks.items.length && (check.conclusion !== null
-    || (PROVIDER_TERMINAL_CHECK_STATUSES as readonly string[]).includes(check.status))
-}
+function toggleCiTrends(event: Event): void { ciTrendsOpen.value = (event.target as HTMLDetailsElement).open }
 const approvalWithoutComment = computed(() => props.kind === 'gitLab' && props.action === 'approve')
 const canSubmit = computed(() => !props.busy && !props.submitting && props.detail.request.state === 'open'
   && props.detail.actions.includes(props.action)
@@ -263,21 +265,15 @@ function updateAction(event: Event): void {
       <GcEmptyState v-if="!detail.comments.items.length" icon="messageSquare" :line="copy.noComments" class="review-empty" />
     </div>
     <div v-else class="review-checks">
-      <GcCiInsights :repository="ciRepository" :number="detail.request.number" :repo-path="linkedRepositoryPath ?? null" />
-      <article v-for="(check, index) in checks" :key="`${check.id}:${index}`">
-        <strong>{{ check.name }}</strong><span>{{ check.conclusion ?? check.status }}</span>
-        <span v-if="check.headOid !== detail.request.headOid">{{ copy.outdated }}</span>
-        <GcButton v-if="canOpenJobLog(check, index)"
-          size="row" :disabled="jobLog?.loading === true" data-ui="provider-check.open-log" @click="reviews.openJobLog(id, check.id)">{{ copy.openJobLog }}</GcButton>
-        <a v-if="check.webUrl" :href="check.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
-      </article>
-      <section v-if="jobLog !== null" class="review-job-log" data-ui="provider-check.log">
-        <GcButton size="row" @click="reviews.closeJobLog(id)">{{ copy.closeJobLog }}</GcButton>
-        <pre v-if="jobLog.log" data-ui="provider-check.log-text">{{ jobLog.log.lines.map(line => line.text).join('\n') }}</pre>
-      </section>
+      <GcProviderCheckGroup v-for="group in checkGroups" :key="group.name" :group="group" :head-oid="detail.request.headOid" :log="jobLog" :unavailable-job-logs="unavailableJobLogs"
+        @open-log="(checkId, jobId) => reviews.openJobLog(id, checkId, jobId)" @close-log="reviews.closeJobLog(id)" />
       <GcButton v-if="detail.checks.nextCursor" :disabled="busy" @click="emit('more', 'checks')">{{ copy.more }} · {{ copy.checks }}</GcButton>
       <GcButton v-if="detail.statuses.nextCursor" :disabled="busy" @click="emit('more', 'statuses')">{{ copy.more }}</GcButton>
       <GcEmptyState v-if="!checks.length" icon="check" :line="copy.noChecks" class="review-empty" />
+      <details class="review-ci-trends" data-ui="review.ci-trends" @toggle="toggleCiTrends">
+        <summary>{{ copy.ciTrends }}</summary>
+        <GcCiInsights v-if="ciTrendsOpen" :repository="ciRepository" :number="detail.request.number" :repo-path="linkedRepositoryPath ?? null" />
+      </details>
     </div>
     <form v-if="!hasDraftRecord && reviewComposerOpen" ref="reviewForm" class="review-submit" @submit.prevent="emit('submit')">
       <GcSectionHeader variant="panel" as="h3" :title="copy.review" />
@@ -302,13 +298,10 @@ function updateAction(event: Event): void {
 .review-empty { padding: var(--gc-size-28); color: var(--gc-tx3); font-size: var(--gc-size-13); }
 .review-comments, .review-checks { display: grid; min-height: 0; flex: 1; align-content: start; gap: var(--gc-size-12); overflow: auto; padding: var(--gc-size-20) var(--gc-size-24); }
 .review-comments article { padding: var(--gc-size-14); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); }
-.review-comments header, .review-checks article { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-12); font-size: var(--gc-size-12); }
+.review-comments header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-12); font-size: var(--gc-size-12); }
 .review-comments header span, .review-comments code { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .review-comments p { margin-top: var(--gc-size-10); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--gc-size-13); }
-.review-checks article { padding-block: var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.review-job-log { min-width: 0; max-height: 24rem; overflow: auto; }
-.review-job-log pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.review-checks a { margin-left: auto; }
+.review-ci-trends summary { cursor: pointer; color: var(--gc-tx2); font-size: var(--gc-size-12); }
 .review-submit { padding: var(--gc-size-20) var(--gc-size-24); border-top: var(--gc-size-1) solid var(--gc-bd); display: grid; gap: var(--gc-size-12); }
 label { display: grid; gap: var(--gc-size-7); font-size: var(--gc-size-12); }
 textarea, select { background: var(--gc-panel); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-10); color: var(--gc-tx); }

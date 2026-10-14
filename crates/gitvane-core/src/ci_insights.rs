@@ -274,7 +274,11 @@ async fn github_attempts(
     let mut cursor = PageCursor::First;
     let mut complete = false;
     for _ in 0..MAX_CHECK_PAGES {
-        let page = adapter.check_run_attempts(&source, &request.head_oid, cursor).await?;
+        let response = adapter.check_run_attempts(&source, &request.head_oid, cursor).await?;
+        if let Some(error) = response.errors.into_iter().next() {
+            return Err(CiInsightReadFailure::Error(error));
+        }
+        let page = response.page;
         let next = page.cursor();
         if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
             return Err(CiInsightReadFailure::Unavailable(

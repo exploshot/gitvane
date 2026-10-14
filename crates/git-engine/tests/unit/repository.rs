@@ -1350,7 +1350,7 @@ fn core_symlinks_configuration_is_shared_across_operations() {
 
     config.remove(CORE_SYMLINKS_KEY).expect("remove symlink setting");
     let local_config =
-        git2::Config::open(repository.path().join("config")).expect("local repository config");
+        git2::Config::open(&repository.path().join("config")).expect("local repository config");
     assert!(matches!(
         local_config.get_entry(CORE_SYMLINKS_KEY),
         Err(error) if error.code() == git2::ErrorCode::NotFound

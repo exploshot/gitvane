@@ -36,7 +36,7 @@ fn shared_reader_retains_exact_limit_and_reaches_eof() {
     let mut reader = ChunkedReader::new(b"abcdef", false);
 
     let (output, exceeded) =
-        crate::git_environment::read_capped_output(&mut reader, EXACT_OUTPUT_LIMIT).unwrap();
+        crate::capped_output::read_capped_output(&mut reader, EXACT_OUTPUT_LIMIT).unwrap();
 
     assert_eq!(output, b"abcdef");
     assert!(!exceeded);
@@ -48,7 +48,7 @@ fn shared_reader_detects_late_excess_and_drains_to_eof() {
     let mut reader = ChunkedReader::new(b"abcdef", false);
 
     let (output, exceeded) =
-        crate::git_environment::read_capped_output(&mut reader, LATE_EXCESS_OUTPUT_LIMIT).unwrap();
+        crate::capped_output::read_capped_output(&mut reader, LATE_EXCESS_OUTPUT_LIMIT).unwrap();
 
     assert_eq!(output, b"abcd");
     assert!(exceeded);
@@ -59,9 +59,8 @@ fn shared_reader_detects_late_excess_and_drains_to_eof() {
 fn shared_reader_preserves_io_errors_after_draining_available_bytes() {
     let mut reader = ChunkedReader::new(b"abc", true);
 
-    let error =
-        crate::git_environment::read_capped_output(&mut reader, READER_FAILURE_OUTPUT_LIMIT)
-            .unwrap_err();
+    let error = crate::capped_output::read_capped_output(&mut reader, READER_FAILURE_OUTPUT_LIMIT)
+        .unwrap_err();
 
     assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     assert_eq!(reader.position, reader.bytes.len());

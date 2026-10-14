@@ -49,6 +49,8 @@ mod branches_batch;
 mod branches_tag_targets;
 #[path = "../canonical_oid_validation.rs"]
 mod canonical_oid_validation;
+#[path = "../../src/capped_output.rs"]
+mod capped_output;
 #[path = "../change_token.rs"]
 mod change_token;
 #[path = "../changelog.rs"]
@@ -132,8 +134,6 @@ mod first_parent_history;
 #[allow(dead_code)]
 #[path = "../../src/git_directory_case.rs"]
 mod git_directory_case;
-#[path = "../../src/git_environment.rs"]
-mod git_environment;
 #[path = "../git_subprocess_binding.rs"]
 mod git_subprocess_binding;
 #[path = "../gitmodules_safe_write.rs"]

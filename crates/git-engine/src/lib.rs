@@ -22,6 +22,7 @@ mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
 mod conflicts;
 mod consequences;
+mod capped_output;
 mod credentials;
 mod diff;
 mod diff_context;

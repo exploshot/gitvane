@@ -9,7 +9,6 @@ export type NotLinkedReason =
 export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
   heading: 'Pull requests',
   loading: 'Resolving this repository with a provider...',
-  loadingRows: [1, 2, 3],
   notLinkedHeading: 'Not linked to a pull request provider',
   notLinkedReason: {
     unavailable: 'This repository is unavailable. Reopen it to see its pull requests.',

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use diesel::dsl::{case_when, count, count_star, max, min};
 use diesel::prelude::*;
+use diesel::sql_types::BigInt;
 use serde::Deserialize;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountId;
@@ -365,19 +366,19 @@ impl SqlStore {
                         .select((
                             model_pool_bindings::account_id,
                             count_star(),
-                            count(case_when(
+                            count(case_when::<_, _, BigInt>(
                                 model_pool_bindings::limit_kind.eq(RATE_LIMIT_KIND),
                                 1_i64,
                             )),
-                            count(case_when(
+                            count(case_when::<_, _, BigInt>(
                                 model_pool_bindings::limit_kind.eq(SPEND_CAP_LIMIT_KIND),
                                 1_i64,
                             )),
-                            count(case_when(
+                            count(case_when::<_, _, BigInt>(
                                 model_pool_bindings::limit_kind.eq(QUOTA_LIMIT_KIND),
                                 1_i64,
                             )),
-                            count(case_when(
+                            count(case_when::<_, _, BigInt>(
                                 model_pool_bindings::limit_kind.eq(UNKNOWN_LIMIT_KIND),
                                 1_i64,
                             )),

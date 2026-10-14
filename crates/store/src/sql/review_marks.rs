@@ -107,26 +107,29 @@ fn record_head(connection: &mut SqliteConnection, scope: &ReviewAnalysisScope) -
     if owner != EXPECTED_SCOPE_OWNER_ROWS {
         return Err(Error::Validation { reason: INVALID_SCOPE.to_owned() });
     }
-    diesel::insert_into(review_mark_head::table)
-        .values(NewHead {
-            provider_account_id: &scope.provider_account_id,
-            provider_repository_id: &scope.provider_repository_id,
-            pull_request_id: &scope.pull_request_id,
-            current_head_oid: &scope.head_oid,
-        })
-        .on_conflict((
-            review_mark_head::provider_account_id,
-            review_mark_head::provider_repository_id,
-            review_mark_head::pull_request_id,
-        ))
-        .do_update()
-        .set((
-            review_mark_head::previous_head_oid.eq(review_mark_head::current_head_oid.nullable()),
-            review_mark_head::current_head_oid.eq(excluded(review_mark_head::current_head_oid)),
-        ))
-        .filter(review_mark_head::current_head_oid.ne(excluded(review_mark_head::current_head_oid)))
-        .execute(connection)
-        .map_err(sql_err(PRUNE_OPERATION, HEAD_TABLE))?;
+    diesel::query_dsl::methods::FilterDsl::filter(
+        diesel::insert_into(review_mark_head::table)
+            .values(NewHead {
+                provider_account_id: &scope.provider_account_id,
+                provider_repository_id: &scope.provider_repository_id,
+                pull_request_id: &scope.pull_request_id,
+                current_head_oid: &scope.head_oid,
+            })
+            .on_conflict((
+                review_mark_head::provider_account_id,
+                review_mark_head::provider_repository_id,
+                review_mark_head::pull_request_id,
+            ))
+            .do_update()
+            .set((
+                review_mark_head::previous_head_oid
+                    .eq(review_mark_head::current_head_oid.nullable()),
+                review_mark_head::current_head_oid.eq(excluded(review_mark_head::current_head_oid)),
+            )),
+        review_mark_head::current_head_oid.ne(excluded(review_mark_head::current_head_oid)),
+    )
+    .execute(connection)
+    .map_err(sql_err(PRUNE_OPERATION, HEAD_TABLE))?;
     Ok(())
 }
 

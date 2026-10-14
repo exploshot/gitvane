@@ -580,7 +580,7 @@ pub(crate) fn read_bus_delivery(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_messages::id)
+                    .eq(bus_messages::id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
@@ -654,7 +654,7 @@ pub(crate) fn sent_bus_message(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_messages::id)
+                    .eq(bus_messages::id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
@@ -720,7 +720,7 @@ pub(crate) fn gui_conversation_page(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_messages::id)
+                    .eq(bus_messages::id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
@@ -760,7 +760,7 @@ pub(crate) fn gui_recent_conversation_page(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_messages::id)
+                    .eq(bus_messages::id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
@@ -860,7 +860,7 @@ pub(crate) fn bus_delivery_body_bytes(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_messages::id)
+                    .eq(bus_messages::id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
@@ -892,25 +892,27 @@ pub(crate) fn bind_run_principal(
             .optional()
             .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?
             .ok_or(Error::AgentBus { reason: AgentBusRejection::GrantDenied })?;
-        let changed = diesel::insert_into(bus_principals::table)
-            .values((
-                bus_principals::id.eq(run_id),
-                bus_principals::kind.eq(AGENT_RUN_KIND),
-                bus_principals::run_id.eq(Some(run_id)),
-                bus_principals::owner_instance.eq(Some(&row.owner_instance_id)),
-                bus_principals::owner_fence.eq(fence),
-                bus_principals::created_at_ms.eq(row.created_at_ms),
-            ))
-            .on_conflict(bus_principals::id)
-            .do_update()
-            .set((
-                bus_principals::owner_instance.eq(Some(&row.owner_instance_id)),
-                bus_principals::owner_fence.eq(fence),
-                bus_principals::retired_at_ms.eq::<Option<i64>>(None),
-            ))
-            .filter(bus_principals::kind.eq(AGENT_RUN_KIND).and(bus_principals::run_id.eq(run_id)))
-            .execute(connection)
-            .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?;
+        let changed = diesel::query_dsl::methods::FilterDsl::filter(
+            diesel::insert_into(bus_principals::table)
+                .values((
+                    bus_principals::id.eq(run_id),
+                    bus_principals::kind.eq(AGENT_RUN_KIND),
+                    bus_principals::run_id.eq(Some(run_id)),
+                    bus_principals::owner_instance.eq(Some(&row.owner_instance_id)),
+                    bus_principals::owner_fence.eq(fence),
+                    bus_principals::created_at_ms.eq(row.created_at_ms),
+                ))
+                .on_conflict(bus_principals::id)
+                .do_update()
+                .set((
+                    bus_principals::owner_instance.eq(Some(&row.owner_instance_id)),
+                    bus_principals::owner_fence.eq(fence),
+                    bus_principals::retired_at_ms.eq::<Option<i64>>(None),
+                )),
+            bus_principals::kind.eq(AGENT_RUN_KIND).and(bus_principals::run_id.eq(run_id)),
+        )
+        .execute(connection)
+        .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?;
         if changed != BOUND_RUN_ROWS {
             return Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied });
         }
@@ -1168,39 +1170,83 @@ pub(crate) fn run_bus_page(
     limit: u32,
 ) -> Result<Vec<StoredBusPageRow>> {
     let fence = i64::try_from(fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
-    let page_sequences = bus_deliveries::table
-        .inner_join(bus_messages::table.on(bus_messages::id.eq(bus_deliveries::message_id)))
-        .inner_join(bus_principals::table.on(bus_principals::id.eq(bus_deliveries::recipient_id)))
-        .inner_join(agent_runs::table.on(agent_runs::run_id.nullable().eq(bus_principals::run_id)))
+    let (page_deliveries, page_messages, page_principals, page_runs) = diesel::alias!(
+        bus_deliveries as page_deliveries,
+        bus_messages as page_messages,
+        bus_principals as page_principals,
+        agent_runs as page_runs
+    );
+    let page_sequences = page_deliveries
+        .inner_join(
+            page_messages.on(page_messages
+                .field(bus_messages::id)
+                .eq(page_deliveries.field(bus_deliveries::message_id))),
+        )
+        .inner_join(
+            page_principals.on(page_principals
+                .field(bus_principals::id)
+                .eq(page_deliveries.field(bus_deliveries::recipient_id))),
+        )
+        .inner_join(
+            page_runs.on(page_runs
+                .field(agent_runs::run_id)
+                .nullable()
+                .eq(page_principals.field(bus_principals::run_id))),
+        )
         .filter(
-            agent_runs::run_id
+            page_runs
+                .field(agent_runs::run_id)
                 .eq(run_id)
-                .and(agent_runs::state.eq(RUN_RUNNING))
-                .and(agent_runs::owner_instance_id.eq(owner_instance))
-                .and(agent_runs::lease_fence.eq(Some(fence)))
-                .and(bus_principals::owner_instance.eq(agent_runs::owner_instance_id))
-                .and(bus_principals::owner_fence.nullable().eq(agent_runs::lease_fence))
-                .and(bus_principals::retired_at_ms.is_null())
+                .and(page_runs.field(agent_runs::state).eq(RUN_RUNNING))
+                .and(page_runs.field(agent_runs::owner_instance_id).eq(owner_instance))
+                .and(page_runs.field(agent_runs::lease_fence).eq(Some(fence)))
                 .and(
-                    bus_principals::kind
+                    page_principals
+                        .field(bus_principals::owner_instance)
+                        .eq(page_runs.field(agent_runs::owner_instance_id)),
+                )
+                .and(
+                    page_principals
+                        .field(bus_principals::owner_fence)
+                        .nullable()
+                        .eq(page_runs.field(agent_runs::lease_fence)),
+                )
+                .and(page_principals.field(bus_principals::retired_at_ms).is_null())
+                .and(
+                    page_principals
+                        .field(bus_principals::kind)
                         .eq(AGENT_RUN_KIND)
-                        .and(bus_principals::id.eq(agent_runs::run_id))
-                        .or(bus_principals::kind
+                        .and(
+                            page_principals
+                                .field(bus_principals::id)
+                                .eq(page_runs.field(agent_runs::run_id)),
+                        )
+                        .or(page_principals
+                            .field(bus_principals::kind)
                             .eq(AGENT_SESSION_KIND)
-                            .and(bus_principals::session_id.eq(agent_runs::resume_session_id))),
+                            .and(
+                                page_principals
+                                    .field(bus_principals::session_id)
+                                    .eq(page_runs.field(agent_runs::resume_session_id)),
+                            )),
                 ),
         )
-        .filter(bus_messages::seq.gt(after_seq).and(bus_deliveries::state.ne(STATE_HELD)))
+        .filter(
+            page_messages
+                .field(bus_messages::seq)
+                .gt(after_seq)
+                .and(page_deliveries.field(bus_deliveries::state).ne(STATE_HELD)),
+        )
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_messages::id)
+                    .eq(page_messages.field(bus_messages::id).nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
-        .select(bus_messages::seq)
+        .select(page_messages.field(bus_messages::seq))
         .distinct()
-        .order(bus_messages::seq.asc())
+        .order(page_messages.field(bus_messages::seq).asc())
         .limit(i64::from(limit));
     let rows = bus_deliveries::table
         .inner_join(bus_messages::table.on(bus_messages::id.eq(bus_deliveries::message_id)))
@@ -1228,7 +1274,7 @@ pub(crate) fn run_bus_page(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_messages::id)
+                    .eq(bus_messages::id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
@@ -1283,7 +1329,7 @@ pub(crate) fn run_inbox_delivery_recipient(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_deliveries::message_id)
+                    .eq(bus_deliveries::message_id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
@@ -1535,7 +1581,7 @@ pub(crate) fn claim_bus_delivery(
             .filter(diesel::dsl::not(diesel::dsl::exists(
                 bus_retention_cursor::table.filter(
                     bus_retention_cursor::receipt_message_id
-                        .eq(bus_messages::id)
+                        .eq(bus_messages::id.nullable())
                         .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
                 ),
             )))
@@ -2039,7 +2085,7 @@ pub(crate) fn pending_bus_delivery_sequences(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_deliveries::message_id)
+                    .eq(bus_deliveries::message_id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))
@@ -2121,7 +2167,7 @@ fn load_bus_page(
         .filter(diesel::dsl::not(diesel::dsl::exists(
             bus_retention_cursor::table.filter(
                 bus_retention_cursor::receipt_message_id
-                    .eq(bus_messages::id)
+                    .eq(bus_messages::id.nullable())
                     .and(bus_retention_cursor::receipt_phase.eq(RETENTION_DELETE_PHASE)),
             ),
         )))

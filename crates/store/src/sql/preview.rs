@@ -906,7 +906,7 @@ impl SqlStore {
                 )
                 .filter(preview_sessions::repository_identity.eq(repository_identity))
                 .order((
-                    case_when(
+                    case_when::<_, _, diesel::sql_types::Integer>(
                         preview_sessions::phase.eq_any([RUNNING_PHASE, READY_PHASE]),
                         BOOLEAN_FALSE,
                     )

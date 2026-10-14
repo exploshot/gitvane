@@ -1,4 +1,5 @@
 use diesel::dsl::case_when;
+use diesel::expression::IntoSql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Integer, Text};
 use diesel::upsert::excluded;
@@ -189,7 +190,7 @@ pub(crate) fn list(
             .select((
                 case_when(
                     length(hex(row::record_key)).gt(key_hex_digits),
-                    OVERSIZED_KEY_PLACEHOLDER,
+                    OVERSIZED_KEY_PLACEHOLDER.into_sql::<Text>(),
                 )
                 .otherwise(row::record_key),
                 length(hex(row::record_key)).gt(key_hex_digits),
@@ -227,7 +228,7 @@ pub(crate) fn list_prefix(
             .select((
                 case_when(
                     length(hex(row::record_key)).gt(key_hex_digits),
-                    OVERSIZED_KEY_PLACEHOLDER,
+                    OVERSIZED_KEY_PLACEHOLDER.into_sql::<Text>(),
                 )
                 .otherwise(row::record_key),
                 length(hex(row::record_key)).gt(key_hex_digits),
@@ -396,7 +397,7 @@ pub(crate) fn security_list(
             .select((
                 case_when(
                     length(hex(row::record_key)).gt(key_hex_digits),
-                    OVERSIZED_KEY_PLACEHOLDER,
+                    OVERSIZED_KEY_PLACEHOLDER.into_sql::<Text>(),
                 )
                 .otherwise(row::record_key),
                 length(hex(row::record_key)).gt(key_hex_digits),

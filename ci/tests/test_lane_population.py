@@ -531,7 +531,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("'--locked', '-p', name", artifact.group(1))
         self.assertNotIn("'--profile'", artifact.group(1))
         cargo = (ROOT / 'Cargo.toml').read_text()
-        self.assertRegex(cargo, r'\[profile\.test\.package\."\*"\]\nopt-level = 1\n')
+        self.assertRegex(cargo, r'\[profile\.test\.package\."\*"\]\nopt-level = 2\n')
         self.assertNotIn('[profile.release-test]', cargo)
         self.assertIn('lto = true', cargo.split('[profile.release]')[1].split('[')[0])
         self.assertIn("const LANE_POPULATION_PLATFORM = 'platform'", self.text)

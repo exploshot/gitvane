@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { UI_LOCALE } from '@/constants/locale'
 
 export type BackgroundTaskKind =
@@ -9,6 +10,7 @@ export type BackgroundTaskKind =
   | 'workspace-restore' | 'component-progress'
   | 'repository-load' | 'repository-status'
   | 'history-search' | 'worktree-prune'
+  | 'history-purge'
   | 'clone'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
@@ -21,7 +23,6 @@ export const BACKGROUND_TASK_TERMINAL_LIMIT = 5
 export const BACKGROUND_TASK_PERCENT = 100
 
 const SECONDS_PER_MINUTE = 60
-const MILLISECONDS_PER_SECOND = 1_000
 const SECOND_DIGITS = 2
 const QUEUED_LABEL = 'Queued'
 
@@ -35,6 +36,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'indexing': return 'Indexing history'
     case 'history-search': return 'Searching code history'
     case 'worktree-prune': return 'Pruning stale worktrees'
+    case 'history-purge': return 'Purging history'
     case 'clone': return subject === null ? 'Cloning repository' : `Cloning ${subject}`
     case 'localPullRequests': return 'Loading local pull requests'
     case 'pr-sync': return subject === null ? 'Syncing pull requests' : `Syncing pull requests for ${subject}`

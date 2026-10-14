@@ -6,6 +6,8 @@ import { toRaw } from 'vue'
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
@@ -286,6 +288,49 @@ describe('NGG-80 staging', () => {
     resolve({ status: 'ok', data: null })
     expect(await pending).toBe(true)
   })
+
+  it('publishes a busy staging preflight once from the store', async () => {
+    const store = readyStore()
+    store.stagingPending[stagingKey('file', 'after.ts')] = true
+
+    expect(await store.mutateFile('after.ts', 'stage')).toBe(false)
+
+    expect(commands.stageFile).not.toHaveBeenCalled()
+    expect(store.stagingError).toEqual({ code: 'validation', message: STAGING_COPY.busy })
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe('validation')
+  })
+
+  it('publishes an invalid file staging preflight once from the store', async () => {
+    const store = readyStore()
+
+    expect(await store.mutateFile('absent.ts', 'stage')).toBe(false)
+
+    expect(commands.stageFile).not.toHaveBeenCalled()
+    expect(store.stagingError).toEqual({ code: 'validation', message: STAGING_COPY.invalid })
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe('validation')
+  })
+
+  it.each(['hunk', 'ignore', 'discard'] as const)(
+    'publishes an invalid %s preflight once from the store', async action => {
+      const store = readyStore()
+
+      if (action === 'hunk') await store.mutateHunk('absent-selection', 'stage')
+      else if (action === 'ignore') await store.ignoreFile('absent.ts')
+      else store.requestDiscard('absent-selection')
+
+      expect(store.stagingError).toEqual({ code: 'validation', message: STAGING_COPY.invalid })
+      expect(useBackgroundTasksStore().failures).toHaveLength(1)
+      expect(useMessagesStore().items).toHaveLength(1)
+      expect(useMessagesStore().items[0]?.count).toBe(1)
+      expect(useMessagesStore().items[0]?.failure?.code).toBe('validation')
+    },
+  )
 
   it('does not roll optimistic status back onto a repository that changed under the mutation', async () => {
     let resolve!: (value: unknown) => void

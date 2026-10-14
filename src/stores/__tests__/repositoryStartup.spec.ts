@@ -12,8 +12,10 @@ import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
-import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
+import { REPOSITORY_COPY } from '@/constants/copy'
+import { REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { commands as observedCommands } from '@/api/ipcCommands'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn(), issueJobSequence: vi.fn(), cancelJob: vi.fn(), getJobProgress: vi.fn() }))
@@ -27,6 +29,7 @@ const CHANGE_TOKEN = childCommit.sha
 let jobSequence = 0
 
 beforeEach(() => {
+  vi.resetAllMocks()
   jobSequence = 0
   commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
@@ -44,30 +47,77 @@ it('has startup IPC coverage', () => {
   expect(new Set(startupCommands).size).toBeGreaterThan(0)
 })
 
-it('retries scheduler capacity without a toast or background failure', async () => {
+it('reports scheduler capacity once through the status task', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const store = useRepositoryStore()
   store.registerTab(TEST_TAB_ID)
   const saturated = { code: 'scheduler_saturated', message: 'scheduler saturated: 32 queued jobs at capacity 32' }
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
-  commands.getCommitGraph.mockResolvedValue({ status: 'error', error: saturated })
-  commands.listBranches.mockResolvedValue({ status: 'error', error: saturated })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: saturated })
-  commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'error', error: saturated })
   const graph = mount(GcCommitGraphView, { global: { plugins: [pinia] } })
 
   await store.loadRepository('/repo')
-  await useBranchIntegrationStore().recover('/repo')
   await flushPromises()
 
   const tasks = useBackgroundTasksStore()
-  expect(useToastStore().items.some(toast => toast.message.includes('scheduler'))).toBe(false)
+  expect(useToastStore().items.some(toast => toast.message.includes('scheduler'))).toBe(true)
   expect(commands.getRepositoryStatus.mock.calls.length).toBeGreaterThan(1)
-  expect(tasks.failures.some(failure => failure.message === saturated.message)).toBe(false)
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-status' && failure.message === saturated.message)).toHaveLength(1)
   expect(graph.find('[role="alert"]').exists()).toBe(false)
-  expect(useMessagesStore().items.some(item => item.text.includes('scheduler'))).toBe(false)
+  expect(useMessagesStore().items.filter(item => item.text === saturated.message)).toHaveLength(1)
+  expect(useMessagesStore().items.find(item => item.text === saturated.message)?.count).toBe(1)
   graph.unmount()
+})
+
+it('publishes one graph-only scheduler rejection from the repository task', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const saturated = { code: 'scheduler_saturated' as const, message: 'Graph scheduler full' }
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'error', error: saturated })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+
+  expect(await store.loadRepository('/repo')).toEqual({ status: 'ready' })
+  await flushPromises()
+
+  const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
+  expect(commands.getCommitGraph.mock.calls.length).toBeGreaterThan(0)
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-load' && failure.message === saturated.message)).toHaveLength(1)
+  expect(tasks.tasks.filter(task => task.kind === 'repository-load')).toHaveLength(0)
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(0)
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(1)
+  expect(messages.items[0]?.failure?.code).toBe(saturated.code)
+})
+
+it.each(['cached', 'loaded'] as const)('publishes one %s unavailable recent repository', async phase => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const recent = useRecentRepositories()
+  const unavailable = { path: '/unavailable', openedAt: Date.now(), availability: 'missing' as const }
+  if (phase === 'cached') recent.repositories = [unavailable]
+  else vi.spyOn(recent, 'load').mockImplementation(async () => { recent.repositories = [unavailable] })
+
+  const result = await store.loadRepository(unavailable.path)
+
+  expect(result).toEqual({ status: 'unavailable', error: {
+    code: REPOSITORY_SESSION_ERROR_CODE, message: REPOSITORY_COPY.unavailableDetail,
+  } })
+  expect(store.loadState).toBe('error')
+  expect(store.unavailableScope).toBe('repository')
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(1)
+  const messages = useMessagesStore()
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(1)
+  expect(messages.items[0]?.failure?.code).toBe(REPOSITORY_SESSION_ERROR_CODE)
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
 })
 
 it('waits for startup status submission before starting its poll timer', async () => {
@@ -194,9 +244,10 @@ it.each(['repository_not_in_session', 'repository_not_found', 'repository_path_u
   expect(result).toEqual({ status: 'unavailable', error: refused })
   expect(store.loadState).toBe('error')
   expect(store.error).toEqual(refused)
+  expect(store.unavailableScope).toBe('repository')
 })
 
-it('keeps a missing tab unavailable without publishing messages and reloads on an explicit retry', async () => {
+it('keeps a missing tab unavailable with one background failure and reloads on an explicit retry', async () => {
   setActivePinia(createPinia())
   const store = useRepositoryStore()
   store.registerTab(TEST_TAB_ID)
@@ -207,13 +258,96 @@ it('keeps a missing tab unavailable without publishing messages and reloads on a
   commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: missing })
   expect(await store.loadRepository('/missing')).toEqual({ status: 'unavailable', error: missing })
   await flushPromises()
+  const messages = useMessagesStore()
+  const tasks = useBackgroundTasksStore()
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(1)
+  expect(messages.items[0]?.failure?.code).toBe(missing.code)
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(0)
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
   const calls = commands.getCommitGraph.mock.calls.length
   expect(calls).toBeGreaterThan(0)
   expect(await store.loadRepository('/missing')).toEqual({ status: 'unavailable', error: missing })
   expect(commands.getCommitGraph.mock.calls.length).toBeGreaterThan(calls)
-  expect(useToastStore().items).toHaveLength(0)
-  expect(useMessagesStore().items).toHaveLength(0)
-  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(1)
+  expect(useToastStore().items[0]?.kind).toBe('error')
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(2)
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
+})
+
+it('keeps a delayed status-only scheduler failure typed and visible', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const saturated = { code: 'scheduler_saturated' as const, message: 'Status scheduler full' }
+  let settle: ((result: { status: 'error'; error: typeof saturated }) => void) | undefined
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockReturnValue(new Promise(resolve => { settle = resolve }))
+
+  expect(await store.loadRepository('/repo')).toEqual({ status: 'ready' })
+  expect(settle).toBeTypeOf('function')
+  settle?.({ status: 'error', error: saturated })
+  await flushPromises()
+
+  expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+  expect(store.status).toBeNull()
+  expect(store.loadState).toBe('error')
+  expect(store.error).toEqual(saturated)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.count).toBe(1)
+  expect(useMessagesStore().items[0]?.failure?.code).toBe(saturated.code)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
+})
+
+it('publishes one delayed repository-path status failure from the status task', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const missing = { code: 'repository_path_unavailable' as const, message: 'Repository folder disappeared' }
+  let settle: ((result: { status: 'error'; error: typeof missing }) => void) | undefined
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockReturnValue(new Promise(resolve => { settle = resolve }))
+
+  expect(await store.loadRepository('/repo')).toEqual({ status: 'ready' })
+  expect(settle).toBeTypeOf('function')
+  settle?.({ status: 'error', error: missing })
+  await flushPromises()
+
+  expect(store.loadState).toBe('error')
+  expect(store.error).toEqual(missing)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.count).toBe(1)
+  expect(useMessagesStore().items[0]?.failure?.code).toBe(missing.code)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
+})
+
+it('does not republish a graph path failure when status fails later', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  const missing = { code: 'repository_path_unavailable' as const, message: 'Repository folder disappeared' }
+  let settle: ((result: { status: 'error'; error: typeof missing }) => void) | undefined
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'error', error: missing })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockReturnValue(new Promise(resolve => { settle = resolve }))
+
+  expect(await store.loadRepository('/repo')).toEqual({ status: 'unavailable', error: missing })
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.count).toBe(1)
+  expect(settle).toBeTypeOf('function')
+  settle?.({ status: 'error', error: missing })
+  await flushPromises()
+
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.count).toBe(1)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(0)
 })
 
 it.each([
@@ -244,7 +378,51 @@ it.each([
   if (source === 'status') expect(store.stagingError).toEqual(refused)
   if (source === 'branches') expect(store.branchLoadError).toEqual(refused)
   if (source === 'graph') expect(store.graphLoadError).toEqual(refused)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.count).toBe(1)
+  expect(useMessagesStore().items[0]?.failure?.code).toBe(code)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(source === 'status' ? 0 : 1)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(source === 'status' ? 1 : 0)
 })
+
+it.each(['status-first', 'load-first'] as const)(
+  'publishes one non-path failure when status and branches finish %s', async order => {
+    setActivePinia(createPinia())
+    useRepositoryStore().registerTab(TEST_TAB_ID)
+    const error = { code: 'git' as const, message: 'Repository reads failed' }
+    let finishStatus!: (value: unknown) => void
+    let finishBranches!: (value: unknown) => void
+    commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+    commands.getRepositoryStatus.mockReturnValueOnce(new Promise(resolve => { finishStatus = resolve }))
+    commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
+    const store = useRepositoryStore()
+    const load = store.loadRepository('/same-failure')
+    await flushPromises()
+
+    if (order === 'status-first') {
+      finishStatus({ status: 'error', error: { ...error } })
+      await flushPromises()
+      finishBranches({ status: 'error', error: { ...error } })
+    } else {
+      finishBranches({ status: 'error', error: { ...error } })
+      await load
+      finishStatus({ status: 'error', error: { ...error } })
+    }
+    await load
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    expect(store.loadState).toBe('error')
+    expect(store.branchLoadError).toEqual(error)
+    expect(tasks.failures.filter(failure => failure.repoPath === '/same-failure'
+      && (failure.kind === 'repository-load' || failure.kind === 'repository-status'))).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(messages.items[0]?.failure?.code).toBe(error.code)
+  },
+)
 
 it('keeps pending startup branches and change token when the sidebar loads worktrees', async () => {
   setActivePinia(createPinia())
@@ -271,6 +449,34 @@ it('keeps pending startup branches and change token when the sidebar loads workt
   expect(store.branches).toEqual(branches)
   expect(store.branchesLoaded).toBe(true)
   expect(store.loadChangeToken).toBe(CHANGE_TOKEN)
+})
+
+it('publishes one worktree load failure without a mounted panel', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  store.$patch({ repoPath: '/repo', loadState: 'ready' })
+  const error = { code: 'worktree', message: 'Worktree scan failed' }
+  let finishList!: (value: unknown) => void
+  commands.listWorktrees.mockReturnValueOnce(new Promise(resolve => { finishList = resolve }))
+
+  const load = store.loadWorktrees()
+  const tasks = useBackgroundTasksStore()
+  expect(tasks.tasks.filter(task => task.kind === 'component-progress')).toHaveLength(1)
+  finishList({ status: 'error', error })
+  await load
+
+  const messages = useMessagesStore()
+  const failures = tasks.failures.filter(failure => failure.kind === 'component-progress')
+  expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+  expect(store.worktreeLoadState).toBe('error')
+  expect(store.worktreeError).toEqual(error)
+  expect(tasks.tasks.filter(task => task.kind === 'component-progress')).toHaveLength(0)
+  expect(failures).toHaveLength(1)
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(1)
+  expect(messages.items[0]?.failure?.code).toBe(error.code)
+  expect(messages.items[0]?.text).toBe(error.message)
 })
 
 it('keeps a branch unavailable error when the graph IPC rejects afterward', async () => {
@@ -377,7 +583,7 @@ it('ignores a commit index status failure from a superseded repository load', as
   expect(store.commitGraph).toEqual([childCommit])
 })
 
-it('publishes usable history while status is pending and keeps status errors separate', async () => {
+it('publishes usable history while status is pending and fails when the status read fails', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   useRepositoryStore().registerTab(TEST_TAB_ID)
@@ -409,9 +615,10 @@ it('publishes usable history while status is pending and keeps status errors sep
   expect(tasks.tasks.filter(task => task.kind === 'repository-status')).toHaveLength(0)
   expect(tasks.failures.length).toBeGreaterThan(0)
   expect(tasks.failures.some(failure => failure.kind === 'repository-status' && failure.message === 'Status scan failed')).toBe(true)
-  expect(store.loadState).toBe('ready')
+  expect(store.loadState).toBe('error')
   expect(store.stagingError?.message).toBe('Status scan failed')
-  expect(store.error).toBeNull()
+  expect(store.error?.message).toBe('Status scan failed')
+  expect(useMessagesStore().items.filter(item => item.text === 'Status scan failed')).toHaveLength(1)
   wrapper.unmount()
 })
 
@@ -462,7 +669,9 @@ it('starts indexing on open without waiting for the graph or mounting History', 
   let finishGraph: (value: unknown) => void = () => { throw new Error('graph not started') }
   commands.getCommitGraph.mockReturnValue(new Promise(resolve => { finishGraph = resolve }))
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
-  commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Unavailable' } })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: {
+    head: null, headSha: null, detached: false, entries: [],
+  } })
   const store = useRepositoryStore()
   const load = store.loadRepository('/automatic-index')
   await flushPromises()
@@ -496,7 +705,7 @@ it('publishes branches and status while the initial graph is still pending', asy
   expect(store.commitGraph).toEqual([childCommit])
 })
 
-it('renders initial history before slow branch enrichment finishes and retains its failure', async () => {
+it('hides initial history when slow branch enrichment fails', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   useRepositoryStore().registerTab(TEST_TAB_ID)
@@ -518,12 +727,18 @@ it('renders initial history before slow branch enrichment finishes and retains i
   finishBranches({ status: 'error', error })
   await load
   await flushPromises()
-  expect(store.error).toBeNull()
-  expect(store.loadState).toBe('ready')
+  expect(store.error).toEqual(error)
+  expect(store.loadState).toBe('error')
   expect(store.branchLoadError).toEqual(error)
   expect(store.graphLoadError).toBeNull()
-  expect(statusPanel.text()).toContain('changed.txt')
-  expect(statusPanel.text()).not.toContain('Failed to load repository')
+  expect(wrapper.find('[data-history-ready]').exists()).toBe(false)
+  expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(true)
+  expect(statusPanel.text()).not.toContain(error.message)
+  const branchMessages = useMessagesStore().items.filter(item => item.text === error.message)
+  expect(branchMessages).toHaveLength(1)
+  expect(branchMessages[0]?.count).toBe(1)
+  expect(branchMessages[0]?.failure?.code).toBe(error.code)
+  expect(useMessagesStore().items.filter(item => item.severity === 'warning')).toHaveLength(1)
   statusPanel.unmount()
   wrapper.unmount()
 })
@@ -613,7 +828,7 @@ it('does not let startup branches overwrite a refresh that completed after graph
   expect(store.error).toBeNull()
 })
 
-it('keeps a pinned branch-list failure out of history when no graph was requested', async () => {
+it('renders unavailable when a pinned branch list fails before graph loading', async () => {
   commands.getCommitGraph.mockClear()
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -634,11 +849,13 @@ it('keeps a pinned branch-list failure out of history when no graph was requeste
   const error = { code: 'git', message: 'Branch enrichment failed' }
   finishBranches({ status: 'error', error })
   await load
+  await flushPromises()
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
-  expect(store.error).toBeNull()
+  expect(store.error).toEqual(error)
   expect(store.branchLoadError).toEqual(error)
   expect(store.graphLoadError).toBeNull()
-  expect(store.loadState).toBe('ready')
+  expect(store.loadState).toBe('error')
+  expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(true)
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   wrapper.unmount()
 })
@@ -654,7 +871,8 @@ it('reports a rejected startup branch read only as a branch failure', async () =
   const store = useRepositoryStore()
   await store.loadRepository('/pinned-rejected-branches')
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
-  expect(store.loadState).toBe('ready')
+  expect(store.loadState).toBe('error')
+  expect(store.error).toEqual({ code: 'ipc', message: 'Branch IPC rejected' })
   expect(store.branchLoadError).toEqual({ code: 'ipc', message: 'Branch IPC rejected' })
   expect(store.graphLoadError).toBeNull()
 })
@@ -670,7 +888,8 @@ it('does not report a graph failure for an invalid pinned branch list', async ()
   const store = useRepositoryStore()
   await store.loadRepository('/pinned-invalid-branches')
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
-  expect(store.loadState).toBe('ready')
+  expect(store.loadState).toBe('error')
+  expect(store.error?.code).toBe('validation')
   expect(store.branchLoadError?.code).toBe('validation')
   expect(store.graphLoadError).toBeNull()
 })

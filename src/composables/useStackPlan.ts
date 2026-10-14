@@ -2,7 +2,8 @@ import { STACK_SCOPE_EXCLUSION_REF_PREFIX } from '@/constants/stackView';
 import { isRecord as record } from '@/composables/validation';
 import type { ForeignStackTool, IpcError, Stack, StackEdge, StackForeignSnapshot, StackImportPreview, StackMergeBaseCollapse, StackMergeDetection, StackMergePatchPairing, StackNavigationJoin, StackNavigationLink, StackNavigationPosition, StackNavigationView, StackNode, StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationStep, StackPreview } from '@/types/generated/bindings';
 import { STACK_PROVISIONAL_VERDICTS } from '@/constants/stacks';
-import { REF_HEADS_PREFIX, isOidString, isStackNodePreviewVerdict, isStackMergeKind } from '@/composables/stackPlanValidation';
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs';
+import { isOidString, isStackNodePreviewVerdict, isStackMergeKind } from '@/composables/stackPlanValidation';
 
 export * from '@/composables/stackPlanValidation'
 export function orderStackNodes(stack: Pick<Stack, 'nodes' | 'edges'>): StackNode[] {
@@ -82,7 +83,7 @@ export function mergeBaseCollapseForBranch(preview: StackPreview, branchName: st
 }
 
 export function stackRefToBranchName(refName: string): string {
-  return refName.startsWith(REF_HEADS_PREFIX) ? refName.slice(REF_HEADS_PREFIX.length) : refName
+  return refName.startsWith(LOCAL_BRANCH_REF_PREFIX) ? refName.slice(LOCAL_BRANCH_REF_PREFIX.length) : refName
 }
 
 export function affectedRefForBranch(preview: StackPreview, branchName: string): StackPreview['affectedRefs'][number] | null {
@@ -263,7 +264,7 @@ export interface StackForeignStackSource {
 export function isStackScopeExclusion(operation: StackOperation, step: StackOperationStep): boolean {
   return step.state === 'skipped' && step.action.kind === 'refUpdate' &&
     step.action.expectedOid === step.action.newOid &&
-    step.action.refName === `${REF_HEADS_PREFIX}${step.branchName}` &&
+    step.action.refName === `${LOCAL_BRANCH_REF_PREFIX}${step.branchName}` &&
     step.action.backupRef === `${STACK_SCOPE_EXCLUSION_REF_PREFIX}${operation.id}/${step.branchName}`
 }
 

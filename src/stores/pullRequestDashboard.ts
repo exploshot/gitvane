@@ -7,6 +7,7 @@ import { IpcApiError } from '@/api/ipcResult'
 import { remoteMatchesWebOrigin, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
 import { listSavedPrViewMatches } from '@/api/savedPrViews'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
@@ -53,7 +54,7 @@ function repositoryKey(repository: ProviderRepository): string {
 function fetchedAtMs(freshness: PrCacheFreshness | null): number | null {
   if (freshness === null || freshness.kind === 'offline') return null
   if (freshness.fetchedAt === null || !Number.isSafeInteger(freshness.fetchedAt)) return null
-  const milliseconds = freshness.fetchedAt * PR_AUTO_SYNC.millisecondsPerSecond
+  const milliseconds = freshness.fetchedAt * MILLISECONDS_PER_SECOND
   return Number.isSafeInteger(milliseconds) ? milliseconds : null
 }
 

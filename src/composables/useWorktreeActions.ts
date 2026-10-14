@@ -1,10 +1,10 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
+import { ReportedDestructiveFailure, useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
 import { worktreeError } from '@/composables/useWorktrees'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/api/ipcCommands'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { DestructiveOperation, IpcError, IpcErrorCode } from '@/types/generated/bindings'
 
 class WorktreeActionFailure extends Error {
@@ -24,6 +24,7 @@ export interface PartialWorktreeRemoval {
 
 export function useWorktreeActions() {
   const repository = useRepositoryStore()
+  const navigation = useRepositoryNavigation()
   const pending = ref(false)
   const actionError = ref<IpcError | null>(null)
   const notice = ref<string | null>(null)
@@ -68,21 +69,38 @@ export function useWorktreeActions() {
     partialRemoval.value = null
   }
 
+  function reportFailure(error: IpcError, repoPath: string | null, identityKey: string): void {
+    actionError.value = error
+    repository.recordWorktreeActionFailure(error, repoPath, identityKey)
+  }
+
+  async function openWorktree(worktreePath: string): Promise<void> {
+    const path = repository.repoPath
+    if (path === null) return
+    const tabId = repository.activeTabId
+    const failure = await repository.openWorktreeWithNavigation(path, worktreePath,
+      () => navigation.openWorktree(path, worktreePath))
+    if (failure !== null && repository.activeTabId === tabId && repository.repoPath === path) {
+      actionError.value = failure
+    }
+  }
+
   async function setLock(worktreePath: string, locked: boolean): Promise<void> {
     const path = repository.repoPath
-    if (path === null) { actionError.value = { code: 'validation', message: WORKTREE_COPY.noRepository }; return }
+    if (path === null) { reportFailure({ code: 'validation', message: WORKTREE_COPY.noRepository }, null, worktreePath); return }
     if (pending.value) return
     const attempt = ++epoch
     pending.value = true
     dismissOutcome()
     try {
-      const result = await commands.setWorktreeLock(path, { worktreePath, locked, reason: null })
+      const result = await repository.setWorktreeLock(path, worktreePath, locked)
       if (attempt !== epoch) return
       if (result.status === 'error') { actionError.value = result.error; return }
       notice.value = locked ? WORKTREE_COPY.lockedNotice(worktreePath) : WORKTREE_COPY.unlockedNotice(worktreePath)
+      repository.publishWorktreeActionNotice(path, notice.value)
       await repository.loadWorktrees()
     } catch (reason: unknown) {
-      if (attempt === epoch) actionError.value = worktreeError(reason)
+      if (attempt === epoch) reportFailure(worktreeError(reason), path, worktreePath)
     } finally {
       if (attempt === epoch) pending.value = false
     }
@@ -104,26 +122,25 @@ export function useWorktreeActions() {
   async function removeWithBranch(worktreePath: string, branchName: string): Promise<void> {
     const owner = removalOwner
     if (owner === null) throw new WorktreeActionFailure({ code: 'validation', message: WORKTREE_COPY.noRepository })
-    let result: Awaited<ReturnType<typeof commands.removeWorktreeWithBranch>>
-    try {
-      result = await commands.removeWorktreeWithBranch(owner.path, { worktreePath, branchName })
-    } catch (reason: unknown) {
-      if (!isCurrentRemovalOwner(owner)) return
-      throw reason
-    }
+    const result = await repository.removeWorktreeWithBranch(owner.path, worktreePath, branchName)
     const current = isCurrentRemovalOwner(owner)
     if (result.status === 'ok') {
-      if (current) notice.value = WORKTREE_COPY.removedWithBranch(worktreePath, branchName)
+      if (current) {
+        notice.value = WORKTREE_COPY.removedWithBranch(worktreePath, branchName)
+        repository.publishWorktreeActionNotice(owner.path, notice.value)
+      }
       if (removalOwnerTabIsLive(owner)) await repository.loadWorktrees(owner.tabId)
       return
     }
     if (result.error.code === 'worktree_removal_partially_succeeded') {
-      if (current) partialRemoval.value = { worktreePath, branchName, message: result.error.message }
+      if (current) {
+        partialRemoval.value = { worktreePath, branchName, message: result.error.message }
+      }
       if (removalOwnerTabIsLive(owner)) await repository.loadWorktrees(owner.tabId)
       return
     }
     if (!current) return
-    throw new WorktreeActionFailure(result.error)
+    throw new ReportedDestructiveFailure(result.error)
   }
 
   confirmation.onConfirmed(async (operation: DestructiveOperation): Promise<void> => {
@@ -133,5 +150,5 @@ export function useWorktreeActions() {
     await removeWithBranch(operation.worktreePath, operation.branchName)
   })
 
-  return { pending, actionError, notice, partialRemoval, confirmation, setLock, requestRemovalWithBranch, dismissOutcome }
+  return { pending, actionError, notice, partialRemoval, confirmation, openWorktree, setLock, requestRemovalWithBranch, dismissOutcome }
 }

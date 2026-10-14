@@ -17,14 +17,12 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constants/repositorySwitchers'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
 import { isSchedulerSaturated } from '@/utils/ipcError'
 
 const emit = defineEmits<{ switched: [sha: string | null] }>()
 const repository = useRepositoryStore()
-const messages = useMessagesStore()
 const recent = useRecentRepositories()
 const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
@@ -54,10 +52,6 @@ const branches = computed(() => repository.branchLoadError === null
   ? repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
     .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name))
   : [])
-function recordFailure(source: string, failure: string | null | undefined): void {
-  if (failure) messages.add({ key: `${repository.repoPath}:${failure}`, severity: 'error', source, text: failure })
-}
-watch(worktreeOpenError, failure => recordFailure(copy.branches, failure))
 function occupiedPath(branch: BranchRef): string | null {
   if (branch.isHead) return null
   return repository.worktreeRows.find(row => row.worktree.branchName === branch.name && row.worktree.path !== repository.repoPath)?.worktree.path ?? null
@@ -112,7 +106,9 @@ async function openFolder(): Promise<void> {
 async function openOccupiedWorktree(occupied: string): Promise<void> {
   if (repository.repoPath === null) return
   worktreeOpenError.value = null
-  const failure = await navigation.openWorktree(repository.repoPath, occupied)
+  const path = repository.repoPath
+  const failure = await repository.openWorktreeWithNavigation(path, occupied,
+    () => navigation.openWorktree(path, occupied))
   if (failure !== null) { worktreeOpenError.value = failure.message; return }
   close(true)
 }

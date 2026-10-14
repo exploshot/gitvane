@@ -25,6 +25,7 @@ use crate::ipc::dispatch::{
 };
 use crate::provider_commands::Connection;
 use gitvane_core::provider_adapter::Adapter;
+use gitvane_core::repository_provider_links::resolve_remote_branch_review_provider_target_with_accounts;
 
 const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "fixture/repository";

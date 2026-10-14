@@ -131,15 +131,16 @@ impl Drop for LookupReservation {
         if pending.waiters > 0 {
             pending.waiters -= 1;
         }
-        if pending.waiters == 0 && !pending.keep_alive {
-            if let Some(pending) = state.pending.remove(&self.key) {
-                if let Some(worker) = pending.worker {
-                    worker.abort();
-                }
-                pending.sender.send_replace(Some(Completion::Full(Err(Arc::new(failure(
-                    "issue preview lookup was cancelled",
-                ))))));
+        if pending.waiters == 0
+            && !pending.keep_alive
+            && let Some(pending) = state.pending.remove(&self.key)
+        {
+            if let Some(worker) = pending.worker {
+                worker.abort();
             }
+            pending.sender.send_replace(Some(Completion::Full(Err(Arc::new(failure(
+                "issue preview lookup was cancelled",
+            ))))));
         }
     }
 }
@@ -409,10 +410,10 @@ impl PreviewCache {
                 let mut worker = runtime.spawn(async move { client.fetch(&requested).await });
                 let abort = worker.abort_handle();
                 let mut refresh_requests = HashSet::new();
-                if stale.is_some() {
-                    if let Some(request_id) = request_id {
-                        refresh_requests.insert(request_id.to_owned());
-                    }
+                if stale.is_some()
+                    && let Some(request_id) = request_id
+                {
+                    refresh_requests.insert(request_id.to_owned());
                 }
                 state.pending.insert(
                     key.clone(),
@@ -502,10 +503,10 @@ impl PreviewCache {
             })
             .collect();
         for key in keys {
-            if let Some(pending) = state.pending.remove(&key) {
-                if let Some(worker) = pending.worker {
-                    worker.abort();
-                }
+            if let Some(pending) = state.pending.remove(&key)
+                && let Some(worker) = pending.worker
+            {
+                worker.abort();
             }
         }
         Ok(())
@@ -517,12 +518,12 @@ fn complete(inner: &Inner, key: &Key, id: u64, outcome: PreviewResult, warmed: b
         Ok(state) => state,
         Err(poisoned) => {
             let mut state = poisoned.into_inner();
-            if state.pending.get(key).is_some_and(|pending| pending.id == id) {
-                if let Some(pending) = state.pending.remove(key) {
-                    pending.sender.send_replace(Some(Completion::Full(Err(Arc::new(failure(
-                        "issue preview cache state unavailable",
-                    ))))));
-                }
+            if state.pending.get(key).is_some_and(|pending| pending.id == id)
+                && let Some(pending) = state.pending.remove(key)
+            {
+                pending.sender.send_replace(Some(Completion::Full(Err(Arc::new(failure(
+                    "issue preview cache state unavailable",
+                ))))));
             }
             return;
         }

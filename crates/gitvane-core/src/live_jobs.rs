@@ -215,7 +215,7 @@ impl LiveJobController {
             }
             LiveOperation::UserLayerStatus => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
-                workspace_runtime::user_layers::status(data).map(LiveResult::UserLayerStatus)
+                workspace_runtime::user_layers::status(data).await.map(LiveResult::UserLayerStatus)
             }
             LiveOperation::UserLayerBuild { request } => {
                 request.validate()?;
@@ -229,11 +229,12 @@ impl LiveJobController {
             LiveOperation::UserLayerActivate { name } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
                 workspace_runtime::user_layers::activate(data, &name)
+                    .await
                     .map(LiveResult::UserLayerActivated)
             }
             LiveOperation::UserLayerRemove { name } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
-                workspace_runtime::user_layers::remove(data, &name)?;
+                workspace_runtime::user_layers::remove(data, &name).await?;
                 Ok(LiveResult::UserLayerRemoved)
             }
         }

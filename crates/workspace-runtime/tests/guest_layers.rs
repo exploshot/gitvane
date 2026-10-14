@@ -32,8 +32,8 @@ const STATUS_ARTIFACTS: [&str; 5] =
     ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
 const COMMITTED_PIN_COUNT: usize = 8;
 
-#[test]
-fn replacing_an_active_name_keeps_its_attached_digest_until_activation() {
+#[tokio::test]
+async fn replacing_an_active_name_keeps_its_attached_digest_until_activation() {
     let root = tempfile::tempdir().expect("root");
     let cache = GuestLayerCache::new(root.path()).expect("cache");
     let old_source = root.path().join("old-source");
@@ -77,7 +77,7 @@ fn replacing_an_active_name_keeps_its_attached_digest_until_activation() {
         cache.remove_user("tools"),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerInUse, .. })
     ));
-    let pending = user_layers::status(root.path()).expect("pending status");
+    let pending = user_layers::status(root.path()).await.expect("pending status");
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].sha256.as_deref(), Some(old_digest.as_str()));
     cache.activate_user("tools").expect("new activation");
@@ -298,10 +298,10 @@ fn removal_commits_selection_and_installed_layers_in_one_index() {
     assert!(reopened.active_user_layer().expect("active").is_none());
 }
 
-#[test]
-fn user_layer_activation_and_removal_are_global_and_digest_pinned() {
+#[tokio::test]
+async fn user_layer_activation_and_removal_are_global_and_digest_pinned() {
     let root = tempfile::tempdir().expect("root");
-    assert!(user_layers::status(root.path()).expect("empty").is_empty());
+    assert!(user_layers::status(root.path()).await.expect("empty").is_empty());
     let cache = GuestLayerCache::new(root.path()).expect("cache");
     let source = root.path().join("user-source");
     fs::write(&source, USER_LAYER_BYTES).expect("source");
@@ -316,17 +316,17 @@ fn user_layer_activation_and_removal_are_global_and_digest_pinned() {
             &source,
         )
         .expect("install");
-    let initial = user_layers::status(root.path()).expect("status");
+    let initial = user_layers::status(root.path()).await.expect("status");
     assert_eq!(initial.len(), 1);
     assert!(initial[0].installed && !initial[0].active && initial[0].unverified);
-    let active = user_layers::activate(root.path(), "tools").expect("activate");
+    let active = user_layers::activate(root.path(), "tools").await.expect("activate");
     assert!(active.active && active.installed && active.unverified);
     let disk =
         user_layers::verified_disk(root.path(), TEST_REVISION).expect("disk").expect("active disk");
     assert_eq!(disk.name, "user");
     assert_eq!(disk.bytes, USER_LAYER_BYTES.len() as u64);
     fs::write(disk.path, b"tampered").expect("tamper");
-    let corrupt = user_layers::status(root.path()).expect("corrupt status");
+    let corrupt = user_layers::status(root.path()).await.expect("corrupt status");
     assert_eq!(corrupt.len(), 1);
     assert!(corrupt[0].corrupt && !corrupt[0].installed && corrupt[0].active);
     assert!(matches!(
@@ -337,29 +337,29 @@ fn user_layer_activation_and_removal_are_global_and_digest_pinned() {
         })
     ));
     assert!(matches!(
-        user_layers::activate(root.path(), "tools"),
+        user_layers::activate(root.path(), "tools").await,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::GuestLayerUnavailable,
         })
     ));
-    user_layers::remove(root.path(), "tools").expect("remove");
-    assert!(user_layers::status(root.path()).expect("removed").is_empty());
+    user_layers::remove(root.path(), "tools").await.expect("remove");
+    assert!(user_layers::status(root.path()).await.expect("removed").is_empty());
     assert!(user_layers::verified_disk(root.path(), TEST_REVISION).expect("inactive").is_none());
 }
 
-#[test]
-fn missing_user_layer_actions_are_typed_unavailable() {
+#[tokio::test]
+async fn missing_user_layer_actions_are_typed_unavailable() {
     let root = tempfile::tempdir().expect("root");
     assert!(matches!(
-        user_layers::activate(root.path(), "missing"),
+        user_layers::activate(root.path(), "missing").await,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::GuestLayerUnavailable,
         })
     ));
     assert!(matches!(
-        user_layers::remove(root.path(), "missing"),
+        user_layers::remove(root.path(), "missing").await,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::GuestLayerUnavailable,
@@ -367,8 +367,8 @@ fn missing_user_layer_actions_are_typed_unavailable() {
     ));
 }
 
-#[test]
-fn named_user_layers_share_one_active_slot() {
+#[tokio::test]
+async fn named_user_layers_share_one_active_slot() {
     const NAMES: [&str; 2] = ["first", "second"];
     let root = tempfile::tempdir().expect("root");
     let cache = GuestLayerCache::new(root.path()).expect("cache");
@@ -389,14 +389,14 @@ fn named_user_layers_share_one_active_slot() {
     }
     let installed = cache.installed_user().expect("installed");
     assert_eq!(installed.len(), NAMES.len());
-    user_layers::activate(root.path(), NAMES[0]).expect("first");
-    user_layers::activate(root.path(), NAMES[1]).expect("second");
-    let statuses = user_layers::status(root.path()).expect("status");
+    user_layers::activate(root.path(), NAMES[0]).await.expect("first");
+    user_layers::activate(root.path(), NAMES[1]).await.expect("second");
+    let statuses = user_layers::status(root.path()).await.expect("status");
     assert_eq!(statuses.len(), installed.len());
     assert_eq!(statuses.iter().filter(|status| status.active).count(), 1);
     assert_eq!(statuses.iter().find(|status| status.active).expect("active").name, NAMES[1]);
-    user_layers::remove(root.path(), NAMES[0]).expect("remove inactive");
-    let remaining = user_layers::status(root.path()).expect("remaining");
+    user_layers::remove(root.path(), NAMES[0]).await.expect("remove inactive");
+    let remaining = user_layers::status(root.path()).await.expect("remaining");
     assert_eq!(remaining.len(), 1);
     assert!(remaining[0].active);
     assert_eq!(remaining[0].name, NAMES[1]);

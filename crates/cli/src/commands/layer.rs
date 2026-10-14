@@ -117,15 +117,17 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
             Output::new(BUILD_COMMAND, &status, user_layer_line(&status, "active"))
         }
         LayerCommand::UserStatus => {
-            let statuses = workspace_runtime::user_layers::status(&root)?;
+            let statuses = workspace_runtime::user_layers::status(&root).await?;
             let text = user_status_text(&statuses);
             Output::new(USER_STATUS_COMMAND, &statuses, text)
         }
         LayerCommand::Activate { name } => {
-            let status = workspace_runtime::user_layers::activate(&root, &name)?;
+            let status = workspace_runtime::user_layers::activate(&root, &name).await?;
             Output::new(ACTIVATE_COMMAND, &status, user_layer_line(&status, "active"))
         }
-        LayerCommand::UserRemove { name } => remove_user_local(&root, &name, USER_REMOVE_COMMAND),
+        LayerCommand::UserRemove { name } => {
+            remove_user_local(&root, &name, USER_REMOVE_COMMAND).await
+        }
         LayerCommand::Remove { name, all } => {
             let name = if all {
                 None
@@ -133,7 +135,7 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
                 Some(name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?)
             };
             if let Some(user) = name.as_deref().filter(|name| !GUEST_LAYER_NAMES.contains(name)) {
-                return remove_user_local(&root, user, REMOVE_COMMAND);
+                return remove_user_local(&root, user, REMOVE_COMMAND).await;
             }
             let removed = guest_layers::remove(&root, name, None).await?;
             Output::new(REMOVE_COMMAND, &removed, format!("{removed}\n"))
@@ -237,12 +239,12 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
     }
 }
 
-fn remove_user_local(
+async fn remove_user_local(
     root: &std::path::Path,
     name: &str,
     command: &'static str,
 ) -> Result<Output, Failure> {
-    workspace_runtime::user_layers::remove(root, name)?;
+    workspace_runtime::user_layers::remove(root, name).await?;
     Output::new(command, &name, format!("{name}\tremoved\n"))
 }
 

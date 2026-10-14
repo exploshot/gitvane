@@ -64,7 +64,14 @@ struct BuiltUserManifest {
     verified: bool,
 }
 
-pub fn status(data_dir: &Path) -> Result<Vec<UserLayerStatus>> {
+pub async fn status(data_dir: &Path) -> Result<Vec<UserLayerStatus>> {
+    let data_dir = data_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || status_blocking(&data_dir))
+        .await
+        .map_err(|_| unavailable())?
+}
+
+fn status_blocking(data_dir: &Path) -> Result<Vec<UserLayerStatus>> {
     let cache = GuestLayerCache::new(data_dir)?;
     let revision = current_base_revision(&cache)?;
     let active_layer = cache.active_user_layer()?;
@@ -86,11 +93,20 @@ pub fn status(data_dir: &Path) -> Result<Vec<UserLayerStatus>> {
         .collect()
 }
 
-pub fn activate(data_dir: &Path, name: &str) -> Result<UserLayerStatus> {
+pub async fn activate(data_dir: &Path, name: &str) -> Result<UserLayerStatus> {
+    let data_dir = data_dir.to_path_buf();
+    let name = name.to_owned();
+    tokio::task::spawn_blocking(move || activate_blocking(&data_dir, &name))
+        .await
+        .map_err(|_| unavailable())?
+}
+
+fn activate_blocking(data_dir: &Path, name: &str) -> Result<UserLayerStatus> {
     if !valid_name(name) {
         return Err(invalid());
     }
     let cache = GuestLayerCache::new(data_dir)?;
+    let _operation = cache.fetch_operation()?;
     let revision = current_base_revision(&cache)?;
     let layer = cache
         .installed_user()?
@@ -108,8 +124,12 @@ pub fn activate(data_dir: &Path, name: &str) -> Result<UserLayerStatus> {
     Ok(status)
 }
 
-pub fn remove(data_dir: &Path, name: &str) -> Result<()> {
-    GuestLayerCache::new(data_dir)?.remove_user(name)
+pub async fn remove(data_dir: &Path, name: &str) -> Result<()> {
+    let data_dir = data_dir.to_path_buf();
+    let name = name.to_owned();
+    tokio::task::spawn_blocking(move || GuestLayerCache::new(&data_dir)?.remove_user(&name))
+        .await
+        .map_err(|_| unavailable())?
 }
 
 pub fn verified_disk(data_dir: &Path, revision: &str) -> Result<Option<GuestLayerDisk>> {
@@ -160,7 +180,8 @@ pub async fn build(
             .map_err(|_| unavailable())??;
     let manifest = crate::guest_layers::base_manifest(data_dir)?;
     let revision = manifest.nixpkgs_revision().map_err(|_| invalid())?;
-    let builder = crate::guest_layers::verified_layer_disk(data_dir, NIX_BUILDER_LAYER_NAME)?;
+    let builder =
+        crate::guest_layers::verified_layer_disk(data_dir, NIX_BUILDER_LAYER_NAME).await?;
     let bundle = crate::agent_run_microvm::MicroVmBundle::locate_for_user_layer_build(
         resource_dir,
         data_dir,
@@ -236,7 +257,7 @@ fn install_built_layer(
 }
 
 fn read_manifest(path: &Path) -> Result<BuiltUserManifest> {
-    let mut file = open_output(path)?;
+    let file = open_output(path)?;
     let size = file.metadata().map_err(|_| unavailable())?.len();
     if size == 0 || size > MAX_USER_MANIFEST_BYTES {
         return Err(invalid());

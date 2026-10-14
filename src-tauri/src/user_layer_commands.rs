@@ -8,9 +8,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_user_layer_status(app: AppHandle) -> Result<Vec<UserLayerStatus>, IpcError> {
+pub async fn get_user_layer_status(app: AppHandle) -> Result<Vec<UserLayerStatus>, IpcError> {
     let data_dir = app.path().app_data_dir().map_err(|_| unavailable())?;
-    workspace_runtime::user_layers::status(&data_dir).map_err(IpcError::from)
+    workspace_runtime::user_layers::status(&data_dir).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -40,16 +40,19 @@ pub async fn build_user_layer(
 
 #[tauri::command]
 #[specta::specta]
-pub fn activate_user_layer(name: String, app: AppHandle) -> Result<UserLayerStatus, IpcError> {
+pub async fn activate_user_layer(
+    name: String,
+    app: AppHandle,
+) -> Result<UserLayerStatus, IpcError> {
     let data_dir = app.path().app_data_dir().map_err(|_| unavailable())?;
-    workspace_runtime::user_layers::activate(&data_dir, &name).map_err(IpcError::from)
+    workspace_runtime::user_layers::activate(&data_dir, &name).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn remove_user_layer(name: String, app: AppHandle) -> Result<(), IpcError> {
+pub async fn remove_user_layer(name: String, app: AppHandle) -> Result<(), IpcError> {
     let data_dir = app.path().app_data_dir().map_err(|_| unavailable())?;
-    workspace_runtime::user_layers::remove(&data_dir, &name).map_err(IpcError::from)
+    workspace_runtime::user_layers::remove(&data_dir, &name).await.map_err(IpcError::from)
 }
 
 fn unavailable() -> IpcError {

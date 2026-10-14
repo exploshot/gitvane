@@ -334,10 +334,6 @@ fn oversized_issue_lists_keep_issue_and_report_partial() {
     assert!(preview.details.expect("details").partial);
 }
 
-fn wire_list_limit_plus_one() -> usize {
-    providers::jira::JIRA_FIELD_VALUE_LIMIT + 1
-}
-
 #[test]
 fn person_names_and_labels_are_bounded() {
     let fields = ["assignee", "reporter", "comment"];

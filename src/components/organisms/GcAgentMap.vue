@@ -2,7 +2,7 @@
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcAgentInspector from '@/components/organisms/GcAgentInspector.vue'
 import GcAgentWorkerConsole from '@/components/organisms/GcAgentWorkerConsole.vue'
@@ -71,7 +71,7 @@ function selectNode(id: string): void {
 </script>
 
 <template>
-  <GcIsland class="agents-map" data-ui="agent-workspace.map">
+  <GcSurface variant="island" class="agents-map" data-ui="agent-workspace.map">
     <div class="agents-panel-head">
       <div>
         <GcSectionHeader variant="panel" as="h3" :title="AGENT_WORKBENCH_COPY.mapTitle" />
@@ -154,7 +154,7 @@ function selectNode(id: string): void {
       :run-id="selectedRunId" :history-phase="historyPhase" :log="recordedLog"
       :partial="partialHistory"
       :loading-more="loadingMore" :run-unavailable="selectedRunUnavailable" @load-more="emit('loadMore')" />
-  </GcIsland>
+  </GcSurface>
 </template>
 
 <style scoped>

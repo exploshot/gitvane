@@ -1082,7 +1082,7 @@ fn temporary_detach_branch_name() -> Result<String, Error> {
     Ok(format!("{DETACH_BRANCH_PREFIX}{process}-{}-{sequence}", stamp.as_nanos()))
 }
 
-fn with_rollback(original: Error, rollback: Result<(), Error>) -> Error {
+pub(crate) fn with_rollback(original: Error, rollback: Result<(), Error>) -> Error {
     match rollback {
         Ok(()) => original,
         Err(error) => Error::WorktreeRollbackFailed {

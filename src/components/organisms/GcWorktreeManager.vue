@@ -2,13 +2,14 @@
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
@@ -24,57 +25,26 @@ import { worktreeDefaults } from '@/utils/worktreeSettings'
 import { useSettingsStore } from '@/stores/settings'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { useClock } from '@/composables/useClock'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
-import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorktreeActions } from '@/composables/useWorktreeActions'
 import { retainOpenWorktreeTabs } from '@/utils/worktreeLoadCache'
 import type { TabId } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
-import type { AgentWorktreeLease, IpcError } from '@/types/generated/bindings'
+import type { AgentWorktreeLease } from '@/types/generated/bindings'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
-import { isSchedulerSaturated } from '@/utils/ipcError'
+import { isRepositoryScopeUnavailableCode } from '@/constants/repositoryUnavailable'
 
 
 const store = useRepositoryStore()
 const settings = useSettingsStore()
-const messages = useMessagesStore()
 const remoteConnections = useRemoteConnectionsStore()
 const props = withDefaults(defineProps<{ initialBranch?: string }>(), { initialBranch: '' })
-const navigation = useRepositoryNavigation()
 const {
-  repoPath, loadState, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
+  repoPath, loadState, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, unavailableScope,
   worktreeMutationPending, worktreeConfirmation, agentWorktreeLeases, agentWorktreeLeasesUnavailable,
 } = storeToRefs(store)
-useBackgroundStatusTask({
-  kind: 'component-progress', active: () => worktreeLoadState.value === 'loading' && repoPath.value !== null,
-  repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
-  failure: () => isSchedulerSaturated(worktreeError.value) ? null : worktreeError.value?.message ?? null,
-})
-watch(worktreeError, failure => {
-  if (failure !== null && !isSchedulerSaturated(failure)) messages.add({
-    key: `${repoPath.value}:worktree:${failure.code}:${failure.message}`,
-    severity: 'error', source: WORKTREE_COPY.heading, text: failure.message,
-  })
-})
 const actions = useWorktreeActions()
-const {
-  pending: actionPending, actionError, notice: actionNotice, partialRemoval,
-} = actions
-watch(() => actionError.value?.message, failure => {
-  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure,
-    detail: actionError.value?.code })
-}, { immediate: true })
-watch(actionNotice, message => {
-  if (message) messages.add({ key: `${repoPath.value}:${message}`, severity: 'info', source: WORKTREE_COPY.heading, text: message })
-})
-watch(() => partialRemoval.value?.message, failure => {
-  const partial = partialRemoval.value
-  if (failure && partial) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'warning', source: WORKTREE_COPY.heading,
-    text: WORKTREE_COPY.branchSurvives(partial.worktreePath, partial.branchName), detail: failure,
-    action: { label: WORKTREE_COPY.dismiss, run: async () => actions.dismissOutcome() } })
-}, { immediate: true })
+const { pending: actionPending } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline,
 } = actions.confirmation
@@ -134,13 +104,6 @@ function canPrepareRemoval(row: WorktreeRow): boolean {
   return repositoryReady.value && row.worktree.unavailableReason == null && row.worktree.path !== repoPath.value
     && (row.state === null ? row.error === null : !row.state.isCurrent)
 }
-const worktreeOpenError = ref<IpcError | null>(null)
-watch(() => worktreeOpenError.value?.message, failure => {
-  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: WORKTREE_COPY.heading, text: failure })
-})
-watch(() => [store.activeTabId, repoPath.value] as const, () => {
-  worktreeOpenError.value = null
-})
 const loadedGeneration = new Map<TabId, number>()
 watch(() => [store.activeTabId, Object.keys(store.tabStates)] as const, ([activeTabId, parkedTabIds]) => {
   const openTabIds = activeTabId === null
@@ -156,6 +119,10 @@ function refreshWorktrees(): void {
   void store.loadAgentWorktreeLeases()
 }
 
+function retryRepository(): void {
+  if (repoPath.value !== null) void store.loadRepository(repoPath.value)
+}
+
 // NGG-150: a tab switch alone must not re-trigger a load.
 watch(
   () => ({ tabId: store.activeTabId, path: repoPath.value, generation: loadGeneration.value,
@@ -169,8 +136,11 @@ watch(
     if (checkoutPending) return
     if (loadedGeneration.get(key) === generation) return
     loadedGeneration.set(key, generation)
+    if (worktreeLoadState.value === 'ready' && previous === undefined) {
+      void store.loadAgentWorktreeLeases()
+      return
+    }
     if (store.checkoutWorktreeListGeneration === generation || (previous?.checkoutPending && worktreeLoadState.value !== 'idle')) {
-      if (worktreeLoadState.value === 'ready') void store.loadAgentWorktreeLeases()
       return
     }
     refreshWorktrees()
@@ -199,15 +169,7 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
   const path = row.worktree.path
   const branchName = row.worktree.branchName
   if (action === 'open') {
-    const tabId = store.activeTabId
-    const parentRepoPath = repoPath.value
-    worktreeOpenError.value = null
-    if (parentRepoPath !== null) {
-      const failure = await navigation.openWorktree(parentRepoPath, path)
-      if (store.activeTabId === tabId && repoPath.value === parentRepoPath) {
-        worktreeOpenError.value = failure
-      }
-    }
+    await actions.openWorktree(path)
   }
   else if (action === 'remove') await store.prepareWorktreeRemoval(path)
   else if (action === 'remove-registration') store.requestWorktreeRegistrationRemoval(path)
@@ -223,7 +185,7 @@ function requestBreakLease(leaseId: string): void {
 </script>
 
 <template>
-  <GcIsland>
+  <GcSurface variant="island">
     <section :aria-label="WORKTREE_COPY.heading" :aria-busy="busy" data-ui="worktree-manager" class="flex flex-col gap-gc-12 p-gc-14 font-sans text-gc-13 text-tx">
       <div class="flex flex-wrap items-center justify-between gap-gc-8">
         <GcSectionHeader variant="eyebrow" :title="WORKTREE_COPY.heading" />
@@ -232,7 +194,10 @@ function requestBreakLease(leaseId: string): void {
         </GcButton>
       </div>
       <GcEmptyState v-if="repoPath === null" icon="folder" :line="WORKTREE_COPY.idle" />
-      <div v-else-if="loadState === 'error'" />
+      <GcRepositoryUnavailableState v-else-if="loadState === 'error' && unavailableScope !== 'worktree' && store.error !== null && isRepositoryScopeUnavailableCode(store.error.code)" reason="repository" />
+      <GcEmptyState v-else-if="loadState === 'error'" icon="folder" :line="WORKTREE_COPY.idle">
+        <GcButton data-worktree-repository-retry @click="retryRepository">{{ WORKTREE_COPY.refresh }}</GcButton>
+      </GcEmptyState>
       <p v-else-if="!repositoryReady" role="status" class="text-tx3">{{ WORKTREE_COPY.repositoryLoading }}</p>
       <template v-else>
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
@@ -322,7 +287,11 @@ function requestBreakLease(leaseId: string): void {
             </GcContextMenu>
           </ul>
         </template>
+        <GcRepositoryUnavailableState v-else-if="worktreeLoadState === 'error' && unavailableScope === 'worktree'" reason="worktree" />
+        <GcEmptyState v-else-if="worktreeLoadState === 'error'" icon="folder" :line="WORKTREE_COPY.unavailable">
+          <GcButton data-worktree-retry @click="refreshWorktrees">{{ WORKTREE_COPY.refresh }}</GcButton>
+        </GcEmptyState>
       </template>
     </section>
-  </GcIsland>
+  </GcSurface>
 </template>

@@ -174,7 +174,7 @@ async fn connect_provider_with_transport(
 #[tauri::command]
 #[specta::specta]
 pub fn retry_credential_store() -> Result<(), IpcError> {
-    providers::credential_store::retry_all().map_err(IpcError::from)
+    gitvane_core::provider_accounts::retry_credential_store().map_err(IpcError::from)
 }
 
 #[tauri::command]

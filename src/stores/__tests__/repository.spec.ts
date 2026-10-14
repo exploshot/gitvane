@@ -112,6 +112,23 @@ describe('useRepositoryStore', () => {
     await expect(oldLoad).resolves.toEqual({ status: 'unavailable', error: null })
   })
 
+  it('reports the replacement result when the same tab reloads the same repository', async () => {
+    let finishOldGraph!: (value: { status: 'ok'; data: ReturnType<typeof graphData> }) => void
+    fetchCommitGraph.mockReturnValueOnce(new Promise(done => { finishOldGraph = done }))
+      .mockResolvedValue({ status: 'ok', data: graphData([makeCommit('new')]) })
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+    const store = useRepositoryStore()
+    const oldLoad = store.loadRepository('/repo')
+    await vi.waitFor(() => expect(fetchCommitGraph).toHaveBeenCalledTimes(1))
+    const replacement = store.loadRepository('/repo', TEST_TAB_ID, true)
+    await expect(replacement).resolves.toEqual({ status: 'ready' })
+    finishOldGraph({ status: 'ok', data: graphData([makeCommit('old')]) })
+    await expect(oldLoad).resolves.toEqual({ status: 'ready' })
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+  })
+
   it('returns typed unavailable when no repository tab is open', async () => {
     const store = useRepositoryStore()
     store.discardTab(TEST_TAB_ID)

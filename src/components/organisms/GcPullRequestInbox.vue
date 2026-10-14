@@ -12,7 +12,7 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { retryCredentialStore } from '@/api/credentialStore'
 import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
@@ -239,7 +239,7 @@ async function saveFilter(): Promise<void> {
       </template>
     </GcToolbar>
 
-    <GcIsland class="pr-inbox-card">
+    <GcSurface variant="island" class="pr-inbox-card">
     <template v-if="localSelected">
       <GcEmptyState v-if="repository.repoPath === null" icon="pullRequests" :line="LOCAL_PULL_REQUEST_COPY.noRepository">
         <GcButton disabled :title="LOCAL_PULL_REQUEST_COPY.noRepository">{{ LOCAL_PULL_REQUEST_COPY.create }}</GcButton>
@@ -296,7 +296,7 @@ async function saveFilter(): Promise<void> {
     </div>
     </template>
     </template>
-    </GcIsland>
+    </GcSurface>
   </section>
 </template>
 

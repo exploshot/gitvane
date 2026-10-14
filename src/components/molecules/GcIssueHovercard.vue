@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -13,7 +14,7 @@ import type { IssueHoverOutcome } from '@/composables/useIssueHovercard'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY as copy } from '@/constants/issueHover'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { ISSUE_RELATION_SOURCE_IDS, REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
+
 import { hovercardPosition } from '@/composables/hovercardPosition'
 
 const props = defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: IssueHoverOutcome | null }>()

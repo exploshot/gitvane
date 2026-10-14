@@ -47,6 +47,7 @@ pub mod preview_configuration;
 pub mod preview_mapping;
 pub mod pull_request_inbox_sweep;
 pub mod reads;
+pub mod recent_repositories;
 pub mod remote_codec;
 pub mod remote_watch;
 pub mod repository_lease_admin;

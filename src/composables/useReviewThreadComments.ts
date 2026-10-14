@@ -1,9 +1,10 @@
 import type { ReviewThreadComment } from '@/constants/reviewDrafts'
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import type { ProviderReviewComment } from '@/types/generated/bindings'
 
 function parseCreatedAtSeconds(createdAt: string): number | null {
   const milliseconds = new Date(createdAt).getTime()
-  return Number.isFinite(milliseconds) ? Math.floor(milliseconds / 1000) : null
+  return Number.isFinite(milliseconds) ? Math.floor(milliseconds / MILLISECONDS_PER_SECOND) : null
 }
 
 export function toReviewThreadComment(comment: ProviderReviewComment): ReviewThreadComment {

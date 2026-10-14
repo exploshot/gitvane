@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
@@ -122,13 +122,13 @@ defineExpose({
       <GcReviewHeader v-if="providerCredentialUnavailable && record?.detail == null && providerTab"
         :context="providerTab.review" :fallback-title="providerTab.label"
         :busy="record?.busy" @refresh="emit('load')" />
-      <GcIsland v-if="providerCredentialUnavailable" class="flex min-h-0 flex-col"
+      <GcSurface variant="island" v-if="providerCredentialUnavailable" class="flex min-h-0 flex-col"
         :class="{ 'flex-1': record?.detail == null }" data-ui="review.card">
         <GcCredentialWaitingState data-ui="review.credential-store-unavailable" show-account-settings
           :compact="record?.detail != null" :retry-disabled="providers.accountsLoading"
           @retry="retryCredentialStore(async () => { await providers.loadAccounts(); emit('loadAnalysis') })"
           @open-settings="shell.openSettings('accounts')" />
-      </GcIsland>
+      </GcSurface>
       <template v-if="localTab && localReview">
         <div v-if="localReview.error && localReview.record === null"><GcButton @click="emit('back')">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton><GcButton :disabled="localReview.loading" @click="emit('load')">{{ REVIEW_TAB_COPY.retry }}</GcButton></div>
         <template v-if="localReview.record">
@@ -338,11 +338,11 @@ defineExpose({
       </template>
       </template>
     </div>
-    <GcIsland v-else-if="!providerCredentialUnavailable">
+    <GcSurface variant="island" v-else-if="!providerCredentialUnavailable">
       <GcButton @click="emit('back')">
         {{ PROVIDER_COPY.back }}
       </GcButton>
-    </GcIsland>
+    </GcSurface>
     <GcPreviewComparisonPanel
       v-if="previewOpen && previewContext"
       ref="previewPane"

@@ -4,7 +4,7 @@ import GcListRow from '@/components/molecules/GcListRow.vue'
 import { computed, nextTick, ref, toRef, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { useReviewFileTree } from '@/composables/useReviewFileTree'
 import type { ReviewFileTreeRow } from '@/composables/useReviewFileTree'
@@ -152,7 +152,7 @@ function onFileListKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-      <GcIsland class="diff-file-list">
+      <GcSurface variant="island" class="diff-file-list">
         <p v-if="filesTruncated" class="diff-file-scope" role="status">
           {{ REVIEW_TAB_COPY.filesTruncatedMarker(expectedFileCount === null || expectedFileCount === undefined
             ? filesTruncated : Math.max(filesTruncated, expectedFileCount - files.length)) }}
@@ -222,7 +222,7 @@ function onFileListKeydown(event: KeyboardEvent): void {
           icon="file"
           :line="stackScope && files.length > 0 ? REVIEW_FILE_TREE_COPY.emptyScope : REVIEW_DIFF_COPY.noFiles"
         />
-      </GcIsland>
+      </GcSurface>
 </template>
 
 <style scoped>

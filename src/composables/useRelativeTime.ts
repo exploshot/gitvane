@@ -1,11 +1,7 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { UI_LOCALE } from '@/constants/locale'
-import {
-  MILLISECONDS_PER_SECOND,
-  RELATIVE_TIME_LONGEST_UNIT,
-  RELATIVE_TIME_NOW_SECONDS,
-  RELATIVE_TIME_UNITS,
-} from '@/constants/repositoryView'
+import { RELATIVE_TIME_LONGEST_UNIT, RELATIVE_TIME_NOW_SECONDS, RELATIVE_TIME_UNITS } from '@/constants/repositoryView'
 
 const longFormatter = new Intl.RelativeTimeFormat(UI_LOCALE, { numeric: 'auto' })
 

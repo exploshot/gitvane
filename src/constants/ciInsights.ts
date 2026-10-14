@@ -1,7 +1,7 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { UI_LOCALE } from '@/constants/locale'
 import type { CiInsightsUnavailableReason } from '@/types/generated/bindings'
 
-const MILLISECONDS_PER_SECOND = 1_000
 
 export const CI_INSIGHTS_COPY = {
   title: 'CI trends',

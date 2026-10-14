@@ -1,7 +1,7 @@
 import type { BranchRef } from '@/types/generated/bindings'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 
 const REMOTE_HEAD_SEGMENT = 'HEAD'
-const LOCAL_REF_PREFIX = 'refs/heads/'
 
 export function branchShortName(branch: BranchRef): string | null {
   if (branch.kind === 'localBranch') return branch.name
@@ -19,5 +19,5 @@ export function localBranchNameOf(branch: BranchRef): string | null {
 
 export function localFullNameOf(branch: BranchRef): string | null {
   const name = localBranchNameOf(branch)
-  return name === null ? null : `${LOCAL_REF_PREFIX}${name}`
+  return name === null ? null : `${LOCAL_BRANCH_REF_PREFIX}${name}`
 }

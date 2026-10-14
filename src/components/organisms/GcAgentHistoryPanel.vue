@@ -2,7 +2,7 @@
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <GcIsland class="p-gc-14" data-ui="agent-history.panel">
+  <GcSurface variant="island" class="p-gc-14" data-ui="agent-history.panel">
     <GcSectionHeader variant="panel" :title="AGENT_RUN_COPY.history" />
     <div v-if="phase === 'loading'" />
     <div v-else-if="phase === 'unavailable'" />
@@ -271,5 +271,5 @@ onBeforeUnmount(() => {
         </ol>
       </div>
     </section>
-  </GcIsland>
+  </GcSurface>
 </template>

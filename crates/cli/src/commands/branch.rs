@@ -22,6 +22,7 @@ const UPSTREAM_ABOUT: &str = "Set a branch's upstream reference";
 const FAST_FORWARD_ABOUT: &str = "Fast-forward a local branch to its upstream or a target";
 const HYGIENE_ABOUT: &str = "Classify local branches against a base reference";
 const HYGIENE_COMMAND: &str = "branch.hygiene";
+const HYGIENE_CLASSIFY_COMMAND: &str = "branch.hygiene.classify";
 const HYGIENE_REMOVE_COMMAND: &str = "branch.hygiene.remove";
 const HYGIENE_UNDO_COMMAND: &str = "branch.hygiene.undo";
 const HYGIENE_REMOVE_ABOUT: &str = "Remove a classified branch and its worktree";
@@ -32,7 +33,7 @@ const REMOVAL_BRANCH_HELP: &str = "Branch name to restore";
 const REMOVAL_CONFIRM_HELP: &str = "Confirm after reviewing the branch hygiene report";
 const CONFIRM_REQUIRED: &str = "branch removal requires --yes after reviewing branch hygiene";
 const INVALID_REMOVAL_REQUEST: &str = "invalid branch removal request";
-const MUTATION_HYGIENE_FLAGS: &str = "hygiene parent flags cannot be used with remove or undo";
+const MUTATION_HYGIENE_FLAGS: &str = "hygiene parent flags cannot be used with a subcommand";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
 const INVALID_FRESH_GRACE: &str = "fresh grace must be a duration such as 30s, 10m, or 1h";
 const SECONDS_PER_MINUTE: u64 = 60;
@@ -205,6 +206,8 @@ pub enum BranchCommand {
         command: Option<HygieneCommand>,
         #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text)]
         base: Option<String>,
+        #[arg(help = "Days without an update before a branch is stale", long)]
+        stale_after_days: Option<u32>,
         #[arg(help = "Remove landed and superseded branches", long)]
         cleanup: bool,
         #[arg(help = "Show cleanup actions without applying them", long, requires = "cleanup")]
@@ -261,6 +264,13 @@ pub enum BranchCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum HygieneCommand {
+    #[command(about = HYGIENE_ABOUT)]
+    Classify {
+        #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text)]
+        base: Option<String>,
+        #[arg(help = "Days without an update before a branch is stale", long)]
+        stale_after_days: Option<u32>,
+    },
     #[command(about = HYGIENE_REMOVE_ABOUT)]
     Remove {
         #[arg(help = REMOVAL_BASE_HELP, value_parser = crate::parse_text)]
@@ -283,14 +293,54 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
     match command {
         BranchCommand::Integrate { command } => integrate::run(command, target).await,
         BranchCommand::Hygiene {
-            command: Some(command),
+            command:
+                Some(HygieneCommand::Classify {
+                    base: classify_base,
+                    stale_after_days: classify_stale_after_days,
+                }),
             base,
+            stale_after_days,
             cleanup,
             dry_run,
             include_ignored,
             fresh_grace,
         } => {
-            if base.is_some() || cleanup || dry_run || include_ignored || fresh_grace.is_some() {
+            if base.is_some()
+                || stale_after_days.is_some()
+                || cleanup
+                || dry_run
+                || include_ignored
+                || fresh_grace.is_some()
+            {
+                return Err(shared_errors::Error::Validation {
+                    reason: MUTATION_HYGIENE_FLAGS.to_owned(),
+                }
+                .into());
+            }
+            classify_hygiene(
+                target,
+                classify_base,
+                classify_stale_after_days,
+                HYGIENE_CLASSIFY_COMMAND,
+            )
+            .await
+        }
+        BranchCommand::Hygiene {
+            command: Some(command),
+            base,
+            stale_after_days,
+            cleanup,
+            dry_run,
+            include_ignored,
+            fresh_grace,
+        } => {
+            if base.is_some()
+                || stale_after_days.is_some()
+                || cleanup
+                || dry_run
+                || include_ignored
+                || fresh_grace.is_some()
+            {
                 return Err(shared_errors::Error::Validation {
                     reason: MUTATION_HYGIENE_FLAGS.to_owned(),
                 }
@@ -301,38 +351,38 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
         BranchCommand::Hygiene {
             command: None,
             base,
+            stale_after_days,
             cleanup,
             dry_run,
             include_ignored,
             fresh_grace,
         } => {
-            let base = match base {
-                Some(base) => base,
-                None => DEFAULT_HYGIENE_BASE.to_owned(),
-            };
             if cleanup {
+                let base = match base {
+                    Some(base) => base,
+                    None => DEFAULT_HYGIENE_BASE.to_owned(),
+                };
+                let stale_after_days = match stale_after_days {
+                    Some(days) => days,
+                    None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+                };
+                workspace_runtime::branch_hygiene::validate_stale_after_days(stale_after_days)?;
                 let local = target.local()?;
                 let path = local.path().to_str().ok_or_else(|| {
                     shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
                 })?;
-                let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
+                let report = workspace_runtime::branch_hygiene::classify_with_threshold(
+                    path,
+                    &base,
+                    stale_after_days,
+                )?;
                 let grace = match fresh_grace {
                     Some(grace) => grace,
                     None => workspace_runtime::branch_hygiene::DEFAULT_FRESH_GRACE,
                 };
                 cleanup_branches(target, path, report, dry_run, include_ignored, grace).await
             } else {
-                let result = target
-                    .read(ReadOperation::BranchHygiene {
-                        base_ref: base,
-                        stale_after_days:
-                            workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
-                    })
-                    .await?;
-                let ReadResult::BranchHygiene(report) = result else {
-                    return Err(result_mismatch(HYGIENE_COMMAND));
-                };
-                Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
+                classify_hygiene(target, base, stale_after_days, HYGIENE_COMMAND).await
             }
         }
         BranchCommand::List => list(target).await,
@@ -346,6 +396,28 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             fast_forward(target, name, revision).await
         }
     }
+}
+
+async fn classify_hygiene(
+    target: &Target,
+    base: Option<String>,
+    stale_after_days: Option<u32>,
+    command: &'static str,
+) -> Result<Output, Failure> {
+    let base_ref = match base {
+        Some(base) => base,
+        None => DEFAULT_HYGIENE_BASE.to_owned(),
+    };
+    let stale_after_days = match stale_after_days {
+        Some(days) => days,
+        None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+    };
+    workspace_runtime::branch_hygiene::validate_stale_after_days(stale_after_days)?;
+    let result = target.read(ReadOperation::BranchHygiene { base_ref, stale_after_days }).await?;
+    let ReadResult::BranchHygiene(report) = result else {
+        return Err(result_mismatch(command));
+    };
+    Output::new(command, &report, views::branch_hygiene(&report))
 }
 
 fn parse_fresh_grace(value: &str) -> Result<Duration, String> {
@@ -365,6 +437,7 @@ fn parse_fresh_grace(value: &str) -> Result<Duration, String> {
 
 async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Output, Failure> {
     match command {
+        HygieneCommand::Classify { .. } => Err(result_mismatch(HYGIENE_COMMAND)),
         HygieneCommand::Remove { base_ref, request, yes } => {
             if !yes {
                 return Err(shared_errors::Error::Validation {

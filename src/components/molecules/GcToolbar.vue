@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { TOOLBAR_DENSITY_CLASSES } from '@/constants/shell'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 
 withDefaults(defineProps<{ label: string; density?: 'compact' | 'comfortable'; bordered?: boolean; surface?: boolean }>(), {
   density: 'comfortable',
@@ -10,7 +10,7 @@ withDefaults(defineProps<{ label: string; density?: 'compact' | 'comfortable'; b
 </script>
 
 <template>
-  <component :is="surface ? GcIsland : 'div'" role="toolbar" :aria-label="label" class="gc-toolbar" :class="[TOOLBAR_DENSITY_CLASSES[density], { 'gc-toolbar-bordered': bordered }]">
+  <component :is="surface ? GcSurface : 'div'" :variant="surface ? 'island' : undefined" role="toolbar" :aria-label="label" class="gc-toolbar" :class="[TOOLBAR_DENSITY_CLASSES[density], { 'gc-toolbar-bordered': bordered }]">
     <div v-if="$slots.start" class="gc-toolbar-start"><slot name="start" /></div>
     <div v-if="$slots.center" class="gc-toolbar-center"><slot name="center" /></div>
     <div v-if="$slots.end" class="gc-toolbar-end"><slot name="end" /></div>

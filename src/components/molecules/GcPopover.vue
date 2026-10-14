@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import { CONTEXT_MENU_GEOMETRY } from '@/constants/contextMenu'
 
 defineOptions({ inheritAttrs: false })
@@ -15,7 +15,7 @@ const props = withDefaults(defineProps<{
   inline?: boolean
 }>(), { open: true, anchor: null, focusOnOpen: false, restoreFocus: true, inline: false })
 const emit = defineEmits<{ close: []; element: [element: HTMLElement | null] }>()
-const panel = ref<InstanceType<typeof GcIsland> | null>(null)
+const panel = ref<InstanceType<typeof GcSurface> | null>(null)
 const panelElement = computed(() => panel.value?.getElement() ?? null)
 const headingId = `gc-popover-heading-${useId()}`
 const position = ref<Record<string, string>>({})
@@ -86,14 +86,14 @@ defineExpose({ focus: () => panelElement.value?.focus() })
 </script>
 
 <template>
-  <GcIsland v-if="inline && open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
+  <GcSurface variant="island" v-if="inline && open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
     <span :id="headingId" class="sr-only">{{ label }}</span>
     <slot />
-  </GcIsland>
+  </GcSurface>
   <Teleport v-else-if="!inline" to="body">
-    <GcIsland v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
+    <GcSurface variant="island" v-if="open" ref="panel" as="section" role="dialog" tabindex="-1" :aria-labelledby="headingId" v-bind="$attrs" :style="position">
       <span :id="headingId" class="sr-only">{{ label }}</span>
       <slot />
-    </GcIsland>
+    </GcSurface>
   </Teleport>
 </template>

@@ -2,7 +2,10 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use shared_errors::Error;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
-use store::{RECENT_REPOSITORY_LIMIT, load_recent_repositories, replace_recent_repositories};
+use store::{
+    RECENT_REPOSITORY_LIMIT, list_recent_repositories, load_recent_repositories,
+    replace_recent_repositories,
+};
 
 use crate::sql_support::{open_in, scratch};
 
@@ -14,6 +17,8 @@ const INSERT_RECENT_REPOSITORY: &str =
     "INSERT INTO recent_repository (profile, path, opened_at) VALUES (?, ?, ?)";
 const INSERT_INVALID_RECENT_REPOSITORY: &str =
     "INSERT INTO recent_repository (profile, path, opened_at) VALUES (?, CAST(x'80' AS TEXT), ?)";
+const COUNT_RECENT_IMPORTS: &str =
+    "SELECT COUNT(*) AS count FROM recent_repository_import WHERE profile = ?";
 
 #[derive(diesel::QueryableByName)]
 struct RowCount {
@@ -23,6 +28,14 @@ struct RowCount {
 
 fn entry(path: &str, opened_at: i64) -> RecentRepositoryEntry {
     RecentRepositoryEntry { path: path.to_string(), opened_at, availability: None }
+}
+
+fn import_count(connection: &mut diesel::SqliteConnection) -> i64 {
+    let count: RowCount = diesel::sql_query(COUNT_RECENT_IMPORTS)
+        .bind::<Text, _>(RecentRepositoryProfile::Release.as_str())
+        .get_result(connection)
+        .expect("import marker count");
+    count.count
 }
 
 #[test]
@@ -71,6 +84,67 @@ fn legacy_history_imports_once_and_removal_survives_reopen() {
     .expect("reload history without revalidating stale browser data");
     assert!(loaded.len() >= FIXTURE_FLOOR);
     assert_eq!(loaded, vec![entry(PATH_B, 2)]);
+}
+
+#[test]
+fn cli_list_before_gui_load_preserves_legacy_import() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let cli_entries = list_recent_repositories(&mut connection, RecentRepositoryProfile::Release)
+        .expect("CLI list");
+    assert!(cli_entries.is_empty());
+    assert_eq!(import_count(&mut connection), 0);
+    let legacy = vec![entry(PATH_A, 1), entry(PATH_B, 2)];
+    assert!(legacy.len() >= FIXTURE_FLOOR);
+    let gui_entries =
+        load_recent_repositories(&mut connection, RecentRepositoryProfile::Release, &legacy)
+            .expect("GUI legacy import");
+    assert_eq!(gui_entries.len(), legacy.len());
+    assert_eq!(gui_entries, vec![entry(PATH_B, 2), entry(PATH_A, 1)]);
+    assert_eq!(import_count(&mut connection), 1);
+}
+
+#[test]
+fn cli_replace_before_gui_load_preserves_persisted_entries() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let saved = vec![entry(PATH_B, 2)];
+    assert!(saved.len() >= FIXTURE_FLOOR);
+    replace_recent_repositories(&mut connection, RecentRepositoryProfile::Release, &saved)
+        .expect("CLI set");
+    assert_eq!(import_count(&mut connection), 0);
+    let legacy = vec![entry(PATH_A, 1)];
+    assert!(legacy.len() >= FIXTURE_FLOOR);
+    let gui_entries =
+        load_recent_repositories(&mut connection, RecentRepositoryProfile::Release, &legacy)
+            .expect("GUI load after CLI set");
+    assert_eq!(gui_entries.len(), saved.len());
+    assert_eq!(gui_entries, saved);
+    assert_eq!(import_count(&mut connection), 1);
+}
+
+#[test]
+fn cli_clear_before_gui_load_keeps_recent_history_empty() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    replace_recent_repositories(&mut connection, RecentRepositoryProfile::Release, &[])
+        .expect("CLI clear");
+    assert_eq!(import_count(&mut connection), 1);
+    drop(connection);
+
+    let mut reopened = open_in(directory.path());
+    let gui_entries = load_recent_repositories(
+        &mut reopened,
+        RecentRepositoryProfile::Release,
+        &[entry(PATH_A, 1)],
+    )
+    .expect("GUI load after CLI clear");
+    assert!(gui_entries.is_empty());
+    assert!(
+        list_recent_repositories(&mut reopened, RecentRepositoryProfile::Release)
+            .expect("list after reload")
+            .is_empty()
+    );
 }
 
 #[test]

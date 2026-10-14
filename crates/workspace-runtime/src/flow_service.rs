@@ -240,8 +240,7 @@ impl FlowService {
     }
 
     pub async fn list(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
-        reconcile_running(self.store.as_ref()).await?;
-        self.store.list_flow_executions(flow_id).await
+        list_flow_executions(self.store.as_ref(), flow_id).await
     }
 
     async fn claim(
@@ -507,4 +506,23 @@ pub async fn reconcile_running(store: &store::SqlStore) -> Result<()> {
         reconcile_execution(store, execution.id).await?;
     }
     Ok(())
+}
+
+pub async fn list_flow_executions(
+    store: &store::SqlStore,
+    flow_id: String,
+) -> Result<Vec<FlowExecution>> {
+    reconcile_running(store).await?;
+    store.list_flow_executions(flow_id).await
+}
+
+pub async fn get_flow_execution_for_run(
+    store: &store::SqlStore,
+    run_id: String,
+) -> Result<Option<FlowExecution>> {
+    AgentRunId::try_from(run_id.clone())?;
+    match store.get_flow_execution_for_run(run_id).await? {
+        Some(execution) => reconcile_execution(store, execution.id).await.map(Some),
+        None => Ok(None),
+    }
 }

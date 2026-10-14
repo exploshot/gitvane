@@ -2,6 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
@@ -10,7 +11,7 @@ import { storeToRefs } from 'pinia'
 import { computed, reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
@@ -24,18 +25,16 @@ import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
+import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 
 defineProps<{ fixedTarget?: boolean }>()
 
 const store = useRepositoryStore()
 const messages = useMessagesStore()
-const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(store)
+const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, discardConfirmation } = storeToRefs(store)
 watch(() => diffError.value?.message, failure => {
   if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: DIFF_COPY.heading, text: failure })
-})
-watch(() => stagingError.value, failure => {
-  if (failure !== null) messages.add({ key: `${repoPath.value}:staging:${failure.code}`, severity: 'error', source: DIFF_COPY.heading, text: failure.message })
 })
 const availableRefs = computed(() => repoPath.value === null ? [] : branches.value)
 const selectedRefs = reactive({ oldSha: '', newSha: '' })
@@ -97,7 +96,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
 </script>
 
 <template>
-  <GcIsland class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+  <GcSurface variant="island" class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <section :aria-label="DIFF_COPY.heading" :aria-busy="diffLoadState === 'loading'" class="flex min-h-0 min-w-0 flex-1 flex-col text-tx">
       <form v-if="!fixedTarget" @submit.prevent="store.loadDiff()">
       <GcToolbar :label="DIFF_COPY.heading" bordered>
@@ -145,7 +144,10 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <GcEmptyState v-if="repoPath === null" role="status" data-ui="diff.unavailable" icon="repository" :line="DIFF_COPY.noRepository" />
         <GcEmptyState v-else-if="diffLoadState === 'idle'" icon="fileDiff" :line="DIFF_COPY.idle" />
-        <template v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0"></template>
+        <GcRepositoryUnavailableState v-else-if="diffLoadState === 'error' && diffError !== null && isRepositoryPathUnavailableCode(diffError.code)" reason="path" />
+        <GcEmptyState v-else-if="diffLoadState === 'error'" icon="fileDiff" :line="DIFF_COPY.idle">
+          <GcButton data-diff-retry @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
+        </GcEmptyState>
         <div v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" />
         <GcEmptyState v-else-if="diffFileSummaries.length === 0" data-diff-empty icon="fileDiff" :line="DIFF_COPY.empty" />
         <div v-else class="flex min-w-0 flex-col gap-gc-12">
@@ -180,5 +182,5 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         </div>
       </div>
     </section>
-  </GcIsland>
+  </GcSurface>
 </template>

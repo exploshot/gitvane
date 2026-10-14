@@ -6,13 +6,14 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { computed, ref, watch } from 'vue'
 
-import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_LOCAL_REF_PREFIX, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_COPY as copy, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS, MIN_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { LOCAL_BRANCH_REF_PREFIX } from '@/constants/gitRefs'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import type { StatusTone } from '@/constants/shell'
@@ -57,7 +58,7 @@ function canDelete(entry: BranchHygieneEntry, baseRefName = report.value?.baseRe
       && entry.verdict.uniqueContent === null)
   return entry.tipOid !== null && !entry.isHead && entry.worktrees.length === 0
     && entry.worktree === null && entry.worktreePaths.length === 0
-    && `${BRANCH_HEALTH_LOCAL_REF_PREFIX}${entry.branchName}` !== baseRefName
+    && `${LOCAL_BRANCH_REF_PREFIX}${entry.branchName}` !== baseRefName
     && safeVerdict
 }
 
@@ -215,7 +216,7 @@ async function deleteSelected(): Promise<void> {
     </div>
     <div v-else-if="state === 'unavailable'" />
     <template v-else-if="state === 'ready'">
-      <GcIsland class="overflow-hidden" data-ui="branch-health.queue">
+      <GcSurface variant="island" class="overflow-hidden" data-ui="branch-health.queue">
         <div class="flex flex-wrap items-center gap-gc-8 border-b border-bd2 px-gc-16 py-gc-12">
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.cleanup" :count="copy.eligibleCount(eligibleCount)" count-ui="branch-health.eligible-count" />
           <GcButton variant="danger" size="sm" class="ml-auto" data-ui="branch-health.delete-selected"
@@ -247,7 +248,7 @@ async function deleteSelected(): Promise<void> {
             <span role="cell" class="text-right tabular-nums" :class="{ 'text-tx3': row.debt === 0 }">{{ row.debt ?? copy.unknown }}</span>
           </div>
         </div>
-      </GcIsland>
+      </GcSurface>
       <GcModal v-if="confirming" open role="alertdialog" :title="copy.confirmDelete" @close="confirming = false">
         <p class="text-gc-13">{{ copy.confirm(selectedEntries.length) }}</p>
         <template #actions>

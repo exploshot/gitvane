@@ -387,8 +387,8 @@ pub use sql::{
     SystemBusClock,
 };
 pub use sql::{
-    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,
-    replace_recent_repositories,
+    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, list_recent_repositories,
+    load_recent_repositories, replace_recent_repositories,
 };
 #[cfg(feature = "test-fixtures")]
 pub use sql::{

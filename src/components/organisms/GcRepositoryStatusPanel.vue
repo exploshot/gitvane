@@ -11,29 +11,28 @@ import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
 import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { useWorkingTreeRows } from '@/composables/useWorkingTreeRows'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
-import { SHELL_COPY } from '@/constants/copy'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { isRepositoryScopeUnavailableCode } from '@/constants/repositoryUnavailable'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 
 const props = withDefaults(defineProps<{ selectedKey?: string | null; query?: string }>(), { selectedKey: null })
 
 const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup]; 'update:query': [query: string] }>()
 
 const store = useRepositoryStore()
-const messages = useMessagesStore()
 const historyPurge = useHistoryPurgeStore()
 const { loadState, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
 const ownership = useOwnershipGaps(() => repoPath.value)
@@ -48,25 +47,10 @@ const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
 const knownClean = computed(() => loadState.value === 'ready' && valid.value && clean.value && stagingError.value === null && !stagingBatch.value.pending)
 const bulkPending = computed(() => stagingBatch.value.pending)
-const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
-watch(() => workdirFileError.value?.message, failure => {
-  if (failure) messages.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure,
-    detail: workdirFileError.value?.code })
-})
-watch(() => [store.error, stagingError.value] as const, ([repositoryFailure, stagingFailure]) => {
-  const seen = new Set<string>()
-  for (const failure of [repositoryFailure, stagingBatch.value.pending ? null : stagingFailure]) {
-    if (failure !== null && !seen.has(failure.message) && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
-      seen.add(failure.message)
-      messages.add({ key: `status-panel:${repoPath.value}:${failure.message}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: failure.message })
-    }
-  }
-})
-
-watch(() => status.value !== null && !valid.value, invalid => {
-  if (invalid) messages.add({ key: `status-panel:${repoPath.value}:${SHELL_COPY.invalidDto}`, severity: 'error', source: REPOSITORY_STATUS_COPY.heading, text: SHELL_COPY.invalidDto })
-}, { immediate: true })
-
+const { open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener(REPOSITORY_STATUS_COPY.heading)
+function retryStatusLoad(): void {
+  if (repoPath.value !== null) void store.loadRepository(repoPath.value)
+}
 const stageableRows = () => filtered.value.filter(row => row.group !== 'staged')
 const unstageableRows = () => filtered.value.filter(row => row.group === 'staged')
 const rowsForGroup = (group: RepositoryStatusGroup) => filtered.value.filter(row => row.group === group)
@@ -197,7 +181,11 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     <div v-else data-ui="working-tree-notice" class="min-h-0 flex-1 overflow-y-auto">
       <GcEmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
       <div v-else-if="loadState === 'loading'" />
-      <template v-else-if="loadState === 'error'"></template>
+      <GcRepositoryUnavailableState v-else-if="loadState === 'error' && store.error !== null && isRepositoryScopeUnavailableCode(store.error.code)" reason="repository" />
+      <div v-else-if="loadState === 'error'" class="flex flex-col items-start gap-gc-4">
+        <GcRepositoryUnavailableState reason="loadFailure" />
+        <GcButton data-status-retry @click="retryStatusLoad">{{ REFRESH_COPY.retry }}</GcButton>
+      </div>
       <div v-else-if="status === null && stagingError === null" />
     </div>
   </section>

@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { shortOid } from '@/constants/oid'
 import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -11,7 +12,7 @@ import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
@@ -22,6 +23,7 @@ import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { useMessagesStore } from '@/stores/messages'
+import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
 import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
 import {
@@ -50,7 +52,7 @@ import {
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
 import { STACK_COLUMN_HEADER_CLASSES, STACK_OUTCOME_LABELS, STACK_RESTORE_POINT_PREVIEW_LIMIT, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
 import { relativeShort } from '@/composables/useRelativeTime'
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
+
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
@@ -628,10 +630,10 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcIsland)
+    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcSurface)
     expect(cards.length).toBeGreaterThan(0)
     expect(cards).toHaveLength(1)
-    const islands = wrapper.findAllComponents(GcIsland)
+    const islands = wrapper.findAllComponents(GcSurface)
     expect(islands.length).toBeGreaterThan(0)
     for (const surface of ['sp-rail', 'sp-main', 'sp-inspector']) {
       expect(islands.some((island) => island.classes().includes(surface))).toBe(true)
@@ -700,7 +702,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcIsland)
+    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcSurface)
     expect(cards.length).toBeGreaterThan(0)
     expect(cards).toHaveLength(1)
     expect(cards[0]!.classes()).toContain('is-selected')
@@ -874,7 +876,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    expect(wrapper.findAllComponents(GcIsland).some((island) => island.attributes('data-stack-trunk-empty') !== undefined)).toBe(true)
+    expect(wrapper.findAllComponents(GcSurface).some((island) => island.attributes('data-stack-trunk-empty') !== undefined)).toBe(true)
     expect(wrapper.get('.sp-shell').classes()).not.toContain('is-trunk-only')
     expect(wrapper.find('.sp-inspector').exists()).toBe(true)
     expect(wrapper.get('[data-stack-trunk-empty]').text()).toContain(STACK_VIEW_COPY.trunkOnlyHeading)
@@ -1015,7 +1017,7 @@ describe('GcStackPanel', () => {
 
     expect(store.stateFor(repoPath).createError?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
     expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
@@ -1085,11 +1087,12 @@ describe('GcStackPanel', () => {
     await wrapper.setProps({ repoPath: null })
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository.title)
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-trunk-empty]').exists()).toBe(false)
     expect(wrapper.find('.sp-list-footer').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-list-head').exists()).toBe(false)
   })
 
   it('NGG-1721 hides cached stack facts after the repository load becomes unavailable', async () => {
@@ -1106,7 +1109,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-list-head').exists()).toBe(false)
   })
 
   it('NGG-1721 records repository unavailability from a stack list load and clears it on recovery', async () => {
@@ -1121,8 +1124,15 @@ describe('GcStackPanel', () => {
     await store.reload(repoPath)
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    store.stateFor(repoPath).stacks = []
+    store.stateFor(repoPath).discoveryCandidates = [{ stack, overlappingStackIds: [] }]
+    await flushPromises()
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-create]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
+    expect(wrapper.find('.sp-rail').exists()).toBe(false)
 
     await store.reload(repoPath)
     await flushPromises()
@@ -1143,7 +1153,7 @@ describe('GcStackPanel', () => {
     await store.reload(repoPath)
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
 
     await store.reload(repoPath)
     await flushPromises()
@@ -1168,7 +1178,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).loadState).toBe('ready')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain('Repository unavailable')
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
@@ -1176,8 +1186,135 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-build-preview]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-create]').exists()).toBe(false)
+    expect(wrapper.find('button').exists()).toBe(false)
+    expect(wrapper.find('.sp-list-head').exists()).toBe(false)
     expect(toasts.items).toHaveLength(0)
+  })
+
+  it('NGG-1841 renders only the neutral state for a generic repository load error', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+    const { wrapper, store, repository } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-create]').trigger('click')
+    store.stateFor(repoPath).discoveryCandidates = [{ stack: linearStackFixture(), overlappingStackIds: [] }]
+    await flushPromises()
+    expect(wrapper.find('[data-stack-candidates]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
+
+    repository.$patch({ loadState: 'error', error: { code: 'git', message: 'repository load failed' } })
+    await flushPromises()
+
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
+    expect(wrapper.find('.sp-rail').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-create]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-retry]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(STACK_COPY.idle)
+    expect(wrapper.get('[data-repository-unavailable]').text()).not.toContain('message centre')
+  })
+
+  it('NGG-1841 renders session loss and publishes one stack load failure', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([]))
+    const { wrapper, store, tasks } = panel()
+    await flushPromises()
+    const messages = useMessagesStore()
+    mockCommands.listStacksForRepository.mockResolvedValueOnce({ status: 'error',
+      error: { code: 'repository_not_in_session', message: 'Stack session ended' } })
+
+    await store.reload(repoPath)
+    await flushPromises()
+
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository.title)
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('.sp-rail').exists()).toBe(false)
+    expect(tasks.failures.filter(failure => failure.message === 'Stack session ended')).toHaveLength(1)
+    const entries = messages.items.filter(item => item.text === 'Stack session ended')
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.failure?.code).toBe('repository_not_in_session')
+  })
+
+  it('NGG-1841 renders repository session loss ahead of cached stack content', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { wrapper, repository } = panel(liveTips([stack]))
+    await flushPromises()
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+
+    repository.$patch({ loadState: 'error', unavailableScope: 'repository',
+      error: { code: 'repository_not_in_session', message: 'Repository session ended' } })
+    await flushPromises()
+
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository.title)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('.sp-rail').exists()).toBe(false)
+  })
+
+  it('NGG-1841 publishes scheduler-saturated stack load failures to the message centre', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([]))
+    const { wrapper, store, tasks } = panel()
+    await flushPromises()
+    let failLoad: ((result: { status: 'error'; error: IpcError }) => void) | undefined
+    mockCommands.listStacksForRepository.mockImplementationOnce(() => new Promise(resolve => { failLoad = resolve }))
+
+    const reload = store.reload(repoPath)
+    expect(store.stateFor(repoPath).loadState).toBe('loading')
+    expect(tasks.tasks.filter(task => task.subject === STACK_COPY.loading)).toHaveLength(1)
+    expect(failLoad).toBeTypeOf('function')
+    failLoad?.({ status: 'error', error: { code: 'scheduler_saturated', message: 'scheduler saturated' } })
+    await reload
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).loadState).toBe('error')
+    expect(wrapper.get('[data-repository-unavailable]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-retry]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('scheduler saturated')
+    expect(tasks.failures.filter(failure => failure.message === 'scheduler saturated')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.text === 'scheduler saturated')).toHaveLength(1)
+    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({
+      text: 'scheduler saturated', failure: expect.objectContaining({ code: 'scheduler_saturated' }),
+    }))
+    expect(useMessagesStore().items.find(item => item.text === 'scheduler saturated')?.action).toBeDefined()
+  })
+
+  it('NGG-1841 publishes a stack failure when another message has the same text', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([]))
+    const { store } = panel()
+    await flushPromises()
+    const messages = useMessagesStore()
+    messages.add({ key: 'other-failure', failure: { kind: 'message', code: 'other' },
+      severity: 'error', source: 'Other operation', text: 'same failure' }, { toast: false })
+    mockCommands.listStacksForRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'same failure' } })
+    await store.reload(repoPath)
+    await flushPromises()
+
+    expect(messages.items.filter(item => item.text === 'same failure')).toHaveLength(2)
+    expect(messages.items.filter(item => item.text === 'same failure' && item.failure?.code === 'git')).toHaveLength(1)
+    expect(messages.items).toContainEqual(expect.objectContaining({
+      text: 'same failure', failure: expect.objectContaining({ code: 'git' }),
+    }))
+  })
+
+  it('NGG-1841 keeps stack failures with different IPC codes as separate messages', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([]))
+    const { store } = panel()
+    await flushPromises()
+    const messages = useMessagesStore()
+    mockCommands.listStacksForRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'same failure' } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'same failure' } })
+
+    await store.reload(repoPath)
+    await store.reload(repoPath)
+    await flushPromises()
+
+    const failures = messages.items.filter(item => item.text === 'same failure')
+    expect(failures).toHaveLength(2)
+    expect(failures.map(item => item.failure?.code)).toEqual(expect.arrayContaining(['git', 'ipc']))
   })
 
   it('NGG-1721 hides cached stack facts when the repository disappears during rename', async () => {
@@ -1194,7 +1331,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-rename-save]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('[data-stack-rename]').exists()).toBe(false)
@@ -1223,7 +1360,7 @@ describe('GcStackPanel', () => {
 
     expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
@@ -1251,7 +1388,7 @@ describe('GcStackPanel', () => {
 
     expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.severity === 'error')).toBe(true)
@@ -1274,7 +1411,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
   })
 
   it('NGG-1721 keeps unrelated branch summary failures outside repository availability', async () => {
@@ -1308,7 +1445,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.severity === 'error')).toBe(true)
@@ -1469,7 +1606,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).createError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
   })
 
   it('NGG-1721 drops a rename failure completed after a successful repository reload', async () => {
@@ -1530,12 +1667,12 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).reconciliationErrors[first.id]?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
-    expect(wrapper.get('.sp-list-head').text()).not.toContain(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-list-head').exists()).toBe(false)
     expect(toasts.items).toHaveLength(0)
 
     expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
@@ -1544,7 +1681,7 @@ describe('GcStackPanel', () => {
     await store.reconcile(repoPath, second)
     await flushPromises()
     expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
-    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
 
     mockCommands.listStacksForRepository.mockResolvedValueOnce({
       status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
@@ -3774,6 +3911,21 @@ describe('stack QA regressions', () => {
     await flushPromises()
     expect(tasks.tasks.filter(task => task.subject === STACK_COPY.restorePointsLoading)).toHaveLength(0)
     expect(wrapper.get('[data-stack-restore-points]').text()).toContain(STACK_COPY.restorePointsEmpty)
+  })
+
+  it('NGG-1841 publishes restore point load failures with their IPC code', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([diamondStackFixture()]))
+    mockCommands.listStackRestorePoints.mockResolvedValueOnce({
+      status: 'error', error: { code: 'worktree_not_a_working_tree', message: 'restore point read failed' },
+    })
+    const { store, tasks } = panel()
+    await flushPromises()
+
+    expect(store.repoState(repoPath).restorePointLoadState).toBe('error')
+    expect(tasks.failures.filter(failure => failure.subject === STACK_COPY.restorePointsLoading)).toHaveLength(1)
+    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({
+      text: 'restore point read failed', failure: expect.objectContaining({ code: 'worktree_not_a_working_tree' }),
+    }))
   })
 
   it('NGG-1663 shows no restore point note while the load has not started', async () => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -15,21 +16,7 @@ import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { expansionNodeKey, useReviewDensity, type ReviewFoldGroup } from '@/composables/useReviewDensity'
-import {
-  REVIEW_ANALYSIS_COPY as copy,
-  REVIEW_ANALYSIS_ICONS,
-  REVIEW_DENSITY_OPTIONS,
-  REVIEW_NODE_EXPANSION_BATCH_LIMIT,
-  REVIEW_TREE_INDENT_PX,
-  REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
-  REVIEW_ROUTE_FILE_WINDOW_OVERSCAN,
-  REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
-  REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX,
-  REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT,
-  REVIEW_HOTSPOT_WINDOW_SECONDS,
-  REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND,
-  REVIEW_HOTSPOT_INDEX_POLL_MS,
-} from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_ANALYSIS_ICONS, REVIEW_DENSITY_OPTIONS, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_TREE_INDENT_PX, REVIEW_ROUTE_FILE_ROW_HEIGHT_PX, REVIEW_ROUTE_FILE_WINDOW_OVERSCAN, REVIEW_ROUTE_FILE_WINDOW_THRESHOLD, REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX, REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT, REVIEW_HOTSPOT_WINDOW_SECONDS, REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
 import {
   commands,
   type FileHotspot,
@@ -138,7 +125,7 @@ async ([path, , repositoryAvailable], previous, onCleanup) => {
   if (path === null || path === undefined || !repositoryAvailable) return
   const repositoryPath = path
   const current = (): boolean => request === hotspotRequest
-  const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
+  const since = Math.floor(Date.now() / MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
   async function readHotspots(): Promise<void> {
     hotspotLoading.value = true
     try {

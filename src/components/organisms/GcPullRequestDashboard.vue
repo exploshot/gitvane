@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
@@ -135,9 +135,9 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
       </template>
     </GcToolbar>
     <div class="pr-content">
-      <GcIsland class="pr-card">
+      <GcSurface variant="island" class="pr-card">
         <GcPullRequestList />
-      </GcIsland>
+      </GcSurface>
     </div>
   </div>
 </template>

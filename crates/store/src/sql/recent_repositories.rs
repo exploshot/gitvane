@@ -81,18 +81,20 @@ pub fn load_recent_repositories(
                 map_backend_error(LOAD_OPERATION, RECENT_REPOSITORY_IMPORT_TABLE, error)
             })?;
         if completed.is_none() {
-            validate(legacy_entries)?;
-            for entry in legacy_entries {
-                diesel::insert_into(recent::recent_repository)
-                    .values((
-                        recent::profile.eq(profile.as_str()),
-                        recent::path.eq(&entry.path),
-                        recent::opened_at.eq(entry.opened_at),
-                    ))
-                    .execute(connection)
-                    .map_err(|error| {
-                        map_backend_error(LOAD_OPERATION, RECENT_REPOSITORY_TABLE, error)
-                    })?;
+            if list(connection, profile)?.is_empty() {
+                validate(legacy_entries)?;
+                for entry in legacy_entries {
+                    diesel::insert_into(recent::recent_repository)
+                        .values((
+                            recent::profile.eq(profile.as_str()),
+                            recent::path.eq(&entry.path),
+                            recent::opened_at.eq(entry.opened_at),
+                        ))
+                        .execute(connection)
+                        .map_err(|error| {
+                            map_backend_error(LOAD_OPERATION, RECENT_REPOSITORY_TABLE, error)
+                        })?;
+                }
             }
             diesel::insert_into(imported::recent_repository_import)
                 .values(imported::profile.eq(profile.as_str()))
@@ -103,6 +105,13 @@ pub fn load_recent_repositories(
         }
         list(connection, profile)
     })
+}
+
+pub fn list_recent_repositories(
+    connection: &mut SqliteConnection,
+    profile: RecentRepositoryProfile,
+) -> Result<Vec<RecentRepositoryEntry>> {
+    list(connection, profile)
 }
 
 pub fn replace_recent_repositories(
@@ -144,6 +153,13 @@ pub fn replace_recent_repositories(
 }
 
 impl SqlStore {
+    pub async fn list_recent_repositories(
+        &self,
+        profile: RecentRepositoryProfile,
+    ) -> Result<Vec<RecentRepositoryEntry>> {
+        self.call(move |connection| list_recent_repositories(connection, profile)).await
+    }
+
     pub async fn load_recent_repositories(
         &self,
         profile: RecentRepositoryProfile,

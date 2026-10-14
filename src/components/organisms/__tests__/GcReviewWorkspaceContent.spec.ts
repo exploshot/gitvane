@@ -106,7 +106,7 @@ describe('GcReviewWorkspaceContent', () => {
         previewOpen: false, previewContext: null, shortcutSheetOpen: false,
       },
       global: { stubs: {
-        GcIsland: { template: '<section><slot /></section>' },
+        GcSurface: { template: '<section><slot /></section>' },
         GcProviderReview: { template: '<div data-ui="cached-provider-review" />' },
       } },
     })
@@ -128,7 +128,7 @@ describe('GcReviewWorkspaceContent', () => {
         detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
         previewOpen: false, previewContext: null, shortcutSheetOpen: false,
       },
-      global: { stubs: { GcIsland: { template: '<section><slot /></section>' } } },
+      global: { stubs: { GcSurface: { template: '<section><slot /></section>' } } },
     })
 
     expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(true)

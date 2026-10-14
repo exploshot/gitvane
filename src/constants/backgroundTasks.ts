@@ -5,7 +5,7 @@ export type BackgroundTaskKind =
   | 'refresh' | 'diff' | 'fetch' | 'pull' | 'push' | 'indexing'
   | 'localPullRequests' | 'issues' | 'pr-sync' | 'agentRuns' | 'flows'
   | 'pr-load' | 'pr-files' | 'pr-comments' | 'pr-checks' | 'pr-approvals'
-  | 'review-analysis' | 'review-analysis-page'
+  | 'review-analysis' | 'review-analysis-page' | 'review-file-diff'
   | 'preview'
   | 'workspace-restore' | 'component-progress'
   | 'repository-load' | 'repository-status'
@@ -55,6 +55,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'pr-approvals': return 'Loading pull request approvals'
     case 'review-analysis': return 'Analyzing pull request'
     case 'review-analysis-page': return 'Loading review stack'
+    case 'review-file-diff': return subject === null ? 'Loading review file diff' : `Loading diff for ${subject}`
     case 'preview': return 'Preparing preview'
     case 'workspace-restore': return 'Restoring workspace view'
     case 'repository-load': return 'Loading repository'

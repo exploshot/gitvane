@@ -12,13 +12,13 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useMessagesStore } from '@/stores/messages'
-import type { DiffFile, ReviewNodeId } from '@/types/generated/bindings'
+import type { DiffFile, ReviewAnchor, ReviewNodeId } from '@/types/generated/bindings'
 
 interface PaneOverrides {
   reviewNodeId: ReviewNodeId | null
+  anchor: ReviewAnchor | null
   diff: DiffFile | null
-  loading: boolean
-  error: string | null
+  failed: boolean
   recovery: ReviewAnalysisRecovery | null
   returnFocusTo: HTMLElement | null
   reviewTabId: string | null
@@ -31,10 +31,9 @@ function mountPane(overrides: Partial<PaneOverrides> = {}) {
     attachTo: document.body,
     props: {
       diff: 'diff' in overrides ? overrides.diff ?? null : diffFile,
-      anchor: null,
+      anchor: 'anchor' in overrides ? overrides.anchor : null,
       reviewNodeId: overrides.reviewNodeId ?? null,
-      loading: overrides.loading ?? false,
-      error: overrides.error ?? null,
+      failed: overrides.failed ?? false,
       viewerKey: 'tab-1',
       recovery: overrides.recovery ?? null,
       returnFocusTo: overrides.returnFocusTo ?? null,
@@ -43,6 +42,19 @@ function mountPane(overrides: Partial<PaneOverrides> = {}) {
       headOid: overrides.headOid ?? null,
     },
   })
+}
+
+function selectedAnchor(): ReviewAnchor {
+  return {
+    filePath: 'src/file.ts',
+    side: 'new',
+    lineStart: 1,
+    lineEnd: 1,
+    baseOid: 'a'.repeat(40),
+    headOid: 'b'.repeat(40),
+    contextHash: 'c'.repeat(64),
+    targetHash: 'd'.repeat(64),
+  }
 }
 
 beforeEach(() => {
@@ -109,19 +121,33 @@ describe('GcReviewDetailPane', () => {
     trigger.remove()
   })
 
-  it('keeps the diff pane quiet while its request is in flight', () => {
-    const wrapper = mountPane({ loading: true })
-    expect(wrapper.get('[data-ui="empty-state"]').text()).toBe(REVIEW_DETAIL_PANE_COPY.loading)
-    expect(wrapper.get('[data-ui="empty-state"]').classes()).toContain('gc-empty-state--stage')
-    expect(wrapper.get('[role="status"]').text()).toBe(REVIEW_DETAIL_PANE_COPY.loading)
+  it('keeps selected diff progress out of the inline pane', () => {
+    const wrapper = mountPane({
+      diff: null,
+      anchor: selectedAnchor(),
+    })
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findComponent(GcReviewCommentableDiff).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(REVIEW_DETAIL_PANE_COPY.empty)
+    wrapper.unmount()
+  })
+
+  it('shows only retry controls when a selected diff failed', () => {
+    const wrapper = mountPane({
+      diff: null,
+      failed: true,
+      anchor: selectedAnchor(),
+    })
+    const buttons = wrapper.findAll('.review-detail-pane-body button')
+    expect(buttons.map(button => button.text())).toEqual([REVIEW_DETAIL_PANE_COPY.retry])
+    expect(wrapper.text()).not.toContain(REVIEW_DETAIL_PANE_COPY.empty)
     expect(wrapper.findComponent(GcReviewCommentableDiff).exists()).toBe(false)
     wrapper.unmount()
   })
 
   it('offers retry and the sync recovery when the diff failed', async () => {
-    const wrapper = mountPane({ error: 'anchorDiffMissing', recovery: 'syncAndRetry' })
-    expect(wrapper.text()).not.toContain('anchorDiffMissing')
+    const wrapper = mountPane({ failed: true, recovery: 'syncAndRetry' })
     const buttons = wrapper.findAll('.review-detail-pane-body button')
     expect(buttons).toHaveLength(2)
     const recover = buttons.find((button) => button.text() === REVIEW_RECOVERY_COPY.syncAndRetry)
@@ -136,7 +162,7 @@ describe('GcReviewDetailPane', () => {
   })
 
   it('withholds the sync recovery when the store offers none', () => {
-    const wrapper = mountPane({ error: 'anchorScopeMismatch' })
+    const wrapper = mountPane({ failed: true })
     const buttons = wrapper.findAll('.review-detail-pane-body button')
     expect(buttons).toHaveLength(1)
     expect(buttons[0]?.text()).toBe(REVIEW_DETAIL_PANE_COPY.retry)

@@ -249,6 +249,14 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
+  function reveal(id: BackgroundTaskId): void {
+    const timer = revealTimers.get(id)
+    if (timer !== undefined) clearTimeout(timer)
+    revealTimers.delete(id)
+    const task = find(id)
+    if (task !== undefined) task.revealed = true
+  }
+
   function setJob(id: BackgroundTaskId, job: JobId): void {
     const task = find(id)
     if (task === undefined) return
@@ -451,5 +459,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures, running, queued, completed, begin, setPhase, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures, running, queued, completed, begin, reveal, setPhase, setJob, submitted, report, setCancelling, describe, settle, abandon, finishClone, abandonOwner, fail, warn, recordFailure, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

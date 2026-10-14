@@ -37,8 +37,7 @@ const props = withDefaults(defineProps<{
   diff: DiffFile | null
   reviewNodeId?: ReviewNodeId | null
   anchor: ReviewAnchor | null
-  loading: boolean
-  error: string | null
+  failed: boolean
   viewerKey: string
   recovery?: ReviewAnalysisRecovery | null
   recovering?: boolean
@@ -313,12 +312,15 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
         v-show="!dependencyContent"
         ref="bodyRef"
         class="review-detail-pane-body"
-        :aria-busy="loading"
       >
         <slot name="content">
-          <GcReviewSectionContext v-if="analysis && reviewNodeId" :analysis="analysis" :node-id="reviewNodeId" @select-node="emit('selectNode', $event)" />
-          <GcEmptyState v-if="loading" layout="stage" icon="spinner" :line="REVIEW_DETAIL_PANE_COPY.loading" role="status" />
-          <div v-else-if="error !== null" class="review-detail-pane-error"><GcButton
+          <GcReviewSectionContext
+            v-if="analysis && reviewNodeId && !failed"
+            :analysis="analysis"
+            :node-id="reviewNodeId"
+            @select-node="emit('selectNode', $event)"
+          />
+          <div v-if="failed" class="review-detail-pane-error"><GcButton
                 v-if="recovery === 'syncAndRetry'"
                 size="row"
                 variant="primary"
@@ -335,12 +337,12 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
                 {{ REVIEW_DETAIL_PANE_COPY.retry }}
               </GcButton></div>
           <GcEmptyState
-            v-else-if="diff === null"
+            v-if="diff === null && anchor === null"
             layout="stage"
             :icon="REVIEW_ANALYSIS_ICONS.diffPlaceholder"
             :line="REVIEW_DETAIL_PANE_COPY.empty"
           />
-          <template v-else>
+          <template v-if="diff !== null">
             <GcDiffFileHeader
               ref="fileHeaderRef"
               class="review-detail-pane-file-header"

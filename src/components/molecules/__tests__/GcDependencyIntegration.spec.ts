@@ -628,7 +628,7 @@ describe('dependency integration', () => {
   })
   it('reuses the existing review shell for dependency content', async () => {
     const wrapper = mount(GcReviewDetailPane, {
-      props: { diff: historyFile, anchor: null, loading: false, error: null,
+      props: { diff: historyFile, anchor: null, failed: false,
         viewerKey: TAB, reviewTabId: TAB, baseOid: BASE, headOid: HEAD },
       attachTo: document.body,
     })
@@ -728,7 +728,7 @@ describe('dependency integration', () => {
   })
   it.each(['escape', 'detailButton', 'shellButton'])('restores the mounted review token after %s closes dependency content', async action => {
     const wrapper = mount(GcReviewDetailPane, {
-      props: { diff: historyFile, anchor: null, loading: false, error: null,
+      props: { diff: historyFile, anchor: null, failed: false,
         viewerKey: TAB, reviewTabId: TAB, baseOid: BASE, headOid: HEAD },
       attachTo: document.body,
     })

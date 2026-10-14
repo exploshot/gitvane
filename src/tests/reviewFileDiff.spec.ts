@@ -82,11 +82,9 @@ describe('NGG-939 review card request supersession', () => {
     expect(latestJob).toEqual({ queryKey: firstJob.queryKey, sequence: 2 })
     expect(store.active.fileDiffs.first?.diff?.newPath).toBe('first.ts')
     expect(store.selectedDiff).toBeNull()
-    expect(store.diffLoading).toBe(true)
     latest.resolve(diff('latest'))
     await latestSelection
     expect(store.selectedDiff?.newPath).toBe('latest.ts')
-    expect(store.diffLoading).toBe(false)
   })
 
   it('isolates scheduler supersession between store instances', async () => {
@@ -209,7 +207,6 @@ describe('NGG-939 review card request supersession', () => {
     await selection
     expect(store.selectedAnchor).toBeNull()
     expect(store.selectedDiff).toBeNull()
-    expect(store.diffLoading).toBe(false)
     expect(store.active.fileDiffs.first?.diff?.newPath).toBe('first.ts')
     await store.selectAnchor(anchor('first', 2), 'first')
     expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)

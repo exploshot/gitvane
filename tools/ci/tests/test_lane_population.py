@@ -74,7 +74,7 @@ pub(crate) fn conditional() {}
         root = Path(__file__).resolve().parents[3]
         main = root / 'crates/agent-mcp/tests/agent-mcp/main.rs'
         modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
-        self.assertEqual(modules, ['../inbox.rs', '../relay.rs', '../tools.rs'])
+        self.assertEqual(modules, ['../inbox.rs', '../relay.rs', 'rpc_success.rs', '../run_host.rs', '../tools.rs'])
         names = []
         for path in modules:
             source = (main.parent / path).resolve()
@@ -292,7 +292,7 @@ pub(crate) fn conditional() {}
         root = Path(__file__).resolve().parents[3]
         cases = (
             ('shared-errors', 'crates/shared-errors/tests/main.rs', 9),
-            ('providers', 'crates/providers/tests/providers/main.rs', 55),
+            ('providers', 'crates/providers/tests/providers/main.rs', 56),
         )
         for package, main_path, expected_modules in cases:
             main = root / main_path

@@ -1147,7 +1147,7 @@ static int execute(int channel, const struct task *task, int input_channel)
                     ? task->runtime_ms : ACK_TIMEOUT_MS));
             close(channel);
             if (acknowledged != 0) { _exit(126); }
-            report_step("ack sent");
+            report_step_to(diagnostic, "ack sent");
         }
         execv(task->program, task->arguments);
         if (report_step_to(diagnostic, "exec failed") < 0) { _exit(126); }

@@ -51,6 +51,9 @@ async setPoolHistoryRetention(settings: PoolHistoryRetentionSettings) : Promise<
 async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
 async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSettingsStatus() : Promise<Result<AgentSettingsStatus, IpcError>> {
+async getAgentEnvironmentStatus(repoPath: string) : Promise<Result<AgentEnvironmentStatus, IpcError>> {
+async rebuildAgentEnvironment(repoPath: string) : Promise<Result<string, IpcError>> {
+async pruneAgentEnvironments() : Promise<Result<number, IpcError>> {
 async beginModelProviderLogin(tool: AccountToolKind, accountId: string | null) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
 async pollModelProviderLogin(accountId: string) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
 async cancelModelProviderLogin(accountId: string) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
@@ -86,6 +89,9 @@ async getIssueTrackerBindings(repoPath: string, refresh: boolean) : Promise<Resu
 async putIssueTrackerBinding(binding: RepositoryTrackerBinding) : Promise<Result<null, IpcError>> {
 async removeIssueTrackerBinding(repoPath: string, connectionId: string) : Promise<Result<null, IpcError>> {
 async getIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
+async getCancellableIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string, requestId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
+async warmIssueTrackerPreviews(repoPath: string, connectionId: string, issueIds: string[], requestId: string) : Promise<Result<number, IpcError>> {
+async cancelIssueTrackerPreview(requestId: string) : Promise<Result<null, IpcError>> {
 async listAssignedIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
 async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
 async getIssueTrackerAsset(repoPath: string, connectionId: string, issueId: string, assetId: string) : Promise<Result<number[], IpcError>> {

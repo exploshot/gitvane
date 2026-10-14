@@ -87,7 +87,7 @@ diesel::table! {
 
 diesel::table! {
     flow_simulations (id) {
-        id -> Nullable<Integer>,
+        id -> Nullable<BigInt>,
         flow_id -> Text,
         simulation_json -> Text,
     }
@@ -241,7 +241,7 @@ diesel::table! {
 
 diesel::table! {
     model_pool_capacity_samples (id) {
-        id -> Nullable<Integer>,
+        id -> Nullable<BigInt>,
         observed_at_ms -> BigInt,
         eligible_slots -> BigInt,
         cooling_slots -> BigInt,
@@ -951,6 +951,7 @@ diesel::table! {
 diesel::table! {
     conflict_agent_drafts (run_id) {
         run_id -> Text,
+        rowid -> BigInt,
         repository_identity -> Text,
         operation_id -> Text,
         branch_name -> Text,
@@ -1040,7 +1041,7 @@ diesel::table! {
 
 diesel::table! {
     review_analysis_node_expansion (id) {
-        id -> Integer,
+        id -> BigInt,
         review_analysis_id -> Text,
         node_kind -> Text,
         file_id -> Text,

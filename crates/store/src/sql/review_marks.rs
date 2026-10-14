@@ -1,11 +1,15 @@
+use diesel::dsl::count_star;
 use diesel::prelude::*;
-use diesel::sql_query;
-use diesel::sql_types::{BigInt, Text};
+use diesel::upsert::excluded;
 use shared_errors::{Error, Result};
 use shared_types::review_marks::{ReviewMark, ReviewMarkSet};
 use shared_types::{ReviewAnalysisScope, ReviewNodeId};
 
 use crate::sql::error::{sql_err, write_transaction};
+use crate::sql::schema::{
+    provider_account, provider_repository, pull_request, pull_request_review_comparison,
+    review_mark, review_mark_head,
+};
 use crate::sql::worker::SqlStore;
 
 pub const MAX_REVIEW_MARK_NODE_ID_BYTES: usize = 256;
@@ -30,46 +34,41 @@ const EMPTY_SECTION: &str = "";
 const EXPECTED_SCOPE_OWNER_ROWS: i64 = 1;
 const MARK_LIMIT_PROBE_ROWS: i64 = 1;
 
-const SCOPE_OWNER_QUERY: &str = "SELECT COUNT(*) AS value FROM pull_request pr JOIN provider_repository repo ON pr.provider_repository_id = repo.id JOIN provider_account account ON repo.provider_account_id = account.id WHERE pr.id = ? AND repo.id = ? AND account.id = ?";
-const CURRENT_SCOPE_QUERY: &str = "SELECT comparison.head_oid, comparison.effective_base_oid FROM pull_request pr JOIN pull_request_review_comparison comparison ON comparison.pull_request_id = pr.id JOIN provider_repository repo ON repo.id = pr.provider_repository_id JOIN provider_account account ON account.id = repo.provider_account_id WHERE pr.id = ? AND repo.id = ? AND account.id = ? AND pr.head_oid = comparison.head_oid";
-const RECORD_HEAD: &str = "INSERT INTO review_mark_head (provider_account_id, provider_repository_id, pull_request_id, current_head_oid) VALUES (?, ?, ?, ?) ON CONFLICT(provider_account_id, provider_repository_id, pull_request_id) DO UPDATE SET previous_head_oid = review_mark_head.current_head_oid, current_head_oid = excluded.current_head_oid WHERE review_mark_head.current_head_oid <> excluded.current_head_oid";
-const PRUNE_HEADS: &str = "DELETE FROM review_mark WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ? AND head_oid NOT IN (SELECT current_head_oid FROM review_mark_head WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ? UNION SELECT previous_head_oid FROM review_mark_head WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ? AND previous_head_oid IS NOT NULL)";
-const INSERT_MARK: &str = "INSERT INTO review_mark (provider_account_id, provider_repository_id, pull_request_id, head_oid, node_kind, file_id, section_id, content_anchor) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider_account_id, provider_repository_id, pull_request_id, head_oid, node_kind, file_id, section_id) DO UPDATE SET content_anchor = excluded.content_anchor";
-const DELETE_MARK: &str = "DELETE FROM review_mark WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ? AND node_kind = ? AND section_id = ? AND file_id = ?";
-const COUNT_MARKS: &str = "SELECT COUNT(*) AS value FROM review_mark WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ?";
-const SELECT_MARKS: &str = "SELECT head_oid, node_kind, file_id, section_id, content_anchor FROM review_mark WHERE provider_account_id = ? AND provider_repository_id = ? AND pull_request_id = ? ORDER BY head_oid, node_kind, file_id, section_id LIMIT ?";
-
 const _: () = assert!(RETAINED_REVIEW_MARK_HEADS == 2);
 const _: () = assert!(MAX_REVIEW_MARKS_PER_PR > 0);
 const _: () = assert!(MARK_LIMIT_PROBE_ROWS > 0);
 const _: () = assert!(MAX_REVIEW_MARKS_PER_PR < i64::MAX - MARK_LIMIT_PROBE_ROWS);
 
-#[derive(QueryableByName)]
-struct CountRow {
-    #[diesel(sql_type = BigInt)]
-    value: i64,
-}
-
-#[derive(QueryableByName)]
-struct HeadRow {
-    #[diesel(sql_type = Text)]
-    head_oid: String,
-    #[diesel(sql_type = Text)]
-    effective_base_oid: String,
-}
-
-#[derive(QueryableByName)]
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = review_mark)]
 struct MarkRow {
-    #[diesel(sql_type = Text)]
     head_oid: String,
-    #[diesel(sql_type = Text)]
     node_kind: String,
-    #[diesel(sql_type = Text)]
     file_id: String,
-    #[diesel(sql_type = Text)]
     section_id: String,
-    #[diesel(sql_type = diesel::sql_types::Nullable<Text>)]
     content_anchor: Option<String>,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = review_mark_head)]
+struct NewHead<'a> {
+    provider_account_id: &'a str,
+    provider_repository_id: &'a str,
+    pull_request_id: &'a str,
+    current_head_oid: &'a str,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = review_mark)]
+struct NewMark<'a> {
+    provider_account_id: &'a str,
+    provider_repository_id: &'a str,
+    pull_request_id: &'a str,
+    head_oid: &'a str,
+    node_kind: &'a str,
+    file_id: &'a str,
+    section_id: &'a str,
+    content_anchor: Option<&'a str>,
 }
 
 fn node_parts(node: &ReviewNodeId) -> Result<(&'static str, &str, &str)> {
@@ -90,36 +89,64 @@ fn node_parts(node: &ReviewNodeId) -> Result<(&'static str, &str, &str)> {
 }
 
 fn record_head(connection: &mut SqliteConnection, scope: &ReviewAnalysisScope) -> Result<()> {
-    let owner: CountRow = sql_query(SCOPE_OWNER_QUERY)
-        .bind::<Text, _>(&scope.pull_request_id)
-        .bind::<Text, _>(&scope.provider_repository_id)
-        .bind::<Text, _>(&scope.provider_account_id)
+    let owner: i64 = pull_request::table
+        .inner_join(
+            provider_repository::table
+                .on(pull_request::provider_repository_id.eq(provider_repository::id)),
+        )
+        .inner_join(
+            provider_account::table
+                .on(provider_repository::provider_account_id.eq(provider_account::id)),
+        )
+        .filter(pull_request::id.eq(&scope.pull_request_id))
+        .filter(provider_repository::id.eq(&scope.provider_repository_id))
+        .filter(provider_account::id.eq(&scope.provider_account_id))
+        .select(count_star())
         .get_result(connection)
         .map_err(sql_err(PRUNE_OPERATION, HEAD_TABLE))?;
-    if owner.value != EXPECTED_SCOPE_OWNER_ROWS {
+    if owner != EXPECTED_SCOPE_OWNER_ROWS {
         return Err(Error::Validation { reason: INVALID_SCOPE.to_owned() });
     }
-    sql_query(RECORD_HEAD)
-        .bind::<Text, _>(&scope.provider_account_id)
-        .bind::<Text, _>(&scope.provider_repository_id)
-        .bind::<Text, _>(&scope.pull_request_id)
-        .bind::<Text, _>(&scope.head_oid)
+    diesel::insert_into(review_mark_head::table)
+        .values(NewHead {
+            provider_account_id: &scope.provider_account_id,
+            provider_repository_id: &scope.provider_repository_id,
+            pull_request_id: &scope.pull_request_id,
+            current_head_oid: &scope.head_oid,
+        })
+        .on_conflict((
+            review_mark_head::provider_account_id,
+            review_mark_head::provider_repository_id,
+            review_mark_head::pull_request_id,
+        ))
+        .do_update()
+        .set((
+            review_mark_head::previous_head_oid.eq(review_mark_head::current_head_oid.nullable()),
+            review_mark_head::current_head_oid.eq(excluded(review_mark_head::current_head_oid)),
+        ))
+        .filter(review_mark_head::current_head_oid.ne(excluded(review_mark_head::current_head_oid)))
         .execute(connection)
         .map_err(sql_err(PRUNE_OPERATION, HEAD_TABLE))?;
     Ok(())
 }
 
 fn prune_rows(connection: &mut SqliteConnection, scope: &ReviewAnalysisScope) -> Result<usize> {
-    sql_query(PRUNE_HEADS)
-        .bind::<Text, _>(&scope.provider_account_id)
-        .bind::<Text, _>(&scope.provider_repository_id)
-        .bind::<Text, _>(&scope.pull_request_id)
-        .bind::<Text, _>(&scope.provider_account_id)
-        .bind::<Text, _>(&scope.provider_repository_id)
-        .bind::<Text, _>(&scope.pull_request_id)
-        .bind::<Text, _>(&scope.provider_account_id)
-        .bind::<Text, _>(&scope.provider_repository_id)
-        .bind::<Text, _>(&scope.pull_request_id)
+    let retained: (String, Option<String>) = review_mark_head::table
+        .filter(review_mark_head::provider_account_id.eq(&scope.provider_account_id))
+        .filter(review_mark_head::provider_repository_id.eq(&scope.provider_repository_id))
+        .filter(review_mark_head::pull_request_id.eq(&scope.pull_request_id))
+        .select((review_mark_head::current_head_oid, review_mark_head::previous_head_oid))
+        .get_result(connection)
+        .map_err(sql_err(PRUNE_OPERATION, HEAD_TABLE))?;
+    let previous = match &retained.1 {
+        Some(previous) => previous.as_str(),
+        None => retained.0.as_str(),
+    };
+    diesel::delete(review_mark::table)
+        .filter(review_mark::provider_account_id.eq(&scope.provider_account_id))
+        .filter(review_mark::provider_repository_id.eq(&scope.provider_repository_id))
+        .filter(review_mark::pull_request_id.eq(&scope.pull_request_id))
+        .filter(review_mark::head_oid.ne(&retained.0).and(review_mark::head_oid.ne(previous)))
         .execute(connection)
         .map_err(sql_err(PRUNE_OPERATION, MARK_TABLE))
 }
@@ -133,13 +160,48 @@ fn record_and_prune(
 }
 
 fn count(connection: &mut SqliteConnection, scope: &ReviewAnalysisScope) -> Result<i64> {
-    let row: CountRow = sql_query(COUNT_MARKS)
-        .bind::<Text, _>(&scope.provider_account_id)
-        .bind::<Text, _>(&scope.provider_repository_id)
-        .bind::<Text, _>(&scope.pull_request_id)
+    review_mark::table
+        .filter(review_mark::provider_account_id.eq(&scope.provider_account_id))
+        .filter(review_mark::provider_repository_id.eq(&scope.provider_repository_id))
+        .filter(review_mark::pull_request_id.eq(&scope.pull_request_id))
+        .select(count_star())
         .get_result(connection)
+        .map_err(sql_err(SET_OPERATION, MARK_TABLE))
+}
+
+fn insert_mark(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    kind: &str,
+    file_id: &str,
+    section_id: &str,
+    content_anchor: Option<&str>,
+) -> Result<()> {
+    diesel::insert_into(review_mark::table)
+        .values(NewMark {
+            provider_account_id: &scope.provider_account_id,
+            provider_repository_id: &scope.provider_repository_id,
+            pull_request_id: &scope.pull_request_id,
+            head_oid: &scope.head_oid,
+            node_kind: kind,
+            file_id,
+            section_id,
+            content_anchor,
+        })
+        .on_conflict((
+            review_mark::provider_account_id,
+            review_mark::provider_repository_id,
+            review_mark::pull_request_id,
+            review_mark::head_oid,
+            review_mark::node_kind,
+            review_mark::file_id,
+            review_mark::section_id,
+        ))
+        .do_update()
+        .set(review_mark::content_anchor.eq(excluded(review_mark::content_anchor)))
+        .execute(connection)
         .map_err(sql_err(SET_OPERATION, MARK_TABLE))?;
-    Ok(row.value)
+    Ok(())
 }
 
 pub fn set_review_mark(
@@ -159,17 +221,7 @@ pub fn set_review_mark(
     }
     write_transaction(connection, SET_OPERATION, MARK_TABLE, |connection| {
         record_and_prune(connection, scope)?;
-        sql_query(INSERT_MARK)
-            .bind::<Text, _>(&scope.provider_account_id)
-            .bind::<Text, _>(&scope.provider_repository_id)
-            .bind::<Text, _>(&scope.pull_request_id)
-            .bind::<Text, _>(&scope.head_oid)
-            .bind::<Text, _>(kind)
-            .bind::<Text, _>(file_id)
-            .bind::<Text, _>(section_id)
-            .bind::<diesel::sql_types::Nullable<Text>, _>(content_anchor)
-            .execute(connection)
-            .map_err(sql_err(SET_OPERATION, MARK_TABLE))?;
+        insert_mark(connection, scope, kind, file_id, section_id, content_anchor)?;
         if count(connection, scope)? > MAX_REVIEW_MARKS_PER_PR {
             return Err(Error::Validation { reason: MARK_LIMIT.to_owned() });
         }
@@ -193,31 +245,38 @@ pub fn set_review_mark_for_current_scope(
         return Err(Error::Validation { reason: INVALID_ANCHOR.to_owned() });
     }
     write_transaction(connection, SET_OPERATION, MARK_TABLE, |connection| {
-        let current: Option<HeadRow> = sql_query(CURRENT_SCOPE_QUERY)
-            .bind::<Text, _>(&scope.pull_request_id)
-            .bind::<Text, _>(&scope.provider_repository_id)
-            .bind::<Text, _>(&scope.provider_account_id)
-            .get_result(connection)
+        let current: Option<(String, String)> = pull_request::table
+            .inner_join(
+                provider_repository::table
+                    .on(pull_request::provider_repository_id.eq(provider_repository::id)),
+            )
+            .inner_join(
+                provider_account::table
+                    .on(provider_repository::provider_account_id.eq(provider_account::id)),
+            )
+            .inner_join(
+                pull_request_review_comparison::table
+                    .on(pull_request_review_comparison::pull_request_id.eq(pull_request::id)),
+            )
+            .filter(pull_request::id.eq(&scope.pull_request_id))
+            .filter(provider_repository::id.eq(&scope.provider_repository_id))
+            .filter(provider_account::id.eq(&scope.provider_account_id))
+            .filter(pull_request::head_oid.eq(pull_request_review_comparison::head_oid))
+            .select((
+                pull_request_review_comparison::head_oid,
+                pull_request_review_comparison::effective_base_oid,
+            ))
+            .first(connection)
             .optional()
             .map_err(sql_err(SET_OPERATION, MARK_TABLE))?;
         let Some(current) = current else {
             return Err(Error::Validation { reason: STALE_SCOPE.to_owned() });
         };
-        if current.head_oid != scope.head_oid || current.effective_base_oid != scope.base_oid {
+        if current.0 != scope.head_oid || current.1 != scope.base_oid {
             return Err(Error::Validation { reason: STALE_SCOPE.to_owned() });
         }
         record_and_prune(connection, scope)?;
-        sql_query(INSERT_MARK)
-            .bind::<Text, _>(&scope.provider_account_id)
-            .bind::<Text, _>(&scope.provider_repository_id)
-            .bind::<Text, _>(&scope.pull_request_id)
-            .bind::<Text, _>(&scope.head_oid)
-            .bind::<Text, _>(kind)
-            .bind::<Text, _>(file_id)
-            .bind::<Text, _>(section_id)
-            .bind::<diesel::sql_types::Nullable<Text>, _>(content_anchor)
-            .execute(connection)
-            .map_err(sql_err(SET_OPERATION, MARK_TABLE))?;
+        insert_mark(connection, scope, kind, file_id, section_id, content_anchor)?;
         if count(connection, scope)? > MAX_REVIEW_MARKS_PER_PR {
             return Err(Error::Validation { reason: MARK_LIMIT.to_owned() });
         }
@@ -233,13 +292,13 @@ pub fn clear_review_mark(
     let (kind, file_id, section_id) = node_parts(node_id)?;
     write_transaction(connection, CLEAR_OPERATION, MARK_TABLE, |connection| {
         record_and_prune(connection, scope)?;
-        sql_query(DELETE_MARK)
-            .bind::<Text, _>(&scope.provider_account_id)
-            .bind::<Text, _>(&scope.provider_repository_id)
-            .bind::<Text, _>(&scope.pull_request_id)
-            .bind::<Text, _>(kind)
-            .bind::<Text, _>(section_id)
-            .bind::<Text, _>(file_id)
+        diesel::delete(review_mark::table)
+            .filter(review_mark::provider_account_id.eq(&scope.provider_account_id))
+            .filter(review_mark::provider_repository_id.eq(&scope.provider_repository_id))
+            .filter(review_mark::pull_request_id.eq(&scope.pull_request_id))
+            .filter(review_mark::node_kind.eq(kind))
+            .filter(review_mark::section_id.eq(section_id))
+            .filter(review_mark::file_id.eq(file_id))
             .execute(connection)
             .map_err(sql_err(CLEAR_OPERATION, MARK_TABLE))?;
         Ok(())
@@ -261,11 +320,18 @@ pub fn list_review_marks(
 ) -> Result<ReviewMarkSet> {
     write_transaction(connection, LIST_OPERATION, MARK_TABLE, |connection| {
         record_and_prune(connection, scope)?;
-        let rows: Vec<MarkRow> = sql_query(SELECT_MARKS)
-            .bind::<Text, _>(&scope.provider_account_id)
-            .bind::<Text, _>(&scope.provider_repository_id)
-            .bind::<Text, _>(&scope.pull_request_id)
-            .bind::<BigInt, _>(MAX_REVIEW_MARKS_PER_PR + MARK_LIMIT_PROBE_ROWS)
+        let rows: Vec<MarkRow> = review_mark::table
+            .filter(review_mark::provider_account_id.eq(&scope.provider_account_id))
+            .filter(review_mark::provider_repository_id.eq(&scope.provider_repository_id))
+            .filter(review_mark::pull_request_id.eq(&scope.pull_request_id))
+            .order((
+                review_mark::head_oid,
+                review_mark::node_kind,
+                review_mark::file_id,
+                review_mark::section_id,
+            ))
+            .limit(MAX_REVIEW_MARKS_PER_PR + MARK_LIMIT_PROBE_ROWS)
+            .select(MarkRow::as_select())
             .load(connection)
             .map_err(sql_err(LIST_OPERATION, MARK_TABLE))?;
         if rows.len() > MAX_REVIEW_MARKS_PER_PR as usize {

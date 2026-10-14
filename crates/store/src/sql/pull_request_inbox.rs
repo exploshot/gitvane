@@ -1,9 +1,9 @@
 // see NGG-329
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use diesel::dsl::sql;
+use diesel::dsl::count_distinct;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Text};
+use diesel::sql_types::{Integer, Nullable, Text};
 use shared_errors::{Error, Result};
 use shared_types::{MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter};
 
@@ -56,10 +56,19 @@ const ENTRY_MISSING: &str = "inbox row has no membership entry for its account";
 const ACCOUNT_MISSING: &str = "inbox row has no provider account";
 const COUNT_UNREPRESENTABLE: &str = "inbox count is unrepresentable as u32";
 const LIMIT_UNREPRESENTABLE: &str = "inbox list limit is unrepresentable as usize";
-const DISTINCT_IDENTITY_COUNT_SQL: &str = "COUNT(DISTINCT json_array(\
-    (SELECT provider_kind FROM provider_account WHERE id = provider_repository.provider_account_id), \
-    (SELECT host FROM provider_account WHERE id = provider_repository.provider_account_id), \
-    provider_repository.remote_repository_id, provider_repository.full_path, pull_request.number))";
+diesel::define_sql_function! {
+    fn lower(value: Text) -> Text;
+}
+
+diesel::define_sql_function! {
+    fn json_array(
+        provider_kind: Nullable<Text>,
+        host: Nullable<Text>,
+        remote_repository_id: Text,
+        full_path: Text,
+        number: Integer,
+    ) -> Text;
+}
 
 impl From<PrInboxBucket> for PullRequestInboxBucket {
     fn from(bucket: PrInboxBucket) -> Self {
@@ -496,10 +505,7 @@ fn path_owned_by_other_remote(
 ) -> std::result::Result<bool, SqlTransactionError> {
     let owners: i64 = repository_dsl::provider_repository
         .filter(repository_dsl::provider_account_id.eq(provider_account_id))
-        .filter(
-            sql::<Bool>("provider_repository.full_path COLLATE NOCASE = ")
-                .bind::<Text, _>(&item.repository_full_path),
-        )
+        .filter(lower(repository_dsl::full_path).eq(lower(&item.repository_full_path)))
         .filter(repository_dsl::remote_repository_id.ne(&item.repository_remote_id))
         .count()
         .get_result(conn)
@@ -718,18 +724,13 @@ fn finish_sweep(
         .filter(entry_dsl::bucket.eq(sweep.bucket))
         .filter(entry_dsl::sweep_generation.lt(sweep.generation));
     let changed_remote_ids = if matches!(&outcome, PullRequestInboxSweepOutcome::Complete) {
-        let pull_request_ids: Vec<RecordId> =
-            stale_entries.select(entry_dsl::pull_request_id).load(conn).map_err(|error| {
-                map_backend_error(
-                    FINISH_INBOX_SWEEP_OPERATION,
-                    PULL_REQUEST_INBOX_ENTRY_TABLE,
-                    error,
-                )
-            })?;
         pull_request_dsl::pull_request
             .inner_join(repository_dsl::provider_repository)
             .filter(crate::sql::repositories::provider_repository::active_provider_repository())
-            .filter(pull_request_dsl::id.eq_any(pull_request_ids))
+            .filter(
+                pull_request_dsl::id
+                    .eq_any(stale_entries.select(entry_dsl::pull_request_id).into_boxed()),
+            )
             .select(repository_dsl::remote_repository_id)
             .distinct()
             .load(conn)
@@ -815,7 +816,19 @@ fn count_bucket_identities(
     let count: i64 = pull_request_dsl::pull_request
         .inner_join(repository_dsl::provider_repository)
         .filter(predicate)
-        .select(sql::<BigInt>(DISTINCT_IDENTITY_COUNT_SQL))
+        .select(count_distinct(json_array(
+            account_dsl::provider_account
+                .filter(account_dsl::id.eq(repository_dsl::provider_account_id))
+                .select(account_dsl::provider_kind)
+                .single_value(),
+            account_dsl::provider_account
+                .filter(account_dsl::id.eq(repository_dsl::provider_account_id))
+                .select(account_dsl::host)
+                .single_value(),
+            repository_dsl::remote_repository_id,
+            repository_dsl::full_path,
+            pull_request_dsl::number,
+        )))
         .first(conn)
         .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error))?;
     u32::try_from(count)

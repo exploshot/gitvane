@@ -47,6 +47,8 @@ mod job_sequence_ledger;
 mod mcp_approvals;
 #[path = "../migration_seam.rs"]
 mod migration_seam;
+#[path = "../no_raw_sql.rs"]
+mod no_raw_sql;
 #[path = "../ownership_gaps_cache.rs"]
 mod ownership_gaps_cache;
 #[path = "../pinned_range_allocation.rs"]

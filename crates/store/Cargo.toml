@@ -44,6 +44,7 @@ tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 diesel = { workspace = true }
 diesel_migrations = { workspace = true }
 syn = { workspace = true }
+proc-macro2 = { workspace = true }
 
 [[bench]]
 name = "commit_index_range"

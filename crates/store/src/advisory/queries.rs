@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use diesel::sql_types::BigInt;
 use diesel_migrations::MigrationHarness;
 use shared_errors::Result;
 use shared_types::{
@@ -10,25 +10,13 @@ use shared_types::{
 };
 
 use super::records::{self, AdvisoryPackage, MAX_METADATA_BYTES, MAX_PACKAGE_RANGES};
-use super::schema::rejected_packages::dsl as rejected;
+use super::schema::{
+    advisories, affected_packages, affected_ranges, aliases, rejected_packages::dsl as rejected,
+    sync_provenance,
+};
 use super::{ADVISORY_MIGRATIONS, INVALID_STATE, database_error, invalid};
 
-const COUNT_ECOSYSTEM_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ?";
 const REVALIDATED_ECOSYSTEM_ROWS: usize = 1;
-const REVALIDATE_SQL: &str = "UPDATE sync_provenance SET fetched_at = ? WHERE ecosystem = ? AND revision = ? AND fetched_at <= ?";
-const DELETE_ECOSYSTEM_SQL: &str = "DELETE FROM sync_provenance WHERE ecosystem = ?";
-const INSERT_PROVENANCE_SQL: &str =
-    "INSERT INTO sync_provenance (ecosystem, revision, fetched_at) VALUES (?, ?, ?)";
-const PROVENANCE_SQL: &str = "SELECT revision, fetched_at FROM sync_provenance WHERE ecosystem = ?";
-const INSERT_ADVISORY_SQL: &str = "INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ecosystem, identifier) DO NOTHING";
-const MATCH_METADATA_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ? AND identifier = ? AND summary = ? AND severity_json = ? AND links_json = ? AND source_licence = ? AND withdrawn = ?";
-const INSERT_PACKAGE_SQL: &str = "INSERT INTO affected_packages (ecosystem, identifier, name, normalized_name, fixed_versions_json, affected_versions_json) VALUES (?, ?, ?, ?, ?, ?)";
-const INSERT_RANGE_SQL: &str = "INSERT INTO affected_ranges (ecosystem, identifier, name, normalized_name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-const INSERT_ALIAS_SQL: &str =
-    "INSERT INTO aliases (ecosystem, identifier, alias) VALUES (?, ?, ?) ON CONFLICT DO NOTHING";
-const FINDINGS_SQL: &str = "SELECT a.identifier, a.summary, a.severity_json, a.links_json, a.source_licence, a.withdrawn, p.fixed_versions_json, p.affected_versions_json FROM advisories a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.normalized_name = ? ORDER BY a.identifier LIMIT ?";
-const RANGES_SQL: &str = "SELECT identifier, introduced, fixed, kind, last_affected, range_limit FROM (SELECT identifier, introduced, fixed, kind, last_affected, range_limit, row_number() OVER (PARTITION BY identifier ORDER BY ordinal) AS position FROM affected_ranges WHERE ecosystem = ? AND normalized_name = ?) WHERE position <= ? ORDER BY identifier, position";
-const ALIASES_SQL: &str = "SELECT identifier, alias FROM (SELECT a.identifier, a.alias, row_number() OVER (PARTITION BY a.identifier ORDER BY a.alias) AS position FROM aliases a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.normalized_name = ?) WHERE position <= ? ORDER BY identifier, alias";
 const BYTES_SQL: &str =
     "SELECT page_count * page_size AS value FROM pragma_page_count(), pragma_page_size()";
 const TABLES_SQL: &str =
@@ -44,56 +32,31 @@ struct Scalar {
     value: i64,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 pub(super) struct ProvenanceRow {
-    #[diesel(sql_type = Text)]
     pub revision: String,
-    #[diesel(sql_type = BigInt)]
     pub fetched_at: i64,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct FindingRow {
-    #[diesel(sql_type = Text)]
     identifier: String,
-    #[diesel(sql_type = Text)]
     summary: String,
-    #[diesel(sql_type = Text)]
     severity_json: String,
-    #[diesel(sql_type = Text)]
     links_json: String,
-    #[diesel(sql_type = Text)]
     source_licence: String,
-    #[diesel(sql_type = Bool)]
     withdrawn: bool,
-    #[diesel(sql_type = Text)]
     fixed_versions_json: String,
-    #[diesel(sql_type = Text)]
     affected_versions_json: String,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct RangeRow {
-    #[diesel(sql_type = Text)]
-    identifier: String,
-    #[diesel(sql_type = Text)]
     introduced: String,
-    #[diesel(sql_type = Nullable<Text>)]
     fixed: Option<String>,
-    #[diesel(sql_type = Text)]
     kind: String,
-    #[diesel(sql_type = Nullable<Text>)]
     last_affected: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     range_limit: Option<String>,
-}
-
-#[derive(QueryableByName)]
-struct AliasRow {
-    #[diesel(sql_type = Text)]
-    identifier: String,
-    #[diesel(sql_type = Text)]
-    alias: String,
 }
 
 struct FindingDetails {
@@ -102,10 +65,12 @@ struct FindingDetails {
 }
 
 pub(super) fn validate_migration_history(connection: &mut SqliteConnection) -> Result<()> {
+    // see NGG-1951
     let tables = diesel::sql_query(TABLES_SQL)
         .get_result::<Scalar>(connection)
         .map_err(database_error)?
         .value;
+    // see NGG-1951
     let history = diesel::sql_query(MIGRATION_TABLE_SQL)
         .get_result::<Scalar>(connection)
         .map_err(database_error)?
@@ -131,6 +96,7 @@ pub(super) fn validate_migration_history(connection: &mut SqliteConnection) -> R
 }
 
 pub(super) fn occupied_bytes(connection: &mut SqliteConnection) -> Result<u64> {
+    // see NGG-1951
     let row =
         diesel::sql_query(BYTES_SQL).get_result::<Scalar>(connection).map_err(database_error)?;
     u64::try_from(row.value).map_err(database_error)
@@ -140,8 +106,7 @@ pub(super) fn delete_ecosystem(
     connection: &mut SqliteConnection,
     ecosystem: Ecosystem,
 ) -> Result<()> {
-    diesel::sql_query(DELETE_ECOSYSTEM_SQL)
-        .bind::<Text, _>(ecosystem.name())
+    diesel::delete(sync_provenance::table.filter(sync_provenance::ecosystem.eq(ecosystem.name())))
         .execute(connection)
         .map_err(database_error)?;
     Ok(())
@@ -153,10 +118,12 @@ pub(super) fn insert_provenance(
     revision: &str,
     fetched_at: i64,
 ) -> Result<()> {
-    diesel::sql_query(INSERT_PROVENANCE_SQL)
-        .bind::<Text, _>(ecosystem.name())
-        .bind::<Text, _>(revision)
-        .bind::<BigInt, _>(fetched_at)
+    diesel::insert_into(sync_provenance::table)
+        .values((
+            sync_provenance::ecosystem.eq(ecosystem.name()),
+            sync_provenance::revision.eq(revision),
+            sync_provenance::fetched_at.eq(fetched_at),
+        ))
         .execute(connection)
         .map_err(database_error)?;
     Ok(())
@@ -166,8 +133,9 @@ pub(super) fn provenance(
     connection: &mut SqliteConnection,
     ecosystem: Ecosystem,
 ) -> Result<Option<ProvenanceRow>> {
-    diesel::sql_query(PROVENANCE_SQL)
-        .bind::<Text, _>(ecosystem.name())
+    sync_provenance::table
+        .filter(sync_provenance::ecosystem.eq(ecosystem.name()))
+        .select((sync_provenance::revision, sync_provenance::fetched_at))
         .get_result(connection)
         .optional()
         .map_err(database_error)
@@ -186,58 +154,71 @@ pub(super) fn insert_package(
     let versions = serde_json::to_string(&finding.affected_versions).map_err(database_error)?;
     let fixed = serde_json::to_string(&finding.fixed_versions).map_err(database_error)?;
     let normalized_name = records::normalized_package_name(ecosystem, &package.name);
-    diesel::sql_query(INSERT_ADVISORY_SQL)
-        .bind::<Text, _>(eco)
-        .bind::<Text, _>(id)
-        .bind::<Text, _>(&finding.summary)
-        .bind::<Text, _>(&severity)
-        .bind::<Text, _>(&links)
-        .bind::<Text, _>(&finding.source_licence)
-        .bind::<Bool, _>(finding.withdrawn)
+    diesel::insert_into(advisories::table)
+        .values((
+            advisories::ecosystem.eq(eco),
+            advisories::identifier.eq(id),
+            advisories::summary.eq(&finding.summary),
+            advisories::severity_json.eq(&severity),
+            advisories::links_json.eq(&links),
+            advisories::source_licence.eq(&finding.source_licence),
+            advisories::withdrawn.eq(finding.withdrawn),
+        ))
+        .on_conflict((advisories::ecosystem, advisories::identifier))
+        .do_nothing()
         .execute(connection)
         .map_err(database_error)?;
-    let matching = diesel::sql_query(MATCH_METADATA_SQL)
-        .bind::<Text, _>(eco)
-        .bind::<Text, _>(id)
-        .bind::<Text, _>(&finding.summary)
-        .bind::<Text, _>(&severity)
-        .bind::<Text, _>(&links)
-        .bind::<Text, _>(&finding.source_licence)
-        .bind::<Bool, _>(finding.withdrawn)
-        .get_result::<Scalar>(connection)
+    let matching = advisories::table
+        .filter(advisories::ecosystem.eq(eco))
+        .filter(advisories::identifier.eq(id))
+        .filter(advisories::summary.eq(&finding.summary))
+        .filter(advisories::severity_json.eq(&severity))
+        .filter(advisories::links_json.eq(&links))
+        .filter(advisories::source_licence.eq(&finding.source_licence))
+        .filter(advisories::withdrawn.eq(finding.withdrawn))
+        .count()
+        .get_result::<i64>(connection)
         .map_err(database_error)?;
-    if matching.value != 1 {
+    if matching != 1 {
         return Err(invalid(METADATA_MISMATCH));
     }
-    diesel::sql_query(INSERT_PACKAGE_SQL)
-        .bind::<Text, _>(eco)
-        .bind::<Text, _>(id)
-        .bind::<Text, _>(&package.name)
-        .bind::<Text, _>(&normalized_name)
-        .bind::<Text, _>(fixed)
-        .bind::<Text, _>(versions)
+    diesel::insert_into(affected_packages::table)
+        .values((
+            affected_packages::ecosystem.eq(eco),
+            affected_packages::identifier.eq(id),
+            affected_packages::name.eq(&package.name),
+            affected_packages::normalized_name.eq(&normalized_name),
+            affected_packages::fixed_versions_json.eq(fixed),
+            affected_packages::affected_versions_json.eq(versions),
+        ))
         .execute(connection)
         .map_err(database_error)?;
     for (ordinal, range) in finding.affected_ranges.iter().enumerate() {
-        diesel::sql_query(INSERT_RANGE_SQL)
-            .bind::<Text, _>(eco)
-            .bind::<Text, _>(id)
-            .bind::<Text, _>(&package.name)
-            .bind::<Text, _>(&normalized_name)
-            .bind::<BigInt, _>(i64::try_from(ordinal).map_err(database_error)?)
-            .bind::<Text, _>(&range.introduced)
-            .bind::<Nullable<Text>, _>(range.fixed.as_deref())
-            .bind::<Text, _>(serde_json::to_string(&range.kind).map_err(database_error)?)
-            .bind::<Nullable<Text>, _>(range.last_affected.as_deref())
-            .bind::<Nullable<Text>, _>(range.limit.as_deref())
+        diesel::insert_into(affected_ranges::table)
+            .values((
+                affected_ranges::ecosystem.eq(eco),
+                affected_ranges::identifier.eq(id),
+                affected_ranges::name.eq(&package.name),
+                affected_ranges::normalized_name.eq(&normalized_name),
+                affected_ranges::ordinal.eq(i64::try_from(ordinal).map_err(database_error)?),
+                affected_ranges::introduced.eq(&range.introduced),
+                affected_ranges::fixed.eq(range.fixed.as_deref()),
+                affected_ranges::kind
+                    .eq(serde_json::to_string(&range.kind).map_err(database_error)?),
+                affected_ranges::last_affected.eq(range.last_affected.as_deref()),
+                affected_ranges::range_limit.eq(range.limit.as_deref()),
+            ))
             .execute(connection)
             .map_err(database_error)?;
     }
     for alias in &finding.identifier.aliases {
-        diesel::sql_query(INSERT_ALIAS_SQL)
-            .bind::<Text, _>(eco)
-            .bind::<Text, _>(id)
-            .bind::<Text, _>(alias)
+        diesel::insert_into(aliases::table)
+            .values((
+                aliases::ecosystem.eq(eco),
+                aliases::identifier.eq(id),
+                aliases::alias.eq(alias),
+            ))
+            .on_conflict_do_nothing()
             .execute(connection)
             .map_err(database_error)?;
     }
@@ -298,10 +279,26 @@ pub(super) fn lookup(
 ) -> Result<Vec<AdvisoryFinding>> {
     let limit = i64::try_from(MAX_ADVISORY_FINDINGS + 1).map_err(database_error)?;
     let normalized_name = records::normalized_package_name(ecosystem, name);
-    let rows = diesel::sql_query(FINDINGS_SQL)
-        .bind::<Text, _>(ecosystem.name())
-        .bind::<Text, _>(&normalized_name)
-        .bind::<BigInt, _>(limit)
+    let rows = affected_packages::table
+        .inner_join(
+            advisories::table.on(affected_packages::ecosystem
+                .eq(advisories::ecosystem)
+                .and(affected_packages::identifier.eq(advisories::identifier))),
+        )
+        .filter(affected_packages::ecosystem.eq(ecosystem.name()))
+        .filter(affected_packages::normalized_name.eq(&normalized_name))
+        .order(advisories::identifier.asc())
+        .limit(limit)
+        .select((
+            advisories::identifier,
+            advisories::summary,
+            advisories::severity_json,
+            advisories::links_json,
+            advisories::source_licence,
+            advisories::withdrawn,
+            affected_packages::fixed_versions_json,
+            affected_packages::affected_versions_json,
+        ))
         .load::<FindingRow>(connection)
         .map_err(database_error)?;
     if rows.len() > MAX_ADVISORY_FINDINGS {
@@ -322,37 +319,58 @@ pub(super) fn lookup(
             return Err(invalid(INVALID_STATE));
         }
     }
-    let ranges = diesel::sql_query(RANGES_SQL)
-        .bind::<Text, _>(ecosystem.name())
-        .bind::<Text, _>(&normalized_name)
-        .bind::<BigInt, _>(i64::try_from(MAX_PACKAGE_RANGES + 1).map_err(database_error)?)
-        .load::<RangeRow>(connection)
-        .map_err(database_error)?;
-    for row in ranges {
-        let finding = details.get_mut(&row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
-        if finding.ranges.len() >= MAX_PACKAGE_RANGES {
+    let range_limit = i64::try_from(MAX_PACKAGE_RANGES + 1).map_err(database_error)?;
+    let alias_limit = i64::try_from(MAX_ADVISORY_ALIASES + 1).map_err(database_error)?;
+    for finding_row in &rows {
+        let ranges = affected_ranges::table
+            .filter(affected_ranges::ecosystem.eq(ecosystem.name()))
+            .filter(affected_ranges::normalized_name.eq(&normalized_name))
+            .filter(affected_ranges::identifier.eq(&finding_row.identifier))
+            .order(affected_ranges::ordinal.asc())
+            .limit(range_limit)
+            .select((
+                affected_ranges::introduced,
+                affected_ranges::fixed,
+                affected_ranges::kind,
+                affected_ranges::last_affected,
+                affected_ranges::range_limit,
+            ))
+            .load::<RangeRow>(connection)
+            .map_err(database_error)?;
+        if ranges.len() > MAX_PACKAGE_RANGES {
             return Err(invalid(records::COUNT_EXCEEDED));
         }
-        finding.ranges.push(AdvisoryVersionRange {
-            kind: decode(&row.kind)?,
-            introduced: row.introduced,
-            fixed: row.fixed,
-            last_affected: row.last_affected,
-            limit: row.range_limit,
-        });
-    }
-    let aliases = diesel::sql_query(ALIASES_SQL)
-        .bind::<Text, _>(ecosystem.name())
-        .bind::<Text, _>(&normalized_name)
-        .bind::<BigInt, _>(i64::try_from(MAX_ADVISORY_ALIASES + 1).map_err(database_error)?)
-        .load::<AliasRow>(connection)
-        .map_err(database_error)?;
-    for row in aliases {
-        let finding = details.get_mut(&row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
-        if finding.aliases.len() >= MAX_ADVISORY_ALIASES {
+        let aliases = aliases::table
+            .inner_join(
+                affected_packages::table.on(aliases::ecosystem
+                    .eq(affected_packages::ecosystem)
+                    .and(aliases::identifier.eq(affected_packages::identifier))),
+            )
+            .filter(affected_packages::ecosystem.eq(ecosystem.name()))
+            .filter(affected_packages::normalized_name.eq(&normalized_name))
+            .filter(aliases::identifier.eq(&finding_row.identifier))
+            .order(aliases::alias.asc())
+            .limit(alias_limit)
+            .select(aliases::alias)
+            .load::<String>(connection)
+            .map_err(database_error)?;
+        if aliases.len() > MAX_ADVISORY_ALIASES {
             return Err(invalid(records::COUNT_EXCEEDED));
         }
-        finding.aliases.push(row.alias);
+        let finding =
+            details.get_mut(&finding_row.identifier).ok_or_else(|| invalid(INVALID_STATE))?;
+        for row in ranges {
+            finding.ranges.push(AdvisoryVersionRange {
+                kind: decode(&row.kind)?,
+                introduced: row.introduced,
+                fixed: row.fixed,
+                last_affected: row.last_affected,
+                limit: row.range_limit,
+            });
+        }
+        for alias in aliases {
+            finding.aliases.push(alias);
+        }
     }
     rows.into_iter()
         .map(|row| {
@@ -390,11 +408,12 @@ pub(super) fn ecosystem_count(
     connection: &mut SqliteConnection,
     ecosystem: Ecosystem,
 ) -> Result<u64> {
-    let row = diesel::sql_query(COUNT_ECOSYSTEM_SQL)
-        .bind::<Text, _>(ecosystem.name())
-        .get_result::<Scalar>(connection)
+    let count = advisories::table
+        .filter(advisories::ecosystem.eq(ecosystem.name()))
+        .count()
+        .get_result::<i64>(connection)
         .map_err(database_error)?;
-    u64::try_from(row.value).map_err(database_error)
+    u64::try_from(count).map_err(database_error)
 }
 
 pub(super) fn revalidate(
@@ -403,13 +422,15 @@ pub(super) fn revalidate(
     revision: &str,
     fetched_at: i64,
 ) -> Result<()> {
-    let changed = diesel::sql_query(REVALIDATE_SQL)
-        .bind::<BigInt, _>(fetched_at)
-        .bind::<Text, _>(ecosystem.name())
-        .bind::<Text, _>(revision)
-        .bind::<BigInt, _>(fetched_at)
-        .execute(connection)
-        .map_err(database_error)?;
+    let changed = diesel::update(
+        sync_provenance::table
+            .filter(sync_provenance::ecosystem.eq(ecosystem.name()))
+            .filter(sync_provenance::revision.eq(revision))
+            .filter(sync_provenance::fetched_at.le(fetched_at)),
+    )
+    .set(sync_provenance::fetched_at.eq(fetched_at))
+    .execute(connection)
+    .map_err(database_error)?;
     if changed != REVALIDATED_ECOSYSTEM_ROWS {
         return Err(invalid(INVALID_STATE));
     }

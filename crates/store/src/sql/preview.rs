@@ -1,5 +1,6 @@
+use diesel::dsl::{case_when, count_star, exists};
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Binary, Integer, Nullable, Text};
+use diesel::upsert::excluded;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
     GuestLiveness, PREVIEW_SCHEMA_VERSION, PREVIEW_SHA256_HEX_BYTES, PreviewAdapterSnapshot,
@@ -10,7 +11,14 @@ use shared_types::preview::{
 use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, ResolutionContext};
 
 use crate::sql::error::write_transaction;
+use crate::sql::schema::{
+    preview_mapping, preview_sessions, preview_settings, preview_vm_ownership, pull_request,
+};
 use crate::sql::worker::SqlStore;
+
+diesel::define_sql_function! {
+    fn length(value: diesel::sql_types::Binary) -> diesel::sql_types::BigInt;
+}
 
 const SETTINGS_TABLE: &str = "preview_settings";
 const SESSIONS_TABLE: &str = "preview_sessions";
@@ -36,6 +44,31 @@ const MAPPING_QUERY_LIMIT: i64 = MAX_MAPPING_SESSIONS + 1;
 const RUNNING_PHASE: &str = "running";
 const READY_PHASE: &str = "ready";
 
+macro_rules! scoped {
+    ($table:ident, $identity:expr) => {
+        $table::table
+            .filter($table::repository_identity.eq(&$identity.repository_identity))
+            .filter($table::provider_repository_id.eq(&$identity.provider_repository_id))
+            .filter($table::pull_request_id.eq(&$identity.pull_request_id))
+            .filter($table::revision.eq(&$identity.revision))
+    };
+}
+
+macro_rules! vm_for_session {
+    () => {
+        preview_vm_ownership::table
+            .filter(
+                preview_vm_ownership::repository_identity.eq(preview_sessions::repository_identity),
+            )
+            .filter(
+                preview_vm_ownership::provider_repository_id
+                    .eq(preview_sessions::provider_repository_id),
+            )
+            .filter(preview_vm_ownership::pull_request_id.eq(preview_sessions::pull_request_id))
+            .filter(preview_vm_ownership::revision.eq(preview_sessions::revision))
+    };
+}
+
 pub struct StoredPreviewMapping {
     pub identity: PreviewIdentity,
     pub generation: u64,
@@ -46,126 +79,74 @@ pub struct StoredPreviewMapping {
     pub changed_paths: Option<Vec<String>>,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct MappingRow {
-    #[diesel(sql_type = Text)]
     repository_identity: String,
-    #[diesel(sql_type = Text)]
     provider_repository_id: String,
-    #[diesel(sql_type = Text)]
     pull_request_id: String,
-    #[diesel(sql_type = Text)]
     revision: String,
-    #[diesel(sql_type = BigInt)]
     generation: i64,
-    #[diesel(sql_type = Text)]
     phase: String,
-    #[diesel(sql_type = Nullable<Text>)]
     worktree_path: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     source_prefix: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     adapter_json: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     changed_paths_json: Option<String>,
-    #[diesel(sql_type = Nullable<BigInt>)]
     mapping_generation: Option<i64>,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = preview_settings)]
 struct SettingsRow {
-    #[diesel(sql_type = Integer)]
     schema_version: i32,
-    #[diesel(sql_type = Text)]
     proposal_json: String,
-    #[diesel(sql_type = Nullable<Text>)]
     local_authorization_json: Option<String>,
-    #[diesel(sql_type = Text)]
     proposal_layers_json: String,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct RecoveryRow {
-    #[diesel(sql_type = Text)]
     repository_identity: String,
-    #[diesel(sql_type = Text)]
     provider_repository_id: String,
-    #[diesel(sql_type = Text)]
     pull_request_id: String,
-    #[diesel(sql_type = Text)]
     revision: String,
-    #[diesel(sql_type = BigInt)]
     generation: i64,
-    #[diesel(sql_type = Text)]
     worktree_common_path: String,
-    #[diesel(sql_type = Text)]
     worktree_name: String,
-    #[diesel(sql_type = Text)]
     worktree_path: String,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct SnapshotRecoveryRow {
-    #[diesel(sql_type = Text)]
     repository_identity: String,
-    #[diesel(sql_type = Text)]
     provider_repository_id: String,
-    #[diesel(sql_type = Text)]
     pull_request_id: String,
-    #[diesel(sql_type = Text)]
     revision: String,
-    #[diesel(sql_type = BigInt)]
     generation: i64,
-    #[diesel(sql_type = Text)]
     snapshot_path: String,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = preview_vm_ownership)]
 struct VmRecoveryRow {
-    #[diesel(sql_type = Text)]
     repository_identity: String,
-    #[diesel(sql_type = Text)]
     provider_repository_id: String,
-    #[diesel(sql_type = Text)]
     pull_request_id: String,
-    #[diesel(sql_type = Text)]
     revision: String,
-    #[diesel(sql_type = BigInt)]
     generation: i64,
-    #[diesel(sql_type = Text)]
     session_id: String,
-    #[diesel(sql_type = Text)]
     share_path: String,
-    #[diesel(sql_type = Text)]
     scratch_path: String,
-    #[diesel(sql_type = Text)]
     guest_liveness_json: String,
-    #[diesel(sql_type = Nullable<Text>)]
     owner_process_identity: Option<String>,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = preview_sessions)]
 struct SessionIdentityRow {
-    #[diesel(sql_type = Text)]
     repository_identity: String,
-    #[diesel(sql_type = Text)]
     provider_repository_id: String,
-    #[diesel(sql_type = Text)]
     pull_request_id: String,
-    #[diesel(sql_type = Text)]
     revision: String,
-}
-
-#[derive(QueryableByName)]
-struct PreviewAdmissionCount {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
-
-#[derive(QueryableByName)]
-struct VmOwnerRow {
-    #[diesel(sql_type = Nullable<Text>)]
-    owner_process_identity: Option<String>,
 }
 
 pub struct PreviewRecoveryWorkspace {
@@ -200,48 +181,87 @@ pub struct DurablePreviewSession {
     pub stop_requested: bool,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = preview_sessions)]
 struct SessionRow {
-    #[diesel(sql_type = BigInt)]
     generation: i64,
-    #[diesel(sql_type = Text)]
     phase: String,
-    #[diesel(sql_type = Text)]
     connection: String,
-    #[diesel(sql_type = Nullable<Text>)]
     failure: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     stop_reason: Option<String>,
-    #[diesel(sql_type = Integer)]
     cleanup_error: i32,
-    #[diesel(sql_type = Nullable<Text>)]
     owner_process_identity: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     session_id: Option<String>,
-    #[diesel(sql_type = Binary)]
     logs: Vec<u8>,
-    #[diesel(sql_type = BigInt)]
     dropped_log_bytes: i64,
-    #[diesel(sql_type = Integer)]
     stop_requested: i32,
-    #[diesel(sql_type = Nullable<Text>)]
     endpoint: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     repository_path: Option<String>,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = pull_request)]
 struct PreviewRevisionsRow {
-    #[diesel(sql_type = Text)]
     head_oid: String,
-    #[diesel(sql_type = Nullable<Text>)]
     base_oid: Option<String>,
 }
 
-#[derive(QueryableByName)]
-struct RestartResidueRow {
-    #[diesel(sql_type = BigInt)]
-    _generation: i64,
+#[derive(Insertable)]
+#[diesel(table_name = preview_settings)]
+struct NewSettings<'a> {
+    repository_identity: &'a str,
+    provider_repository_id: &'a str,
+    pull_request_id: &'a str,
+    revision: &'a str,
+    schema_version: i32,
+    proposal_json: &'a str,
+    local_authorization_json: Option<&'a str>,
+    proposal_layers_json: &'a str,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = preview_sessions)]
+struct NewSession<'a> {
+    repository_identity: &'a str,
+    provider_repository_id: &'a str,
+    pull_request_id: &'a str,
+    revision: &'a str,
+    generation: i64,
+    phase: &'a str,
+    connection: &'a str,
+    failure: Option<&'a str>,
+    stop_reason: Option<&'a str>,
+    cleanup_error: i32,
+    logs: &'a [u8],
+    dropped_log_bytes: i64,
+    endpoint: Option<&'a str>,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = preview_mapping)]
+struct NewMapping<'a> {
+    repository_identity: &'a str,
+    provider_repository_id: &'a str,
+    pull_request_id: &'a str,
+    revision: &'a str,
+    generation: i64,
+    source_prefix: &'a str,
+    adapter_json: &'a str,
+    changed_paths_json: &'a str,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = preview_vm_ownership)]
+struct NewVm<'a> {
+    repository_identity: &'a str,
+    provider_repository_id: &'a str,
+    pull_request_id: &'a str,
+    revision: &'a str,
+    generation: i64,
+    session_id: &'a str,
+    share_path: &'a str,
+    scratch_path: &'a str,
+    owner_process_identity: Option<&'a str>,
 }
 
 fn invalid_input() -> Error {
@@ -326,16 +346,11 @@ fn load_settings(
     identity: &PreviewIdentity,
 ) -> Result<Option<PreviewSettings>> {
     valid_identity(identity)?;
-    let row: Option<SettingsRow> = diesel::sql_query(
-        "SELECT schema_version, proposal_json, local_authorization_json, proposal_layers_json FROM preview_settings WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
-    )
-    .bind::<Text, _>(&identity.repository_identity)
-    .bind::<Text, _>(&identity.provider_repository_id)
-    .bind::<Text, _>(&identity.pull_request_id)
-    .bind::<Text, _>(&identity.revision)
-    .get_result(connection)
-    .optional()
-    .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
+    let row: Option<SettingsRow> = scoped!(preview_settings, identity)
+        .select(SettingsRow::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
     row.map(|row| {
         if row.schema_version != i32::from(PREVIEW_SCHEMA_VERSION) {
             return Err(corrupt(SETTINGS_TABLE));
@@ -370,16 +385,11 @@ fn load_durable_session(
     identity: &PreviewIdentity,
 ) -> Result<Option<DurablePreviewSession>> {
     valid_identity(identity)?;
-    let row: Option<SessionRow> = diesel::sql_query(
-        "SELECT generation, phase, connection, failure, stop_reason, cleanup_error, owner_process_identity, session_id, logs, dropped_log_bytes, stop_requested, endpoint, repository_path FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
-    )
-    .bind::<Text, _>(&identity.repository_identity)
-    .bind::<Text, _>(&identity.provider_repository_id)
-    .bind::<Text, _>(&identity.pull_request_id)
-    .bind::<Text, _>(&identity.revision)
-    .get_result(connection)
-    .optional()
-    .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+    let row: Option<SessionRow> = scoped!(preview_sessions, identity)
+        .select(SessionRow::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
     row.map(|row| {
         if row.generation <= 0
             || row.dropped_log_bytes < 0
@@ -423,24 +433,49 @@ fn load_durable_session(
 }
 
 fn write_session(connection: &mut SqliteConnection, session: &PreviewSession) -> Result<()> {
-    let changed = diesel::sql_query(
-        "INSERT INTO preview_sessions (repository_identity, provider_repository_id, pull_request_id, revision, generation, phase, connection, failure, stop_reason, cleanup_error, logs, dropped_log_bytes, endpoint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(repository_identity, provider_repository_id, pull_request_id, revision) DO UPDATE SET generation = excluded.generation, phase = excluded.phase, connection = excluded.connection, failure = excluded.failure, stop_reason = excluded.stop_reason, cleanup_error = excluded.cleanup_error, logs = excluded.logs, dropped_log_bytes = excluded.dropped_log_bytes, endpoint = excluded.endpoint",
-    )
-    .bind::<Text, _>(&session.identity.repository_identity)
-    .bind::<Text, _>(&session.identity.provider_repository_id)
-    .bind::<Text, _>(&session.identity.pull_request_id)
-    .bind::<Text, _>(&session.identity.revision)
-    .bind::<BigInt, _>(i64::try_from(session.generation).map_err(|_| invalid_input())?)
-    .bind::<Text, _>(enum_text(&session.phase)?)
-    .bind::<Text, _>(enum_text(&session.connection)?)
-    .bind::<Nullable<Text>, _>(session.failure.map(|failure| enum_text(&failure)).transpose()?)
-    .bind::<Nullable<Text>, _>(session.stop_reason.map(|reason| enum_text(&reason)).transpose()?)
-    .bind::<Integer, _>(if session.cleanup_error { BOOLEAN_TRUE } else { BOOLEAN_FALSE })
-    .bind::<Binary, _>(&session.logs)
-    .bind::<BigInt, _>(i64::try_from(session.dropped_log_bytes).map_err(|_| invalid_input())?)
-    .bind::<Nullable<Text>, _>(&session.endpoint)
-    .execute(connection)
-    .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+    let generation = i64::try_from(session.generation).map_err(|_| invalid_input())?;
+    let phase = enum_text(&session.phase)?;
+    let connection_value = enum_text(&session.connection)?;
+    let failure = session.failure.map(|value| enum_text(&value)).transpose()?;
+    let stop_reason = session.stop_reason.map(|value| enum_text(&value)).transpose()?;
+    let dropped_log_bytes =
+        i64::try_from(session.dropped_log_bytes).map_err(|_| invalid_input())?;
+    let changed = diesel::insert_into(preview_sessions::table)
+        .values(NewSession {
+            repository_identity: &session.identity.repository_identity,
+            provider_repository_id: &session.identity.provider_repository_id,
+            pull_request_id: &session.identity.pull_request_id,
+            revision: &session.identity.revision,
+            generation,
+            phase: &phase,
+            connection: &connection_value,
+            failure: failure.as_deref(),
+            stop_reason: stop_reason.as_deref(),
+            cleanup_error: if session.cleanup_error { BOOLEAN_TRUE } else { BOOLEAN_FALSE },
+            logs: &session.logs,
+            dropped_log_bytes,
+            endpoint: session.endpoint.as_deref(),
+        })
+        .on_conflict((
+            preview_sessions::repository_identity,
+            preview_sessions::provider_repository_id,
+            preview_sessions::pull_request_id,
+            preview_sessions::revision,
+        ))
+        .do_update()
+        .set((
+            preview_sessions::generation.eq(excluded(preview_sessions::generation)),
+            preview_sessions::phase.eq(excluded(preview_sessions::phase)),
+            preview_sessions::connection.eq(excluded(preview_sessions::connection)),
+            preview_sessions::failure.eq(excluded(preview_sessions::failure)),
+            preview_sessions::stop_reason.eq(excluded(preview_sessions::stop_reason)),
+            preview_sessions::cleanup_error.eq(excluded(preview_sessions::cleanup_error)),
+            preview_sessions::logs.eq(excluded(preview_sessions::logs)),
+            preview_sessions::dropped_log_bytes.eq(excluded(preview_sessions::dropped_log_bytes)),
+            preview_sessions::endpoint.eq(excluded(preview_sessions::endpoint)),
+        ))
+        .execute(connection)
+        .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
     if changed != EXPECTED_ROWS {
         return Err(corrupt(SESSIONS_TABLE));
     }
@@ -453,19 +488,37 @@ fn write_settings(
     layers: &[PreviewProposalLayer],
 ) -> Result<()> {
     settings.validate().map_err(|_| invalid_input())?;
-    let changed = diesel::sql_query(
-        "INSERT INTO preview_settings (repository_identity, provider_repository_id, pull_request_id, revision, schema_version, proposal_json, local_authorization_json, proposal_layers_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(repository_identity, provider_repository_id, pull_request_id, revision) DO UPDATE SET schema_version = excluded.schema_version, proposal_json = excluded.proposal_json, local_authorization_json = excluded.local_authorization_json, proposal_layers_json = excluded.proposal_layers_json",
-    )
-    .bind::<Text, _>(&settings.identity.repository_identity)
-    .bind::<Text, _>(&settings.identity.provider_repository_id)
-    .bind::<Text, _>(&settings.identity.pull_request_id)
-    .bind::<Text, _>(&settings.identity.revision)
-    .bind::<Integer, _>(i32::from(PREVIEW_SCHEMA_VERSION))
-    .bind::<Text, _>(encode(&settings.proposal)?)
-    .bind::<Nullable<Text>, _>(settings.local_authorization.as_ref().map(encode).transpose()?)
-    .bind::<Text, _>(encode_layers(layers)?)
-    .execute(connection)
-    .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
+    let proposal_json = encode(&settings.proposal)?;
+    let authorization_json = settings.local_authorization.as_ref().map(encode).transpose()?;
+    let layers_json = encode_layers(layers)?;
+    let changed = diesel::insert_into(preview_settings::table)
+        .values(NewSettings {
+            repository_identity: &settings.identity.repository_identity,
+            provider_repository_id: &settings.identity.provider_repository_id,
+            pull_request_id: &settings.identity.pull_request_id,
+            revision: &settings.identity.revision,
+            schema_version: i32::from(PREVIEW_SCHEMA_VERSION),
+            proposal_json: &proposal_json,
+            local_authorization_json: authorization_json.as_deref(),
+            proposal_layers_json: &layers_json,
+        })
+        .on_conflict((
+            preview_settings::repository_identity,
+            preview_settings::provider_repository_id,
+            preview_settings::pull_request_id,
+            preview_settings::revision,
+        ))
+        .do_update()
+        .set((
+            preview_settings::schema_version.eq(excluded(preview_settings::schema_version)),
+            preview_settings::proposal_json.eq(excluded(preview_settings::proposal_json)),
+            preview_settings::local_authorization_json
+                .eq(excluded(preview_settings::local_authorization_json)),
+            preview_settings::proposal_layers_json
+                .eq(excluded(preview_settings::proposal_layers_json)),
+        ))
+        .execute(connection)
+        .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
     if changed != EXPECTED_ROWS {
         return Err(corrupt(SETTINGS_TABLE));
     }
@@ -540,15 +593,11 @@ impl SqlStore {
                 let settings = load_settings(connection, &identity)?.ok_or_else(invalid_input)?;
                 authorization.validate(&settings.proposal).map_err(|_| invalid_input())?;
                 let current_proposal = encode(&settings.proposal)?;
-                let changed = diesel::sql_query(
-                    "UPDATE preview_settings SET local_authorization_json = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND proposal_json = ?",
+                let changed = diesel::update(
+                    scoped!(preview_settings, identity)
+                        .filter(preview_settings::proposal_json.eq(current_proposal)),
                 )
-                .bind::<Text, _>(encode(&authorization)?)
-                .bind::<Text, _>(&identity.repository_identity)
-                .bind::<Text, _>(&identity.provider_repository_id)
-                .bind::<Text, _>(&identity.pull_request_id)
-                .bind::<Text, _>(&identity.revision)
-                .bind::<Text, _>(current_proposal)
+                .set(preview_settings::local_authorization_json.eq(Some(encode(&authorization)?)))
                 .execute(connection)
                 .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
                 if changed != EXPECTED_ROWS {
@@ -564,14 +613,11 @@ impl SqlStore {
         self.call_blocking(move |connection| {
             write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
                 let settings = load_settings(connection, &identity)?.ok_or_else(invalid_input)?;
-                let changed = diesel::sql_query(
-                    "UPDATE preview_settings SET local_authorization_json = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND proposal_json = ?",
+                let changed = diesel::update(
+                    scoped!(preview_settings, identity)
+                        .filter(preview_settings::proposal_json.eq(encode(&settings.proposal)?)),
                 )
-                .bind::<Text, _>(&identity.repository_identity)
-                .bind::<Text, _>(&identity.provider_repository_id)
-                .bind::<Text, _>(&identity.pull_request_id)
-                .bind::<Text, _>(&identity.revision)
-                .bind::<Text, _>(encode(&settings.proposal)?)
+                .set(preview_settings::local_authorization_json.eq(None::<String>))
                 .execute(connection)
                 .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
                 if changed != EXPECTED_ROWS {
@@ -597,8 +643,8 @@ impl SqlStore {
         }
         self.call_blocking(move |connection| {
             write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
-                let settings = load_settings(connection, &identity)?
-                    .ok_or(Error::PreviewProposalStale)?;
+                let settings =
+                    load_settings(connection, &identity)?.ok_or(Error::PreviewProposalStale)?;
                 if settings.proposal_sha256 != expected_proposal_digest {
                     return Err(Error::PreviewProposalStale);
                 }
@@ -607,16 +653,13 @@ impl SqlStore {
                     secret_refs: Vec::new(),
                     allowed_requirements: Vec::new(),
                 };
-                let changed = diesel::sql_query(
-                    "UPDATE preview_settings SET local_authorization_json = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
-                )
-                .bind::<Text, _>(encode(&authorization)?)
-                .bind::<Text, _>(&identity.repository_identity)
-                .bind::<Text, _>(&identity.provider_repository_id)
-                .bind::<Text, _>(&identity.pull_request_id)
-                .bind::<Text, _>(&identity.revision)
-                .execute(connection)
-                .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
+                let changed = diesel::update(scoped!(preview_settings, identity))
+                    .set(
+                        preview_settings::local_authorization_json
+                            .eq(Some(encode(&authorization)?)),
+                    )
+                    .execute(connection)
+                    .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
                 if changed != EXPECTED_ROWS {
                     return Err(corrupt(SETTINGS_TABLE));
                 }
@@ -638,18 +681,12 @@ impl SqlStore {
     ) -> Result<Option<Vec<PreviewProposalLayer>>> {
         self.call_blocking(move |connection| {
             valid_identity(&identity)?;
-            let row: Option<SettingsRow> = diesel::sql_query(
-                "SELECT schema_version, proposal_json, local_authorization_json, proposal_layers_json FROM preview_settings WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
-            )
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .get_result(connection)
-            .optional()
-            .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
-            row.map(|row| decode_layers(&row.proposal_layers_json))
-                .transpose()
+            let row: Option<SettingsRow> = scoped!(preview_settings, identity)
+                .select(SettingsRow::as_select())
+                .first(connection)
+                .optional()
+                .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
+            row.map(|row| decode_layers(&row.proposal_layers_json)).transpose()
         })
     }
 
@@ -672,19 +709,21 @@ impl SqlStore {
     ) -> Result<bool> {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET stop_requested = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity = ? AND phase <> ? AND (phase <> ? OR cleanup_error = ?)",
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity)
+                    .filter(
+                        preview_sessions::generation
+                            .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                    )
+                    .filter(preview_sessions::owner_process_identity.eq(owner_process_identity))
+                    .filter(preview_sessions::phase.ne(enum_text(&PreviewPhase::Stopped)?))
+                    .filter(
+                        preview_sessions::phase
+                            .ne(enum_text(&PreviewPhase::Failed)?)
+                            .or(preview_sessions::cleanup_error.eq(BOOLEAN_TRUE)),
+                    ),
             )
-            .bind::<Integer, _>(BOOLEAN_TRUE)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(owner_process_identity)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
-            .bind::<Integer, _>(BOOLEAN_TRUE)
+            .set(preview_sessions::stop_requested.eq(BOOLEAN_TRUE))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             Ok(changed == EXPECTED_ROWS)
@@ -701,15 +740,13 @@ impl SqlStore {
             return Err(invalid_input());
         }
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET repository_path = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity).filter(
+                    preview_sessions::generation
+                        .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                ),
             )
-            .bind::<Text, _>(repository_path)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .set(preview_sessions::repository_path.eq(Some(repository_path)))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if changed != EXPECTED_ROWS {
@@ -724,40 +761,47 @@ impl SqlStore {
         session_id: String,
     ) -> Result<Option<DurablePreviewSession>> {
         self.call_blocking(move |connection| {
-            let rows: Vec<SessionIdentityRow> = diesel::sql_query(
-                "SELECT repository_identity, provider_repository_id, pull_request_id, revision FROM preview_sessions WHERE session_id = ? LIMIT ?",
-            )
-            .bind::<Text, _>(session_id)
-            .bind::<BigInt, _>(i64::try_from(MAX_SESSION_ID_MATCHES).map_err(|_| invalid_input())?)
-            .load(connection)
-            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            let rows: Vec<SessionIdentityRow> = preview_sessions::table
+                .filter(preview_sessions::session_id.eq(session_id))
+                .limit(i64::try_from(MAX_SESSION_ID_MATCHES).map_err(|_| invalid_input())?)
+                .select(SessionIdentityRow::as_select())
+                .load(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if rows.len() > EXPECTED_ROWS {
                 return Err(corrupt(SESSIONS_TABLE));
             }
-            rows.into_iter().next().map(|row| {
-                load_durable_session(
-                    connection,
-                    &PreviewIdentity {
-                        repository_identity: row.repository_identity,
-                        provider_repository_id: row.provider_repository_id,
-                        pull_request_id: row.pull_request_id,
-                        revision: row.revision,
-                    },
-                )?
-                .ok_or_else(|| corrupt(SESSIONS_TABLE))
-            })
-            .transpose()
+            rows.into_iter()
+                .next()
+                .map(|row| {
+                    load_durable_session(
+                        connection,
+                        &PreviewIdentity {
+                            repository_identity: row.repository_identity,
+                            provider_repository_id: row.provider_repository_id,
+                            pull_request_id: row.pull_request_id,
+                            revision: row.revision,
+                        },
+                    )?
+                    .ok_or_else(|| corrupt(SESSIONS_TABLE))
+                })
+                .transpose()
         })
     }
 
     pub fn list_preview_sessions_for_recovery(&self) -> Result<Vec<DurablePreviewSession>> {
         self.call_blocking(|connection| {
-            let rows: Vec<SessionIdentityRow> = diesel::sql_query(
-                "SELECT repository_identity, provider_repository_id, pull_request_id, revision FROM preview_sessions WHERE phase <> ? OR cleanup_error = 1 OR worktree_name IS NOT NULL OR snapshot_path IS NOT NULL OR EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision)",
-            )
-            .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
-            .load(connection)
-            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            let rows: Vec<SessionIdentityRow> = preview_sessions::table
+                .filter(
+                    preview_sessions::phase
+                        .ne(enum_text(&PreviewPhase::Stopped)?)
+                        .or(preview_sessions::cleanup_error.eq(BOOLEAN_TRUE))
+                        .or(preview_sessions::worktree_name.is_not_null())
+                        .or(preview_sessions::snapshot_path.is_not_null())
+                        .or(exists(vm_for_session!())),
+                )
+                .select(SessionIdentityRow::as_select())
+                .load(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             rows.into_iter()
                 .map(|row| {
                     load_durable_session(
@@ -798,19 +842,33 @@ impl SqlStore {
                 {
                     return Ok(false);
                 }
-                diesel::sql_query(
-                    "INSERT INTO preview_mapping (repository_identity, provider_repository_id, pull_request_id, revision, generation, source_prefix, adapter_json, changed_paths_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(repository_identity, provider_repository_id, pull_request_id, revision) DO UPDATE SET generation = excluded.generation, source_prefix = excluded.source_prefix, adapter_json = excluded.adapter_json, changed_paths_json = excluded.changed_paths_json",
-                )
-                .bind::<Text, _>(&identity.repository_identity)
-                .bind::<Text, _>(&identity.provider_repository_id)
-                .bind::<Text, _>(&identity.pull_request_id)
-                .bind::<Text, _>(&identity.revision)
-                .bind::<BigInt, _>(generation)
-                .bind::<Text, _>(source_prefix)
-                .bind::<Text, _>(adapter_json)
-                .bind::<Text, _>(changed_paths_json)
-                .execute(connection)
-                .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
+                diesel::insert_into(preview_mapping::table)
+                    .values(NewMapping {
+                        repository_identity: &identity.repository_identity,
+                        provider_repository_id: &identity.provider_repository_id,
+                        pull_request_id: &identity.pull_request_id,
+                        revision: &identity.revision,
+                        generation,
+                        source_prefix: &source_prefix,
+                        adapter_json: &adapter_json,
+                        changed_paths_json: &changed_paths_json,
+                    })
+                    .on_conflict((
+                        preview_mapping::repository_identity,
+                        preview_mapping::provider_repository_id,
+                        preview_mapping::pull_request_id,
+                        preview_mapping::revision,
+                    ))
+                    .do_update()
+                    .set((
+                        preview_mapping::generation.eq(excluded(preview_mapping::generation)),
+                        preview_mapping::source_prefix.eq(excluded(preview_mapping::source_prefix)),
+                        preview_mapping::adapter_json.eq(excluded(preview_mapping::adapter_json)),
+                        preview_mapping::changed_paths_json
+                            .eq(excluded(preview_mapping::changed_paths_json)),
+                    ))
+                    .execute(connection)
+                    .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
                 Ok(true)
             })
         })
@@ -820,14 +878,10 @@ impl SqlStore {
         valid_identity(&identity)?;
         let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
         self.call_blocking(move |connection| {
-            diesel::sql_query(
-                "DELETE FROM preview_mapping WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            diesel::delete(
+                scoped!(preview_mapping, identity)
+                    .filter(preview_mapping::generation.eq(generation)),
             )
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(generation)
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
             Ok(())
@@ -839,13 +893,43 @@ impl SqlStore {
         repository_identity: String,
     ) -> Result<Vec<StoredPreviewMapping>> {
         self.call_blocking(move |connection| {
-            let rows: Vec<MappingRow> = diesel::sql_query(
-                "SELECT s.repository_identity, s.provider_repository_id, s.pull_request_id, s.revision, s.generation, s.phase, s.worktree_path, m.source_prefix, m.adapter_json, m.changed_paths_json, m.generation AS mapping_generation FROM preview_sessions s LEFT JOIN preview_mapping m ON m.repository_identity = s.repository_identity AND m.provider_repository_id = s.provider_repository_id AND m.pull_request_id = s.pull_request_id AND m.revision = s.revision WHERE s.repository_identity = ? ORDER BY CASE WHEN s.phase IN ('running', 'ready') THEN 0 ELSE 1 END, s.pull_request_id, s.revision LIMIT ?",
-            )
-            .bind::<Text, _>(repository_identity)
-            .bind::<BigInt, _>(MAPPING_QUERY_LIMIT)
-            .load(connection)
-            .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
+            let rows: Vec<MappingRow> = preview_sessions::table
+                .left_join(
+                    preview_mapping::table.on(preview_mapping::repository_identity
+                        .eq(preview_sessions::repository_identity)
+                        .and(
+                            preview_mapping::provider_repository_id
+                                .eq(preview_sessions::provider_repository_id),
+                        )
+                        .and(preview_mapping::pull_request_id.eq(preview_sessions::pull_request_id))
+                        .and(preview_mapping::revision.eq(preview_sessions::revision))),
+                )
+                .filter(preview_sessions::repository_identity.eq(repository_identity))
+                .order((
+                    case_when(
+                        preview_sessions::phase.eq_any([RUNNING_PHASE, READY_PHASE]),
+                        BOOLEAN_FALSE,
+                    )
+                    .otherwise(BOOLEAN_TRUE),
+                    preview_sessions::pull_request_id,
+                    preview_sessions::revision,
+                ))
+                .limit(MAPPING_QUERY_LIMIT)
+                .select((
+                    preview_sessions::repository_identity,
+                    preview_sessions::provider_repository_id,
+                    preview_sessions::pull_request_id,
+                    preview_sessions::revision,
+                    preview_sessions::generation,
+                    preview_sessions::phase,
+                    preview_sessions::worktree_path,
+                    preview_mapping::source_prefix.nullable(),
+                    preview_mapping::adapter_json.nullable(),
+                    preview_mapping::changed_paths_json.nullable(),
+                    preview_mapping::generation.nullable(),
+                ))
+                .load(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
             if rows
                 .iter()
                 .filter(|row| row.phase == RUNNING_PHASE || row.phase == READY_PHASE)
@@ -854,38 +938,44 @@ impl SqlStore {
             {
                 return Err(corrupt(MAPPING_TABLE));
             }
-            rows.into_iter().map(|row| {
-                if row.generation <= 0 {
-                    return Err(corrupt(MAPPING_TABLE));
-                }
-                let current = row.mapping_generation == Some(row.generation);
-                let (adapter, changed_paths) = if current {
-                    (
-                        row.adapter_json.as_deref().map(|json| decode(json, MAPPING_TABLE)).transpose()?,
-                        row.changed_paths_json
-                            .as_deref()
-                            .map(|json| decode::<Option<Vec<String>>>(json, MAPPING_TABLE))
-                            .transpose()?
-                            .flatten(),
-                    )
-                } else {
-                    (None, None)
-                };
-                Ok(StoredPreviewMapping {
-                    identity: PreviewIdentity {
-                        repository_identity: row.repository_identity,
-                        provider_repository_id: row.provider_repository_id,
-                        pull_request_id: row.pull_request_id,
-                        revision: row.revision,
-                    },
-                    generation: u64::try_from(row.generation).map_err(|_| corrupt(MAPPING_TABLE))?,
-                    phase: parse_enum(row.phase)?,
-                    worktree_path: row.worktree_path,
-                    source_prefix: current.then_some(row.source_prefix).flatten(),
-                    adapter,
-                    changed_paths,
+            rows.into_iter()
+                .map(|row| {
+                    if row.generation <= 0 {
+                        return Err(corrupt(MAPPING_TABLE));
+                    }
+                    let current = row.mapping_generation == Some(row.generation);
+                    let (adapter, changed_paths) = if current {
+                        (
+                            row.adapter_json
+                                .as_deref()
+                                .map(|json| decode(json, MAPPING_TABLE))
+                                .transpose()?,
+                            row.changed_paths_json
+                                .as_deref()
+                                .map(|json| decode::<Option<Vec<String>>>(json, MAPPING_TABLE))
+                                .transpose()?
+                                .flatten(),
+                        )
+                    } else {
+                        (None, None)
+                    };
+                    Ok(StoredPreviewMapping {
+                        identity: PreviewIdentity {
+                            repository_identity: row.repository_identity,
+                            provider_repository_id: row.provider_repository_id,
+                            pull_request_id: row.pull_request_id,
+                            revision: row.revision,
+                        },
+                        generation: u64::try_from(row.generation)
+                            .map_err(|_| corrupt(MAPPING_TABLE))?,
+                        phase: parse_enum(row.phase)?,
+                        worktree_path: row.worktree_path,
+                        source_prefix: current.then_some(row.source_prefix).flatten(),
+                        adapter,
+                        changed_paths,
+                    })
                 })
-            }).collect()
+                .collect()
         })
     }
 
@@ -914,14 +1004,15 @@ impl SqlStore {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
-                let revisions: Option<PreviewRevisionsRow> = diesel::sql_query(
-                    "SELECT head_oid, base_oid FROM pull_request WHERE id = ? AND provider_repository_id = ?",
-                )
-                .bind::<Text, _>(&identity.pull_request_id)
-                .bind::<Text, _>(&identity.provider_repository_id)
-                .get_result(connection)
-                .optional()
-                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+                let revisions: Option<PreviewRevisionsRow> = pull_request::table
+                    .filter(pull_request::id.eq(&identity.pull_request_id))
+                    .filter(
+                        pull_request::provider_repository_id.eq(&identity.provider_repository_id),
+                    )
+                    .select(PreviewRevisionsRow::as_select())
+                    .first(connection)
+                    .optional()
+                    .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
                 if !revisions.is_some_and(|revisions| {
                     shared_types::preview::preview_revision_is_current(
                         &identity.revision,
@@ -945,14 +1036,15 @@ impl SqlStore {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
-                let revisions: Option<PreviewRevisionsRow> = diesel::sql_query(
-                    "SELECT head_oid, base_oid FROM pull_request WHERE id = ? AND provider_repository_id = ?",
-                )
-                .bind::<Text, _>(&identity.pull_request_id)
-                .bind::<Text, _>(&identity.provider_repository_id)
-                .get_result(connection)
-                .optional()
-                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+                let revisions: Option<PreviewRevisionsRow> = pull_request::table
+                    .filter(pull_request::id.eq(&identity.pull_request_id))
+                    .filter(
+                        pull_request::provider_repository_id.eq(&identity.provider_repository_id),
+                    )
+                    .select(PreviewRevisionsRow::as_select())
+                    .first(connection)
+                    .optional()
+                    .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
                 if !revisions.is_some_and(|revisions| {
                     shared_types::preview::preview_revision_is_current(
                         &identity.revision,
@@ -962,14 +1054,19 @@ impl SqlStore {
                 }) {
                     return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision));
                 }
-                let count: PreviewAdmissionCount = diesel::sql_query(
-                    "SELECT COUNT(*) AS count FROM preview_sessions WHERE phase NOT IN (?, ?) OR EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision)",
-                )
-                .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
-                .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
-                .get_result(connection)
-                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
-                let occupied = usize::try_from(count.count).map_err(|_| corrupt(SESSIONS_TABLE))?;
+                let count: i64 = preview_sessions::table
+                    .filter(
+                        preview_sessions::phase
+                            .ne_all([
+                                enum_text(&PreviewPhase::Failed)?,
+                                enum_text(&PreviewPhase::Stopped)?,
+                            ])
+                            .or(exists(vm_for_session!())),
+                    )
+                    .select(count_star())
+                    .get_result(connection)
+                    .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+                let occupied = usize::try_from(count).map_err(|_| corrupt(SESSIONS_TABLE))?;
                 if occupied >= capacity {
                     return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Capacity));
                 }
@@ -1007,15 +1104,13 @@ impl SqlStore {
                 session.cleanup_error = cleanup_error;
                 write_session(connection, &session)?;
                 if phase == PreviewPhase::Stopping {
-                    diesel::sql_query(
-                        "UPDATE preview_sessions SET stop_requested = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+                    diesel::update(
+                        scoped!(preview_sessions, identity).filter(
+                            preview_sessions::generation
+                                .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                        ),
                     )
-                    .bind::<Integer, _>(BOOLEAN_FALSE)
-                    .bind::<Text, _>(&identity.repository_identity)
-                    .bind::<Text, _>(&identity.provider_repository_id)
-                    .bind::<Text, _>(&identity.pull_request_id)
-                    .bind::<Text, _>(&identity.revision)
-                    .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+                    .set(preview_sessions::stop_requested.eq(BOOLEAN_FALSE))
                     .execute(connection)
                     .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
                 }
@@ -1035,17 +1130,18 @@ impl SqlStore {
             return Err(invalid_input());
         }
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET endpoint = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase IN (?, ?)",
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity)
+                    .filter(
+                        preview_sessions::generation
+                            .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                    )
+                    .filter(preview_sessions::phase.eq_any([
+                        enum_text(&PreviewPhase::Running)?,
+                        enum_text(&PreviewPhase::Ready)?,
+                    ])),
             )
-            .bind::<Text, _>(endpoint)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Running)?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Ready)?)
+            .set(preview_sessions::endpoint.eq(Some(endpoint)))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if changed != EXPECTED_ROWS {
@@ -1085,19 +1181,22 @@ impl SqlStore {
     ) -> Result<()> {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET worktree_common_path = ?, worktree_name = ?, worktree_path = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase IN (?, ?)",
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity)
+                    .filter(
+                        preview_sessions::generation
+                            .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                    )
+                    .filter(preview_sessions::phase.eq_any([
+                        enum_text(&PreviewPhase::Preparing)?,
+                        enum_text(&PreviewPhase::Stopping)?,
+                    ])),
             )
-            .bind::<Text, _>(&common_path)
-            .bind::<Text, _>(&name)
-            .bind::<Text, _>(&path)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Preparing)?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Stopping)?)
+            .set((
+                preview_sessions::worktree_common_path.eq(Some(common_path)),
+                preview_sessions::worktree_name.eq(Some(name)),
+                preview_sessions::worktree_path.eq(Some(path)),
+            ))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if changed != EXPECTED_ROWS {
@@ -1115,17 +1214,18 @@ impl SqlStore {
     ) -> Result<()> {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET snapshot_path = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase IN (?, ?)",
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity)
+                    .filter(
+                        preview_sessions::generation
+                            .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                    )
+                    .filter(preview_sessions::phase.eq_any([
+                        enum_text(&PreviewPhase::Preparing)?,
+                        enum_text(&PreviewPhase::Stopping)?,
+                    ])),
             )
-            .bind::<Text, _>(&path)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Preparing)?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Stopping)?)
+            .set(preview_sessions::snapshot_path.eq(Some(path)))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if changed != EXPECTED_ROWS {
@@ -1146,39 +1246,46 @@ impl SqlStore {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, VM_OWNERSHIP_TABLE, |connection| {
-            let changed = diesel::sql_query(
-                "INSERT INTO preview_vm_ownership (repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path, owner_process_identity) SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, ?, ?, ?, owner_process_identity FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase = ?",
-            )
-            .bind::<Text, _>(&session_id)
-            .bind::<Text, _>(&share_path)
-            .bind::<Text, _>(&scratch_path)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Starting)?)
-            .execute(connection)
-            .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
-            if changed != EXPECTED_ROWS {
-                return Err(invalid_input());
-            }
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET session_id = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase = ?",
-            )
-            .bind::<Text, _>(&session_id)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Starting)?)
-            .execute(connection)
-            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
-            if changed != EXPECTED_ROWS {
-                return Err(invalid_input());
-            }
-            Ok(())
+                let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
+                let owner: Option<Option<String>> = scoped!(preview_sessions, identity)
+                    .filter(preview_sessions::generation.eq(generation))
+                    .filter(preview_sessions::phase.eq(enum_text(&PreviewPhase::Starting)?))
+                    .select(preview_sessions::owner_process_identity)
+                    .first(connection)
+                    .optional()
+                    .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
+                let Some(owner) = owner else {
+                    return Err(invalid_input());
+                };
+                let changed = diesel::insert_into(preview_vm_ownership::table)
+                    .values(NewVm {
+                        repository_identity: &identity.repository_identity,
+                        provider_repository_id: &identity.provider_repository_id,
+                        pull_request_id: &identity.pull_request_id,
+                        revision: &identity.revision,
+                        generation,
+                        session_id: &session_id,
+                        share_path: &share_path,
+                        scratch_path: &scratch_path,
+                        owner_process_identity: owner.as_deref(),
+                    })
+                    .execute(connection)
+                    .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
+                if changed != EXPECTED_ROWS {
+                    return Err(invalid_input());
+                }
+                let changed = diesel::update(
+                    scoped!(preview_sessions, identity)
+                        .filter(preview_sessions::generation.eq(generation))
+                        .filter(preview_sessions::phase.eq(enum_text(&PreviewPhase::Starting)?)),
+                )
+                .set(preview_sessions::session_id.eq(Some(session_id)))
+                .execute(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+                if changed != EXPECTED_ROWS {
+                    return Err(invalid_input());
+                }
+                Ok(())
             })
         })
     }
@@ -1193,16 +1300,15 @@ impl SqlStore {
         valid_identity(&identity)?;
         let liveness_json = serde_json::to_string(&liveness).map_err(|_| invalid_input())?;
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_vm_ownership SET guest_liveness_json = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND session_id = ?",
+            let changed = diesel::update(
+                scoped!(preview_vm_ownership, identity)
+                    .filter(
+                        preview_vm_ownership::generation
+                            .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                    )
+                    .filter(preview_vm_ownership::session_id.eq(&session_id)),
             )
-            .bind::<Text, _>(liveness_json)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(&session_id)
+            .set(preview_vm_ownership::guest_liveness_json.eq(liveness_json))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
             if changed != EXPECTED_ROWS {
@@ -1222,15 +1328,13 @@ impl SqlStore {
         let liveness_json = serde_json::to_string(&GuestLiveness::ConfirmedStopped(at))
             .map_err(|_| invalid_input())?;
         self.call_blocking(move |connection| {
-            diesel::sql_query(
-                "UPDATE preview_vm_ownership SET guest_liveness_json = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            diesel::update(
+                scoped!(preview_vm_ownership, identity).filter(
+                    preview_vm_ownership::generation
+                        .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                ),
             )
-            .bind::<Text, _>(liveness_json)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .set(preview_vm_ownership::guest_liveness_json.eq(liveness_json))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
             Ok(())
@@ -1239,11 +1343,10 @@ impl SqlStore {
 
     pub fn list_preview_recovery_vms(&self) -> Result<Vec<PreviewRecoveryVm>> {
         self.call_blocking(|connection| {
-            let rows: Vec<VmRecoveryRow> = diesel::sql_query(
-                "SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path, guest_liveness_json, owner_process_identity FROM preview_vm_ownership",
-            )
-            .load(connection)
-            .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
+            let rows: Vec<VmRecoveryRow> = preview_vm_ownership::table
+                .select(VmRecoveryRow::as_select())
+                .load(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
             rows.into_iter()
                 .map(|row| {
                     let identity = PreviewIdentity {
@@ -1272,14 +1375,12 @@ impl SqlStore {
     pub fn clear_preview_vm(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
-            diesel::sql_query(
-                "DELETE FROM preview_vm_ownership WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            diesel::delete(
+                scoped!(preview_vm_ownership, identity).filter(
+                    preview_vm_ownership::generation
+                        .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                ),
             )
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
             Ok(())
@@ -1296,46 +1397,46 @@ impl SqlStore {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
             write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
-                let changed = diesel::sql_query(
-                    "UPDATE preview_sessions SET owner_process_identity = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity IS ?",
+                let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
+                let changed = diesel::update(
+                    scoped!(preview_sessions, identity)
+                        .filter(preview_sessions::generation.eq(generation))
+                        .filter(
+                            preview_sessions::owner_process_identity
+                                .eq(previous_owner.as_deref())
+                                .or(preview_sessions::owner_process_identity
+                                    .is_null()
+                                    .and(previous_owner.is_none())),
+                        ),
                 )
-                .bind::<Text, _>(&next_owner)
-                .bind::<Text, _>(&identity.repository_identity)
-                .bind::<Text, _>(&identity.provider_repository_id)
-                .bind::<Text, _>(&identity.pull_request_id)
-                .bind::<Text, _>(&identity.revision)
-                .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-                .bind::<Nullable<Text>, _>(&previous_owner)
+                .set(preview_sessions::owner_process_identity.eq(Some(&next_owner)))
                 .execute(connection)
                 .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
                 if changed != EXPECTED_ROWS {
                     return Ok(false);
                 }
-                let vm_changed = diesel::sql_query(
-                    "UPDATE preview_vm_ownership SET owner_process_identity = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity IS ?",
+                let vm_changed = diesel::update(
+                    scoped!(preview_vm_ownership, identity)
+                        .filter(preview_vm_ownership::generation.eq(generation))
+                        .filter(
+                            preview_vm_ownership::owner_process_identity
+                                .eq(previous_owner.as_deref())
+                                .or(preview_vm_ownership::owner_process_identity
+                                    .is_null()
+                                    .and(previous_owner.is_none())),
+                        ),
                 )
-                .bind::<Text, _>(&next_owner)
-                .bind::<Text, _>(&identity.repository_identity)
-                .bind::<Text, _>(&identity.provider_repository_id)
-                .bind::<Text, _>(&identity.pull_request_id)
-                .bind::<Text, _>(&identity.revision)
-                .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-                .bind::<Nullable<Text>, _>(&previous_owner)
+                .set(preview_vm_ownership::owner_process_identity.eq(Some(&next_owner)))
                 .execute(connection)
                 .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
                 if vm_changed == 0 {
-                    let vm: Option<VmOwnerRow> = diesel::sql_query(
-                        "SELECT owner_process_identity FROM preview_vm_ownership WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
-                    )
-                    .bind::<Text, _>(&identity.repository_identity)
-                    .bind::<Text, _>(&identity.provider_repository_id)
-                    .bind::<Text, _>(&identity.pull_request_id)
-                    .bind::<Text, _>(&identity.revision)
-                    .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-                    .get_result(connection)
-                    .optional()
-                    .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
-                    if vm.map(|row| row.owner_process_identity).is_some() {
+                    let vm: Option<Option<String>> = scoped!(preview_vm_ownership, identity)
+                        .filter(preview_vm_ownership::generation.eq(generation))
+                        .select(preview_vm_ownership::owner_process_identity)
+                        .first(connection)
+                        .optional()
+                        .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
+                    if vm.is_some() {
                         return Err(invalid_input());
                     }
                 }
@@ -1360,19 +1461,21 @@ impl SqlStore {
             .ok_or_else(invalid_input)?;
         let next_total = i64::try_from(next_total).map_err(|_| invalid_input())?;
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET logs = ?, dropped_log_bytes = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND (dropped_log_bytes + length(logs) < ? OR (dropped_log_bytes + length(logs) = ? AND dropped_log_bytes <= ?))",
+            let dropped = i64::try_from(dropped_log_bytes).map_err(|_| invalid_input())?;
+            let prior_total = preview_sessions::dropped_log_bytes + length(preview_sessions::logs);
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity)
+                    .filter(
+                        preview_sessions::generation
+                            .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                    )
+                    .filter(
+                        prior_total.clone().lt(next_total).or(prior_total
+                            .eq(next_total)
+                            .and(preview_sessions::dropped_log_bytes.le(dropped))),
+                    ),
             )
-            .bind::<Binary, _>(logs)
-            .bind::<BigInt, _>(i64::try_from(dropped_log_bytes).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<BigInt, _>(next_total)
-            .bind::<BigInt, _>(next_total)
-            .bind::<BigInt, _>(i64::try_from(dropped_log_bytes).map_err(|_| invalid_input())?)
+            .set((preview_sessions::logs.eq(logs), preview_sessions::dropped_log_bytes.eq(dropped)))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if changed != EXPECTED_ROWS {
@@ -1393,20 +1496,35 @@ impl SqlStore {
     ) -> Result<bool> {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET phase = CASE WHEN phase = ? THEN phase ELSE ? END, connection = ?, stop_reason = CASE WHEN phase = ? THEN stop_reason ELSE ? END, cleanup_error = 0, owner_process_identity = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity = ? AND worktree_name IS NULL AND snapshot_path IS NULL AND NOT EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation)",
+            let failed = enum_text(&PreviewPhase::Failed)?;
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity)
+                    .filter(
+                        preview_sessions::generation
+                            .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                    )
+                    .filter(preview_sessions::owner_process_identity.eq(owner_process_identity))
+                    .filter(preview_sessions::worktree_name.is_null())
+                    .filter(preview_sessions::snapshot_path.is_null())
+                    .filter(diesel::dsl::not(exists(vm_for_session!().filter(
+                        preview_vm_ownership::generation.eq(preview_sessions::generation),
+                    )))),
             )
-            .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
-            .bind::<Text, _>(enum_text(&PreviewConnection::Disconnected)?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
-            .bind::<Text, _>(enum_text(&PreviewStopReason::Restarted)?)
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
-            .bind::<Text, _>(&owner_process_identity)
+            .set((
+                preview_sessions::phase.eq(case_when(
+                    preview_sessions::phase.eq(&failed),
+                    preview_sessions::phase,
+                )
+                .otherwise(enum_text(&PreviewPhase::Stopped)?)),
+                preview_sessions::connection.eq(enum_text(&PreviewConnection::Disconnected)?),
+                preview_sessions::stop_reason.eq(case_when(
+                    preview_sessions::phase.eq(&failed),
+                    preview_sessions::stop_reason,
+                )
+                .otherwise(Some(enum_text(&PreviewStopReason::Restarted)?))),
+                preview_sessions::cleanup_error.eq(BOOLEAN_FALSE),
+                preview_sessions::owner_process_identity.eq(None::<String>),
+            ))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             Ok(changed == EXPECTED_ROWS)
@@ -1415,11 +1533,18 @@ impl SqlStore {
 
     pub fn list_preview_recovery_snapshots(&self) -> Result<Vec<PreviewRecoverySnapshot>> {
         self.call_blocking(|connection| {
-            let rows: Vec<SnapshotRecoveryRow> = diesel::sql_query(
-                "SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, snapshot_path FROM preview_sessions WHERE snapshot_path IS NOT NULL",
-            )
-            .load(connection)
-            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            let rows: Vec<SnapshotRecoveryRow> = preview_sessions::table
+                .filter(preview_sessions::snapshot_path.is_not_null())
+                .select((
+                    preview_sessions::repository_identity,
+                    preview_sessions::provider_repository_id,
+                    preview_sessions::pull_request_id,
+                    preview_sessions::revision,
+                    preview_sessions::generation,
+                    preview_sessions::snapshot_path.assume_not_null(),
+                ))
+                .load(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             rows.into_iter()
                 .map(|row| {
                     let identity = PreviewIdentity {
@@ -1443,14 +1568,13 @@ impl SqlStore {
     pub fn clear_preview_snapshot(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET snapshot_path = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity).filter(
+                    preview_sessions::generation
+                        .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                ),
             )
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .set(preview_sessions::snapshot_path.eq(None::<String>))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if changed != EXPECTED_ROWS {
@@ -1462,27 +1586,39 @@ impl SqlStore {
 
     pub fn list_preview_recovery_workspaces(&self) -> Result<Vec<PreviewRecoveryWorkspace>> {
         self.call_blocking(|connection| {
-            let rows: Vec<RecoveryRow> = diesel::sql_query(
-                "SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, worktree_common_path, worktree_name, worktree_path FROM preview_sessions WHERE worktree_name IS NOT NULL",
-            )
-            .load(connection)
-            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
-            rows.into_iter().map(|row| {
-                let identity = PreviewIdentity {
-                    repository_identity: row.repository_identity,
-                    provider_repository_id: row.provider_repository_id,
-                    pull_request_id: row.pull_request_id,
-                    revision: row.revision,
-                };
-                valid_identity(&identity)?;
-                Ok(PreviewRecoveryWorkspace {
-                    identity,
-                    generation: u64::try_from(row.generation).map_err(|_| corrupt(SESSIONS_TABLE))?,
-                    common_path: row.worktree_common_path,
-                    name: row.worktree_name,
-                    path: row.worktree_path,
+            let rows: Vec<RecoveryRow> = preview_sessions::table
+                .filter(preview_sessions::worktree_name.is_not_null())
+                .select((
+                    preview_sessions::repository_identity,
+                    preview_sessions::provider_repository_id,
+                    preview_sessions::pull_request_id,
+                    preview_sessions::revision,
+                    preview_sessions::generation,
+                    preview_sessions::worktree_common_path.assume_not_null(),
+                    preview_sessions::worktree_name.assume_not_null(),
+                    preview_sessions::worktree_path.assume_not_null(),
+                ))
+                .load(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            rows.into_iter()
+                .map(|row| {
+                    let identity = PreviewIdentity {
+                        repository_identity: row.repository_identity,
+                        provider_repository_id: row.provider_repository_id,
+                        pull_request_id: row.pull_request_id,
+                        revision: row.revision,
+                    };
+                    valid_identity(&identity)?;
+                    Ok(PreviewRecoveryWorkspace {
+                        identity,
+                        generation: u64::try_from(row.generation)
+                            .map_err(|_| corrupt(SESSIONS_TABLE))?,
+                        common_path: row.worktree_common_path,
+                        name: row.worktree_name,
+                        path: row.worktree_path,
+                    })
                 })
-            }).collect()
+                .collect()
         })
     }
 
@@ -1493,14 +1629,17 @@ impl SqlStore {
     ) -> Result<()> {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
-            let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET worktree_common_path = NULL, worktree_name = NULL, worktree_path = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            let changed = diesel::update(
+                scoped!(preview_sessions, identity).filter(
+                    preview_sessions::generation
+                        .eq(i64::try_from(generation).map_err(|_| invalid_input())?),
+                ),
             )
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .set((
+                preview_sessions::worktree_common_path.eq(None::<String>),
+                preview_sessions::worktree_name.eq(None::<String>),
+                preview_sessions::worktree_path.eq(None::<String>),
+            ))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if changed != EXPECTED_ROWS {
@@ -1512,14 +1651,25 @@ impl SqlStore {
 
     pub fn recover_preview_sessions(&self) -> Result<usize> {
         self.call_blocking(|connection| {
-            diesel::sql_query(
-                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 1 WHERE phase NOT IN (?, ?) AND worktree_name IS NULL AND snapshot_path IS NULL AND owner_process_identity IS NULL AND NOT EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation)",
+            diesel::update(
+                preview_sessions::table
+                    .filter(preview_sessions::phase.ne_all([
+                        enum_text(&PreviewPhase::Stopped)?,
+                        enum_text(&PreviewPhase::Failed)?,
+                    ]))
+                    .filter(preview_sessions::worktree_name.is_null())
+                    .filter(preview_sessions::snapshot_path.is_null())
+                    .filter(preview_sessions::owner_process_identity.is_null())
+                    .filter(diesel::dsl::not(exists(vm_for_session!().filter(
+                        preview_vm_ownership::generation.eq(preview_sessions::generation),
+                    )))),
             )
-            .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
-            .bind::<Text, _>(enum_text(&PreviewConnection::Disconnected)?)
-            .bind::<Text, _>(enum_text(&PreviewStopReason::Restarted)?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
-            .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
+            .set((
+                preview_sessions::phase.eq(enum_text(&PreviewPhase::Stopped)?),
+                preview_sessions::connection.eq(enum_text(&PreviewConnection::Disconnected)?),
+                preview_sessions::stop_reason.eq(Some(enum_text(&PreviewStopReason::Restarted)?)),
+                preview_sessions::cleanup_error.eq(BOOLEAN_TRUE),
+            ))
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))
         })
@@ -1547,16 +1697,19 @@ fn begin_on_connection(
                     .as_deref()
                     .is_none_or(|owner| Some(owner) == owner_process_identity.as_deref()) =>
         {
-            let residue: Option<RestartResidueRow> = diesel::sql_query(
-                "SELECT generation AS _generation FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND (worktree_name IS NOT NULL OR snapshot_path IS NOT NULL OR EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation))",
-            )
-            .bind::<Text, _>(&identity.repository_identity)
-            .bind::<Text, _>(&identity.provider_repository_id)
-            .bind::<Text, _>(&identity.pull_request_id)
-            .bind::<Text, _>(&identity.revision)
-            .get_result(connection)
-            .optional()
-            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            let residue: Option<i64> = scoped!(preview_sessions, identity)
+                .filter(
+                    preview_sessions::worktree_name
+                        .is_not_null()
+                        .or(preview_sessions::snapshot_path.is_not_null())
+                        .or(exists(vm_for_session!().filter(
+                            preview_vm_ownership::generation.eq(preview_sessions::generation),
+                        ))),
+                )
+                .select(preview_sessions::generation)
+                .first(connection)
+                .optional()
+                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             if residue.is_some() {
                 return Err(invalid_input());
             }
@@ -1580,16 +1733,17 @@ fn begin_on_connection(
         snapshot_residue: None,
     };
     write_session(connection, &session)?;
-    let changed = diesel::sql_query(
-        "UPDATE preview_sessions SET owner_process_identity = ?, session_id = NULL, stop_requested = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+    let changed = diesel::update(
+        scoped!(preview_sessions, session.identity).filter(
+            preview_sessions::generation
+                .eq(i64::try_from(session.generation).map_err(|_| invalid_input())?),
+        ),
     )
-    .bind::<Nullable<Text>, _>(owner_process_identity)
-    .bind::<Integer, _>(BOOLEAN_FALSE)
-    .bind::<Text, _>(&session.identity.repository_identity)
-    .bind::<Text, _>(&session.identity.provider_repository_id)
-    .bind::<Text, _>(&session.identity.pull_request_id)
-    .bind::<Text, _>(&session.identity.revision)
-    .bind::<BigInt, _>(i64::try_from(session.generation).map_err(|_| invalid_input())?)
+    .set((
+        preview_sessions::owner_process_identity.eq(owner_process_identity),
+        preview_sessions::session_id.eq(None::<String>),
+        preview_sessions::stop_requested.eq(BOOLEAN_FALSE),
+    ))
     .execute(connection)
     .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
     if changed != EXPECTED_ROWS {

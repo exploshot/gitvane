@@ -1,7 +1,7 @@
-use diesel::dsl::{InnerJoinQuerySource, not};
+use diesel::dsl::{InnerJoinQuerySource, exists, not};
 use diesel::expression::BoxableExpression;
 use diesel::prelude::*;
-use diesel::sql_types::Bool;
+use diesel::sql_types::{Bool, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use shared_errors::{Error, Result};
 use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery};
@@ -17,6 +17,10 @@ use crate::sql::schema::provider_account_team::dsl as provider_account_team_dsl;
 use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 use crate::sql::schema::pull_request_reviewer::dsl as pull_request_reviewer_dsl;
+use crate::sql::schema::repository::dsl as repository_dsl;
+use crate::sql::schema::repository_provider_link::dsl as repository_provider_link_dsl;
+use crate::sql::schema::stack::dsl as stack_dsl;
+use crate::sql::schema::stack_node::dsl as stack_node_dsl;
 use crate::sql::tables::PULL_REQUEST_TABLE;
 use crate::sql::types::{PullRequestReviewerKind, PullRequestReviewerState, RecordId};
 
@@ -25,12 +29,7 @@ const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encod
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
 const FULL_PATH_SEPARATOR: &str = "/";
 const FULL_PATH_PREFIX_POSITION: i32 = 1;
-const STACKED_ON_MY_BRANCHES_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = ";
-const STACKED_ON_MY_BRANCHES_SQL_SUFFIX: &str =
-    " AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id)";
-const ASSIGNED_TO_ME_SQL: &str = "pull_request.assignees_json IS NOT NULL AND instr(lower(pull_request.assignees_json), json_quote((SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id))) > 0";
-const REVIEW_REQUESTED_ME_SQL: &str = "(EXISTS (SELECT 1 FROM pull_request_reviewer AS reviewer WHERE reviewer.pull_request_id = pull_request.id AND reviewer.reviewer_kind = 'user' AND reviewer.review_state IN ('requested', 'pending') AND reviewer.reviewer_login = (SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id)) OR EXISTS (SELECT 1 FROM pull_request_reviewer AS reviewer JOIN provider_account_team AS team ON team.team_slug = reviewer.reviewer_login WHERE reviewer.pull_request_id = pull_request.id AND reviewer.reviewer_kind = 'team' AND reviewer.review_state IN ('requested', 'pending') AND team.provider_account_id = provider_repository.provider_account_id AND instr(lower(provider_repository.full_path), team.organization_login || '/') = 1))";
-const STACKED_ON_MY_BRANCHES_ME_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND (EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = (SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id) AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id) OR EXISTS (SELECT 1 FROM stack_node AS node JOIN stack AS local_stack ON local_stack.id = node.stack_id JOIN repository AS local_repo ON local_repo.canonical_git_dir = local_stack.repository_identity JOIN repository_provider_link AS link ON link.provider_repository_id = pull_request.provider_repository_id WHERE node.branch_name = pull_request.base_ref_name AND link.local_repository_id = local_repo.id))";
+const OPEN_STATE: &str = "open";
 
 diesel::define_sql_function! {
     #[sql_name = "lower"]
@@ -42,6 +41,10 @@ diesel::define_sql_function! {
         haystack: diesel::sql_types::Text,
         needle: diesel::sql_types::Text,
     ) -> diesel::sql_types::Integer;
+}
+
+diesel::define_sql_function! {
+    fn json_quote(value: Nullable<Text>) -> Text;
 }
 
 pub(crate) type FilterSource = InnerJoinQuerySource<
@@ -197,8 +200,58 @@ fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate
         }
         PrQuery::ReviewRequested(login) => {
             if login == CURRENT_ACCOUNT_IDENTITY {
+                let my_login = provider_account_dsl::provider_account
+                    .filter(
+                        provider_account_dsl::id.eq(provider_repository_dsl::provider_account_id),
+                    )
+                    .select(provider_account_dsl::login)
+                    .single_value();
+                let user_requests = pull_request_reviewer_dsl::pull_request_reviewer
+                    .filter(
+                        pull_request_reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::User),
+                    )
+                    .filter(
+                        pull_request_reviewer_dsl::review_state
+                            .eq(PullRequestReviewerState::Requested)
+                            .or(pull_request_reviewer_dsl::review_state
+                                .eq(PullRequestReviewerState::Pending)),
+                    )
+                    .filter(pull_request_reviewer_dsl::reviewer_login.nullable().eq(my_login))
+                    .select(pull_request_reviewer_dsl::pull_request_id);
+                let team_requests = pull_request_reviewer_dsl::pull_request_reviewer
+                    .inner_join(
+                        provider_account_team_dsl::provider_account_team
+                            .on(provider_account_team_dsl::team_slug
+                                .eq(pull_request_reviewer_dsl::reviewer_login)),
+                    )
+                    .filter(
+                        pull_request_reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::Team),
+                    )
+                    .filter(
+                        pull_request_reviewer_dsl::review_state
+                            .eq(PullRequestReviewerState::Requested)
+                            .or(pull_request_reviewer_dsl::review_state
+                                .eq(PullRequestReviewerState::Pending)),
+                    )
+                    .filter(
+                        provider_account_team_dsl::provider_account_id
+                            .eq(provider_repository_dsl::provider_account_id),
+                    )
+                    .filter(
+                        instr(
+                            ascii_lower(provider_repository_dsl::full_path),
+                            provider_account_team_dsl::organization_login
+                                .concat(FULL_PATH_SEPARATOR),
+                        )
+                        .eq(FULL_PATH_PREFIX_POSITION),
+                    )
+                    .select(pull_request_reviewer_dsl::pull_request_id);
                 return Ok(polarity(
-                    Box::new(diesel::dsl::sql::<Bool>(REVIEW_REQUESTED_ME_SQL)),
+                    Box::new(
+                        pull_request_dsl::id
+                            .eq_any(user_requests)
+                            .or(pull_request_dsl::id.eq_any(team_requests)),
+                    ),
                     positive,
                 ));
             }
@@ -247,7 +300,19 @@ fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate
         }
         PrQuery::Assignee(login) => {
             if login == CURRENT_ACCOUNT_IDENTITY {
-                let matched = Box::new(diesel::dsl::sql::<Bool>(ASSIGNED_TO_ME_SQL));
+                let my_login = provider_account_dsl::provider_account
+                    .filter(
+                        provider_account_dsl::id.eq(provider_repository_dsl::provider_account_id),
+                    )
+                    .select(provider_account_dsl::login)
+                    .single_value();
+                let matched = Box::new(
+                    instr(
+                        ascii_lower(pull_request_dsl::assignees_json.assume_not_null()),
+                        json_quote(my_login),
+                    )
+                    .gt(0),
+                );
                 let missing = Box::new(pull_request_dsl::assignees_json.is_null());
                 return Ok(three_valued_nullable(matched, missing, positive));
             }
@@ -278,15 +343,76 @@ fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate
         }
         PrQuery::StackedOnMyBranches(login) => {
             if login == CURRENT_ACCOUNT_IDENTITY {
-                let matched = Box::new(diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_ME_SQL));
+                let parent = diesel::alias!(crate::sql::schema::pull_request as parent);
+                let my_login = provider_account_dsl::provider_account
+                    .filter(
+                        provider_account_dsl::id.eq(provider_repository_dsl::provider_account_id),
+                    )
+                    .select(provider_account_dsl::login)
+                    .single_value();
+                let parent_match = parent
+                    .filter(
+                        parent
+                            .field(pull_request_dsl::provider_repository_id)
+                            .eq(pull_request_dsl::provider_repository_id),
+                    )
+                    .filter(parent.field(pull_request_dsl::state).eq(OPEN_STATE))
+                    .filter(
+                        ascii_lower(parent.field(pull_request_dsl::author).assume_not_null())
+                            .nullable()
+                            .eq(my_login),
+                    )
+                    .filter(
+                        parent
+                            .field(pull_request_dsl::head_ref_name)
+                            .eq(pull_request_dsl::base_ref_name),
+                    )
+                    .filter(parent.field(pull_request_dsl::id).ne(pull_request_dsl::id));
+                let local_match = stack_node_dsl::stack_node
+                    .inner_join(stack_dsl::stack.on(stack_dsl::id.eq(stack_node_dsl::stack_id)))
+                    .inner_join(
+                        repository_dsl::repository
+                            .on(repository_dsl::canonical_git_dir
+                                .eq(stack_dsl::repository_identity)),
+                    )
+                    .inner_join(repository_provider_link_dsl::repository_provider_link.on(
+                        repository_provider_link_dsl::local_repository_id.eq(repository_dsl::id),
+                    ))
+                    .filter(
+                        stack_node_dsl::branch_name.nullable().eq(pull_request_dsl::base_ref_name),
+                    )
+                    .filter(
+                        repository_provider_link_dsl::provider_repository_id
+                            .eq(pull_request_dsl::provider_repository_id),
+                    );
+                let matched = Box::new(
+                    pull_request_dsl::base_ref_name
+                        .is_not_null()
+                        .and(exists(parent_match).or(exists(local_match))),
+                );
                 let missing = Box::new(pull_request_dsl::base_ref_name.is_null());
                 return Ok(three_valued_nullable(matched, missing, positive));
             }
-            let matched = Box::new(
-                diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_SQL)
-                    .bind::<diesel::sql_types::Text, _>(fold_login(login))
-                    .sql(STACKED_ON_MY_BRANCHES_SQL_SUFFIX),
-            );
+            let parent = diesel::alias!(crate::sql::schema::pull_request as parent);
+            let parent_match = parent
+                .filter(
+                    parent
+                        .field(pull_request_dsl::provider_repository_id)
+                        .eq(pull_request_dsl::provider_repository_id),
+                )
+                .filter(parent.field(pull_request_dsl::state).eq(OPEN_STATE))
+                .filter(
+                    ascii_lower(parent.field(pull_request_dsl::author).assume_not_null())
+                        .eq(fold_login(login)),
+                )
+                .filter(
+                    parent
+                        .field(pull_request_dsl::head_ref_name)
+                        .eq(pull_request_dsl::base_ref_name),
+                )
+                .filter(parent.field(pull_request_dsl::id).ne(pull_request_dsl::id));
+            let matched =
+                Box::new(pull_request_dsl::base_ref_name.is_not_null().and(exists(parent_match)));
             let missing = Box::new(pull_request_dsl::base_ref_name.is_null());
             Ok(three_valued_nullable(matched, missing, positive))
         }

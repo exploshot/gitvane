@@ -1,33 +1,36 @@
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, Text};
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{AgentRunId, validate_repository_id};
 use shared_types::repository_insights::AgentRunUsage;
 
 use crate::sql::error::{sql_err, sql_failure, write_transaction};
+use crate::sql::schema::{agent_run_usage, agent_runs};
 use crate::sql::tables::AGENT_RUN_USAGE_TABLE;
 use crate::sql::worker::SqlStore;
 
 const RECORD: &str = "record_agent_run_usage";
 const LIST: &str = "list_agent_run_usage";
 const INVALID: &str = "agent run usage is invalid";
-const SELECT_RUN: &str = "SELECT run_id, input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens, cost_micros_usd FROM agent_run_usage WHERE run_id = ?";
-const SELECT_REPOSITORY: &str = "SELECT u.run_id, u.input_tokens, u.output_tokens, u.cached_input_tokens, u.cache_creation_input_tokens, u.cost_micros_usd FROM agent_run_usage u JOIN agent_runs r ON r.run_id = u.run_id WHERE r.repository_id = ?";
-const UPSERT: &str = "INSERT INTO agent_run_usage (run_id, input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens, cost_micros_usd) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET input_tokens = excluded.input_tokens, output_tokens = excluded.output_tokens, cached_input_tokens = excluded.cached_input_tokens, cache_creation_input_tokens = excluded.cache_creation_input_tokens, cost_micros_usd = excluded.cost_micros_usd";
-
-#[derive(QueryableByName)]
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = agent_run_usage)]
 struct UsageRow {
-    #[diesel(sql_type = Text)]
     run_id: String,
-    #[diesel(sql_type = Nullable<BigInt>)]
     input_tokens: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
     output_tokens: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
     cached_input_tokens: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
     cache_creation_input_tokens: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
+    cost_micros_usd: Option<i64>,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = agent_run_usage)]
+#[diesel(treat_none_as_default_value = false)]
+struct NewUsageRow {
+    run_id: String,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cached_input_tokens: Option<i64>,
+    cache_creation_input_tokens: Option<i64>,
     cost_micros_usd: Option<i64>,
 }
 
@@ -115,52 +118,56 @@ impl SqlStore {
         self.call(move |connection| {
             write_transaction(connection, RECORD, AGENT_RUN_USAGE_TABLE, |connection| {
                 let key = run_id.to_hex();
-                let previous: Option<UsageRow> = diesel::sql_query(SELECT_RUN)
-                    .bind::<Text, _>(&key)
-                    .get_result(connection)
+                let previous: Option<UsageRow> = agent_run_usage::table
+                    .find(&key)
+                    .select(UsageRow::as_select())
+                    .first(connection)
                     .optional()
                     .map_err(sql_err(RECORD, AGENT_RUN_USAGE_TABLE))?;
                 let combined = match previous {
                     Some(row) => add(from_row(row, RECORD)?.1, usage)?,
                     None => usage,
                 };
-                diesel::sql_query(UPSERT)
-                    .bind::<Text, _>(key)
-                    .bind::<Nullable<BigInt>, _>(
-                        combined
-                            .input_tokens
-                            .map(i64::try_from)
-                            .transpose()
-                            .map_err(|_| invalid(RECORD))?,
-                    )
-                    .bind::<Nullable<BigInt>, _>(
-                        combined
-                            .output_tokens
-                            .map(i64::try_from)
-                            .transpose()
-                            .map_err(|_| invalid(RECORD))?,
-                    )
-                    .bind::<Nullable<BigInt>, _>(
-                        combined
-                            .cached_input_tokens
-                            .map(i64::try_from)
-                            .transpose()
-                            .map_err(|_| invalid(RECORD))?,
-                    )
-                    .bind::<Nullable<BigInt>, _>(
-                        combined
-                            .cache_creation_input_tokens
-                            .map(i64::try_from)
-                            .transpose()
-                            .map_err(|_| invalid(RECORD))?,
-                    )
-                    .bind::<Nullable<BigInt>, _>(
-                        combined
-                            .cost_micros_usd
-                            .map(i64::try_from)
-                            .transpose()
-                            .map_err(|_| invalid(RECORD))?,
-                    )
+                let row = NewUsageRow {
+                    run_id: key,
+                    input_tokens: combined
+                        .input_tokens
+                        .map(i64::try_from)
+                        .transpose()
+                        .map_err(|_| invalid(RECORD))?,
+                    output_tokens: combined
+                        .output_tokens
+                        .map(i64::try_from)
+                        .transpose()
+                        .map_err(|_| invalid(RECORD))?,
+                    cached_input_tokens: combined
+                        .cached_input_tokens
+                        .map(i64::try_from)
+                        .transpose()
+                        .map_err(|_| invalid(RECORD))?,
+                    cache_creation_input_tokens: combined
+                        .cache_creation_input_tokens
+                        .map(i64::try_from)
+                        .transpose()
+                        .map_err(|_| invalid(RECORD))?,
+                    cost_micros_usd: combined
+                        .cost_micros_usd
+                        .map(i64::try_from)
+                        .transpose()
+                        .map_err(|_| invalid(RECORD))?,
+                };
+                diesel::insert_into(agent_run_usage::table)
+                    .values(&row)
+                    .on_conflict(agent_run_usage::run_id)
+                    .do_update()
+                    .set((
+                        agent_run_usage::input_tokens.eq(row.input_tokens),
+                        agent_run_usage::output_tokens.eq(row.output_tokens),
+                        agent_run_usage::cached_input_tokens.eq(row.cached_input_tokens),
+                        agent_run_usage::cache_creation_input_tokens
+                            .eq(row.cache_creation_input_tokens),
+                        agent_run_usage::cost_micros_usd.eq(row.cost_micros_usd),
+                    ))
                     .execute(connection)
                     .map_err(sql_err(RECORD, AGENT_RUN_USAGE_TABLE))?;
                 Ok(())
@@ -175,8 +182,10 @@ impl SqlStore {
     ) -> Result<Vec<(AgentRunId, AgentRunUsage)>> {
         validate_repository_id(&repository_id)?;
         self.call(move |connection| {
-            let rows: Vec<UsageRow> = diesel::sql_query(SELECT_REPOSITORY)
-                .bind::<Text, _>(repository_id)
+            let rows: Vec<UsageRow> = agent_run_usage::table
+                .inner_join(agent_runs::table)
+                .filter(agent_runs::repository_id.eq(repository_id))
+                .select(UsageRow::as_select())
                 .load(connection)
                 .map_err(sql_err(LIST, AGENT_RUN_USAGE_TABLE))?;
             rows.into_iter().map(|row| from_row(row, LIST)).collect()

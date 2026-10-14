@@ -54,20 +54,23 @@ describe('GcDashboardView', () => {
       { path: '/missing', openedAt: 1, availability: 'missing' },
       { path: '/corrupt', openedAt: 2, availability: 'invalidRepository' },
       { path: '/denied', openedAt: 3, availability: 'permissionDenied' },
+      { path: '/changed', openedAt: 4, availability: 'identityChanged' },
     ]
     await wrapper.vm.$nextTick()
-    expect(dashboard.rows).toHaveLength(3)
+    expect(dashboard.rows).toHaveLength(4)
     expect(dashboard.rows[0]?.phase).toBe('unavailable')
-    expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.unavailable)
-    expect(dashboard.rows[0]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.missing)
-    expect(dashboard.rows[1]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.invalidRepository)
-    expect(dashboard.rows[2]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.permissionDenied)
-    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(3)
+    expect(dashboard.rows[0]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.missing)
+    expect(dashboard.rows[1]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.invalidRepository)
+    expect(dashboard.rows[2]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.permissionDenied)
+    expect(dashboard.rows[3]?.message).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged)
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(4)
     const cards = wrapper.findAllComponents(GcRepoCard)
     expect(cards.length).toBeGreaterThan(0)
     for (const card of cards) {
-      expect(card.get('[data-ui="repository-unavailable-badge"]').text()).toBe(WORKSPACE_COPY.unavailableBadge)
-      expect(card.get('.repo-unavailable').text()).toBe(WORKSPACE_COPY.unavailable)
+      expect(card.get('[data-ui="repository-unavailable-badge"]').text()).toBe(WORKSPACE_COPY.attentionBadge)
+      expect(card.get('.repo-open').text()).toBe(WORKSPACE_COPY.reopenRecent)
+      expect(card.text()).not.toContain(REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged)
+      expect(card.get('.repo-unavailable').text()).toBe('')
       expect(card.findAll('.repo-metric')).toHaveLength(0)
     }
   })

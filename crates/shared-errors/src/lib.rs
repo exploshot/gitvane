@@ -560,6 +560,9 @@ pub enum Error {
     )]
     RepositoryNotInSession { path: Option<PathBuf> },
 
+    #[error("repository identity changed at '{}'; run `gv repo grant regrant {}` to grant access", path.display(), path.display())]
+    RepositoryIdentityChanged { path: PathBuf },
+
     #[error("provider repository {repository} is not admitted by the selected grant")]
     ProviderRepositoryNotAdmitted { repository: String },
 

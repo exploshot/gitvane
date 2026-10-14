@@ -5,9 +5,9 @@ import { REPOSITORY_COPY } from '@/constants/copy'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositoryEndpoint, Result, IpcError } from '@/types/generated/bindings'
 
-const { openRepository, canonicalizeRepositoryPath } = vi.hoisted(() => ({ openRepository: vi.fn(), canonicalizeRepositoryPath: vi.fn() }))
+const { openRepository, canonicalizeRepositoryPath, listRepositoryGrants } = vi.hoisted(() => ({ openRepository: vi.fn(), canonicalizeRepositoryPath: vi.fn(), listRepositoryGrants: vi.fn() }))
 
-vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository, canonicalizeRepositoryPath } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository, canonicalizeRepositoryPath, listRepositoryGrants } }))
 
 const { useOpenRepository } = await import('@/composables/useOpenRepository')
 const { useRepositoryNavigation } = await import('@/composables/useRepositoryNavigation')
@@ -24,6 +24,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   openRepository.mockReset()
   canonicalizeRepositoryPath.mockReset()
+  listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
 
 afterEach(() => {

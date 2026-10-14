@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::{
     RecentRepositoryAvailability, RecentRepositoryEntry, RecentRepositoryProfile,
@@ -19,13 +21,46 @@ pub async fn list(
     store.list_recent_repositories(profile).await
 }
 
-pub fn classify(entries: &mut [RecentRepositoryEntry]) -> Result<()> {
+pub fn recorded_identities(
+    store: &store::SqlStore,
+    grantee: store::DurableGrantee,
+) -> Result<HashMap<String, Vec<String>>> {
+    let grants = store::load_authorized_repositories(store, grantee)?;
+    Ok(grants.grants.into_iter().fold(HashMap::new(), |mut indexed, grant| {
+        indexed.entry(grant.canonical_path).or_default().push(grant.identity);
+        indexed
+    }))
+}
+
+fn local_availability(
+    path: &str,
+    recorded: &HashMap<String, Vec<String>>,
+) -> Result<RecentRepositoryAvailability> {
+    match recorded.get(path) {
+        Some(identities) if !identities.is_empty() => {
+            let current = crate::repository_scope::repository_identity_from_directory(
+                std::path::Path::new(path),
+            )?;
+            if identities.iter().any(|identity| identity == current.as_str()) {
+                Ok(RecentRepositoryAvailability::Available)
+            } else {
+                Ok(RecentRepositoryAvailability::IdentityChanged)
+            }
+        }
+        _ => Ok(RecentRepositoryAvailability::Available),
+    }
+}
+
+pub fn classify(
+    entries: &mut [RecentRepositoryEntry],
+    recorded: &HashMap<String, Vec<String>>,
+) -> Result<()> {
     for entry in entries.iter_mut() {
         entry.availability = match parse_repository_endpoint(&entry.path) {
             Ok(RepositoryEndpoint::Remote { .. }) => None,
             Ok(RepositoryEndpoint::Local { .. }) => {
                 Some(match git_engine::repository_metadata(&entry.path) {
-                    Ok(_) => RecentRepositoryAvailability::Available,
+                    Ok(_) => local_availability(&entry.path, recorded)?,
                     Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
                         match git_engine::repository_unavailable_reason(std::path::Path::new(
                             &entry.path,

@@ -125,8 +125,15 @@ fn directory_identity_error(
         RepositoryIdentityError::NotUtf8 { path } => shared_errors::Error::Validation {
             reason: format!("path {} is not valid UTF-8", path.display()),
         },
+        RepositoryIdentityError::MalformedRecorded => shared_errors::Error::Store {
+            operation,
+            table: table.to_string(),
+            detail: MALFORMED_RECORDED_IDENTITY.to_string(),
+        },
     }
 }
+
+const MALFORMED_RECORDED_IDENTITY: &str = "recorded repository identity is malformed";
 
 const COMMIT_GRAPH_CACHE_KEY_VERSION: u8 = 2;
 const COMMIT_GRAPH_CACHE_KEY_FIELD_SEPARATOR: u8 = 0;

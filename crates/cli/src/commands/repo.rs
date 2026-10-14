@@ -33,6 +33,7 @@ const STATE_COMMAND: &str = "repo.state";
 const WATCH_COMMAND: &str = "repo.watch";
 const GRANT_LIST_COMMAND: &str = "repo.grant.list";
 const GRANT_REVOKE_COMMAND: &str = "repo.grant.revoke";
+const GRANT_REGRANT_COMMAND: &str = "repo.grant.regrant";
 const SETTINGS_SHOW_COMMAND: &str = "repo.settings.show";
 const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
 const SETTINGS_GET_COMMAND: &str = "repo.settings.get";
@@ -199,6 +200,11 @@ pub enum RecentCommand {
 pub enum GrantCommand {
     #[command(about = "List repository grants")]
     List,
+    #[command(about = "Grant access again to a changed repository at this path")]
+    Regrant {
+        #[arg(value_parser = crate::parse_path, help = "Repository path to grant again")]
+        path: PathBuf,
+    },
     #[command(about = "Revoke a repository grant")]
     Revoke {
         #[arg(value_parser = crate::parse_text, help = "Repository identity to revoke")]
@@ -783,6 +789,7 @@ struct GrantRecord {
     canonical_path: String,
     granted_at_unix_seconds: i64,
     active: Option<bool>,
+    identity_changed: bool,
 }
 
 #[derive(Serialize)]
@@ -826,7 +833,11 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
             RecentCommand::List { profile } => {
                 let mut entries =
                     workspace_runtime::recent_repositories::list(&store, profile.into()).await?;
-                workspace_runtime::recent_repositories::classify(&mut entries)?;
+                let recorded = workspace_runtime::recent_repositories::recorded_identities(
+                    &store,
+                    store::DurableGrantee::Cli,
+                )?;
+                workspace_runtime::recent_repositories::classify(&mut entries, &recorded)?;
                 let text = entries
                     .iter()
                     .map(|entry| format!("{}\n", views::sanitize(&entry.path)))
@@ -862,6 +873,15 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
         RepoCommand::Grant { command } => {
             let scope = RepositoryScope::default();
             match command {
+                GrantCommand::Regrant { path } => {
+                    let canonical = operational_repository::open_repository(&store, &scope, &path)?;
+                    let endpoint = RepositoryEndpoint::Local { path: canonical.clone() };
+                    Output::new(
+                        GRANT_REGRANT_COMMAND,
+                        &endpoint,
+                        format!("{}\n", canonical.display()),
+                    )
+                }
                 GrantCommand::List => {
                     let listed = operational_repository::list_repository_grants(&store, &scope)?;
                     let list = GrantRecords {
@@ -873,6 +893,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                                 canonical_path: grant.canonical_path,
                                 granted_at_unix_seconds: grant.granted_at_unix_seconds,
                                 active: None,
+                                identity_changed: grant.identity_changed,
                             })
                             .collect(),
                         unreadable_count: listed.unreadable_count,

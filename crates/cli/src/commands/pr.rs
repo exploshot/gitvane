@@ -1261,6 +1261,8 @@ async fn resolve_review_tab_repository_scoped(
     selected: Option<&SelectedRepository>,
 ) -> Result<Output, Failure> {
     let scope = Arc::new(RepositoryScope::default());
+    let mut stale_paths = Vec::new();
+    let mut warnings = Vec::new();
     if let Some(selected) = selected {
         scope.grant_repository_identity(
             repository_identity_from_directory(&selected.path)?,
@@ -1270,22 +1272,70 @@ async fn resolve_review_tab_repository_scoped(
     } else {
         let grants = store::load_authorized_repositories(sql, store::DurableGrantee::Gui)?;
         for grant in grants.grants {
-            scope.restore_repository_grant(&grant.identity, Path::new(&grant.canonical_path))?;
+            let restored =
+                workspace_runtime::operational_repository::restore_repository_grant_with_store(
+                    sql,
+                    &scope,
+                    &grant.identity,
+                    Path::new(&grant.canonical_path),
+                )?;
+            if restored == workspace_runtime::repository_scope::RestoredGrant::IdentityMismatch {
+                warnings.push(format!(
+                    "repository grant identity changed at {}; run gv repo grant regrant {}",
+                    grant.canonical_path, grant.canonical_path
+                ));
+                stale_paths.push(grant.canonical_path);
+            }
         }
     }
-    let (local_repository_id, canonical_git_dir, recoveries) =
-        gitvane_core::repository_provider_links::resolve_review_tab_repository_impl(
-            sql,
-            identity,
-            connection_id,
-            remote_id,
-            ReviewTabAdmission {
-                scope: Arc::clone(&scope),
-                store: Arc::clone(sql),
-                selected_common: selected.map(|selected| selected.common.clone()),
-            },
-        )
-        .await?;
+    let resolution = gitvane_core::repository_provider_links::resolve_review_tab_repository_impl(
+        sql,
+        identity,
+        connection_id,
+        remote_id,
+        ReviewTabAdmission {
+            scope: Arc::clone(&scope),
+            store: Arc::clone(sql),
+            selected_common: selected.map(|selected| selected.common.clone()),
+        },
+    )
+    .await;
+    let (local_repository_id, canonical_git_dir, recoveries) = match resolution {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            let error = match error {
+                Error::RepositoryNotInSession { path: Some(git_dir) } => {
+                    let mut changed = None;
+                    for stale_path in &stale_paths {
+                        match git_engine::repository_identity(stale_path) {
+                            Ok(candidate) if candidate == git_dir => {
+                                changed = Some(PathBuf::from(stale_path));
+                                break;
+                            }
+                            Ok(_) => {}
+                            Err(cause) => {
+                                warnings.push(format!(
+                                    "could not inspect stale repository at {stale_path}: {cause}"
+                                ));
+                            }
+                        }
+                    }
+                    match changed {
+                        Some(path) => Error::RepositoryIdentityChanged { path },
+                        None => Error::RepositoryNotInSession { path: Some(git_dir) },
+                    }
+                }
+                other => other,
+            };
+            return Err(match warnings.is_empty() {
+                true => error.into(),
+                false => Failure::LocalWithWarning {
+                    error: Box::new(error),
+                    warning: warnings.join("\n"),
+                },
+            });
+        }
+    };
     let path = scope.admitted_worktree_for_common_directory(Path::new(&canonical_git_dir))?;
     let repo_path = path
         .to_str()
@@ -1296,6 +1346,7 @@ async fn resolve_review_tab_repository_scoped(
         grant_recovery_count: recoveries.len(),
     };
     Output::new("pr.link.review-tab", &result, crate::views::pr_review_tab(&result))
+        .map(|output| output.with_warning((!warnings.is_empty()).then(|| warnings.join("\n"))))
 }
 
 pub async fn resolve_local_forward_link(

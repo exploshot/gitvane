@@ -6,11 +6,16 @@ import { invalidateProviderMapping } from '@/composables/providerRepositoryMappi
 import { canonicalRepositoryPath, repositoryDisplay } from '@/composables/useRepositoryPath'
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { commands } from '@/api/ipcCommands'
+import { useMessagesStore } from '@/stores/messages'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { isRecord } from '@/composables/validation'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 export interface RecentRepository {
   path: string
   openedAt: number
-  availability?: 'available' | 'missing' | 'invalidRepository' | 'permissionDenied'
+  availability?: 'available' | 'missing' | 'invalidRepository' | 'permissionDenied' | 'identityChanged'
 }
 
 export interface DisplayRecentRepository extends RecentRepository {
@@ -35,7 +40,8 @@ function isRecentRepository(value: unknown): value is RecentRepository {
     value.openedAt >= 0 &&
     Number.isFinite(new Date(value.openedAt).getTime()) &&
     (!('availability' in value) || value.availability === 'available' || value.availability === 'missing'
-      || value.availability === 'invalidRepository' || value.availability === 'permissionDenied')
+      || value.availability === 'invalidRepository' || value.availability === 'permissionDenied'
+      || value.availability === 'identityChanged')
   )
 }
 
@@ -81,6 +87,14 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   let flushing: Promise<void> | null = null
   const pending: Mutation[] = []
 
+  function reportFailure(kind: string, reason: unknown): void {
+    const code = ipcErrorCode(reason) ?? 'ipc'
+    useMessagesStore().add({ key: `recent-repository-${kind}`, severity: 'error',
+      source: WORKSPACE_COPY.identityChangedSource,
+      text: errorMessage(reason, WORKSPACE_COPY.accessUnavailable),
+      failure: { kind, code } })
+  }
+
   function queueMutation(mutation: Mutation): void {
     const path = mutation.kind === 'remove' ? mutation.path : mutation.entry.path
     const existing = pending.findIndex((candidate) =>
@@ -109,14 +123,51 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
         const result = await commands.loadRecentRepositories(profile, readRecentRepositories())
         if (result.status === 'error' || !Array.isArray(result.data) || !result.data.every(isRecentRepository)) {
           storageUnavailable.value = true
+          reportFailure('load', result.status === 'error' ? result.error
+            : { code: 'validation', message: WORKSPACE_COPY.invalidGrantResponse })
           return
         }
         persisted = normalize(result.data)
         repositories.value = pending.reduce(applyMutation, persisted)
+        const reported = new Set<string>()
+        const reportMismatch = (path: string) => {
+          if (reported.has(path)) return
+          reported.add(path)
+          const messages = useMessagesStore()
+          if (messages.items.some((item) => item.key === `repository-identity-changed:${path}`)) return
+          messages.add({ key: `repository-identity-changed:${path}`, severity: 'error',
+            source: WORKSPACE_COPY.identityChangedSource, text: REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged,
+            detail: path, identity: { kind: 'repository-open', subject: path },
+            failure: { kind: 'repository-identity', code: 'repository_identity_changed', repository: path } })
+        }
+        for (const entry of persisted) if (entry.availability === 'identityChanged') reportMismatch(entry.path)
+        try {
+          const grants = await commands.listRepositoryGrants()
+          if (grants.status === 'error' || !isRecord(grants.data) || !Array.isArray(grants.data.grants)) {
+            storageUnavailable.value = true
+            reportFailure('grant-list', grants.status === 'error' ? grants.error
+              : { code: 'validation', message: WORKSPACE_COPY.invalidGrantResponse })
+            return
+          }
+          for (const grant of grants.data.grants) {
+            if (!isRecord(grant) || typeof grant.identityChanged !== 'boolean'
+              || typeof grant.canonicalPath !== 'string') {
+              storageUnavailable.value = true
+              reportFailure('grant-list', { code: 'validation', message: WORKSPACE_COPY.invalidGrantResponse })
+              return
+            }
+            if (grant.identityChanged) reportMismatch(grant.canonicalPath)
+          }
+        } catch (reason: unknown) {
+          storageUnavailable.value = true
+          reportFailure('grant-list', reason)
+          return
+        }
         loaded = true
         storageUnavailable.value = false
-      } catch {
+      } catch (reason: unknown) {
         storageUnavailable.value = true
+        reportFailure('load', reason)
       } finally {
         loading = null
       }
@@ -141,10 +192,12 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
           const result = await commands.replaceRecentRepositories(profile, entries)
           if (result.status === 'error') {
             storageUnavailable.value = true
+            reportFailure('persist', result.error)
             return
           }
-        } catch {
+        } catch (reason: unknown) {
           storageUnavailable.value = true
+          reportFailure('persist', reason)
           return
         }
         persisted = entries

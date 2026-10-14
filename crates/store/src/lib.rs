@@ -131,7 +131,7 @@ pub use authorized_repository::{
     AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
     AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES, AuthorizedRepositoryGrant, AuthorizedRepositoryLoad,
     DurableGrantee, load_authorized_repositories, record_authorized_repository,
-    remove_authorized_repository,
+    rekey_authorized_repository, remove_authorized_repository,
 };
 pub use cache_compaction::{
     CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,

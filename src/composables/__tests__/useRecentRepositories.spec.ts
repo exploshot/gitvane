@@ -3,14 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readRecentRepositories, useRecentRepositories } from '@/composables/useRecentRepositories'
 import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, recentRepositoriesKey } from '@/constants/shell'
+import { useMessagesStore } from '@/stores/messages'
+import { useToastStore } from '@/stores/toasts'
+import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 
-const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
+const { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
+  listRepositoryGrants: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', () => ({
-  commands: { loadRecentRepositories, replaceRecentRepositories },
+  commands: { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants },
 }))
 
 let storage: Map<string, string>
@@ -24,6 +28,7 @@ beforeEach(() => {
   })
   loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
 
 afterEach(() => {
@@ -33,6 +38,57 @@ afterEach(() => {
 })
 
 describe('useRecentRepositories', () => {
+  it('reports a restored identity mismatch once with its path', async () => {
+    const path = '/replaced/repository'
+    loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [
+      { path, openedAt: 1, availability: 'identityChanged' },
+    ] })
+    const recent = useRecentRepositories()
+
+    await recent.load()
+    await recent.load()
+
+    const messages = useMessagesStore().items
+    expect(recent.repositories).toHaveLength(1)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ text: REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged, detail: path, count: 1 })
+    expect(useToastStore().items).toHaveLength(1)
+  })
+  it('reports a mismatched durable grant even when the path is absent from recents', async () => {
+    const path = '/saved/only-in-grants'
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [
+      { identity: 'volume:00000000000000000000000000000001:2', canonicalPath: path,
+        active: false, identityChanged: true, grantedAtUnixSeconds: 1 },
+    ], unreadableCount: 0 } })
+    const recent = useRecentRepositories()
+    await recent.load()
+    await recent.load()
+    expect(recent.repositories).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ detail: path,
+      text: REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged, count: 1 })
+    expect(useToastStore().items).toHaveLength(1)
+  })
+  it('reports a typed failed grant-list response to the message centre', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_identity_changed', message: 'Grant list failed',
+    } })
+    const recent = useRecentRepositories()
+    await recent.load()
+    expect(recent.storageUnavailable).toBe(true)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Grant list failed',
+      failure: { kind: 'grant-list', code: 'repository_identity_changed' } }])
+    expect(useToastStore().items).toHaveLength(1)
+  })
+  it('reports a thrown grant-list failure to the message centre', async () => {
+    listRepositoryGrants.mockRejectedValue({ code: 'repository_path_unavailable', message: 'Transport failed' })
+    const recent = useRecentRepositories()
+    await recent.load()
+    expect(recent.storageUnavailable).toBe(true)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Transport failed',
+      failure: { kind: 'grant-list', code: 'repository_path_unavailable' } }])
+    expect(useToastStore().items).toHaveLength(1)
+  })
   it('keeps development and e2e profiles separate from release', async () => {
     expect(recentRepositoriesKey(false, true, true)).toBe('gitvane.recentRepositories.e2e.v1')
     expect(recentRepositoriesKey(false, false, true)).toBe('gitvane.recentRepositories.v1')
@@ -124,6 +180,34 @@ describe('useRecentRepositories', () => {
     expect(recent.storageUnavailable).toBe(false)
     expect(replaceRecentRepositories).toHaveBeenLastCalledWith('development',
       [{ path: '/beta', openedAt: 2 }, { path: '/alpha', openedAt: 1 }])
+  })
+
+  it('reports a typed failed recent-repository persistence response', async () => {
+    replaceRecentRepositories.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_identity_changed', message: 'Repository identity changed',
+    } })
+    const recent = useRecentRepositories()
+    await recent.load()
+    recent.recordRepository('/changed', 1)
+    await recent.flush()
+    expect(recent.storageUnavailable).toBe(true)
+    expect(recent.pendingMutationCount).toBe(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Repository identity changed',
+      failure: { kind: 'persist', code: 'repository_identity_changed' } }])
+    expect(useToastStore().items).toHaveLength(1)
+  })
+
+  it('reports a thrown recent-repository persistence failure', async () => {
+    replaceRecentRepositories.mockRejectedValue({ code: 'store', message: 'Persistence transport failed' })
+    const recent = useRecentRepositories()
+    await recent.load()
+    recent.recordRepository('/pending', 1)
+    await recent.flush()
+    expect(recent.storageUnavailable).toBe(true)
+    expect(recent.pendingMutationCount).toBe(1)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Persistence transport failed',
+      failure: { kind: 'persist', code: 'store' } }])
+    expect(useToastStore().items).toHaveLength(1)
   })
 
   it('coalesces and caps pending mutations while persistence stays unavailable', async () => {

@@ -1,13 +1,11 @@
-use std::future::Future;
-use std::pin::Pin;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::agent_runtime::validate_agent_run_repository_path;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNode,
     FlowNodeExecution, FlowNodeState, FlowNodeType, FlowPackage,
 };
+use std::future::Future;
+use std::pin::Pin;
 
 use crate::flows;
 
@@ -30,10 +28,7 @@ fn rejected(reason: FlowRejection) -> Error {
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
+    crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
 }
 
 pub struct FlowNodeResult {

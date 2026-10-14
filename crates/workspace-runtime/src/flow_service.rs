@@ -1,12 +1,10 @@
+use shared_errors::{Error, FlowRejection, Result};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use shared_errors::{Error, FlowRejection, Result};
-use shared_types::agent_runtime::AgentRunId;
-use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
 use tokio::sync::watch;
 
 use crate::flow_execution::{self, FlowNodeRunner, FlowProgress};
@@ -17,10 +15,7 @@ fn rejected(reason: FlowRejection) -> Error {
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
+    crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
 }
 
 pub struct FlowService {

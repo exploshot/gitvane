@@ -61,7 +61,6 @@ use std::pin::Pin;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 use store::{
     AGENT_RUN_PAGE_LIMIT, AgentEgressDenialRecordInput, AgentRunRecord, SqlStore,
     list_server_activations, matching_tool_approvals,
@@ -5202,8 +5201,7 @@ pub(crate) fn path_available(path: &Path) -> Result<bool> {
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| persistence())?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| persistence())
+    crate::unix_millis::now().map_err(|_| persistence())
 }
 
 fn run_error(reason: AgentRunError) -> Error {

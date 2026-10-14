@@ -8,7 +8,6 @@ use shared_types::agent_bus::{
 };
 use shared_types::agent_tooling::RunToolGrant;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use store::StoredBusRunPrincipal;
 use tokio::sync::watch;
 use workspace_runtime::agent_bus::BusService;
@@ -36,8 +35,7 @@ fn denied() -> Error {
 }
 
 fn now_ms() -> Result<i64> {
-    let duration = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| invalid())?;
-    i64::try_from(duration.as_millis()).map_err(|_| invalid())
+    workspace_runtime::unix_millis::now().map_err(|_| invalid())
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {

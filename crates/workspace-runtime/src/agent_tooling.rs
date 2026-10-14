@@ -23,7 +23,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use store::{
     SqlStore, get_tool_approval_scope, list_server_activations, list_tool_calls,
     matching_tool_approvals, put_tool_approval, set_server_activation,
@@ -67,10 +66,7 @@ fn digest(effective: &EffectiveConfiguration) -> Result<String> {
 }
 
 fn now_ms() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(AgentToolingRejection::StaleGrant))
+    crate::unix_millis::now().map_err(|_| rejected(AgentToolingRejection::StaleGrant))
 }
 
 pub struct ToolingContext {

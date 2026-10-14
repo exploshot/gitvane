@@ -18,6 +18,7 @@ export const FLOW_CANVAS = {
   minReadableTitleSize: 12,
   grid: 16,
   portSize: 8,
+  minPortLabelSize: 11,
   edgeCornerRadius: 12,
   nodeHorizontalGap: 48,
   nodeVerticalGap: 60,

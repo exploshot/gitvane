@@ -2,11 +2,16 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
-import { flowNodeHeight, layoutFlow } from '@/composables/flowLayout'
+import { flowNodeHeight, flowPortOffset, layoutFlow } from '@/composables/flowLayout'
 import { canvasPixelRatio } from '@/composables/interfaceScale'
 import { CANVAS_ARIA, CANVAS_KEYBOARD, CANVAS_MINIMAP, CANVAS_OVERLAY_INSET } from '@/constants/canvas'
 import { FLOW_CANVAS, FLOW_INSPECTOR_COLLAPSED_WIDTH_PX, FLOW_INSPECTOR_WIDTH_PX } from '@/constants/flows'
+import { MAX_UI_FONT_SIZE_PX } from '@/constants/settings'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
+import { builtInFlowGraph } from '@/tests/support/flowGraphFixtures'
+
+const FRAME_CHROME_WIDTH_PX = 93
+const FRAME_CHROME_HEIGHT_PX = 361
 
 function graph(): NodeCanvasGraph {
   return {
@@ -16,34 +21,6 @@ function graph(): NodeCanvasGraph {
     ],
     edges: [{ id: 'start:received', from: 'start', port: 'received', to: 'worker', label: 'received', taken: false }],
   }
-}
-
-function builtInGraph(): NodeCanvasGraph {
-  const definitions = [
-    ['package', 'package.received', ['received']], ['plan', 'agents.plan', ['completed']],
-    ['implement', 'agents.run', ['completed', 'failed']],
-    ['review', 'agents.review', ['accepted', 'changes_needed']],
-    ['repair', 'control.retry', ['retry', 'exhausted']], ['attention', 'control.attention', []],
-    ['harvest', 'delivery.harvest', ['completed']],
-    ['integrate', 'delivery.integrate', ['passed', 'failed']], ['cleanup', 'delivery.cleanup', []],
-  ] as const
-  const nodes: NodeCanvasGraph['nodes'] = definitions.map(([id, subtitle, outcomes]) => ({
-    id, label: id, subtitle, icon: '', x: 0, y: 0, state: 'idle', input: true,
-    outputs: outcomes.map(outcome => ({ id: outcome, label: outcome })), problems: [],
-  }))
-  const connections = [
-    ['package', 'received', 'plan'], ['plan', 'completed', 'implement'],
-    ['implement', 'completed', 'review'], ['implement', 'failed', 'repair'],
-    ['review', 'accepted', 'harvest'], ['review', 'changes_needed', 'repair'],
-    ['repair', 'retry', 'implement'], ['repair', 'exhausted', 'attention'],
-    ['harvest', 'completed', 'integrate'], ['integrate', 'passed', 'cleanup'],
-    ['integrate', 'failed', 'repair'],
-  ] as const
-  const edges: NodeCanvasGraph['edges'] = connections.map(([from, port, to]) => ({
-    id: `${from}:${port}`, from, port, to, label: port, taken: false,
-  }))
-  const layout = layoutFlow({ nodes, edges })
-  return { nodes: nodes.map(node => ({ ...node, ...layout.positions.get(node.id)! })), edges }
 }
 
 function stageTransform(style: string): { x: number; y: number; zoom: number } {
@@ -238,10 +215,10 @@ describe('GcNodeCanvas', () => {
   it.each([
     { viewportWidth: 1280, viewportHeight: 800 },
     { viewportWidth: 1024, viewportHeight: 700 },
-  ])('fits every built-in node after collapsing the inspector at $viewportWidth x $viewportHeight', async ({ viewportWidth, viewportHeight }) => {
-    const frameChromeWidth = 93
-    const frameChromeHeight = 361
-    const data = builtInGraph()
+  ])('keeps the inspector open on resize and fits after explicit collapse at $viewportWidth x $viewportHeight', async ({ viewportWidth, viewportHeight }) => {
+    const source = builtInFlowGraph()
+    const layout = layoutFlow(source)
+    const data = { nodes: source.nodes.map(node => ({ ...node, ...layout.positions.get(node.id)! })), edges: source.edges }
     expect(data.nodes.length).toBeGreaterThan(0)
     expect(data.nodes).toHaveLength(9)
     expect(data.edges).toHaveLength(11)
@@ -260,19 +237,42 @@ describe('GcNodeCanvas', () => {
     const host = wrapper.get('[data-ui="node-canvas"]').element
     const observer = observers.find(item => item.element === host)
     expect(observer).toBeDefined()
-    const height = viewportHeight - frameChromeHeight
-    const openWidth = viewportWidth - frameChromeWidth - FLOW_INSPECTOR_WIDTH_PX
+    const height = viewportHeight - FRAME_CHROME_HEIGHT_PX
+    const openWidth = viewportWidth - FRAME_CHROME_WIDTH_PX - FLOW_INSPECTOR_WIDTH_PX
     observer!.callback([{ target: host, contentRect: { width: openWidth, height } } as ResizeObserverEntry], {} as ResizeObserver)
     await nextTick()
+    expect(wrapper.emitted('collapseInspector')).toBeUndefined()
+    await wrapper.get(`[aria-label="${CANVAS_ARIA.zoomToFit}"]`).trigger('click')
     expect(wrapper.emitted('collapseInspector')?.length).toBeGreaterThan(0)
     await wrapper.setProps({ inspectorOpen: false })
-    const width = viewportWidth - frameChromeWidth - FLOW_INSPECTOR_COLLAPSED_WIDTH_PX
+    const width = viewportWidth - FRAME_CHROME_WIDTH_PX - FLOW_INSPECTOR_COLLAPSED_WIDTH_PX
     observer!.callback([{ target: host, contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver)
     await nextTick()
-    const { x, y, zoom } = stageTransform(wrapper.get('.node-canvas-stage').attributes('style') ?? '')
+    const stageStyle = wrapper.get('.node-canvas-stage').attributes('style') ?? ''
+    const { x, y, zoom } = stageTransform(stageStyle)
+    const portLabelFloor = /--flow-port-label-min-font-size: ([\d.]+)px/.exec(stageStyle)
+    expect(portLabelFloor).not.toBeNull()
+    expect(Number(portLabelFloor![1]) * zoom).toBeCloseTo(FLOW_CANVAS.minPortLabelSize)
     const geometryTolerance = 0.5 / canvasPixelRatio() + 0.001
     expect(zoom).toBeGreaterThan(0)
     expect(zoom).toBeLessThanOrEqual(FLOW_CANVAS.minZoom)
+    const multiOutputNodes = data.nodes.filter(node => node.outputs.length > 1)
+    expect(multiOutputNodes.length).toBeGreaterThan(0)
+    let crampedPairs = 0
+    for (const node of multiOutputNodes) {
+      const labels = wrapper.findAll(`[data-node="${node.id}"] .node-canvas-output-label`)
+      for (let index = 1; index < node.outputs.length; index += 1) {
+        const separation = Math.abs(flowPortOffset(node, index) - flowPortOffset(node, index - 1)) * zoom
+        const labelHeight = Math.max(FLOW_CANVAS.minPortLabelSize, MAX_UI_FONT_SIZE_PX * zoom)
+        if (separation < labelHeight) {
+          expect(labels).toHaveLength(0)
+          crampedPairs += 1
+        } else {
+          expect(separation).toBeGreaterThanOrEqual(labelHeight)
+        }
+      }
+    }
+    expect(crampedPairs).toBeGreaterThan(0)
     for (const node of data.nodes) {
       expect(x + node.x * zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.fitPadding - geometryTolerance)
       expect(y + node.y * zoom).toBeGreaterThanOrEqual(FLOW_CANVAS.fitPadding - geometryTolerance)

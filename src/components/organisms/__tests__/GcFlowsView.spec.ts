@@ -383,6 +383,27 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('.flow-tab-inspector').text()).toContain(FLOW_COPY.flowDetails)
   })
 
+  it('expands and collapses the designer panel by click, Enter, and Space', async () => {
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.designer"]').trigger('click')
+    const toggle = () => wrapper.get('[data-ui="flow.inspector-toggle"]')
+    expect(wrapper.findAll('.flow-tab-inspector')).toHaveLength(1)
+    expect(toggle().attributes('aria-expanded')).toBe('true')
+    await toggle().trigger('click')
+    expect(toggle().attributes('aria-expanded')).toBe('false')
+    await toggle().trigger('keydown', { key: 'Enter' })
+    expect(toggle().attributes('aria-expanded')).toBe('true')
+    await toggle().trigger('keydown', { key: ' ' })
+    expect(toggle().attributes('aria-expanded')).toBe('false')
+    await toggle().trigger('click')
+    await flushPromises()
+    expect(toggle().attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('.flow-tab-inspector-content').exists()).toBe(true)
+  })
+
   it('collapses the active inspector when either flow canvas needs readable width', async () => {
     const wrapper = mount(GcFlowsView)
     await flushPromises()

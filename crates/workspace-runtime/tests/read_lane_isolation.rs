@@ -151,6 +151,54 @@ async fn background_commit_graph_does_not_delay_interactive_diff_files() {
 }
 
 #[tokio::test]
+async fn diff_file_list_has_a_bounded_slot_separate_from_status() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    fixture_repository(&path);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: ISOLATED_ADMISSION_CAPACITY,
+        records: ISOLATED_RECORD_CAPACITY + 1,
+        result_bytes: ISOLATED_RESULT_BYTES,
+    })
+    .unwrap();
+    let (held, release) =
+        hold_started(&scheduler, GitOperationKind::DiffFiles, Some(common.to_str().unwrap())).await;
+    let waiting_id = job("second-diff-file-list");
+    let mut waiting = Box::pin(scheduler.run(
+        GitOperationKind::DiffFiles,
+        Some(common),
+        Some(waiting_id.clone()),
+        |_| Ok(()),
+    ));
+    assert_pending(waiting.as_mut()).await;
+    assert_eq!(scheduler.poll(&waiting_id).unwrap().phase, JobPhase::Queued);
+    let status = tokio::time::timeout(
+        DEADLINE,
+        execute_read(
+            scope,
+            &scheduler,
+            ReadServices::default(),
+            path,
+            ReadOperation::Status {},
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .expect("status completes while a file list holds its slot")
+    .unwrap();
+    assert!(matches!(status, ReadResult::Status(_)));
+    assert_eq!(scheduler.poll(&waiting_id).unwrap().phase, JobPhase::Queued);
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, waiting).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn explicit_background_lane_admits_bulk_and_graph_reads_while_interactive_slots_are_held() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repo");

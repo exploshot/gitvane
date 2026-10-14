@@ -554,9 +554,19 @@ interface ReviewDiffRequest {
 }
 
 const fileDiffQueues = new WeakMap<object, Promise<ReviewFileDiffState>>()
+const fileDiffStoreIds = new WeakMap<object, number>()
+let nextFileDiffStoreId = 0
 const prefetchWorkers = new WeakMap<object, Promise<void>>()
 const diffRequests = new WeakMap<object, Map<string, ReviewDiffRequest>>()
 const pageGenerationReloads = new WeakMap<object, string>()
+
+function fileDiffStoreId(store: object): number {
+  const existing = fileDiffStoreIds.get(store)
+  if (existing !== undefined) return existing
+  const id = ++nextFileDiffStoreId
+  fileDiffStoreIds.set(store, id)
+  return id
+}
 
 export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   state: (): ReviewAnalysisState => ({
@@ -792,7 +802,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         try {
           if (!current()) return state
           const job = await ephemeralJobId(REVIEW_DIFF_QUERY_PREFIX, [
-            scope.providerAccountId, scope.providerRepositoryId, scopeKey, fileId,
+            scope.providerAccountId, scope.providerRepositoryId, scopeKey, fileDiffStoreId(toRaw(this)),
           ])
           if (!current()) return state
           entry.job = job

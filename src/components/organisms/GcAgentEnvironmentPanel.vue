@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, watch } from 'vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { AGENT_ENVIRONMENT_COPY } from '@/constants/agentEnvironment'
@@ -13,7 +13,7 @@ onBeforeUnmount(() => environment.reset())
 </script>
 
 <template>
-  <GcIsland class="p-gc-14" data-ui="agent-environment.panel">
+  <GcSurface variant="island" class="p-gc-14" data-ui="agent-environment.panel">
     <GcSectionHeader variant="panel" :title="AGENT_ENVIRONMENT_COPY.title" />
     <template v-if="environment.status !== null">
       <p data-ui="agent-environment.configuration">
@@ -37,5 +37,5 @@ onBeforeUnmount(() => environment.reset())
       <GcButton size="row" :disabled="environment.pending" data-ui="agent-environment.prune"
         @click="environment.prune(repoPath)">{{ AGENT_ENVIRONMENT_COPY.prune }}</GcButton>
     </div>
-  </GcIsland>
+  </GcSurface>
 </template>

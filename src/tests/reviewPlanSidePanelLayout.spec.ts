@@ -90,7 +90,7 @@ describe('review plan side panel layout', () => {
     expect(rows[0]!.get('.review-plan-file-directory').text()).toBe('src/')
     expect(rows[0]!.get('.review-plan-file-basename').text()).toBe('file.ts')
     expect(rows[0]!.findAll('input[type="checkbox"]')).toHaveLength(1)
-    const source = 'src/components/molecules/GcReviewPlanFileRow.vue'
+    const source = 'src/components/organisms/GcReviewPlanFileRow.vue'
     expect(declarations(source, '.review-plan-file-row')['grid-template-columns']).toBe('auto minmax(0, 1fr) auto')
     expect(declarations(source, '.review-plan-file-meta')['grid-row']).toBe('2')
     expect(declarations(source, '.review-plan-file-meta')['flex-wrap']).toBe('wrap')

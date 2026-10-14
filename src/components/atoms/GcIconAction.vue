@@ -34,12 +34,12 @@ function buttonAttrs(): Record<string, unknown> {
 
 <template>
   <GcTooltip v-if="hasTooltip" :text="ownedTooltipText" :trigger-class="triggerClass">
-    <GcIconActionButton v-bind="buttonProps" v-bind="buttonAttrs()">
+    <GcIconActionButton v-bind="{ ...buttonProps, ...buttonAttrs() }">
       <template v-if="$slots.default" #default><slot /></template>
     </GcIconActionButton>
   </GcTooltip>
   <span v-else :class="['inline-flex min-w-0', triggerClass]">
-    <GcIconActionButton v-bind="buttonProps" v-bind="buttonAttrs()">
+    <GcIconActionButton v-bind="{ ...buttonProps, ...buttonAttrs() }">
       <template v-if="$slots.default" #default><slot /></template>
     </GcIconActionButton>
   </span>

@@ -1431,7 +1431,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       const key = stagingKey('file', path)
       const completed = await this.mutateStaging(key, () => verb === 'stage'
-        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, true, publishFailure,
+        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, true, publishFailure)
       if (!completed) {
         const live = this.resolveTab(scope)
         if (live !== null && previousStatus !== null

@@ -56,6 +56,23 @@ fn every_help_entry_has_a_description() {
 }
 
 #[test]
+fn jira_read_help_describes_routes_and_arguments() {
+    let command = Cli::command();
+    let issue = command.find_subcommand("issue").expect("issue command");
+    let jira = issue.find_subcommand("jira").expect("Jira command");
+    for (name, argument) in [("list", "project_key"), ("show", "issue_id"), ("search", "jql")] {
+        let route = jira.find_subcommand(name).expect("Jira read command");
+        assert!(route.get_about().is_some(), "{name} has no description");
+        assert!(
+            route
+                .get_arguments()
+                .any(|entry| { entry.get_id().as_str() == argument && entry.get_help().is_some() }),
+            "{name} has no {argument} description"
+        );
+    }
+}
+
+#[test]
 fn worktree_add_start_help_describes_both_branch_modes() {
     let arguments = ["worktree", "add", "--help"];
     let output = gv(arguments);

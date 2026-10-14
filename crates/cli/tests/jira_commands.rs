@@ -6,8 +6,9 @@ use clap::Parser;
 use gitvane_cli::Cli;
 use gitvane_cli::commands::Command as CliCommand;
 use gitvane_cli::commands::issue::{
-    IssueCommand, JiraIssueCommand, JiraIssueSource, TrackerCommand, jira_with_source,
+    IssueCommand, JiraIssueCommand, TrackerCommand, jira_with_source,
 };
+use gitvane_core::issue_trackers::JiraIssueSource;
 use providers::jira::{parse_issue_preview, parse_search_results};
 use serde_json::{Value, json};
 use shared_errors::Error;
@@ -126,6 +127,37 @@ async fn jira_search_renders_fixture_success() {
     assert_eq!(output.result["issues"][0]["issueId"], json!(ISSUE_ID));
     assert_eq!(output.result["hasMore"], json!(false));
     assert!(!output.text.contains("More issues"));
+}
+
+#[tokio::test]
+async fn jira_list_rejects_invalid_project_before_fetch() {
+    let source = FixtureJiraSource { expected_jql: LIST_JQL, more: false };
+    let error = jira_with_source(
+        JiraIssueCommand::List {
+            connection_id: CONNECTION_ID.to_owned(),
+            project_key: "bad key".to_owned(),
+            offset: 0,
+        },
+        &source,
+    )
+    .await
+    .expect_err("invalid Jira project");
+    assert!(matches!(error, gitvane_cli::reply::Failure::Local(Error::Validation { .. })));
+}
+
+#[tokio::test]
+async fn jira_show_rejects_invalid_key_before_fetch() {
+    let source = FixtureJiraSource { expected_jql: JQL, more: false };
+    let error = jira_with_source(
+        JiraIssueCommand::Show {
+            connection_id: CONNECTION_ID.to_owned(),
+            issue_id: "bad key".to_owned(),
+        },
+        &source,
+    )
+    .await
+    .expect_err("invalid Jira issue key");
+    assert!(matches!(error, gitvane_cli::reply::Failure::Local(Error::Validation { .. })));
 }
 
 fn run(arguments: &[&str], directory: &tempfile::TempDir) -> Output {

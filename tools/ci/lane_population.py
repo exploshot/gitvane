@@ -34,11 +34,11 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 949),
     'shared-errors': ('shared_errors_integration', 30),
     'shared-types': ('shared_types_integration', 455),
-    'workspace-runtime': ('workspace_runtime_integration', 1184),
+    'workspace-runtime': ('workspace_runtime_integration', 1185),
     'gitvane-cli': ('gitvane_cli_integration', 1331),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2225, 'ngg': 665, 'shared-types': 456, 'workspace-runtime': 1190, 'gitvane-cli': 1333}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1211}
+MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2225, 'ngg': 665, 'shared-types': 456, 'workspace-runtime': 1191, 'gitvane-cli': 1333}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1212}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
     ('gitvane-core', 'stack_land', 27),
@@ -73,7 +73,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1205)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1206)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': 'ab8133eb182577a1afc51707e0e10c53ba0610fcbfbaf383b53c0036a770a526',
@@ -147,6 +147,7 @@ ADDED_TEST_NAMES = {
     'workspace-runtime': (
         'reads::retained_plain_log_cursor_round_trips_through_admitted_reads',
         'read_lane_isolation::diff_file_list_has_a_bounded_slot_separate_from_status',
+        'jobs::diff_file_list_waits_when_background_records_cannot_be_evicted',
     ),
     'gitvane-cli': (
         'log::emitted_log_cursor_pages_large_history_to_the_unpaged_log',

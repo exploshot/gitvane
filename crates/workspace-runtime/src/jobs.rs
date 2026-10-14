@@ -1190,6 +1190,12 @@ impl GitScheduler {
                 }
             }
         }
+        if lane_records - removable.len() >= self.inner.limits.records {
+            return Err(Error::SchedulerSaturated {
+                queued: lane_records as u32,
+                capacity: self.inner.limits.records as u32,
+            });
+        }
         state
             .sequence_ledger
             .as_mut()

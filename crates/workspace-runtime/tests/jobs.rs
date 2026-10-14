@@ -216,6 +216,8 @@ const OPEN_REPOSITORY_ADMISSION_CAPACITY: usize = 1;
 const OPEN_REPOSITORY_DEADLINE: Duration = Duration::from_secs(30);
 const OPEN_REPOSITORY_REMOTE_URL: &str = "https://example.test/repository";
 const BOUNDED_LANE_WAITERS: usize = 4;
+const MIXED_RECORD_CAPACITY: usize = 3;
+const MIXED_QUEUED_READS: usize = MIXED_RECORD_CAPACITY - 1;
 const FIFO_RECORD_CAPACITY: usize = 5;
 const REFRESH_EXCLUSION_STRESS_CASES: usize = 16;
 
@@ -319,49 +321,6 @@ async fn execution_slot_waiters_count_toward_the_registered_job_bound() {
         .unwrap();
     }
     assert_eq!(waiters.len() + holders.len(), record_capacity);
-    let extra_id = job("bound-overflow");
-    let extra_scheduler = scheduler.clone();
-    let extra_job = extra_id.clone();
-    let extra = tokio::spawn(async move {
-        extra_scheduler
-            .run(
-                GitOperationKind::Read,
-                Some(PathBuf::from("/repository")),
-                Some(extra_job),
-                |_| Ok(()),
-            )
-            .await
-    });
-    tokio::time::timeout(DEADLINE, async {
-        while !matches!(scheduler.poll(&extra_id), Ok(progress) if progress.phase == JobPhase::Queued) {
-            tokio::task::yield_now().await;
-        }
-    }).await.unwrap();
-    waiters.push(extra);
-    for index in waiters.len()..record_capacity {
-        let id = job(&format!("bound-additional-{index}"));
-        let pending = scheduler.clone();
-        let waiter_id = id.clone();
-        waiters.push(tokio::spawn(async move {
-            pending
-                .run(
-                    GitOperationKind::Read,
-                    Some(PathBuf::from("/repository")),
-                    Some(waiter_id),
-                    |_| Ok(()),
-                )
-                .await
-        }));
-        tokio::time::timeout(DEADLINE, async {
-            while !matches!(scheduler.poll(&id), Ok(progress) if progress.phase == JobPhase::Queued)
-            {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-    }
-    assert_eq!(waiters.len(), record_capacity);
     let rejected = scheduler
         .run(
             GitOperationKind::Read,
@@ -381,6 +340,65 @@ async fn execution_slot_waiters_count_toward_the_registered_job_bound() {
     for waiter in waiters {
         waiter.await.unwrap().unwrap();
     }
+}
+
+#[tokio::test]
+async fn diff_file_list_waits_when_background_records_cannot_be_evicted() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: 1,
+        records: MIXED_RECORD_CAPACITY,
+        result_bytes: EVICTION_RESULT_BYTES,
+    })
+    .unwrap();
+    let (holder, started, release_holder) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::BackgroundRead,
+        "mixed-records",
+        "mixed-records-holder",
+    );
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let mut queued_background = Vec::new();
+    for index in 0..MIXED_QUEUED_READS {
+        let id = job(&format!("mixed-records-waiter-{index}"));
+        let mut waiting = Box::pin(scheduler.run(
+            GitOperationKind::BackgroundRead,
+            Some(PathBuf::from("mixed-records")),
+            Some(id.clone()),
+            |_| Ok(()),
+        ));
+        assert_pending(waiting.as_mut()).await;
+        queued_background.push((id, waiting));
+    }
+    let queued_population = queued_background
+        .iter()
+        .filter(|(id, _)| {
+            matches!(scheduler.poll(id), Ok(progress) if progress.phase == JobPhase::Queued)
+        })
+        .count();
+    assert_eq!(queued_population, MIXED_QUEUED_READS);
+    let file_id = job("mixed-records-file-list");
+    let (release_file, wait_file) = mpsc::channel();
+    let mut file_list = Box::pin(scheduler.run(
+        GitOperationKind::DiffFiles,
+        Some(PathBuf::from("mixed-records")),
+        Some(file_id.clone()),
+        move |_| {
+            wait_file.recv_timeout(DEADLINE).unwrap();
+            Ok(())
+        },
+    ));
+    assert_pending(file_list.as_mut()).await;
+    let file_was_registered = scheduler.poll(&file_id).is_ok();
+    let submitted_before_release = scheduler.submitted_job_count();
+    release_holder.send(()).unwrap();
+    release_file.send(()).unwrap();
+    holder.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, file_list).await.unwrap().unwrap();
+    for (_, waiting) in queued_background {
+        tokio::time::timeout(DEADLINE, waiting).await.unwrap().unwrap();
+    }
+    assert_eq!(submitted_before_release, MIXED_RECORD_CAPACITY);
+    assert!(!file_was_registered);
 }
 
 #[tokio::test]

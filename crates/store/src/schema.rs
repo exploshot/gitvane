@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 21;
+pub const SCHEMA_VERSION: u32 = 25;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -223,10 +223,24 @@ pub fn durable_table_registry() -> [&'static str; 19] {
 }
 
 pub const COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
-    TableDefinition::new("commit_index_v2");
+    TableDefinition::new("commit_index_v3");
+pub const COMMIT_INDEX_ROW_ORIGIN: TableDefinition<&[u8], u64> =
+    TableDefinition::new("commit_index_row_origin_v1");
+pub const COMMIT_INDEX_ROW_ORDER: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("commit_index_row_order_v1");
+pub const COMMIT_INDEX_NODES: TableDefinition<(&[u8], &str), &[u8]> =
+    TableDefinition::new("commit_index_nodes_v1");
+pub const COMMIT_INDEX_TIPS: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("commit_index_tips_v1");
 pub const COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
-    TableDefinition::new("commit_repo_index_meta_v2");
+    TableDefinition::new("commit_repo_index_meta_v3");
 pub const COMMIT_INDEX_BYTES: TableDefinition<&[u8], u64> =
+    TableDefinition::new("commit_index_bytes_v3");
+pub const PREVIOUS_COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
+    TableDefinition::new("commit_index_v2");
+pub const PREVIOUS_COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("commit_repo_index_meta_v2");
+pub const PREVIOUS_COMMIT_INDEX_BYTES: TableDefinition<&[u8], u64> =
     TableDefinition::new("commit_index_bytes_v2");
 pub const OLD_COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("commit_index_v1");
@@ -234,23 +248,35 @@ pub const OLD_COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("commit_repo_index_meta_v1");
 
 pub const COMMIT_INDEX_POSITIONS: TableDefinition<(&[u8], &str), u64> =
+    TableDefinition::new("commit_index_positions_v3");
+pub const PREVIOUS_COMMIT_INDEX_POSITIONS: TableDefinition<(&[u8], &str), u64> =
     TableDefinition::new("commit_index_positions_v2");
 
 pub const COMMIT_INDEX_LAYOUT: TableDefinition<(&[u8], u64), &[u8]> =
+    TableDefinition::new("commit_index_layout_v2");
+pub const PREVIOUS_COMMIT_INDEX_LAYOUT: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("commit_index_layout_v1");
 pub const COMMIT_INDEX_PIN_LAYOUT: TableDefinition<(&[u8], &[u8]), &[u8]> =
+    TableDefinition::new("commit_index_pin_layout_v2");
+pub const PREVIOUS_COMMIT_INDEX_PIN_LAYOUT: TableDefinition<(&[u8], &[u8]), &[u8]> =
     TableDefinition::new("commit_index_pin_layout_v1");
 pub const COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
+    TableDefinition::new("commit_index_pin_coverage_v2");
+pub const PREVIOUS_COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
     TableDefinition::new("commit_index_pin_coverage_v1");
 
 pub const REPOSITORY_ACTIVITY_META: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_meta_v1");
 pub const REPOSITORY_ACTIVITY_LINE_META: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_line_meta_v1");
+pub const REPOSITORY_ACTIVITY_LINE_STATS: TableDefinition<(&[u8], &str), &[u8]> =
+    TableDefinition::new("repository_activity_line_stats_v1");
 pub const REPOSITORY_ACTIVITY_DAYS: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("repository_activity_days_v1");
 pub const REPOSITORY_ACTIVITY_COMMITS: TableDefinition<(&[u8], &[u8]), &[u8]> =
     TableDefinition::new("repository_activity_commits_v1");
+pub const REPOSITORY_ACTIVITY_RANK: TableDefinition<(&[u8], &[u8]), &[u8]> =
+    TableDefinition::new("repository_activity_rank_v1");
 
 pub const TRACKER_CONNECTIONS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("tracker_connections_v1");

@@ -3,6 +3,7 @@ import type { StatusTone } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
 
 export const STACK_RESTORE_POINT_PREVIEW_LIMIT = 3
+export const STACK_LOADING_SKELETON_LINES = 3
 export const STACK_COLUMN_HEADER_CLASSES = 'min-h-gc-60 shrink-0 border-b border-bd px-gc-16'
 
 export const STACK_CONFIRMATION_UI = {
@@ -58,6 +59,10 @@ export const STACK_VIEW_COPY = {
   stacks: 'Stacks',
   noStacks: 'No stacks yet',
   noStacksDetail: 'Create a stack to organize branches above your trunk.',
+  noStacksReason: 'No native stacks or stacked branches were detected in this repository.',
+  candidatesReason: 'Local stack candidates are ready to adopt. You can also create or import a stack.',
+  importableReason: 'An importable stack was detected. Review its metadata or create a native stack.',
+  unsupportedReason: 'Stack metadata was detected in an unsupported format. See the message centre for details.',
   repositoryUnavailable: 'Repository unavailable. Refresh or reopen it to see stacks.',
   nativeStackCount: (count: number) => `${count} native stacks in this repository`,
   stackListFooter: 'Stacks keep related branches in order from trunk to tip. Select a stack to inspect its branches.',

@@ -1509,12 +1509,12 @@ describe('useStacksStore', () => {
 
     expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'none' })
     expect(store.stateFor(repoPath).pendingImports).toHaveLength(0)
-    expect(useMessagesStore().items.some((item) => item.text === detail && item.identity.kind === 'stack-import')).toBe(true)
+    expect(useMessagesStore().items.some((item) => item.detail === detail && item.identity.kind === 'stack-import')).toBe(true)
 
     await store.detectImportable(repoPath, {
       detect: async () => [{ kind: 'importable', tool: GRAPHITE_TOOL, preview: graphiteImportPreviewFixture() }],
     })
-    expect(useMessagesStore().items.some((item) => item.text === detail)).toBe(false)
+    expect(useMessagesStore().items.some((item) => item.detail === detail)).toBe(false)
   })
 
   it('surfaces a typed membership refusal for a selection the preview never offered', async () => {

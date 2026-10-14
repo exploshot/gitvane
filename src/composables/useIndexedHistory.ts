@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
+import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -55,8 +55,10 @@ export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, 
 export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>, pinnedSha: Ref<string | null> = ref(null)) {
   const tasks = useBackgroundTasksStore()
   let progressPath: string | null = null
+  let progressFilter: string | null = null
   let progressTask: BackgroundTaskId | null = null
   let progressFailure: BackgroundFailureId | null = null
+  let previousCompleteCount: number | null = null
   const nodes = shallowRef(new Map<number, CommitNode>())
   const nodesBySha = new Map<string, CommitNode>()
   const layout = shallowRef(new Map<number, GraphLayoutRow>())
@@ -92,6 +94,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function trackProgress(repo: string, indexed: number, total: number | null, complete: boolean): void {
     if (progressFailure !== null) tasks.dismiss(progressFailure)
     progressFailure = null
+    if (progressTask === null && complete) return
+    if (progressTask === null && total === null && previousCompleteCount !== null) return
+    if (progressTask === null && previousCompleteCount !== null && total !== null
+      && Math.abs(total - previousCompleteCount) < INDEX_BACKGROUND_MIN_NEW_COMMITS) return
     progressTask ??= tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: repo })
     tasks.report(progressTask, indexed, total)
     if (!complete) return
@@ -99,6 +105,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     progressTask = null
   }
   function failProgress(message: string, code?: string): void {
+    if (progressTask === null && progressPath !== null) {
+      progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath })
+    }
     if (progressTask === null) return
     progressFailure = tasks.fail(progressTask, message, retryAlways(retry), true, code)
     progressTask = null
@@ -244,6 +253,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       totalCount.value = value.totalCount
       indexedCount.value = value.indexedCount
       isComplete.value = value.isComplete
+      if (value.isComplete) previousCompleteCount = value.indexedCount
       trackProgress(repo, value.indexedCount, value.totalCount, value.isComplete)
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
@@ -253,11 +263,14 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   }
   function reset(retryFailed: boolean): void {
     generation += 1
+    const filterKey = JSON.stringify(filter.value)
+    if (progressPath !== path.value || progressFilter !== filterKey) previousCompleteCount = null
+    else if (isComplete.value) previousCompleteCount = indexedCount.value
     releaseProgress()
     if (progressPath === path.value) retire()
     else clearRetired()
     progressPath = path.value
-    if (progressPath !== null) progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath })
+    progressFilter = filterKey
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null
     if (timer !== null) clearTimeout(timer)

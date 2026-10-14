@@ -40,6 +40,494 @@ fn node(index: usize) -> CommitNode {
     }
 }
 
+fn layouts(nodes: &[CommitNode]) -> Vec<shared_types::GraphLayoutRow> {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(row, node)| shared_types::GraphLayoutRow {
+            sha: node.sha.clone(),
+            row,
+            lane: 0,
+            edges: Vec::new(),
+        })
+        .collect()
+}
+
+fn seed_complete_history(db: &store::StoreHandle, snapshot: &str, nodes: &[CommitNode]) {
+    use shared_types::repository_insights::ActivityCommit;
+
+    begin_commit_index(db, "repo", snapshot).expect("begin history");
+    let history_layout = layouts(nodes);
+    for (batch, chunk) in nodes.chunks(store::COMMIT_INDEX_MAX_CHUNK).enumerate() {
+        let start = batch * store::COMMIT_INDEX_MAX_CHUNK;
+        store::append_indexed_commits(
+            db,
+            "repo",
+            snapshot,
+            start as u64,
+            chunk,
+            &history_layout[start..start + chunk.len()],
+            &[],
+        )
+        .expect("append history");
+    }
+    finish_commit_index(db, "repo", snapshot).expect("finish history");
+    let activity = nodes
+        .iter()
+        .map(|node| ActivityCommit {
+            sha: node.sha.clone(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            timestamp: node.committer.timestamp,
+            additions: 1,
+            deletions: 1,
+        })
+        .collect::<Vec<_>>();
+    let membership = nodes.iter().map(|node| node.sha.clone()).collect();
+    store::begin_repository_activity(db, "repo", snapshot, 0).expect("begin activity");
+    for (batch, chunk) in activity.chunks(store::COMMIT_INDEX_MAX_CHUNK).enumerate() {
+        let start = batch * store::COMMIT_INDEX_MAX_CHUNK;
+        store::append_repository_activity(db, "repo", snapshot, start as u64, chunk.len(), chunk)
+            .expect("append activity");
+    }
+    store::finish_repository_activity(db, "repo", snapshot, activity.len() as u64, &membership)
+        .expect("finish activity");
+    store::begin_repository_activity_lines(db, "repo", snapshot, activity.len() as u64)
+        .expect("begin lines");
+    for (batch, chunk) in activity.chunks(store::COMMIT_INDEX_MAX_CHUNK).enumerate() {
+        store::append_repository_activity_lines(
+            db,
+            "repo",
+            snapshot,
+            (batch * store::COMMIT_INDEX_MAX_CHUNK) as u64,
+            chunk,
+        )
+        .expect("append lines");
+    }
+    store::finish_repository_activity_lines(db, "repo", snapshot, activity.len() as u64, || Ok(()))
+        .expect("finish lines");
+}
+
+#[test]
+fn tip_update_keeps_rows_and_activity_records_outside_the_delta() {
+    use shared_types::repository_insights::ActivityCommit;
+
+    const HISTORY_COUNT: usize = 1_024;
+    const MIN_POPULATION: usize = 1_000;
+    const MAX_DELTA_IO: usize = 2;
+    let db = store::open_in_memory().expect("store");
+    let original = (1..=HISTORY_COUNT).rev().map(node).collect::<Vec<_>>();
+    seed_complete_history(&db, "before", &original);
+    let stored = store::get_commit_index_order(&db, "repo", "before").expect("stored history");
+    assert_eq!(stored.len(), original.len());
+    assert!(stored.len() >= MIN_POPULATION);
+    let added = node(HISTORY_COUNT + 1);
+    let updated =
+        std::iter::once(added.clone()).chain(original.iter().cloned()).collect::<Vec<_>>();
+    let index = store::replace_commit_index_order(
+        &db,
+        "repo",
+        "before",
+        "after",
+        &updated,
+        &layouts(&updated),
+    )
+    .expect("replace tip");
+    let activity = ActivityCommit {
+        sha: added.sha.clone(),
+        summary: added.summary.clone(),
+        author: added.author.name.clone(),
+        timestamp: added.committer.timestamp,
+        additions: 2,
+        deletions: 3,
+    };
+    let lines = store::replace_repository_activity_prefix(
+        &db,
+        "repo",
+        "before",
+        "after",
+        original.len() as u64,
+        &[],
+        &[activity],
+    )
+    .expect("replace activity tip");
+    assert!(index.row_writes <= MAX_DELTA_IO);
+    assert!(index.layout_writes <= MAX_DELTA_IO);
+    assert!(lines.commit_reads <= MAX_DELTA_IO);
+    assert!(lines.commit_writes <= MAX_DELTA_IO);
+    assert_eq!(index.status.indexed_count, updated.len() as u64);
+    let surviving = get_commit_range(&db, "repo", "after", 1, 1).expect("surviving row");
+    assert_eq!(surviving.nodes.len(), 1);
+    assert_eq!(surviving.layout.len(), surviving.nodes.len());
+    assert_eq!(surviving.layout[0].row, 1);
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "after", &original[0].sha, || Ok(()))
+            .expect("old tip position"),
+        Some(1)
+    );
+    assert!(
+        store::repository_activity_ready(&db, "repo", "after", updated.len() as u64)
+            .expect("activity ready")
+    );
+    let (_, days) = store::get_repository_activity_days(&db, "repo", "after", 0, 0)
+        .expect("activity days")
+        .expect("activity cache");
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].commits, updated.len() as u64);
+    assert_eq!(days[0].additions, original.len() as u64 + 2);
+    assert_eq!(days[0].deletions, original.len() as u64 + 3);
+}
+
+#[test]
+fn rebasing_three_tip_commits_rewrites_only_three_rows() {
+    use shared_types::repository_insights::ActivityCommit;
+
+    const HISTORY_COUNT: usize = 1_024;
+    const REWRITTEN: usize = 3;
+    const MIN_POPULATION: usize = 1_000;
+    let db = store::open_in_memory().expect("store");
+    let original = (1..=HISTORY_COUNT).rev().map(node).collect::<Vec<_>>();
+    seed_complete_history(&db, "before", &original);
+    let stored = store::get_commit_index_order(&db, "repo", "before").expect("stored history");
+    assert_eq!(stored.len(), original.len());
+    assert!(stored.len() >= MIN_POPULATION);
+    let rewritten = (1..=REWRITTEN).map(|index| node(HISTORY_COUNT + index)).collect::<Vec<_>>();
+    let updated =
+        rewritten.iter().cloned().chain(original[REWRITTEN..].iter().cloned()).collect::<Vec<_>>();
+    let index = store::replace_commit_index_order(
+        &db,
+        "repo",
+        "before",
+        "after",
+        &updated,
+        &layouts(&updated),
+    )
+    .expect("replace rewritten tip");
+    let activity = rewritten
+        .iter()
+        .map(|node| ActivityCommit {
+            sha: node.sha.clone(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            timestamp: node.committer.timestamp,
+            additions: 2,
+            deletions: 3,
+        })
+        .collect::<Vec<_>>();
+    store::replace_repository_activity_prefix(
+        &db,
+        "repo",
+        "before",
+        "after",
+        original.len() as u64,
+        &original[..REWRITTEN],
+        &activity,
+    )
+    .expect("replace rebase activity");
+    assert!(index.row_writes <= REWRITTEN * 2);
+    assert!(index.layout_writes <= REWRITTEN * 2);
+    assert!(
+        store::repository_activity_ready(&db, "repo", "after", updated.len() as u64)
+            .expect("rebased activity ready")
+    );
+    let (_, days) = store::get_repository_activity_days(&db, "repo", "after", 0, 0)
+        .expect("rebased activity days")
+        .expect("rebased activity cache");
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].commits, updated.len() as u64);
+    assert_eq!(days[0].additions, original.len() as u64 + REWRITTEN as u64);
+    assert_eq!(days[0].deletions, original.len() as u64 + 2 * REWRITTEN as u64);
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "after", &original[REWRITTEN].sha, || Ok(()))
+            .expect("surviving position"),
+        Some(REWRITTEN as u64)
+    );
+    let actual = store::get_commit_index_order(&db, "repo", "after").expect("rewritten order");
+    assert_eq!(actual.len(), stored.len());
+    let rewritten_order = rewritten.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
+    assert_eq!(&actual[..REWRITTEN], rewritten_order.as_slice());
+    assert_eq!(actual[REWRITTEN..], stored[REWRITTEN..]);
+}
+
+#[test]
+fn middle_inserts_in_large_history_write_only_new_rows_and_activity() {
+    use shared_types::repository_insights::ActivityCommit;
+
+    const HISTORY_COUNT: usize = 20_000;
+    const FIRST_INSERT: usize = 5_000;
+    const SECOND_INSERT: usize = 15_000;
+    const MIN_POPULATION: usize = 19_000;
+    const MAX_ROW_WRITES: usize = 4;
+    const MAX_ACTIVITY_READS: usize = 25;
+    let db = store::open_in_memory().expect("store");
+    let original = (1..=HISTORY_COUNT).rev().map(node).collect::<Vec<_>>();
+    seed_complete_history(&db, "before", &original);
+    let stored = store::get_commit_index_order(&db, "repo", "before").expect("stored history");
+    assert_eq!(stored.len(), original.len());
+    assert!(stored.len() >= MIN_POPULATION);
+    let mut current = original;
+    let mut snapshot = "before";
+    for (ordinal, index, next_snapshot) in
+        [(FIRST_INSERT, HISTORY_COUNT + 1, "middle"), (SECOND_INSERT, HISTORY_COUNT + 2, "after")]
+    {
+        let inserted = node(index);
+        current.insert(ordinal, inserted.clone());
+        let update = store::replace_commit_index_order(
+            &db,
+            "repo",
+            snapshot,
+            next_snapshot,
+            &current,
+            &layouts(&current),
+        )
+        .expect("replace middle order");
+        let activity = ActivityCommit {
+            sha: inserted.sha.clone(),
+            summary: inserted.summary.clone(),
+            author: inserted.author.name.clone(),
+            timestamp: inserted.committer.timestamp,
+            additions: 2,
+            deletions: 3,
+        };
+        let delta = store::replace_repository_activity_prefix(
+            &db,
+            "repo",
+            snapshot,
+            next_snapshot,
+            (current.len() - 1) as u64,
+            &[],
+            &[activity],
+        )
+        .expect("replace middle activity");
+        assert!(update.row_writes <= MAX_ROW_WRITES);
+        assert!(update.layout_writes <= MAX_ROW_WRITES);
+        assert!(delta.commit_writes <= MAX_ROW_WRITES);
+        assert!(delta.commit_reads <= MAX_ACTIVITY_READS);
+        assert_eq!(update.status.indexed_count, current.len() as u64);
+        assert!(update.status.is_complete);
+        let range =
+            get_commit_range(&db, "repo", next_snapshot, ordinal as u64, 1).expect("inserted row");
+        assert_eq!(range.nodes.len(), 1);
+        assert_eq!(range.nodes[0].sha, inserted.sha);
+        assert_eq!(
+            store::get_commit_position(&db, "repo", next_snapshot, &inserted.sha, || Ok(()))
+                .expect("inserted position"),
+            Some(ordinal as u64)
+        );
+        assert!(
+            store::repository_activity_ready(&db, "repo", next_snapshot, current.len() as u64)
+                .expect("activity ready")
+        );
+        snapshot = next_snapshot;
+    }
+    let actual = store::get_commit_index_order(&db, "repo", snapshot).expect("updated order");
+    assert_eq!(actual.len(), current.len());
+    assert_eq!(actual, current.iter().map(|node| node.sha.clone()).collect::<Vec<_>>());
+}
+
+#[test]
+fn rebasing_daily_largest_reads_only_changed_commits_and_ranked_candidates() {
+    use shared_types::repository_insights::ActivityCommit;
+
+    const HISTORY_COUNT: usize = 1_024;
+    const MIN_POPULATION: usize = 1_000;
+    const MAX_READS: usize = 25;
+    let db = store::open_in_memory().expect("store");
+    let original = (1..=HISTORY_COUNT).rev().map(node).collect::<Vec<_>>();
+    seed_complete_history(&db, "before", &original);
+    let stored = store::get_commit_index_order(&db, "repo", "before").expect("stored history");
+    assert_eq!(stored.len(), original.len());
+    assert!(stored.len() >= MIN_POPULATION);
+    let removed = original.last().expect("largest commit");
+    let replacement = node(HISTORY_COUNT + 1);
+    let added = ActivityCommit {
+        sha: replacement.sha.clone(),
+        summary: replacement.summary.clone(),
+        author: replacement.author.name.clone(),
+        timestamp: replacement.committer.timestamp,
+        additions: 3,
+        deletions: 0,
+    };
+    let delta = store::replace_repository_activity_prefix(
+        &db,
+        "repo",
+        "before",
+        "after",
+        stored.len() as u64,
+        std::slice::from_ref(removed),
+        &[added],
+    )
+    .expect("replace rebase activity");
+    assert!(delta.commit_reads <= MAX_READS);
+    assert_eq!(delta.commit_writes, 2);
+    let (_, days) = store::get_repository_activity_days(&db, "repo", "after", 0, 0)
+        .expect("activity days")
+        .expect("activity cache");
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].commits, HISTORY_COUNT as u64);
+    assert_eq!(days[0].largest.len(), 20);
+    assert_eq!(days[0].largest[0].sha, replacement.sha);
+}
+
+#[test]
+fn snapshot_overlay_reuses_immutable_oid_records() {
+    let db = store::open_in_memory().expect("store");
+    let original = [node(1), node(2), node(3)];
+    assert!(original.len() > 0);
+    begin_commit_index(&db, "repo", "before").expect("begin");
+    append_indexed_commits(&db, "repo", "before", 0, &original).expect("first index");
+    finish_commit_index(&db, "repo", "before").expect("finish");
+    let first_tips = store::CommitIndexTips {
+        snapshot: "before".to_owned(),
+        tips: vec![original[0].sha.clone()],
+        shallow: Vec::new(),
+    };
+    store::put_commit_index_tips(&db, "repo", &first_tips).expect("tip overlay");
+    let stored_tips = store::get_commit_index_tips(&db, "repo")
+        .expect("stored tips")
+        .expect("tip overlay exists");
+    assert_eq!(stored_tips.tips.len(), 1);
+    assert_eq!(stored_tips.tips, first_tips.tips);
+    let indexed = store::get_repository_indexed_commit_nodes(&db, "repo").expect("content");
+    assert_eq!(indexed.len(), original.len());
+
+    let rebound = store::rebind_commit_index_snapshot(&db, "repo", "before", "same-membership")
+        .expect("rebind");
+    assert_eq!(rebound.indexed_count, original.len() as u64);
+    assert!(rebound.is_complete);
+    assert_eq!(
+        get_commit_range(&db, "repo", "same-membership", 0, original.len() as u32)
+            .expect("rebound range")
+            .nodes
+            .len(),
+        original.len()
+    );
+    assert_eq!(
+        store::get_repository_indexed_commit_nodes(&db, "repo").expect("reused content").len(),
+        original.len()
+    );
+
+    begin_commit_index(&db, "repo", "with-new-commit").expect("new snapshot");
+    let changed = [node(4), original[0].clone(), original[1].clone(), original[2].clone()];
+    append_indexed_commits(&db, "repo", "with-new-commit", 0, &changed).expect("new order");
+    finish_commit_index(&db, "repo", "with-new-commit").expect("finish new order");
+    assert_eq!(
+        store::get_repository_indexed_commit_nodes(&db, "repo")
+            .expect("content after append")
+            .len()
+            - indexed.len(),
+        1
+    );
+}
+
+#[test]
+fn interrupted_tail_cleanup_allows_the_next_snapshot_delta() {
+    const OLD_ROWS: usize = 600;
+    let db = store::open_in_memory().expect("store");
+    let old = (1..=OLD_ROWS).map(node).collect::<Vec<_>>();
+    assert!(old.len() > 1);
+    begin_commit_index(&db, "repo", "original").expect("original begin");
+    append_indexed_commits(&db, "repo", "original", 0, &old).expect("original rows");
+    finish_commit_index(&db, "repo", "original").expect("original finish");
+    let original_nodes =
+        store::get_repository_indexed_commit_nodes(&db, "repo").expect("original content").len();
+    assert_eq!(original_nodes, old.len());
+
+    begin_commit_index(&db, "repo", "shorter").expect("shorter begin");
+    append_indexed_commits(&db, "repo", "shorter", 0, &old[..1]).expect("shorter row");
+    finish_commit_index(&db, "repo", "shorter").expect("shorter finish");
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let mut cleanup_batches = 0;
+    while !cancelled.load(std::sync::atomic::Ordering::Acquire) {
+        let more =
+            store::cleanup_commit_index_batch(&db, "repo", "shorter").expect("cleanup batch");
+        cleanup_batches += 1;
+        if !more {
+            break;
+        }
+        cancelled.store(true, std::sync::atomic::Ordering::Release);
+    }
+    assert_eq!(cleanup_batches, 1);
+    assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
+    let members = store::get_commit_index_membership(&db, "repo", "shorter")
+        .expect("membership after interrupted cleanup");
+    assert_eq!(members.len(), 1);
+    assert!(members.contains(&old[0].sha));
+
+    let added = node(OLD_ROWS + 1);
+    begin_commit_index(&db, "repo", "next").expect("next begin");
+    append_indexed_commits(&db, "repo", "next", 0, &[added.clone(), old[0].clone()])
+        .expect("next rows");
+    finish_commit_index(&db, "repo", "next").expect("next finish");
+    let next = store::get_commit_index_membership(&db, "repo", "next").expect("next membership");
+    assert_eq!(next.len(), 2);
+    assert!(next.contains(&added.sha));
+    assert!(next.contains(&old[0].sha));
+    let next_nodes =
+        store::get_repository_indexed_commit_nodes(&db, "repo").expect("retained content").len();
+    assert_eq!(next_nodes - original_nodes, 1);
+}
+
+#[test]
+fn unchanged_membership_rebinds_completed_activity_without_recounting() {
+    use shared_types::repository_insights::ActivityCommit;
+
+    let db = store::open_in_memory().expect("store");
+    let commits = [node(1), node(2)];
+    assert!(!commits.is_empty());
+    let activity = commits
+        .iter()
+        .map(|node| ActivityCommit {
+            sha: node.sha.clone(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            timestamp: node.committer.timestamp,
+            additions: 0,
+            deletions: 0,
+        })
+        .collect::<Vec<_>>();
+    let members =
+        commits.iter().map(|node| node.sha.clone()).collect::<std::collections::HashSet<_>>();
+    assert_eq!(members.len(), commits.len());
+    store::begin_repository_activity(&db, "repo", "before", 0).expect("begin counts");
+    store::append_repository_activity(&db, "repo", "before", 0, activity.len(), &activity)
+        .expect("counts");
+    store::finish_repository_activity(&db, "repo", "before", activity.len() as u64, &members)
+        .expect("finish counts");
+    store::begin_repository_activity_lines(&db, "repo", "before", activity.len() as u64)
+        .expect("begin lines");
+    store::append_repository_activity_lines(&db, "repo", "before", 0, &activity).expect("lines");
+    store::finish_repository_activity_lines(
+        &db,
+        "repo",
+        "before",
+        activity.len() as u64,
+        || Ok(()),
+    )
+    .expect("finish lines");
+
+    assert!(
+        store::rebind_repository_activity_snapshot(
+            &db,
+            "repo",
+            "before",
+            "after",
+            activity.len() as u64
+        )
+        .expect("rebind")
+    );
+    assert_eq!(
+        store::begin_repository_activity(&db, "repo", "after", activity.len() as u64)
+            .expect("reused counts"),
+        (activity.len() as u64, true)
+    );
+    assert_eq!(
+        store::begin_repository_activity_lines(&db, "repo", "after", activity.len() as u64)
+            .expect("reused lines"),
+        (activity.len() as u64, true)
+    );
+}
+
 #[test]
 fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     use shared_types::repository_insights::{ActivityCommit, ActivitySelection};
@@ -349,7 +837,7 @@ fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
     let bytes_before = {
         let read = db.begin_read().expect("read before eviction");
         let budgets = read
-            .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
+            .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v3"))
             .expect("budgets");
         budgets.get(&digest[..]).expect("used").expect("entry").value()
     };
@@ -371,11 +859,11 @@ fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
     assert!(!current.layout_pending);
     let read = db.begin_read().expect("read");
     let layouts = read
-        .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v1"))
+        .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v2"))
         .expect("layouts");
     assert_eq!(layouts.len().expect("layout count"), (nodes.len() * 2) as u64);
     let budgets = read
-        .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
+        .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v3"))
         .expect("budgets");
     let bytes_after = budgets.get(&digest[..]).expect("used").expect("entry").value();
     assert!(bytes_after < bytes_before);
@@ -640,7 +1128,7 @@ fn byte_budget_refusal_is_atomic_and_oversized_nodes_are_rejected() {
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(b"repo");
         let mut bytes = write
-            .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
+            .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v3"))
             .expect("budget");
         bytes.insert(&digest[..], store::COMMIT_INDEX_MAX_BYTES).expect("near capacity fixture");
     }
@@ -671,7 +1159,7 @@ fn replaced_snapshot_physically_removes_stale_tail() {
     while store::cleanup_commit_index_batch(&db, "repo", "new").expect("bounded cleanup") {}
     let read = db.begin_read().expect("read");
     let rows = read
-        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
         .expect("rows");
     assert_eq!(rows.len().expect("physical row count"), 3);
     assert_eq!(
@@ -695,7 +1183,7 @@ fn sequential_range_refuses_missing_middle_and_tail_rows() {
     {
         let digest = Sha256::digest(b"repo");
         let mut rows = write
-            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
             .expect("rows");
         rows.remove((&digest[..], 1)).expect("remove middle");
     }
@@ -765,7 +1253,7 @@ fn positions_are_snapshot_scoped_and_legacy_fallback_is_cancellable() {
     assert!(store::get_commit_position(&db, "repo", "stale", &node(1).sha, || Ok(())).is_err());
     let write = db.begin_write().expect("legacy write");
     write
-        .delete_table(TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v2"))
+        .delete_table(TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v3"))
         .expect("remove additive table");
     write.commit().expect("legacy fixture");
     let mut checkpoints = 0;
@@ -813,7 +1301,7 @@ fn finishing_a_shorter_index_removes_reverse_tail_and_its_byte_charge() {
     let write = db.begin_write().expect("truncate metadata");
     {
         let mut metadata = write
-            .open_table(TableDefinition::<&[u8], &[u8]>::new("commit_repo_index_meta_v2"))
+            .open_table(TableDefinition::<&[u8], &[u8]>::new("commit_repo_index_meta_v3"))
             .expect("metadata");
         let status = shared_types::CommitIndexStatus {
             snapshot: "s".into(),
@@ -840,18 +1328,28 @@ fn finishing_a_shorter_index_removes_reverse_tail_and_its_byte_charge() {
     );
     let read = db.begin_read().expect("read");
     let positions = read
-        .open_table(TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v2"))
+        .open_table(TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v3"))
         .expect("positions");
     assert_eq!(positions.get((&digest[..], "")).expect("coverage").expect("marker").value(), 1);
     let budget = read
-        .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
+        .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v3"))
         .expect("budget");
     let range = get_commit_range(&db, "repo", "s", 0, 1).expect("remaining range");
     assert_eq!(range.layout.len(), 1);
-    let expected = bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .serialized_size(&nodes[0])
-        .expect("size")
+    let retained_content = nodes
+        .iter()
+        .map(|node| {
+            bincode::DefaultOptions::new()
+                .with_fixint_encoding()
+                .serialized_size(node)
+                .expect("content size")
+                + node.sha.len() as u64
+                + 40
+        })
+        .sum::<u64>();
+    assert!(retained_content > 0);
+    let expected = retained_content
+        + nodes[0].sha.len() as u64
         + bincode::DefaultOptions::new()
             .with_fixint_encoding()
             .serialized_size(&range.layout[0])
@@ -880,7 +1378,7 @@ fn reset_reuses_physical_rows_and_cleanup_is_bounded_and_restartable() {
     {
         let read = db.begin_read().expect("read");
         let rows = read
-            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
             .expect("rows");
         assert_eq!(rows.len().expect("physical rows"), 700);
     }
@@ -901,7 +1399,7 @@ fn reset_reuses_physical_rows_and_cleanup_is_bounded_and_restartable() {
     {
         let read = db.begin_read().expect("read");
         let rows = read
-            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
             .expect("rows");
         assert_eq!(rows.len().expect("bounded deletion"), 444);
     }
@@ -911,7 +1409,7 @@ fn reset_reuses_physical_rows_and_cleanup_is_bounded_and_restartable() {
     while store::cleanup_commit_index_batch(&db, "repo", "new").expect("resume cleanup") {}
     let read = db.begin_read().expect("read");
     let rows = read
-        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
         .expect("rows");
     assert_eq!(rows.len().expect("reclaimed"), 1);
     assert_eq!(

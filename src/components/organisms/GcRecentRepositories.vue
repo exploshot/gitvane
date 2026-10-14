@@ -39,7 +39,6 @@ const { rows: repositories, refreshing, statusIssues, statusIssueRequest } = sto
 const showAll = ref(false)
 const statusIssuesOnly = ref(false)
 const heading = ref<HTMLElement | null>(null)
-const repositoryList = ref<HTMLElement | null>(null)
 const query = ref('')
 const attentionPathSet = computed(() => new Set(props.attentionPaths))
 const filteredRepositories = computed(() => {
@@ -58,7 +57,6 @@ watch(statusIssueRequest, async () => {
   statusIssuesOnly.value = true
   query.value = ''
   await nextTick()
-  if (repositoryList.value !== null) repositoryList.value.scrollTop = 0
   heading.value?.focus()
   heading.value?.scrollIntoView?.({ block: 'nearest' })
 })
@@ -68,7 +66,6 @@ watch(() => props.attentionOnly, async (enabled) => {
   statusIssuesOnly.value = false
   query.value = ''
   await nextTick()
-  if (repositoryList.value !== null) repositoryList.value.scrollTop = 0
   heading.value?.focus()
 })
 
@@ -114,7 +111,7 @@ defineExpose({ showAllRepositories })
 </script>
 
 <template>
-  <GcSurface variant="island" class="recent-repositories overflow-hidden">
+  <GcSurface variant="island" class="recent-repositories">
     <div ref="heading" tabindex="-1" class="flex flex-wrap items-center gap-gc-12 px-gc-16 pt-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac">
       <GcSectionHeader variant="panel" :title="WORKSPACE_COPY.recent" />
       <GcButton v-if="repositories.length > 0" variant="ghost" size="row" :disabled="refreshing" class="ml-auto gap-gc-6" @click="dashboard.refresh()">
@@ -134,7 +131,7 @@ defineExpose({ showAllRepositories })
     <GcEmptyState v-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />
     <div v-else-if="visibleRepositories.length === 0 && attentionOnly && checking" />
     <GcEmptyState v-else-if="visibleRepositories.length === 0" icon="search" :line="statusIssuesOnly && statusIssues.length === 0 ? DASHBOARD_ATTENTION_COPY.statusFilterClear : attentionOnly && attentionPathSet.size === 0 ? attentionEmptyMessage : WORKSPACE_COPY.noMatches" />
-    <div v-else ref="repositoryList" class="repository-scroll divide-y divide-bd2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac" role="region" :aria-label="WORKSPACE_COPY.recent" tabindex="0">
+    <div v-else class="repository-list divide-y divide-bd2">
       <div aria-hidden="true" class="repository-column-labels">
         <span class="repository-identity-label">{{ DASHBOARD_ROW_COPY.repository }}</span>
         <span>{{ DASHBOARD_ROW_COPY.branch }}</span>
@@ -192,14 +189,11 @@ defineExpose({ showAllRepositories })
         </template>
       </GcRepoCard>
     </div>
-    
   </GcSurface>
 </template>
 
 <style scoped>
-.recent-repositories { display: flex; flex: 1; flex-direction: column; width: 100%; min-width: 0; min-height: 0; max-height: 100%; border-color: var(--gc-bd2); container-type: inline-size; container-name: recent-repositories; --gc-dashboard-row-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) var(--gc-size-260); }
-.recent-repositories > :not(.repository-scroll) { flex-shrink: 0; }
-.repository-scroll { min-height: 0; overflow: auto; scrollbar-gutter: stable; background: linear-gradient(var(--gc-island-background), var(--gc-island-background)) center top / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-island-background), var(--gc-island-background)) center bottom / 100% var(--gc-size-16) local no-repeat, linear-gradient(var(--gc-bd2), transparent) center top / 100% var(--gc-size-12) scroll no-repeat, linear-gradient(transparent, var(--gc-bd2)) center bottom / 100% var(--gc-size-12) scroll no-repeat; }
+.recent-repositories { display: flex; flex: 1; flex-direction: column; width: 100%; min-width: 0; border-color: var(--gc-bd2); container-type: inline-size; container-name: recent-repositories; --gc-dashboard-row-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) var(--gc-size-260); }
 .repository-column-labels { display: none; }
 
 @container recent-repositories (min-width: 52rem) {

@@ -8,6 +8,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcSkeleton from '@/components/molecules/GcSkeleton.vue'
 import GcConfirmationDialog from '@/components/molecules/GcConfirmationDialog.vue'
 import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUnavailableState.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
@@ -27,7 +28,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcStackConflictAgentHook from '@/components/organisms/GcStackConflictAgentHook.vue'
 import GcStackRail from '@/components/organisms/GcStackRail.vue'
 import { useStackPanel } from '@/composables/useStackPanel'
-import { STACK_COLUMN_HEADER_CLASSES, STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
+import { STACK_COLUMN_HEADER_CLASSES, STACK_CONFIRMATION_HOOKS, STACK_CONFIRMATION_UI, STACK_LOADING_SKELETON_LINES, STACK_RESTORE_POINT_PREVIEW_LIMIT } from '@/constants/stackView'
 import { SECTION_LABEL_CLASSES } from '@/constants/shell'
 import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 
@@ -81,9 +82,9 @@ function toggleRestorePoint(operationId: string) {
 </script>
 
 <template>
-  <section :aria-label="STACK_COPY.heading" class="sp-shell">
+  <section :aria-label="STACK_COPY.heading" class="sp-shell" :class="{ 'sp-shell--with-inspector': repositoryReady && state.loadState === 'ready' && stack !== null }">
     <GcRepositoryUnavailableState v-if="pathUnavailable" reason="repository" />
-    <GcRepositoryUnavailableState v-else-if="loadFailed" reason="loadFailure" />
+    <GcRepositoryUnavailableState v-else-if="loadFailed" reason="loadFailure" data-stack-load-error />
     <template v-else>
     <GcStackRail
       :repository-ready="repositoryReady" :state="state" :stack="stack"
@@ -94,13 +95,13 @@ function toggleRestorePoint(operationId: string) {
       :operation-label="operationLabel" @select-stack="selectStack"
       @select-recovery="selectRecovery" @review-recoveries="showRecoveries = true"
     >
-      <div v-if="repositoryReady" class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
+      <div v-if="repositoryReady" v-show="state.loadState === 'ready'" class="sp-import"><GcStackImportOffer :repo-path="repoPath" review-target="#stack-import-review" :review-open="importReview" @review="importReview = $event" /></div>
     </GcStackRail>
     <GcSurface variant="island" as="main" class="sp-main">
       <div id="stack-import-review" />
-      <div v-show="!importReview || !repositoryReady" class="sp-main-content">
+      <div v-show="!importReview || !repositoryReady || state.loadState !== 'ready'" class="sp-main-content">
       <GcEmptyState v-if="!repositoryReady" icon="branch" :line="STACK_COPY.idle" data-stack-unavailable />
-          <div v-if="state.loadState === 'ready' && state.discoveryState === 'repositoryUnavailable'" data-stack-discovery-unavailable />
+          <GcSkeleton v-if="repositoryReady && state.loadState === 'loading'" data-stack-loading :label="STACK_COPY.loading" :lines="STACK_LOADING_SKELETON_LINES" />
           <section v-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.discoveryCandidates.length > 0" class="min-w-0 border-b border-bd" data-stack-candidates>
             <GcSectionHeader variant="eyebrow" as="h3" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_COPY.discoveryCandidates" />
             <div class="px-gc-8 py-gc-6">
@@ -114,10 +115,14 @@ function toggleRestorePoint(operationId: string) {
             </div>
           </section>
           <GcEmptyState
-            v-else-if="state.loadState === 'ready' && state.discoveryState === 'available' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" icon="branch"
-            :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
-            data-stack-empty
-          />
+            v-if="state.loadState === 'ready' && state.stacks.length === 0" icon="branch"
+            :line="state.discoveryState === 'repositoryUnavailable' || state.discoveryCandidates.length > 0 ? STACK_VIEW_COPY.noStacks : state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
+            :detail="state.discoveryState === 'repositoryUnavailable' ? STACK_VIEW_COPY.repositoryUnavailable : state.discoveryCandidates.length > 0 ? STACK_VIEW_COPY.candidatesReason : state.importDetection.kind === 'importable' ? STACK_VIEW_COPY.importableReason : state.importDetection.kind === 'unsupportedVersion' ? STACK_VIEW_COPY.unsupportedReason : STACK_VIEW_COPY.noStacksReason"
+            layout="stage" data-stack-empty
+          >
+            <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
+            <GcButton data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
+          </GcEmptyState>
           <GcEmptyState v-if="state.loadState === 'ready' && stack?.nodes.length === 0 && !trunkAvailable" icon="branch" line="" data-stack-trunk-unavailable />
           <GcSurface variant="island" v-else-if="state.loadState === 'ready' && stack?.nodes.length === 0" class="sp-trunk-empty" data-stack-trunk-empty>
             <GcSectionHeader variant="eyebrow" class="sp-empty-top" :class="STACK_COLUMN_HEADER_CLASSES" :title="STACK_VIEW_COPY.stackOverview"><template #actions><GcRefChip :label="stack.trunkBranch" tone="trunk" /></template></GcSectionHeader>
@@ -131,7 +136,6 @@ function toggleRestorePoint(operationId: string) {
             </div>
             <div class="sp-empty-bottom"><GcStatusPill tone="success" :label="STACK_VIEW_COPY.healthyTrunk" /><span>{{ STACK_VIEW_COPY.readyForBranch }}</span></div>
           </GcSurface>
-          <GcButton v-if="state.loadState === 'ready' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
 
       <form v-if="createStackOpen && repositoryReady && state.loadState === 'ready'" data-stack-create-form class="sp-create-form" @submit.prevent="submitCreateStack">
         <GcFormField :label="STACK_VIEW_COPY.createStackName"><GcTextInput v-model="createStackName" data-stack-create-name :disabled="state.createBusy" /></GcFormField>
@@ -345,7 +349,7 @@ function toggleRestorePoint(operationId: string) {
 
       </div>
     </GcSurface>
-    <GcSurface variant="island" v-if="repositoryReady && state.loadState === 'ready'" as="aside" class="sp-inspector">
+    <GcSurface variant="island" v-if="repositoryReady && state.loadState === 'ready' && stack !== null" as="aside" class="sp-inspector">
 
         <GcSurface variant="island" v-if="stack !== null && stack.nodes.length > 0" as="section" class="sp-detail" data-stack-selected-detail>
           <GcSectionHeader variant="eyebrow" :title="STACK_VIEW_COPY.details" />
@@ -452,7 +456,9 @@ function toggleRestorePoint(operationId: string) {
 </template>
 
 <style scoped>
-.sp-shell { display: grid; grid-template-columns: var(--gc-size-260) minmax(var(--gc-size-392), 1fr) var(--gc-size-360); grid-template-rows: minmax(0, 1fr); align-items: stretch; flex: 1; min-height: 0; min-width: 0; gap: var(--gc-island-gap); padding: var(--gc-island-gap); font-size: var(--gc-size-12); }
+.sp-shell { display: grid; grid-template-columns: var(--gc-size-260) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; flex: 1; min-height: 0; min-width: 0; gap: var(--gc-island-gap); padding: var(--gc-island-gap); font-size: var(--gc-size-12); }
+.sp-shell--with-inspector { grid-template-columns: var(--gc-size-260) minmax(0, 1fr) var(--gc-size-360); }
+.sp-shell > [data-repository-unavailable] { grid-column: 1 / -1; }
 .sp-rail, .sp-main, .sp-inspector { min-width: 0; overflow: auto; }
 .sp-rail { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; padding: 0; }
 .sp-main { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; padding: 0; }
@@ -528,7 +534,7 @@ function toggleRestorePoint(operationId: string) {
 .sp-table th, .sp-table td { padding: 8px 6px; border-bottom: 1px solid var(--gc-bd); }
 .sp-pause { padding: 12px; border: 1px solid var(--gc-amber); border-radius: 8px; background: var(--gc-review-primary-bg); overflow-wrap: anywhere; }
 @media (max-width: 1150px) {
-  .sp-shell { grid-template-columns: var(--gc-size-260) minmax(0, 1fr); }
+  .sp-shell--with-inspector { grid-template-columns: var(--gc-size-260) minmax(0, 1fr); }
   .sp-inspector { grid-column: 2; grid-row: 2; max-height: var(--gc-size-392); }
   .sp-empty-hero { padding: var(--gc-size-24); }
 }

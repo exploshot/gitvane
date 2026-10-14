@@ -6,7 +6,8 @@ use shared_types::{CommitIndexStatus, CommitNode, GraphDateBin, GraphDateMap, Gr
 
 use crate::error::store_err;
 use crate::schema::{
-    COMMIT_INDEX_META, COMMIT_INDEX_ROWS, GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE,
+    COMMIT_INDEX_META, COMMIT_INDEX_NODES, COMMIT_INDEX_ROW_ORIGIN, COMMIT_INDEX_ROWS,
+    GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE,
 };
 
 const DATE_BIN_COUNT: usize = 64;
@@ -128,18 +129,30 @@ fn load_date_index(db: &Database, repository_id: &str, snapshot: &str) -> Result
         }
     }
     let rows = read.open_table(COMMIT_INDEX_ROWS).map_err(failure)?;
+    let nodes = read.open_table(COMMIT_INDEX_NODES).map_err(failure)?;
+    let origins = read.open_table(COMMIT_INDEX_ROW_ORIGIN).map_err(failure)?;
+    let origin = origins.get(key.as_slice()).map_err(failure)?.map_or(0, |value| value.value());
+    let end = origin
+        .checked_add(status.indexed_count)
+        .ok_or_else(|| failure("commit date index extent overflow"))?;
     let mut dates = Vec::new();
     let mut expected = 0_u64;
-    for item in
-        rows.range((key.as_slice(), 0)..(key.as_slice(), status.indexed_count)).map_err(failure)?
-    {
+    for item in rows.range((key.as_slice(), origin)..(key.as_slice(), end)).map_err(failure)? {
         let (row_key, value) = item.map_err(failure)?;
         let (namespace, position) = row_key.value();
-        if namespace != key.as_slice() || position != expected {
+        if namespace != key.as_slice() || position != origin + expected {
             return Err(failure("commit date index has a missing row"));
         }
-        let node: CommitNode = decode(value.value(), MAX_NODE_BYTES)?;
-        dates.push((node.author.timestamp, position));
+        let oid = std::str::from_utf8(value.value()).map_err(failure)?;
+        let content = nodes
+            .get((key.as_slice(), oid))
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit date index content is missing"))?;
+        let node: CommitNode = decode(content.value(), MAX_NODE_BYTES)?;
+        if node.sha != oid {
+            return Err(failure("commit date index identity mismatch"));
+        }
+        dates.push((node.author.timestamp, expected));
         expected = expected.checked_add(1).ok_or_else(|| failure("date position overflow"))?;
     }
     if expected != status.indexed_count {

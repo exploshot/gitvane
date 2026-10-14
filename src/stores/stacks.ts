@@ -7,6 +7,7 @@ import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
+  FOREIGN_STACK_TOOL_LABELS,
   FOREIGN_STACK_TOOLS,
   foreignDetectionDigest,
   isStack,
@@ -1696,17 +1697,19 @@ export const useStacksStore = defineStore('stacks', {
           detail: detectionError.code,
         })
         for (const detection of successfulDetections) {
+          const key = `stack-import-unsupported:${repoPath}:${detection.tool}`
           if (detection.kind === 'importable' || detection.kind === 'nothingImportable') {
-            useMessagesStore().dismissKey(`stack-import-unsupported:${repoPath}:${detection.tool}`)
+            useMessagesStore().dismissKey(key)
             continue
           }
           if (detection.kind !== 'unsupportedVersion') continue
           useMessagesStore().add({
-            key: `stack-import-unsupported:${repoPath}:${detection.tool}`,
+            key,
             identity: { kind: 'stack-import', subject: `${repoPath}:${detection.tool}:unsupported` },
-            severity: 'warning', source: STACK_COPY.importPreviewHeading,
-            text: detection.detail,
-          }, { toast: false })
+            severity: 'error', source: STACK_COPY.importPreviewHeading,
+            text: STACK_COPY.importUnsupportedVersion(FOREIGN_STACK_TOOL_LABELS[detection.tool]),
+            detail: detection.detail,
+          })
         }
         for (const detection of successfulDetections) if (detection.kind === 'importable') {
           for (const item of detection.preview.unimportable) useMessagesStore().add({

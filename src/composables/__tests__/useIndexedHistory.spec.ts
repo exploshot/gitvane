@@ -319,6 +319,23 @@ it('publishes poll progress as an indexing task and releases only its own reposi
   expect(tasks.tasks).toHaveLength(0)
 })
 
+it('does not create a background job for a one-commit update', async () => {
+  commands.getCommitIndexStatus
+    .mockResolvedValueOnce({ status: 'ok', data: { refs: [], snapshot: 'before', indexedCount: 300, totalCount: 300, isComplete: true } })
+    .mockResolvedValueOnce({ status: 'ok', data: { refs: [], snapshot: 'after', indexedCount: 0, totalCount: 301, isComplete: false } })
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'before', start: 0, indexedCount: 300, isComplete: true, layoutPending: false, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+  const scope = effectScope()
+  const context = ref('before')
+  scope.run(() => useIndexedHistory(ref('/repo'), context, ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(80)
+  expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'indexing')).toHaveLength(0)
+  context.value = 'after'
+  await vi.advanceTimersByTimeAsync(80)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
+  expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'indexing')).toHaveLength(0)
+  scope.stop()
+})
+
 it('does not replace its snapshot from a mismatched progress response', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'original', indexedCount: 0, totalCount: null, isComplete: false } })
   commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'other', indexedCount: 100, totalCount: null, isComplete: true } })

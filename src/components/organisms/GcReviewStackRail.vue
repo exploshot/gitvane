@@ -35,9 +35,10 @@ const props = withDefaults(defineProps<{
   pageLoading?: Readonly<Record<number, boolean>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   selectedStackId: string | null
+  showFiles?: boolean
   selectedFileId?: string | null
   foldedSectionIds?: readonly string[]
-}>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageLoading: () => ({}), pageRecoveries: () => ({}) })
+}>(), { showFiles: true, selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageLoading: () => ({}), pageRecoveries: () => ({}) })
 
 const marks = useReviewMarksStore()
 const backgroundTasks = useBackgroundTasksStore()
@@ -227,7 +228,7 @@ watch(() => props.selectedStackId, (id) => {
       </GcListRow>
       <div v-if="windowEnd < rows.length" :style="{ height: `${(rows.length - windowEnd) * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     </div>
-    <section v-if="currentFiles.length" class="review-stack-files"
+    <section v-if="showFiles && currentFiles.length" class="review-stack-files"
       :class="{ 'review-stack-files--virtual': currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD }"
       :style="currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD ? { maxHeight: `min(${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px, ${REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT})` } : undefined" @scroll="onFilesScroll">
       <GcSectionHeader variant="eyebrow" as="h3" :title="REVIEW_DETAIL_PANE_COPY.files" class="mb-gc-8" />

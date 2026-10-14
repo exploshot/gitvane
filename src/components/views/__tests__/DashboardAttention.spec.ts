@@ -5,7 +5,7 @@ import { nextTick } from 'vue'
 
 import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { commitSha, makeBranch, parentSha } from '@/components/molecules/__tests__/repositoryFixtures'
-import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CARD_ROW_LIMIT, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
@@ -52,6 +52,28 @@ const changed: StatusEntry = { path: 'file.rs', origPath: null, indexStatus: 'mo
 const conflict: StatusEntry = { path: 'conflict.rs', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 
 describe('Dashboard attention', () => {
+  it('caps each group and shows the total count before expanding it', async () => {
+    const pinia = createPinia()
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    const paths = Array.from({ length: DASHBOARD_CARD_ROW_LIMIT + 2 }, (_, index) => `/attention-${index}`)
+    expect(paths.length).toBeGreaterThan(DASHBOARD_CARD_ROW_LIMIT)
+    for (const path of paths) {
+      useRecentRepositories(pinia).recordRepository(path, 1)
+      dashboard.snapshots[path] = { phase: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [changed] },
+        branches: null, checkedAt: 1, message: null, detail: null }
+    }
+    const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
+    const group = wrapper.get('.attention-group')
+    const rows = group.findAll('li')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(DASHBOARD_CARD_ROW_LIMIT)
+    const showAll = group.get('button.mt-gc-10')
+    expect(showAll.text()).toBe(DASHBOARD_ATTENTION_COPY.showAll(paths.length))
+    await showAll.trigger('click')
+    expect(group.findAll('li')).toHaveLength(paths.length)
+    expect(group.find('button.mt-gc-10').exists()).toBe(false)
+  })
+
   it('separates the repository status link from the incomplete count', () => {
     const pinia = createPinia()
     for (const path of ['/first', '/second']) {
@@ -213,6 +235,19 @@ describe('Dashboard attention', () => {
     expect(heading.text()).not.toContain('\u202e')
     expect(heading.attributes('title')).not.toContain('\u202e')
     expect(repository.repoPath).toBe(path)
+  })
+
+  it('wraps long repository names without truncating them', async () => {
+    const repositoryName = 'a-repository-with-a-very-long-name-that-needs-multiple-lines'
+    const { wrapper } = attention([changed], `/team/${repositoryName}`)
+    await wrapper.vm.$nextTick()
+    const rows = wrapper.findAll('.attention-item')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(1)
+    const name = rows[0]!.get('p[title]')
+    expect(name.text()).toBe(repositoryName)
+    expect(name.classes()).toContain('break-words')
+    expect(name.classes()).not.toContain('truncate')
   })
 
   it('refreshes a stale status before navigating to the repository', async () => {

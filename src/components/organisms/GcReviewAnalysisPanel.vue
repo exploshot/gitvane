@@ -335,7 +335,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     <header class="review-analysis-header">
       <div class="review-analysis-identity">
         <GcSectionHeader variant="eyebrow" as="span" :title="copy.title" />
-        <GcSectionHeader variant="panel" :title="panelTitle" />
+        <GcSectionHeader variant="panel" :title="panelTitle" wrap-title />
       </div>
       <GcTabs
         v-if="!needsRepository"
@@ -383,6 +383,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :page-loading="pageLoading"
           :page-recoveries="pageRecoveries"
           :selected-stack-id="selectedStackId"
+          :show-files="false"
           @select="emit('selectStack', $event)"
           @request-ordinal="emit('requestOrdinal', $event)"
         />

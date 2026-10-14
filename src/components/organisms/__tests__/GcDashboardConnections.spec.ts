@@ -1,13 +1,12 @@
 import { useMessagesStore } from '@/stores/messages'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcDashboardConnections from '@/components/organisms/GcDashboardConnections.vue'
+import dashboardConnectionsSource from '@/components/organisms/GcDashboardConnections.vue?raw'
 import { DASHBOARD_PR_COPY, DASHBOARD_PR_EVENT_ERROR_KEY } from '@/constants/dashboardPullRequests'
+import { DASHBOARD_CARD_ROW_LIMIT } from '@/constants/dashboard'
 import { useProvidersStore } from '@/stores/providers'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
@@ -36,9 +35,24 @@ function mountConnections() {
 }
 
 describe('GcDashboardConnections', () => {
-  it('keeps a wrapped PR card tall enough for its scrollable inbox without a viewport media query', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/components/organisms/GcDashboardConnections.vue'), 'utf8')
-    expect(source).toMatch(/\.dashboard-pr-card\s*\{[^}]*min-height:\s*var\(--dashboard-pr-fallback-min-height\)/)
+  it('caps each bucket and keeps the view-all action after complete rows', async () => {
+    const { wrapper, store } = mountConnections()
+    const sourceRows = Array.from({ length: DASHBOARD_CARD_ROW_LIMIT + 1 }, (_, index) => inboxRow(index + 1))
+    expect(sourceRows.length).toBeGreaterThan(DASHBOARD_CARD_ROW_LIMIT)
+    store.dashboardPages = {
+      reviewRequested: inboxPage('reviewRequested', sourceRows),
+      authored: inboxPage('authored', sourceRows),
+    }
+    await wrapper.vm.$nextTick()
+    const buckets = wrapper.findAll('[data-pr-bucket]')
+    expect(buckets).toHaveLength(2)
+    for (const bucket of buckets) {
+      const rows = bucket.findAll('[data-ui="dashboard-pr.row"]')
+      expect(rows.length).toBeGreaterThan(0)
+      expect(rows).toHaveLength(DASHBOARD_CARD_ROW_LIMIT)
+      expect(bucket.find('[role="region"]').exists()).toBe(false)
+    }
+    expect(wrapper.get('.dashboard-pr-footer').text()).toBe(DASHBOARD_PR_COPY.viewAll)
   })
 
   it('keeps unknown results distinct from a completed empty inbox', async () => {
@@ -62,6 +76,34 @@ describe('GcDashboardConnections', () => {
       expect(meta.classes()).toContain('flex-wrap')
       expect(meta.findAll('.truncate')).toHaveLength(0)
     }
+  })
+
+  it('allows long pull request titles and repository metadata to use every needed line', async () => {
+    const { wrapper, store } = mountConnections()
+    const title = 'A pull request title with enough words to span more than two lines in the dashboard'
+    const repositoryFullPath = 'an-organization-with-a-long-name/a-repository-with-a-long-name'
+    store.dashboardPages = {
+      reviewRequested: inboxPage('reviewRequested', [inboxRow(1, { repositoryFullPath }, title)]),
+      authored: inboxPage('authored', [inboxRow(2, { repositoryFullPath }, title)]),
+    }
+    await wrapper.vm.$nextTick()
+    const rows = wrapper.findAll('[data-ui="dashboard-pr.row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      const text = row.get('.flex-col')
+      expect(text.element.children.length).toBeGreaterThan(0)
+      expect(text.element.children).toHaveLength(2)
+      for (const child of text.element.children) {
+        expect(child.classList.contains('whitespace-normal')).toBe(true)
+        expect(child.classList.contains('break-words')).toBe(true)
+        expect(child.classList.contains('overflow-hidden')).toBe(false)
+        expect(child.classList.contains('truncate')).toBe(false)
+      }
+      expect(text.element.children[0]?.textContent).toBe(title)
+      expect(row.get('.dashboard-pr-meta').text()).toContain(repositoryFullPath)
+    }
+    expect(dashboardConnectionsSource).not.toContain('-webkit-line-clamp')
   })
 
   it('shows actual review work with account identities and opens the selected request', async () => {

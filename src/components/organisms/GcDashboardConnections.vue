@@ -4,19 +4,20 @@ import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcDashboardCard from '@/components/molecules/GcDashboardCard.vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { isPrInboxChangedEvent, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { DASHBOARD_PR_ALL_ID, DASHBOARD_PR_BUCKETS, DASHBOARD_PR_COPY as copy } from '@/constants/dashboardPullRequests'
+import { DASHBOARD_CARD_ROW_LIMIT } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
 import { useProvidersStore } from '@/stores/providers'
@@ -100,7 +101,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 </script>
 
 <template>
-  <GcSurface variant="island" data-connection-id="reviews" data-connection-actionable="true" class="dashboard-pr-card">
+  <GcDashboardCard data-connection-id="reviews" data-connection-actionable="true" class="dashboard-pr-card">
     <div class="dashboard-pr-toolbar flex items-center justify-between gap-gc-12 px-gc-16 py-gc-12">
       <GcSectionHeader variant="panel" :title="copy.title" icon="pullRequests" />
       <GcButton variant="ghost" size="row" class="dashboard-pr-refresh gap-gc-6" :disabled="loading || syncing" :aria-label="copy.refresh" @click="store.refreshDashboard()">
@@ -115,27 +116,24 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
       </template>
     </GcToolbar>
 
-    <div ref="groupsElement" class="dashboard-pr-groups" :class="{ 'dashboard-pr-groups-filtered': bucket !== null }">
+    <div ref="groupsElement" class="dashboard-pr-groups">
       <section v-for="group in groups" :key="group.bucket" class="dashboard-pr-group" :data-pr-bucket="group.bucket">
         <GcSectionHeader tabindex="-1" variant="eyebrow" as="h3" :title="copy.heading[group.bucket]" class="dashboard-pr-heading px-gc-16 py-gc-12 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac" />
-        <div class="dashboard-pr-list px-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac" role="region" :aria-label="copy.heading[group.bucket]" tabindex="0">
+        <div class="dashboard-pr-list px-gc-16 pb-gc-12">
           <ul v-if="group.page && group.page.items.length">
-            <li v-for="row in group.page.items" :key="JSON.stringify([row.connectionId, row.repositoryRemoteId, row.pullRequest.number])" class="dashboard-pr-item">
-              <GcListRow :full-title="row.pullRequest.title" density="compact" data-ui="dashboard-pr.row" class="rounded-gc-6" @click="inbox.openRow(row)">
-                <span class="flex min-w-0 flex-1 flex-col">
-                  <span class="dashboard-pr-title text-gc-13 font-semibold">{{ row.pullRequest.title }}</span>
-                  <span class="dashboard-pr-meta flex min-w-0 flex-wrap items-center gap-x-gc-8 gap-y-gc-2">
-                    <span class="min-w-0 break-words" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
-                    <span class="shrink-0 font-semibold">#{{ row.pullRequest.number }}</span>
-                    <span :class="accounts.length > 1 ? 'min-w-0 break-words' : 'sr-only'" :title="copy.account(accountLabel(row.connectionId))">{{ copy.account(accountLabel(row.connectionId)) }}</span>
-                    <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
-                  </span>
-                  <span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
-                    <GcStatusPill v-if="row.isDraft" tone="neutral" :label="copy.draft" />
-                    <GcStatusPill v-if="row.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]" />
-                  </span>
-                </span>
-                <GcIcon name="chevronRight" size="branch" class="shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
+            <li v-for="row in group.page.items.slice(0, DASHBOARD_CARD_ROW_LIMIT)" :key="JSON.stringify([row.connectionId, row.repositoryRemoteId, row.pullRequest.number])" class="dashboard-pr-item">
+              <GcListRow density="compact" text-wrap="wrap" data-ui="dashboard-pr.row" class="rounded-gc-6" :full-title="row.pullRequest.title" @click="inbox.openRow(row)">
+                <template #title><span class="text-gc-13 font-semibold">{{ row.pullRequest.title }}</span></template>
+                <template #subtitle><span class="dashboard-pr-meta flex min-w-0 flex-wrap items-center gap-x-gc-8 gap-y-gc-2">
+                  <span class="min-w-0 break-words" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
+                  <span class="shrink-0 font-semibold">#{{ row.pullRequest.number }}</span>
+                  <span :class="accounts.length > 1 ? 'min-w-0 break-words' : 'sr-only'" :title="copy.account(accountLabel(row.connectionId))">{{ copy.account(accountLabel(row.connectionId)) }}</span>
+                  <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
+                </span><span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
+                  <GcStatusPill v-if="row.isDraft" tone="neutral" :label="copy.draft" />
+                  <GcStatusPill v-if="row.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]" />
+                </span></template>
+                <template #meta><GcIcon name="chevronRight" size="branch" class="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" /></template>
               </GcListRow>
             </li>
           </ul>
@@ -146,7 +144,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
     <div class="dashboard-pr-footer px-gc-16 py-gc-12">
       <GcButton size="textStrong" variant="accent" type="button" @click="openReviews">{{ copy.viewAll }}</GcButton>
     </div>
-  </GcSurface>
+  </GcDashboardCard>
 </template>
 
 <style scoped>
@@ -154,30 +152,9 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
   --gc-island-border: var(--gc-bd2);
   --dashboard-pr-motion: 140ms;
   --dashboard-pr-spin-duration: 900ms;
-  --dashboard-pr-scroll-cue-size: var(--gc-size-8);
-  --dashboard-pr-notice-share: 25%;
-  --dashboard-pr-fallback-min-height: 24rem;
-  --dashboard-pr-fallback-height: 80dvh;
-  --dashboard-pr-fallback-max-height: 40rem;
-  display: flex; flex: 1; flex-direction: column; min-height: var(--dashboard-pr-fallback-min-height); overflow: hidden;
 }
-.dashboard-pr-toolbar, .dashboard-pr-heading, .dashboard-pr-footer, .dashboard-pr-filter { flex-shrink: 0; }
-.dashboard-pr-notices { flex-shrink: 0; max-height: var(--dashboard-pr-notice-share); overflow: auto; }
-.dashboard-pr-groups { display: grid; flex: 1; grid-template-rows: repeat(2, minmax(0, 1fr)); min-height: 0; }
-.dashboard-pr-groups-filtered { grid-template-rows: minmax(0, 1fr); }
 .dashboard-pr-group, .dashboard-pr-footer { border-top: var(--gc-size-1) solid var(--gc-bd2); }
-.dashboard-pr-group { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.dashboard-pr-list {
-  flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding-bottom: var(--gc-size-16);
-  background:
-    linear-gradient(var(--gc-panel), transparent) center top / 100% var(--gc-size-24) local,
-    linear-gradient(transparent, var(--gc-panel)) center bottom / 100% var(--gc-size-24) local,
-    radial-gradient(farthest-side at center top, var(--gc-bd2), transparent) center top / 100% var(--dashboard-pr-scroll-cue-size) scroll,
-    radial-gradient(farthest-side at center bottom, var(--gc-bd2), transparent) center bottom / 100% var(--dashboard-pr-scroll-cue-size) scroll;
-  background-repeat: no-repeat;
-}
 .dashboard-pr-item + .dashboard-pr-item { border-top: var(--gc-size-1) solid var(--gc-bd2); }
-.dashboard-pr-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .dashboard-pr-refresh { transition: background-color var(--dashboard-pr-motion), color var(--dashboard-pr-motion); }
 .dashboard-pr-refresh:hover:not(:disabled), .dashboard-pr-refresh:focus-visible { background: var(--gc-elev); color: var(--gc-tx); }
 .dashboard-pr-refresh-label { display: grid; }
@@ -188,12 +165,5 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
 @media (prefers-reduced-motion: reduce) {
   .dashboard-pr-refresh { transition: none; }
   .dashboard-pr-spinner-active { animation: none; }
-}
-@media (width < 1024px), (height < 720px) {
-  .dashboard-pr-card {
-    flex: none;
-    width: 100%;
-    height: clamp(var(--dashboard-pr-fallback-min-height), var(--dashboard-pr-fallback-height), var(--dashboard-pr-fallback-max-height));
-  }
 }
 </style>

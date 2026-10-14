@@ -66,6 +66,23 @@ describe('GcListRow', () => {
     expect(wrapper.get('[data-action]').text()).toBe('Open')
   })
 
+  it('wraps the full title and subtitle when requested', () => {
+    const wrapper = mount(GcListRow, { props: { textWrap: 'wrap' }, slots: {
+      title: 'A long pull request title that needs several lines',
+      subtitle: 'A long repository path and account label that need several lines',
+    } })
+    const text = wrapper.get('.flex-col')
+    expect(text.element.children.length).toBeGreaterThan(0)
+    expect(text.element.children).toHaveLength(2)
+    for (const child of text.element.children) {
+      expect(child.classList.contains('whitespace-normal')).toBe(true)
+      expect(child.classList.contains('break-words')).toBe(true)
+      expect(child.classList.contains('overflow-hidden')).toBe(false)
+      expect(child.classList.contains('truncate')).toBe(false)
+    }
+    expect(wrapper.text()).toContain('several lines')
+  })
+
   it('shares selection semantics and density classes', async () => {
     const wrapper = mount(GcListRow, { props: { fullTitle: 'First', selected: true, density: 'compact' }, attrs: { role: 'option' }, slots: { title: 'First' } })
     expect(wrapper.attributes('aria-selected')).toBe('true')

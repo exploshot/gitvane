@@ -17,7 +17,7 @@ use crate::structural_match::{StructuralMatchOutcome, match_structural_triplet};
 use crate::structural_merge::{StructuralMergeOutcome, merge_structural_triplet};
 use crate::structural_parse::{
     MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_NODES, StructuralDeclineReason,
-    StructuralParseOutcome, parse_structural_triplet,
+    StructuralParseOutcome, language_for_path, parse_structural_triplet,
 };
 use crate::structural_print::{PrintOutcome, print_merge_plan};
 
@@ -94,6 +94,9 @@ struct Request {
 }
 
 pub fn resolve_structurally(blobs: &StructuralBlobs<'_>) -> Result<StructuralResolution> {
+    if language_for_path(blobs.path).is_none() {
+        return Ok(declined(StructuralAttemptDecline::Unsupported));
+    }
     let program = helper_path()?;
     resolve_with_program(blobs, &program, HELPER_TIMEOUT)
 }

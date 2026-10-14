@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -107,24 +107,26 @@ describe('native feedback form', () => {
   })
 
   it('reveals a required email field when anonymous is turned off, and blocks submission until it is valid', async () => {
-    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body })
     await wrapper.get('[data-ui="feedback.open"]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-ui="feedback.anonymous"]').setValue(false)
-    const emailInput = wrapper.get<HTMLInputElement>('[data-ui="feedback.email"]')
+    const dialog = new DOMWrapper(document.body.querySelector('[role="dialog"]'))
+    expect(dialog.exists()).toBe(true)
+    await dialog.get('[data-ui="feedback.anonymous"]').setValue(false)
+    const emailInput = dialog.get<HTMLInputElement>('[data-ui="feedback.email"]')
     expect(emailInput.element.required).toBe(true)
-    await wrapper.get('[data-ui="feedback.summary"]').setValue('The selected row moved')
-    await wrapper.get('textarea').setValue('Steps entered by the user.')
-    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await dialog.get('[data-ui="feedback.summary"]').setValue('The selected row moved')
+    await dialog.get('textarea').setValue('Steps entered by the user.')
+    expect(dialog.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     await emailInput.setValue('not-an-email')
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(dialog.find('[role="alert"]').exists()).toBe(false)
     expect(useMessagesStore().items.length).toBeGreaterThan(0)
     expect(useMessagesStore().items.filter(item => item.text.includes('valid email'))).toHaveLength(1)
-    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    expect(dialog.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(submitFeedback).not.toHaveBeenCalled()
     await emailInput.setValue('qa@example.test')
     submitFeedback.mockResolvedValue({ status: 'ok', data: { issueId: 'QA-2' } })
-    await wrapper.get('form').trigger('submit')
+    await dialog.get('form').trigger('submit')
     await flushPromises()
     expect(submitFeedback).toHaveBeenCalledWith({
       reporter: { kind: 'named', email: 'qa@example.test' },

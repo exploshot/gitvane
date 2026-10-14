@@ -13,8 +13,6 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
-import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
-import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
@@ -1378,7 +1376,6 @@ describe('GcRepositoryView', () => {
     expect(store.commitDiffFileSummaries.length).toBeGreaterThan(0)
     const owner = wrapper.get<HTMLElement>('.repo-inspector .inspector-content').element
     const fileInspection = wrapper.getComponent(GcFileInspection)
-    expect(fileInspection.props('scrollContainer')).toBe(owner)
     commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{ sha: childCommit.sha,
       parentSha: childCommit.parents[0], path: historyPath, summary: childCommit.summary, timestamp: 0 }] })
     commands.getDiffFile.mockResolvedValue({ status: 'ok', data: historyFile })
@@ -1386,20 +1383,19 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     await fileInspection.get(`[title="${FILE_INSPECTION_COPY.openDiff}"]`).trigger('click')
     await flushPromises()
-    const preview = fileInspection.getComponent(GcCommitDiffPreview)
-    expect(preview.props('file').hunks.length).toBeGreaterThan(0)
-    expect(preview.props('repoPath')).toBe('/repo')
-    expect(preview.getComponent(GcDependencyDiffInsights).exists()).toBe(true)
+    await vi.waitFor(() => {
+      expect(fileInspection.find('[data-dependency-history]').exists()).toBe(true)
+      expect(fileInspection.findAll('.diff-viewport')).toHaveLength(1)
+      expect(fileInspection.findAll('[data-diff-hunk]').length).toBeGreaterThan(0)
+    })
     expect(commands.analyzeDependencies).toHaveBeenCalledWith(
       { repoPath: '/repo', review: null },
       expect.objectContaining({ headRevision: childCommit.sha, baseRevision: childCommit.parents[0] }),
     )
     const viewports = fileInspection.findAll('.diff-viewport')
-    expect(viewports.length).toBeGreaterThan(0)
     expect(viewports).toHaveLength(1)
     const viewport = viewports[0]!
     expect(owner.contains(viewport.element)).toBe(true)
-    expect(preview.props('scrollContainer')).toBe(owner)
     expect(viewport.classes()).toContain('external')
     expect(viewport.classes()).not.toContain('bounded')
     const universalRules = tokensCss.match(/\*\s*\{[^}]*\}/g) ?? []

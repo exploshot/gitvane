@@ -98,8 +98,7 @@ describe('GcRemoteConsentModal', () => {
     expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
   })
   it('reports an absent resource bundle status and requires a fresh preview', async () => {
-    const incomplete = { ...REQUEST }
-    delete incomplete.resourceBundleStatus
+    const incomplete = Object.fromEntries(Object.entries(REQUEST).filter(([key]) => key !== 'resourceBundleStatus'))
     commands.prepareRemoteDeploymentConsent.mockResolvedValueOnce({ status: 'ok', data: incomplete })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await flushPromises()

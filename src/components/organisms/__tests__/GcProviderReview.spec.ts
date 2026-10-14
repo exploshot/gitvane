@@ -314,13 +314,14 @@ describe('GcProviderReview CI log', () => {
     let finish!: (value: { status: 'error'; error: { code: string; message: string } }) => void
     commands.getProviderJobLog.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const detail: ProviderReviewDetail = { ...baseDetail, checks: { items: [{
-      id: 'check-1', name: 'Build', status: 'completed', conclusion: 'failure',
+      id: 'check-1', name: 'Build', workflow: 'CI', jobId: '901', status: 'completed', conclusion: 'failure',
       headOid: baseDetail.request.headOid, webUrl: null,
     }], nextCursor: null, diagnostics: [] } }
     const wrapper = mount(GcProviderReview, { props: {
       id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
       submitting: false, receipt: null, section: 'checks',
     } })
+    expect(wrapper.findAll('[data-ui="provider-check.row"]')).toHaveLength(1)
     await wrapper.get('[data-ui="provider-check.open-log"]').trigger('click')
     wrapper.unmount()
     finish({ status: 'error', error: { code: 'provider', message: 'log unavailable' } })

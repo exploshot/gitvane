@@ -72,6 +72,8 @@ export const useLocalCloneStore = defineStore('localClone', {
           })
         })
         this.backgroundTaskIds[jobId] = taskId
+        const insertedTaskId = this.backgroundTaskIds[jobId]
+        if (insertedTaskId === undefined) throw new Error(LOCAL_CLONE_COPY.taskInsertMissing)
         const buffered = this.pendingEvents[jobId]
         if (buffered !== undefined) {
           delete this.pendingEvents[jobId]
@@ -79,7 +81,7 @@ export const useLocalCloneStore = defineStore('localClone', {
             if (TERMINAL_STATUSES.includes(insertedJob.status)) break
             applyCloneUpdate(insertedJob, bufferedEvent.update)
           }
-          updateCloneBackgroundTask(taskId, insertedJob, LOCAL_CLONE_FAILURE_COPY)
+          updateCloneBackgroundTask(insertedTaskId, insertedJob, LOCAL_CLONE_FAILURE_COPY)
           if (TERMINAL_STATUSES.includes(insertedJob.status)) delete this.backgroundTaskIds[jobId]
           if (TERMINAL_STATUSES.includes(insertedJob.status)) {
             if (insertedJob.status === 'succeeded') useRecentRepositories().recordRepository(insertedJob.destination)

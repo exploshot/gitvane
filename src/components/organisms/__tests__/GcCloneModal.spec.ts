@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcCloneModal from '@/components/organisms/GcCloneModal.vue'
 import GcBackgroundTasks from '@/components/organisms/GcBackgroundTasks.vue'
 import { CLONE_MODAL_COPY } from '@/constants/clone'
-import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY } from '@/constants/localClone'
+import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -54,6 +54,13 @@ async function cancelBackgroundClone(pinia: ReturnType<typeof createPinia>) {
   expect(task).toBeDefined()
   if (task !== undefined) tasks.cancel(task.id)
   await flushPromises()
+}
+
+async function clickBackgroundCloneOpen(): Promise<void> {
+  await flushPromises()
+  const button = document.body.querySelector<HTMLButtonElement>('[data-ui="background-tasks.open-clone"]')
+  expect(button).not.toBeNull()
+  button?.click()
 }
 
 async function openAndFillRemote(wrapper: ReturnType<typeof mountModal>['wrapper']) {
@@ -200,7 +207,7 @@ describe('GcCloneModal', () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
     const { wrapper, pinia } = mountModal()
     openPath.mockResolvedValueOnce({ status: 'opened' })
-    const background = mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [pinia] } })
+    const background = mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
@@ -217,8 +224,12 @@ describe('GcCloneModal', () => {
     expect(wrapper.find('[data-ui="clone-progress"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
+    const completedTask = useBackgroundTasksStore(pinia).tasks[0]
+    expect(completedTask?.identityKey).toBe(`${LOCAL_CLONE_TASK_SCOPE}:${JOB}`)
+    expect(completedTask?.outcome).toBe('finished')
+    expect(completedTask?.completedDestination).toBe(COMPLETED_DESTINATION)
     await background.get('[data-ui="background-tasks.trigger"]').trigger('click')
-    await background.get('[data-ui="background-tasks.open-clone"]').trigger('click')
+    await clickBackgroundCloneOpen()
     await flushPromises()
     expect(useBackgroundTasksStore(pinia).tasks[0]?.completedDestination).toBe(COMPLETED_DESTINATION)
     expect(openPath).toHaveBeenCalledTimes(1)
@@ -240,7 +251,7 @@ describe('GcCloneModal', () => {
       jobId: JOB, update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DESTINATION } },
     })
     await flushPromises()
-    return mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [open.pinia] } })
+    return mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [open.pinia], stubs: { teleport: true } } })
   }
 
   it('opens a cloned repository from Background jobs while the modal returns to its form', async () => {
@@ -248,7 +259,7 @@ describe('GcCloneModal', () => {
     openPath.mockResolvedValueOnce({ status: 'pending' })
     const background = await finishLocalClone(open)
     await background.get('[data-ui="background-tasks.trigger"]').trigger('click')
-    await background.get('[data-ui="background-tasks.open-clone"]').trigger('click')
+    await clickBackgroundCloneOpen()
     await flushPromises()
     expect(openPath).toHaveBeenCalledTimes(1)
     expect(open.wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
@@ -260,7 +271,7 @@ describe('GcCloneModal', () => {
     openPath.mockResolvedValueOnce({ status: 'unavailable', error: { code: 'validation', message: 'gone' } })
     const background = await finishLocalClone(open)
     await background.get('[data-ui="background-tasks.trigger"]').trigger('click')
-    await background.get('[data-ui="background-tasks.open-clone"]').trigger('click')
+    await clickBackgroundCloneOpen()
     await flushPromises()
     expect(open.wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
     expect(useMessagesStore(open.pinia).items.at(-1)?.text).toBe('gone')
@@ -280,7 +291,7 @@ describe('GcCloneModal', () => {
   it('keeps a reopened modal open when an earlier clone open completes', async () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
     const { wrapper, pinia } = mountModal()
-    const background = mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [pinia] } })
+    const background = mount(GcBackgroundTasks, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
     let completeOpen: (() => void) | undefined
     openPath.mockImplementationOnce(() => new Promise<OpenRepositoryPathResult>((resolve) => { completeOpen = () => resolve({ status: 'opened' }) }))
     const instance = wrapper.vm as unknown as { show: () => void, close: () => void }
@@ -295,8 +306,12 @@ describe('GcCloneModal', () => {
       jobId: JOB, update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DESTINATION } },
     })
     await flushPromises()
+    const completedTask = useBackgroundTasksStore(pinia).tasks[0]
+    expect(completedTask?.identityKey).toBe(`${LOCAL_CLONE_TASK_SCOPE}:${JOB}`)
+    expect(completedTask?.outcome).toBe('finished')
+    expect(completedTask?.completedDestination).toBe(DESTINATION)
     await background.get('[data-ui="background-tasks.trigger"]').trigger('click')
-    await background.get('[data-ui="background-tasks.open-clone"]').trigger('click')
+    await clickBackgroundCloneOpen()
     instance.close()
     instance.show()
     await wrapper.vm.$nextTick()

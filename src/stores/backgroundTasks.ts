@@ -417,7 +417,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     try {
       const value = await run()
       const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
-      if (outcome.kind === 'settled' && start.job !== undefined) submitted(id, start.job)
+      if (outcome.kind === 'settled' && start.job !== undefined) useBackgroundTasksStore().submitted(id, start.job)
       if (outcome.kind === 'settled') settle(id)
       else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null, tracking.publishMessage !== false, outcome.code)
       else abandon(id)

@@ -163,6 +163,7 @@ describe('background tasks store', () => {
     await tracked
     expect(submitted).toHaveBeenCalledWith(expect.any(Number), job)
     expect(getJobProgress).not.toHaveBeenCalled()
+    expect(tasks.tasks).toHaveLength(0)
   })
 
   it('surfaces an error result and stops polling the failed job', async () => {

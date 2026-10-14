@@ -32,6 +32,7 @@ export const HISTORY_PURGE_COPY = {
   continue: 'Continue',
   run: 'Remove from history',
   working: 'Working…',
+  runningInBackground: 'This purge is running in Background jobs.',
   processing: (completed: number, total: number | null) => total === null
     ? `Commits processed: ${completed}` : `Commits processed: ${completed} / ${total}`,
   cancelling: 'Cancellation requested. The purge will stop before references change if it is still safe to cancel.',
@@ -79,5 +80,13 @@ export const HISTORY_SIZE_DELETE_CODE = 127
 export const HISTORY_SIZE_UNAVAILABLE_REASONS = ['repository', 'head', 'path', 'scanLimit', 'changed', 'remoteSession'] as const
 export type HistoryPurgeStep = typeof HISTORY_PURGE_STEPS[number]
 export const HISTORY_PURGE_JOB_PREFIX = 'history-purge:'
+export const HISTORY_PURGE_MESSAGE_KIND = {
+  preview: 'preview',
+  purge: 'purge',
+  refresh: 'refresh',
+  undo: 'undo',
+  finalize: 'finalize',
+  list: 'list',
+} as const
 export const HISTORY_SIZE_JOB_PREFIX = 'history-size:'
 export const HISTORY_PURGE_POLL_INTERVAL_MS = 250

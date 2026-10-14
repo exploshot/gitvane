@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "899f29b7692cc32b1f88dea7dcd34c755db400ca",
-  "commandCount": 407,
+  "commandCount": 411,
   "commands": [
     "get_guest_layer_status",
     "fetch_guest_layer",
@@ -60,6 +60,10 @@
     "read_agent_artifact_chunk",
     "get_model_provider_snapshot",
     "get_agent_settings_status",
+    "get_user_layer_status",
+    "build_user_layer",
+    "activate_user_layer",
+    "remove_user_layer",
     "begin_model_provider_login",
     "poll_model_provider_login",
     "cancel_model_provider_login",

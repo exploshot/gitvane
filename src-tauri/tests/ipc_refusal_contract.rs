@@ -68,6 +68,19 @@ fn uninstalled_guest_layer_has_unavailable_error_class_and_ipc_refusal() {
 }
 
 #[test]
+fn incompatible_user_layer_has_distinct_conflict_code_and_ipc_refusal() {
+    let error = Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::UserLayerBaseIncompatible,
+    };
+    assert_eq!(error.code(), "microvm_user_layer_base_incompatible");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Conflict);
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmUserLayerBaseIncompatible);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_user_layer_base_incompatible");
+}
+
+#[test]
 fn in_use_guest_layer_has_busy_error_class_and_ipc_refusal() {
     let error = Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,

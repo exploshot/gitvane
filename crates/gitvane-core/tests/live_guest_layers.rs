@@ -118,6 +118,7 @@ async fn large_layer_status_verification_keeps_concurrent_daemon_request_respons
                 name: OPTIONAL_LAYER.to_owned(),
                 sha256: format!("{:x}", hasher.finalize()),
                 bytes: LARGE_VERIFICATION_BYTES,
+                nixpkgs_revision: None,
             },
             &source,
         )

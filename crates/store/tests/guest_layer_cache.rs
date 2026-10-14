@@ -19,6 +19,40 @@ const CONCURRENT_REMOVAL_TESTS: [&str; 2] = [
     "remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object",
 ];
 
+#[test]
+fn user_layer_removal_respects_run_lease_and_guest_remove_all_preserves_user_layers() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("user-source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let digest = format!("{:x}", Sha256::digest(LAYER_BYTES));
+    cache
+        .install_and_activate_user(
+            "tools",
+            InstalledGuestLayer {
+                name: "user:tools".to_owned(),
+                sha256: digest.clone(),
+                bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
+            },
+            &source,
+        )
+        .expect("install user");
+    let lease = cache.lease_object(&digest).expect("run lease");
+    assert!(matches!(
+        cache.remove_user("tools"),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerInUse, .. })
+    ));
+    assert_eq!(cache.remove_all().expect("remove guest layers"), 0);
+    assert_eq!(cache.installed_user().expect("installed user").len(), 1);
+    assert_eq!(cache.active_user_name().expect("active user").as_deref(), Some("tools"));
+    drop(lease);
+    cache.remove_user("tools").expect("remove after run");
+    assert!(cache.installed_user().expect("remaining user").is_empty());
+    assert!(cache.active_user_name().expect("selection").is_none());
+    assert!(!cache.object_exists(&digest).expect("removed object"));
+}
+
 fn assert_concurrent_removal_test_population(matching: &[String]) {
     assert!(matching.len() >= MINIMUM_CONCURRENT_TEST_POPULATION);
     assert_eq!(matching.len(), CONCURRENT_REMOVAL_TESTS.len());
@@ -81,7 +115,12 @@ fn remove_updates_the_index_and_prune_frees_only_unreferenced_objects() {
     ] {
         cache
             .install(
-                InstalledGuestLayer { name: name.to_owned(), sha256: digest.to_owned(), bytes },
+                InstalledGuestLayer {
+                    name: name.to_owned(),
+                    sha256: digest.to_owned(),
+                    bytes,
+                    nixpkgs_revision: None,
+                },
                 source,
             )
             .expect("install");
@@ -114,6 +153,7 @@ fn busy_object_lease_refuses_without_waiting() {
                 name: "codex".to_owned(),
                 sha256: digest.clone(),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -141,6 +181,7 @@ fn remove_one_refuses_leased_layer_before_changing_index() {
                 name: "codex".to_owned(),
                 sha256: digest.clone(),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -177,6 +218,7 @@ fn remove_all_frees_unleased_layers_and_refuses_leased_layers() {
                 name: "codex".to_owned(),
                 sha256: leased_digest.clone(),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -199,6 +241,7 @@ fn remove_all_frees_unleased_layers_and_refuses_leased_layers() {
                 name: "claude-code".to_owned(),
                 sha256: unleased_digest,
                 bytes: unleased_bytes.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -250,6 +293,7 @@ fn remove_all_waits_for_active_fetch_and_frees_installed_object() {
                 name: "codex".to_owned(),
                 sha256: digest.clone(),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -277,6 +321,7 @@ fn remove_all_waits_for_active_fetch_and_frees_installed_object() {
                 name: "claude-code".to_owned(),
                 sha256: format!("{:x}", Sha256::digest(second_bytes)),
                 bytes: second_bytes.len() as u64,
+                nixpkgs_revision: None,
             },
             &second_source,
         )
@@ -323,6 +368,7 @@ fn remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object() {
                 name: "codex".to_owned(),
                 sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )

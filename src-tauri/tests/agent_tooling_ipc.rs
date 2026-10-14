@@ -28,6 +28,7 @@ fn production_agent_mcp_host_uses_shared_tooling_and_run_lifetime() {
     let entry = include_str!("../src/main.rs");
     let host = include_str!("../src/agent_tooling_commands.rs");
     let shared = include_str!("../../crates/gitvane-core/src/agent_tooling.rs");
+    let run_host = include_str!("../../crates/agent-mcp/src/run_host.rs");
     let runs = include_str!("../../crates/workspace-runtime/src/agent_runs.rs");
     assert!(
         entry.contains("let mcp_host = Arc::new(ngg::agent_tooling_commands::initialize_mcp_host(")
@@ -35,8 +36,9 @@ fn production_agent_mcp_host_uses_shared_tooling_and_run_lifetime() {
     assert!(entry.contains("manage_once(app, run_services, AGENT_RUN_SERVICES_ALREADY_MANAGED)?"));
     assert!(entry.contains("app.manage(tooling_service)"));
     assert!(host.contains("SharedMcpHost::new("));
-    assert!(shared.contains("tooling: service.tooling()"));
-    assert!(shared.contains("server.serve(channel, grant).await"));
+    assert!(host.contains("service.tooling()"));
+    assert!(shared.contains("pub use agent_mcp::run_host::SharedMcpHost"));
+    assert!(run_host.contains("server.serve(channel, grant).await"));
     assert!(runs.contains("mcp_handle.open_host_mcp_channel(fence)"));
     assert!(runs.contains("host.serve(channel, mcp_grant, effective)"));
     assert!(runs.contains("mcp_handle.terminal_waiter()"));
@@ -44,13 +46,16 @@ fn production_agent_mcp_host_uses_shared_tooling_and_run_lifetime() {
 
 #[test]
 fn desktop_mcp_host_binds_the_run_bus_and_cli_host_keeps_optional_bus() {
-    let desktop = include_str!("../../crates/gitvane-core/src/agent_tooling.rs");
-    let cli = include_str!("../../crates/gitvane-core/src/agent_mcp_host.rs");
-    assert!(desktop.contains("self.bus.bind_run(grant.run_id(), grant.fence()).await?"));
-    assert!(desktop.contains("GrantedToolExecutor::with_bus("));
-    assert!(cli.contains("match &self.bus"));
-    assert!(cli.contains("GrantedToolExecutor::with_bus("));
-    assert!(cli.contains("None => GrantedToolExecutor::new(broker)"));
+    let run_host = include_str!("../../crates/agent-mcp/src/run_host.rs");
+    let desktop = include_str!("../src/agent_tooling_commands.rs");
+    let conflict = include_str!("../../crates/cli/src/commands/agent_conflict.rs");
+    let review = include_str!("../../crates/cli/src/commands/review_local.rs");
+    assert!(run_host.contains("bus.bind_run(grant.run_id(), grant.fence()).await?"));
+    assert!(run_host.contains("GrantedToolExecutor::with_bus("));
+    assert!(run_host.contains("None => GrantedToolExecutor::new(broker)"));
+    assert!(desktop.contains("Some(bus)"));
+    assert!(conflict.contains("Some(bus.clone())"));
+    assert!(review.contains("None,"));
 }
 
 #[cfg(feature = "mcp-bridge")]

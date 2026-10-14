@@ -21,7 +21,7 @@ pub struct SharedMcpHost {
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
     store: Arc<store::SqlStore>,
-    bus: BusService,
+    bus: Option<BusService>,
 }
 
 impl SharedMcpHost {
@@ -30,7 +30,7 @@ impl SharedMcpHost {
         scope: Arc<RepositoryScope>,
         scheduler: GitScheduler,
         store: Arc<store::SqlStore>,
-        bus: BusService,
+        bus: Option<BusService>,
     ) -> Self {
         Self { tooling, scope, scheduler: Arc::new(scheduler), store, bus }
     }
@@ -62,10 +62,16 @@ impl RunMcpHost for SharedMcpHost {
                 Arc::clone(&self.scheduler),
             );
             let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
-            let binding = self.bus.bind_run(grant.run_id(), grant.fence()).await?;
+            let executor = match &self.bus {
+                Some(bus) => {
+                    let binding = bus.bind_run(grant.run_id(), grant.fence()).await?;
+                    GrantedToolExecutor::with_bus(broker, bus.clone(), binding)
+                }
+                None => GrantedToolExecutor::new(broker),
+            };
             let server = GitVaneToolServer::new(
                 RunToolAuthorization::new(Arc::clone(&self.tooling), effective),
-                GrantedToolExecutor::with_bus(broker, self.bus.clone(), binding),
+                executor,
                 Arc::clone(&self.store),
             );
             server.serve(channel, grant).await

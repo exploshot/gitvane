@@ -210,7 +210,7 @@ pub(crate) fn services(
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
     let tooling = AgentToolingService::new(Arc::clone(&scope), Arc::clone(&store), source);
-    let mcp_host = Arc::new(gitvane_core::agent_mcp_host::WorkspaceMcpHost::new(
+    let mcp_host = Arc::new(gitvane_core::agent_tooling::SharedMcpHost::new(
         tooling.tooling(),
         Arc::clone(&scope),
         scheduler.clone(),

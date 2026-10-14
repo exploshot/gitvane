@@ -30,11 +30,11 @@ pub fn initialize_mcp_host(
     bus: BusService,
 ) -> shared_errors::Result<SharedMcpHost> {
     Ok(SharedMcpHost::new(
-        service,
+        service.tooling(),
         dispatch::repository_scope_handle(),
         dispatch::scheduler()?.runtime_clone(),
         store,
-        bus,
+        Some(bus),
     ))
 }
 

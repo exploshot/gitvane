@@ -366,7 +366,7 @@ async fn initialize_agent_runs(
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&store),
-        bus.clone(),
+        Some(bus.clone()),
     ));
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         Arc::clone(&store),

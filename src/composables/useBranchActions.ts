@@ -25,6 +25,7 @@ import {
 } from '@/constants/historyActions'
 import type { DirectResetMode } from '@/constants/historyActions'
 import { useRepositoryStore } from '@/stores/repository'
+import { isLiveTabOwner } from '@/stores/tabScope'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/api/ipcCommands'
 import type {
@@ -141,9 +142,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   }
 
   function ownerTabIsLive(owner: NonNullable<typeof confirmedOwner>): boolean {
-    const tab = repository.resolveTab(owner.tabId)
-    return tab !== null && tab.state.repoPath === owner.path
-      && tab.handles.loadGeneration === owner.loadGeneration
+    return isLiveTabOwner(owner, tabId => repository.resolveTab(tabId))
   }
 
   async function run<T>(

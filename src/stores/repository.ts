@@ -39,6 +39,7 @@ import { READ_LANE, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, 
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
 import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
@@ -779,33 +780,19 @@ export const useRepositoryStore = defineStore('repository', {
           }
         }
       })
-      if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
-      if (this.activeTabId === null) {
-        this.activeTabId = tabId
-        this.activeTabEpoch += 1
-        return true
-      }
-      this.tabStates[tabId] = initialTabState()
-      this.tabHandles[tabId] = initialTabHandles()
-      return true
+      return registerTabSlice(tabId, this.activeTabId, this.tabStates, this.tabHandles,
+        initialTabState, initialTabHandles, id => {
+          this.activeTabId = id
+          this.activeTabEpoch += 1
+        })
     },
     activateTab(tabId: TabId): boolean {
-      if (this.activeTabId === tabId) return true
-      const incomingState = this.tabStates[tabId]
-      const incomingHandles = this.tabHandles[tabId]
-      if (incomingState === undefined || incomingHandles === undefined) return false
-      const previous = this.activeTabId
-      if (previous !== null) {
-        this.tabStates[previous] = snapshotTabState(this)
-        this.tabHandles[previous] = snapshotTabHandles(this)
-      }
-      this.activeTabId = tabId
-      this.activeTabEpoch += 1
-      applyTabState(this, incomingState)
-      applyTabHandles(this, incomingHandles)
-      delete this.tabStates[tabId]
-      delete this.tabHandles[tabId]
-      return true
+      return activateTabSlice(tabId, this.activeTabId, this.tabStates, this.tabHandles,
+        { state: this, handles: this }, snapshotTabState, snapshotTabHandles,
+        applyTabState, applyTabHandles, id => {
+          this.activeTabId = id
+          this.activeTabEpoch += 1
+        })
     },
     discardTab(tabId: TabId): void {
       abandonStatusTask(toRaw(this), tabId)

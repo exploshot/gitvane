@@ -77,6 +77,7 @@ export const REMOTE_CONSENT_COPY = {
   copyDigest: 'Copy the full digest',
   digestCopied: 'Copied',
   digestCopyFailed: 'Could not copy the digest',
+  missingResourceBundleStatus: 'Could not prepare the approval details: the remote resource bundle status is missing. Retry to refresh the approval details.',
   cleanupHeading: 'Staging cleanup',
   approve: 'Approve and connect',
   grantingJob: 'Recording remote approval',

@@ -30,7 +30,7 @@ fn consent_accepts_every_catalog_target_and_rejects_duplicate_target() {
 }
 
 #[test]
-fn consent_status_is_required_on_the_wire() {
+fn consent_status_defaults_when_absent_on_the_wire() {
     let target = RemoteDeploymentTarget::new("fixture.example.test".to_owned(), None, 22).unwrap();
     let artifact = RemoteConsentArtifact {
         target: DaemonArtifactTarget::X86_64UnknownLinuxMusl,
@@ -40,10 +40,12 @@ fn consent_status_is_required_on_the_wire() {
         byte_length: 1,
     };
     let request = RemoteDeploymentConsentRequest::new(target, vec![artifact]).unwrap();
-    let mut wire = serde_json::to_value(request).unwrap();
+    let mut wire = serde_json::to_value(&request).unwrap();
     assert_eq!(wire["resourceBundleStatus"], serde_json::json!("unknown"));
     wire.as_object_mut().unwrap().remove("resourceBundleStatus");
-    assert!(serde_json::from_value::<RemoteDeploymentConsentRequest>(wire).is_err());
+    let restored: RemoteDeploymentConsentRequest = serde_json::from_value(wire).unwrap();
+    assert_eq!(restored, request);
+    assert_eq!(serde_json::to_value(restored).unwrap()["resourceBundleStatus"], "unknown");
 }
 
 #[test]

@@ -11,7 +11,7 @@ import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
@@ -628,10 +628,10 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcIsland)
+    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcSurface)
     expect(cards.length).toBeGreaterThan(0)
     expect(cards).toHaveLength(1)
-    const islands = wrapper.findAllComponents(GcIsland)
+    const islands = wrapper.findAllComponents(GcSurface)
     expect(islands.length).toBeGreaterThan(0)
     for (const surface of ['sp-rail', 'sp-main', 'sp-inspector']) {
       expect(islands.some((island) => island.classes().includes(surface))).toBe(true)
@@ -700,7 +700,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcIsland)
+    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcSurface)
     expect(cards.length).toBeGreaterThan(0)
     expect(cards).toHaveLength(1)
     expect(cards[0]!.classes()).toContain('is-selected')
@@ -874,7 +874,7 @@ describe('GcStackPanel', () => {
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
 
-    expect(wrapper.findAllComponents(GcIsland).some((island) => island.attributes('data-stack-trunk-empty') !== undefined)).toBe(true)
+    expect(wrapper.findAllComponents(GcSurface).some((island) => island.attributes('data-stack-trunk-empty') !== undefined)).toBe(true)
     expect(wrapper.get('.sp-shell').classes()).not.toContain('is-trunk-only')
     expect(wrapper.find('.sp-inspector').exists()).toBe(true)
     expect(wrapper.get('[data-stack-trunk-empty]').text()).toContain(STACK_VIEW_COPY.trunkOnlyHeading)

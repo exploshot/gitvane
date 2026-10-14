@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { useDashboardAttention } from '@/composables/useDashboardAttention'
 import type { DashboardAction } from '@/composables/useDashboardAttention'
@@ -77,7 +77,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
 </script>
 
 <template>
-  <GcIsland class="attention-card" :class="{ 'attention-card-clear': caughtUp }">
+  <GcSurface variant="island" class="attention-card" :class="{ 'attention-card-clear': caughtUp }">
     <div class="attention-heading shrink-0 px-gc-16 py-gc-12">
       <GcSectionHeader variant="panel" :title="WORKSPACE_COPY.attention" />
     </div>
@@ -108,7 +108,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
         <GcButton size="text" variant="accentSoft" type="button" class="ml-gc-4 mt-gc-6" @click="dashboard.showStatusIssues()">{{ DASHBOARD_ATTENTION_COPY.showIncomplete }}</GcButton>
       </div>
     </div>
-  </GcIsland>
+  </GcSurface>
 </template>
 
 <style scoped>

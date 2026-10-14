@@ -7,7 +7,6 @@ import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
@@ -113,7 +112,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
             :agent-runs="agentRuns" :run-list="runList" :matching-runs="matchingRuns"
             :selected-run-id="selectedRunId" :run-title="runTitle" :run-group="runGroup"
             @retry="retryAgentRuns" @select-run="selectRun" @new-task="taskModalOpen = true" />
-          <GcIsland
+          <GcSurface variant="island"
             as="main"
             class="agents-main"
           >
@@ -343,7 +342,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
               :partial="partialHistory"
               :loading-more="historyPanel?.loadingMore === true" :run-unavailable="selectedRunUnavailable"
               @load-more="loadMoreHistory" />
-          </GcIsland>
+          </GcSurface>
         </div>
         <GcAgentMap
           v-if="surface === 'map'"

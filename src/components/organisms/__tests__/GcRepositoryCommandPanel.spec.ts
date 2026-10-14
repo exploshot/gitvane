@@ -38,7 +38,7 @@ describe('repository command panels', () => {
     expect(scopeIds.length).toBeGreaterThan(0)
     expect(scopeIds.every(id => panel.hasAttribute(id))).toBe(true)
     expect(panel.style.position).toBe('fixed')
-    expect(panel.classList.contains('gc-island')).toBe(true)
+    expect(panel.classList.contains('gc-surface--island')).toBe(true)
   })
 
   it('shows the branch delete constraint inline without raising a message', async () => {

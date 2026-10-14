@@ -6,7 +6,7 @@ import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcPrFileTree from '@/components/organisms/GcPrFileTree.vue'
@@ -332,7 +332,7 @@ function downloadPatch(): void {
         :files="files" :files-truncated="filesTruncated" :expected-file-count="expectedFileCount"
         :files-page-error="filesPageError" :stack-scope="stackScope"
         @selected-path="emit('selectedPath', $event)" @clear-stack-scope="emit('clearStackScope')" />
-      <GcIsland
+      <GcSurface variant="island"
         data-ui="pr-diff-pane"
         class="diff-pane"
         :style="{ '--diff-file-header-height': `${REVIEW_DIFF_STICKY_PX.fileHeader}px`, '--diff-hunk-summary-height': `${REVIEW_DIFF_STICKY_PX.hunkSummary}px` }"
@@ -524,7 +524,7 @@ function downloadPatch(): void {
           icon="fileDiff"
           :line="REVIEW_DIFF_COPY.selectFile"
         />
-      </GcIsland>
+      </GcSurface>
     </div>
   </section>
 </template>

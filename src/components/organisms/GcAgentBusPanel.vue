@@ -5,7 +5,7 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -43,7 +43,7 @@ function releaseHeld(entry: BusConversationEntry): void {
 </script>
 
 <template>
-  <GcIsland class="p-gc-14" data-ui="agent-bus.panel">
+  <GcSurface variant="island" class="p-gc-14" data-ui="agent-bus.panel">
     <GcSectionHeader variant="panel" :title="AGENT_BUS_COPY.title" />
     <div v-if="bus.phase === 'unavailable'" data-ui="agent-bus.unavailable" />
     <div v-else-if="bus.phase === 'loading'" />
@@ -100,5 +100,5 @@ function releaseHeld(entry: BusConversationEntry): void {
         </section>
       </div>
     </template>
-  </GcIsland>
+  </GcSurface>
 </template>

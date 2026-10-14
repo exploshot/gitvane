@@ -22,10 +22,11 @@ import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vu
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
+import GcFilePath from '@/components/molecules/GcFilePath.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'
@@ -364,6 +365,7 @@ describe('GcRepositoryView', () => {
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
     await flushPromises()
     const grant = wrapper.get('[data-ui="repo.session-grant"]').text()
+    expect(wrapper.getComponent(GcFilePath).props('path')).toBe('/ungranted')
     expect(grant).not.toContain(REPOSITORY_COPY.unavailableHeading)
     expect(grant).toContain(REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session)
     expect(grant).not.toContain('not open in this session')
@@ -514,6 +516,7 @@ describe('GcRepositoryView', () => {
     await nextTick()
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).not.toContain(REPOSITORY_COPY.unavailableHeading)
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain('/missing')
+    expect(wrapper.getComponent(GcFilePath).props('path')).toBe('/missing')
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository_path_unavailable)
     expect(useToastStore(pinia).items).toHaveLength(1)
     expect(useToastStore(pinia).items[0]?.kind).toBe('error')
@@ -1515,7 +1518,7 @@ describe('GcRepositoryView', () => {
   it('labels the toolbar and wraps the explorer/graph/inspector panes in islands on the graph surface', () => {
     const { wrapper } = mountView()
     expect(wrapper.getComponent(GcToolbar).attributes('role')).toBe('toolbar')
-    const islands = wrapper.findAllComponents(GcIsland)
+    const islands = wrapper.findAllComponents(GcSurface)
     expect(islands).toHaveLength(4)
     const paneHooks = ['explorer-column', 'repo-center', 'repo-inspector']
     const panes = islands.filter(island => island.classes().some(className => paneHooks.includes(className)))

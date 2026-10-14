@@ -12,9 +12,10 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcFilePath from '@/components/molecules/GcFilePath.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
-import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
 import GcRebaseModeBar from '@/components/organisms/GcRebaseModeBar.vue'
@@ -102,12 +103,12 @@ const stashTabs = computed(() => [
 <template>
   <template v-if="repository.ipcContractState === 'bindings-out-of-date'"></template>
   <div v-else-if="sessionGrantRequired && !repositoryUnavailable" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
-    <p class="break-all" data-ui="repo.unavailable-path">{{ repoPath }}</p>
+    <GcFilePath v-if="repoPath !== null" :path="repoPath" class="break-all" data-ui="repo.unavailable-path" />
     <GcEmptyState icon="warning" :line="REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session" />
     <GcButton data-ui="repo.grant-action" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</GcButton>
   </div>
   <div v-else-if="repositoryUnavailable" data-ui="repo.unavailable" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
-    <p class="break-all" data-ui="repo.unavailable-path">{{ repoPath }}</p>
+    <GcFilePath v-if="repoPath !== null" :path="repoPath" class="break-all" data-ui="repo.unavailable-path" />
     <GcEmptyState icon="warning" :line="recentUnavailableReason ?? REPOSITORY_UNAVAILABLE_COPY[repositoryFailure?.code ?? ''] ?? REPOSITORY_COPY.unavailableDetail" />
     <GcRemoteConnectionBanner :repo-path="repoPath" :unavailable-reason="repositoryFailure?.code ?? null" />
     <div class="flex gap-gc-8">
@@ -166,7 +167,7 @@ const stashTabs = computed(() => [
     />
     <div v-show="!settingsOpen" class="repo-body">
       <div v-if="surface === 'graph'" ref="columnsElement" class="repo-columns">
-        <GcIsland v-show="!expandedDiff" class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
+        <GcSurface variant="island" v-show="!expandedDiff" class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
           <GcWorkspaceSidebar ref="workspaceSidebar" v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
             :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
             :submodule-issues="submoduleIssues"
@@ -183,9 +184,9 @@ const stashTabs = computed(() => [
             @select-ref="selectRef" @create-branch="createBranchAt" @checkout-branch="checkoutBranch" @create-worktree="createWorktreeFromBranch" @manage-worktrees="managingWorktrees = !managingWorktrees">
             <template v-if="managingWorktrees" #worktrees><GcWorktreeManager :initial-branch="worktreeInitialBranch" /></template>
           </GcWorkspaceSidebar>
-        </GcIsland>
+        </GcSurface>
         <GcResizeHandle v-if="!leftCollapsed && !expandedDiff" v-model="leftWidth" :min="REPO_LAYOUT.minExplorer" :max="REPO_LAYOUT.maxExplorer" :label="copy.resizeExplorer" />
-        <GcIsland as="section" class="repo-center" :aria-label="copy.history">
+        <GcSurface variant="island" as="section" class="repo-center" :aria-label="copy.history">
           <GcToolbar class="repo-viewbar" :label="copy.history" density="compact" bordered>
             <template #start>
             <GcTabs :tabs="inspectorTabs" :model-value="tab" :label="copy.history" size="compact"
@@ -217,9 +218,9 @@ const stashTabs = computed(() => [
               </template>
             </GcRepositoryDiffPanel>
           </div>
-        </GcIsland>
+        </GcSurface>
         <GcResizeHandle v-if="!rightCollapsed && !expandedDiff" v-model="rightWidth" :direction="-1" :min="REPO_LAYOUT.minInspector" :max="REPO_LAYOUT.maxInspector" :label="copy.resizeInspector" />
-        <GcIsland v-show="!expandedDiff" as="aside" class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
+        <GcSurface variant="island" v-show="!expandedDiff" as="aside" class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
           <header><GcButton size="iconSmall" variant="repository" data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed"><GcIcon :name="rightCollapsed ? 'chevronsLeft' : 'chevronsRight'" aria-hidden="true" /></GcButton><GcSectionHeader v-if="!rightCollapsed" variant="panel" :title="inspectorHeading" /></header>
           <div v-if="submodulePath !== null" v-show="!rightCollapsed" class="inspector-content" :aria-busy="submoduleInspectState === 'loading'">
             <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
@@ -258,7 +259,7 @@ const stashTabs = computed(() => [
           <div v-if="!rightCollapsed && inspectionPath === null && selectedSha === null && repoPath !== null" class="inspector-composer">
             <GcCommitComposer ref="commitComposer" @committed="repository.loadDiff(true)" />
           </div>
-        </GcIsland>
+        </GcSurface>
       </div>
       <div v-else-if="surface === 'rebase'" class="flex min-h-0 flex-1">
         <div class="min-w-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcRebasePanel /></div>

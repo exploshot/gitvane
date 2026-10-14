@@ -155,7 +155,7 @@ describe('GcPullRequestInbox', () => {
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-ui="pr-inbox.filter"]').isVisible()).toBe(true)
-    expect(wrapper.get('[data-ui="pr-inbox.filter"]').classes()).toContain('gc-island')
+    expect(wrapper.get('[data-ui="pr-inbox.filter"]').classes()).toContain('gc-surface--island')
     expect(wrapper.get('[data-ui="pr-inbox.filter-title"]').classes()).toContain('gc-text-input-surface')
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick()

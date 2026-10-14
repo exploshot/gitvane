@@ -21,7 +21,7 @@ use crate::transport::{
     diagnostics::ConnectionFailure,
     pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
 };
-use crate::wire;
+use crate::{transport::is_cloud_github_api, wire};
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
@@ -69,6 +69,23 @@ fn uncertain_stack_readback<T>(error: &Error) -> WriteOutcome<T> {
 }
 
 impl GithubAdapter {
+    pub(crate) fn cloud_change_request_sync_available(
+        &self,
+        unsupported_origin_reason: &str,
+    ) -> Result<bool> {
+        let instance = self.scope().instance();
+        if instance.kind() != ProviderKind::GitHub {
+            return Err(wire::rejected("provider kind"));
+        }
+        if instance.deployment() != Deployment::Cloud {
+            return Ok(false);
+        }
+        if !is_cloud_github_api(instance.origin()) {
+            return Err(Error::Validation { reason: unsupported_origin_reason.to_owned() });
+        }
+        Ok(true)
+    }
+
     pub fn new(client: ApiClient) -> Result<Self> {
         if client.scope().instance().kind() != ProviderKind::GitHub {
             return Err(wire::rejected("provider kind"));

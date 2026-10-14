@@ -678,6 +678,23 @@ async fn a_self_hosted_instance_is_unavailable_without_a_request() {
 }
 
 #[tokio::test]
+async fn a_custom_cloud_origin_is_rejected_without_a_request() {
+    let scope = scope_at("https://custom.github.com", "https://github.com", Deployment::Cloud);
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = adapter(&scope, transport.clone());
+    let cursor = PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::Authored);
+
+    let result = adapter.list_pull_request_inbox_page(PrInboxBucket::Authored, cursor).await;
+
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason })
+            if reason == "custom GitHub origin is not supported for the inbox"
+    ));
+    transport.assert_zero_requests();
+}
+
+#[tokio::test]
 async fn a_transient_503_is_retried_as_a_read() {
     let scope = cloud_scope();
     let transport = ScriptedTransport::new(vec![

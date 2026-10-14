@@ -12,6 +12,7 @@ import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcSkeleton from '@/components/molecules/GcSkeleton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -350,8 +351,6 @@ it('shows typed repository discovery unavailability while keeping saved stacks v
   const { wrapper } = panel(liveTips([stack]))
   await flushPromises()
 
-  expect(wrapper.find('[data-stack-discovery-unavailable]').exists()).toBe(true)
-  expect(wrapper.get('[data-stack-discovery-unavailable]').text()).not.toContain('automatic discovery is unavailable')
   expect(useMessagesStore().items.some(item => item.text === STACK_COPY.discoveryRepositoryUnavailable)).toBe(true)
   expect(wrapper.find(`[data-stack-id="${stack.id}"]`).exists()).toBe(true)
   expect(mockCommands.stackRevision).not.toHaveBeenCalled()
@@ -384,7 +383,6 @@ it('clears checked live stack data when discovery loses the repository and a sta
   expect(state.reconciliationErrors).toEqual({})
   expect(state.branchSummaries).toEqual([])
   expect(state.lastRefreshedAt).toBeNull()
-  expect(wrapper.get('[data-stack-discovery-unavailable]').text()).not.toContain('automatic discovery is unavailable')
   expect(useMessagesStore().items.some(item => item.text === STACK_COPY.discoveryRepositoryUnavailable)).toBe(true)
   expect(wrapper.find('[data-stack-summary]').exists()).toBe(false)
   expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
@@ -401,7 +399,13 @@ it('shows a candidate and adopts it through the stack store', async () => {
   await flushPromises()
 
   expect(wrapper.find('[data-stack-candidates]').exists()).toBe(true)
-  expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+  const emptyStates = wrapper.findAll('[data-stack-empty]')
+  expect(emptyStates.length).toBeGreaterThan(0)
+  expect(emptyStates).toHaveLength(1)
+  expect(emptyStates[0]?.text()).toContain(STACK_VIEW_COPY.candidatesReason)
+  const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
+  expect(actions.length).toBeGreaterThan(0)
+  expect(actions).toHaveLength(2)
   const band = wrapper.get('[data-stack-candidates]')
   expect(band.classes()).toEqual(expect.arrayContaining(['min-w-0', 'border-b', 'border-bd']))
   expect(band.findComponent(GcSectionHeader).classes()).toEqual(expect.arrayContaining(STACK_COLUMN_HEADER_CLASSES.split(' ')))
@@ -609,6 +613,116 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('NGG-1940 shows loading skeletons in both panes while stacks load', async () => {
+    let completeLoad: ((value: ReturnType<typeof listing>) => void) | undefined
+    mockCommands.listStacksForRepository.mockImplementationOnce(() => new Promise(resolve => { completeLoad = resolve }))
+    const { wrapper, store, tasks } = panel()
+    await flushPromises()
+
+    const skeletons = wrapper.findAllComponents(GcSkeleton)
+    expect(skeletons.length).toBeGreaterThan(0)
+    expect(skeletons).toHaveLength(2)
+    expect(skeletons.every(skeleton => skeleton.props('label') === STACK_COPY.loading)).toBe(true)
+    expect(wrapper.get('[data-stack-list-loading]').attributes('role')).toBe('status')
+    expect(wrapper.get('[data-stack-loading]').attributes('role')).toBe('status')
+    expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+    expect(tasks.tasks.filter(task => task.subject === STACK_COPY.loading).length).toBeGreaterThan(0)
+    expect(store.stateFor(repoPath).loadState).toBe('loading')
+
+    expect(completeLoad).toBeTypeOf('function')
+    completeLoad?.(listing([]))
+    await flushPromises()
+  })
+
+  it('NGG-1940 explains an empty repository and offers create and import actions', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    const emptyStates = wrapper.findAllComponents(GcEmptyState)
+    expect(emptyStates.length).toBeGreaterThan(0)
+    expect(emptyStates.filter(empty => empty.attributes('data-stack-empty') !== undefined)).toHaveLength(1)
+    expect(wrapper.get('[data-stack-empty]').text()).toContain(STACK_VIEW_COPY.noStacksReason)
+    const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
+    expect(actions.length).toBeGreaterThan(0)
+    expect(actions).toHaveLength(2)
+    expect(actions.map(action => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
+    expect(wrapper.find('.sp-inspector').exists()).toBe(false)
+    expect(wrapper.get('.sp-shell').classes()).not.toContain('sp-shell--with-inspector')
+    await wrapper.get('[data-stack-create]').trigger('click')
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
+  })
+
+  it('NGG-1940 explains unavailable discovery without saved stacks and offers actions', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok({
+      stacks: [], candidates: [], rejected: [], discoveryState: 'repositoryUnavailable',
+    }))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    const emptyStates = wrapper.findAll('[data-stack-empty]')
+    expect(emptyStates.length).toBeGreaterThan(0)
+    expect(emptyStates).toHaveLength(1)
+    expect(emptyStates[0]?.text()).toContain(STACK_VIEW_COPY.repositoryUnavailable)
+    const actions = wrapper.get('[data-stack-empty]').findAllComponents(GcButton)
+    expect(actions.length).toBeGreaterThan(0)
+    expect(actions).toHaveLength(2)
+    expect(actions.map(action => action.text())).toEqual([STACK_VIEW_COPY.createStack, STACK_VIEW_COPY.importStack])
+  })
+
+  it('NGG-1940 publishes unsupported import format and does not show an inline error', async () => {
+    const formatFailure = 'Graphite metadata version is unsupported'
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+    mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: string) => tool === GRAPHITE_TOOL
+      ? { status: 'error', error: { code: 'stack', message: formatFailure,
+        refusal: { kind: 'stack', reason: 'foreignSchemaUnsupported' } } }
+      : ok(null))
+    const { wrapper, store, messages, toasts } = panel()
+    await vi.waitFor(() => expect(store.stateFor(repoPath).importDetection.kind).toBe('unsupportedVersion'))
+    await flushPromises()
+
+    const failures = messages.items.filter(item => item.text === STACK_COPY.importUnsupportedVersion(FOREIGN_STACK_TOOL_LABELS[GRAPHITE_TOOL]))
+    expect(messages.items.length).toBeGreaterThan(0)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.severity).toBe('error')
+    expect(failures[0]?.detail).toBe(formatFailure)
+    expect(toasts.items.length).toBeGreaterThan(0)
+    expect(toasts.items.some(item => item.kind === 'error' && item.message === failures[0]?.text)).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.import-unsupported"]').exists()).toBe(false)
+  })
+
+  it('NGG-1940 sends stack load errors to the message centre', async () => {
+    const failure = 'stack listing failed'
+    mockCommands.listStacksForRepository.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: failure } })
+    const { wrapper, messages } = panel()
+    await flushPromises()
+
+    const failures = messages.items.filter(item => item.text === failure)
+    expect(failures.length).toBeGreaterThan(0)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.severity).toBe('error')
+    expect(wrapper.get('[data-stack-load-error]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(failure)
+    expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+  })
+
+  it('NGG-1940 selects the first stack and shows its detail pane', async () => {
+    const first = linearStackFixture({ id: 'first-stack' })
+    const second = diamondStackFixture({ id: 'second-stack' })
+    const candidates = [first, second]
+    mockCommands.listStacksForRepository.mockResolvedValue(listing(candidates))
+    const { wrapper, store } = panel(liveTips(candidates))
+    await flushPromises()
+
+    const rows = wrapper.findAll('[data-stack-id]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(candidates.length)
+    expect(store.stateFor(repoPath).selectedStackId).toBe(first.id)
+    expect(wrapper.get(`[data-stack-id="${first.id}"]`).attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('.sp-shell').classes()).toContain('sp-shell--with-inspector')
+    expect(wrapper.find('.sp-inspector').exists()).toBe(true)
+  })
+
   it('keeps native titles off mounted stack row and selected detail OID ancestors', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))

@@ -142,12 +142,7 @@ function dismissHandoff(): void {
 </script>
 
 <template>
-  <div v-if="detection.kind === 'unsupportedVersion'" role="status" data-ui="stacks.import-unsupported" class="flex items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
-    <p class="min-w-0 flex-1 text-gc-12_5 text-tx2">{{ STACK_COPY.importUnsupportedVersion(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
-    <GcButton data-stack-dismiss-import @click="dismiss">{{ STACK_COPY.importOfferDismiss }}</GcButton>
-  </div>
-
-  <div v-else-if="detection.kind === 'busy'" role="status" data-ui="stacks.import-busy" class="flex items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
+  <div v-if="detection.kind === 'busy'" role="status" data-ui="stacks.import-busy" class="flex items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
     <p class="min-w-0 flex-1 text-gc-12_5 text-tx2">{{ STACK_COPY.importBusy(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
     <GcButton data-stack-dismiss-import @click="dismiss">{{ STACK_COPY.importOfferDismiss }}</GcButton>
   </div>

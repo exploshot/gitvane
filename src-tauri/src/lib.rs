@@ -1,7 +1,6 @@
 pub mod agent_bus_commands;
 pub mod agent_run_commands;
 pub mod agent_tooling_commands;
-pub mod user_layer_commands;
 pub mod branch_hygiene_commands;
 pub mod branch_integration_commands;
 pub mod conflict_agent_commands;
@@ -43,6 +42,7 @@ pub mod saved_pr_view_commands;
 pub mod shutdown;
 pub mod stack_commands;
 pub mod stack_submission;
+pub mod user_layer_commands;
 
 use std::path::Path;
 

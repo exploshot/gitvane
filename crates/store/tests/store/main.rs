@@ -229,6 +229,8 @@ mod sql_stack_revision;
 mod sql_support;
 #[path = "../sql_types.rs"]
 mod sql_types;
+#[path = "../sql_validation.rs"]
+mod sql_validation;
 #[path = "../sql_worker.rs"]
 mod sql_worker;
 #[path = "../worktree_view_state.rs"]

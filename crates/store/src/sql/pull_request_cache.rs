@@ -15,7 +15,7 @@ use crate::sql::limits::{
 use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
 use crate::sql::records::{
     MAX_TEXT_FIELD_BYTES, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
-    fold_login, validate_login, validate_provider_origin, validate_text_field,
+    fold_login, validate_provider_account_fields, validate_text_field,
 };
 use crate::sql::repositories::provider_repository::{
     ProviderRepositoryRepository, active_provider_repository,
@@ -99,12 +99,12 @@ pub struct ProviderAccountRegistration {
 
 impl ProviderAccountRegistration {
     pub fn validated(&self) -> Result<()> {
-        validate_provider_origin(&self.host, &self.origin)?;
-        validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
-        match &self.login {
-            Some(login) => validate_login(login),
-            None => Ok(()),
-        }
+        validate_provider_account_fields(
+            &self.host,
+            &self.origin,
+            &self.remote_account_id,
+            self.login.as_deref(),
+        )
     }
 }
 

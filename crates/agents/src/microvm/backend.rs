@@ -127,6 +127,8 @@ pub struct BackendSpec {
     layers: Vec<GuestLayerDisk>,
 }
 
+const LAYER_SLOTS: [&str; 5] = ["codex", "claude-code", "rust-toolchain", "nix-builder", "user"];
+
 impl BackendSpec {
     pub fn session_id(&self) -> &MicroVmSessionId {
         &self.session_id
@@ -189,36 +191,30 @@ impl BackendSpec {
     }
 
     pub fn with_layers(mut self, layers: Vec<GuestLayerDisk>) -> Result<Self> {
-        if layers.len() > 3
+        if layers.len() > LAYER_SLOTS.len()
             || layers.iter().any(|layer| {
-                !layer.path.is_absolute()
-                    || !matches!(layer.name.as_str(), "codex" | "claude-code" | "rust-toolchain")
+                !layer.path.is_absolute() || !LAYER_SLOTS.contains(&layer.name.as_str())
             })
         {
             return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
         }
         let mut layers = layers;
-        layers.sort_by_key(|layer| match layer.name.as_str() {
-            "codex" => 0,
-            "claude-code" => 1,
-            "rust-toolchain" => 2,
-            _ => 3,
-        });
+        layers
+            .sort_by_key(|layer| LAYER_SLOTS.iter().position(|name| *name == layer.name.as_str()));
         if layers.windows(2).any(|pair| pair[0].name == pair[1].name) {
             return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
         }
-        let slot = |name: &str| match name {
-            "codex" => 0,
-            "claude-code" => 1,
-            "rust-toolchain" => 2,
-            _ => 3,
-        };
+        let slot = |name: &str| LAYER_SLOTS.iter().position(|entry| *entry == name);
         let highest = match layers.last() {
-            Some(layer) => slot(&layer.name) + 1,
+            Some(layer) => {
+                slot(&layer.name).ok_or_else(|| {
+                    refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest)
+                })? + 1
+            }
             None => 0,
         };
         let mut ordered = Vec::new();
-        for name in ["codex", "claude-code", "rust-toolchain"].into_iter().take(highest) {
+        for name in LAYER_SLOTS.into_iter().take(highest) {
             match layers.iter().find(|layer| layer.name == name) {
                 Some(layer) => ordered.push(layer.clone()),
                 None => ordered.push(GuestLayerDisk::new(

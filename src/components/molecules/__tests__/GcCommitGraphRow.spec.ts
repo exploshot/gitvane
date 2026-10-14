@@ -27,6 +27,7 @@ import type { CommitActionRequest } from '@/constants/commitActions'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from './repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 
 const CHANGE_COUNT = 3
 const ELAPSED_HOURS = 1
@@ -447,7 +448,7 @@ describe('GcCommitGraphRow context menu', () => {
     expect(commands.checkStartPullRequest).not.toHaveBeenCalled()
   })
 
-  it('surfaces a start refusal in the graph row error', async () => {
+  it('publishes one start refusal while the graph row is mounted', async () => {
     useProvidersStore().accounts = [account]
     commands.startPullRequestInBrowser.mockResolvedValueOnce({ status: 'error', error: {
       code: 'pull_request_start_refused', message: 'Default branch disappeared',
@@ -458,7 +459,9 @@ describe('GcCommitGraphRow context menu', () => {
     expect(menu).toBeDefined()
     menu?.vm.$emit('select', 'pull-request')
     await flushPromises()
-    expect(wrapper.emitted('failure')?.at(-1)?.[0]).toBe('Default branch disappeared')
+    const published = useMessagesStore().items.filter(item => item.text === 'Default branch disappeared')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   async function openedHeadRow(overrides: Record<string, unknown> = {}) {

@@ -16,7 +16,7 @@ const NIX_CONFIG = [
 ].join('\n')
 const CLOSURE_TOP_COUNT = 20
 const EXPECTED_BASE_PACKAGES = 9
-const EXPECTED_LAYERS = 3
+const EXPECTED_LAYERS = 4
 
 export async function guestImage(source: Directory, requestedArch: string, rebuild: boolean): Promise<Directory> {
   const enginePlatform = await dag.defaultPlatform()
@@ -57,6 +57,9 @@ if len(manifest['packages']) != expected_base or len(layers) != expected_layers:
     raise SystemExit('guest package or layer population mismatch')
 if {layer.name for layer in layers} != {entry['name'] for entry in manifest['layers']}:
     raise SystemExit('guest layer manifest mismatch')
+if manifest['userLayerDevice'] != {'name': 'user', 'device': '/dev/vdg',
+                                   'mountPoint': '/run/gitvane/layers/user'}:
+    raise SystemExit('guest user layer device mismatch')
 for directory in [base, *layers]:
     entry = json.loads((directory / 'manifest.json').read_text())
     roots = [package['storePath'] for package in entry['packages']] if directory == base else entry['packages']

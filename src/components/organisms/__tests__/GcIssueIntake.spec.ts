@@ -136,7 +136,7 @@ it('shows the connect state for an unbound YouTrack source', async () => {
   await flushPromises()
   await wrapper.get('[aria-label="Issue source"]').setValue('youtrack')
 
-  expect(useMessagesStore().items.some(item => item.text === copy.trackerUnconfigured)).toBe(true)
+  expect(useMessagesStore().items.filter(item => item.text === copy.trackerUnconfigured)).toHaveLength(1)
   expect(wrapper.text()).not.toContain(copy.empty)
   expect(ipc.listOpenIssueTrackerIssues).not.toHaveBeenCalled()
   await wrapper.get('.issue-message button').trigger('click')
@@ -276,7 +276,7 @@ it('offers an action to connect the matching account when no account is connecte
   await flushPromises()
 
   expect(wrapper.text()).not.toContain(copy.unconnectedHost)
-  expect(useMessagesStore().items.some(item => item.text === copy.unconnectedHost)).toBe(true)
+  expect(useMessagesStore().items.filter(item => item.text === copy.unconnectedHost)).toHaveLength(1)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   await wrapper.findAll('button').find(button => button.text() === copy.connect)!.trigger('click')
   const shell = useShellStore()
@@ -290,7 +290,7 @@ it('shows typed unavailable when no repository is open', async () => {
 
   expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).not.toContain(copy.noRepository)
-  expect(useMessagesStore().items.some(item => item.text === copy.noRepository)).toBe(true)
+  expect(useMessagesStore().items.filter(item => item.text === copy.noRepository)).toHaveLength(1)
   expect(ipc.resolveRepositoryProviderLink).not.toHaveBeenCalled()
 })
 
@@ -303,6 +303,7 @@ it('shows keychain unavailability with a retry action', async () => {
   expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
   const waiting = wrapper.get('[data-ui="issues.credential-store-unavailable"]')
   expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+  expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(1)
   expect(waiting.classes()).toContain('gc-empty-state--stage')
   expect(waiting.element.closest('.issue-card')).not.toBeNull()
   expect(waiting.findAll('button')).toHaveLength(2)
@@ -652,6 +653,7 @@ it('starts an issue branch from HEAD and toasts a creation refusal', async () =>
   await wrapper.get('[data-ui="issue.start"]').trigger('click')
   expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/973-script-alert-1-script', startPoint: 'HEAD' })
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.branchFailed })])
+  expect(useMessagesStore().items.filter(item => item.text === copy.branchFailed)).toHaveLength(1)
 })
 
 it('does not show an issue branch failure after switching repositories', async () => {

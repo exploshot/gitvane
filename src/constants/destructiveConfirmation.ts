@@ -47,6 +47,7 @@ export interface DestructiveConfirmationState {
 }
 
 export const MAINLINE_PICKER_MINIMUM = 2
+export const DESTRUCTIVE_CONFIRMATION_FAILURE_KEY = 'destructive-confirmation'
 
 
 export const DESTRUCTIVE_CONFIRMATION_COPY = {
@@ -118,6 +119,13 @@ export function consequenceBlockerSentence(blocker: ConsequenceBlocker): string 
 
 export function destructiveOperationTitle(operation: DestructiveOperation): string {
   return DESTRUCTIVE_CONFIRMATION_COPY.titles[operation.kind]
+}
+
+export function destructiveConfirmationTitle(operation: ConfirmationOperation): string {
+  if (operation.kind === 'deleteRemoteBranch') return REMOTE_DELETE_COPY.title
+  if (operation.kind === 'deleteLocalBranch') return LOCAL_DELETE_COPY.title
+  if (operation.kind === 'mergeLocalPullRequest') return LOCAL_MERGE_CONFIRMATION_COPY.title
+  return destructiveOperationTitle(operation)
 }
 
 export function destructiveOperationDescription(operation: DestructiveOperation): string {

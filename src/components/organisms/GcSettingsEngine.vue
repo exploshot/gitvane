@@ -8,7 +8,7 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import { BRANCH_INTEGRATION_COPY, BRANCH_INTEGRATION_OPTIONS, ENGINE_FETCH_DEFAULTS, SETTINGS_ENGINE_COPY as copy } from '@/constants/settings'
@@ -20,7 +20,7 @@ const repository = useRepositoryStore()
 const settings = useSettingsStore()
 const actions = useRepositoryCommands()
 const { busy, pending, error, remotes, remotesLoading, remotesLoaded, fetchOutcome, pushOutcome } = actions
-useBackgroundStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => remotesLoading.value,
   repoPath: () => repository.repoPath, subject: () => copy.loading,
   failure: () => error.value })
 const selected = ref('')

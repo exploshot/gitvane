@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { parse as parseCss } from 'postcss'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
@@ -76,6 +76,9 @@ const VISIBLE_TAB_COUNT = 2
 const TOKENS_STYLESHEET = parseCss(readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8'))
 
 enableAutoUnmount(afterEach)
+beforeEach(() => {
+  vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+})
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
@@ -83,6 +86,7 @@ afterEach(() => {
 
 function setup() {
   const pinia = createPinia()
+  setActivePinia(pinia)
   const shell = useShellStore(pinia)
   const workspace = useWorkspaceStore(pinia)
   workspace.openRepositoryTab(FIRST_REPO)

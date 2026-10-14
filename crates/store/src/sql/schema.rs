@@ -198,6 +198,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_run_user_layers (session_id) {
+        session_id -> Text,
+        name -> Text,
+        sha256 -> Text,
+    }
+}
+
+diesel::table! {
     microvm_residue (session_id, kind, identifier) {
         session_id -> Text,
         kind -> Text,
@@ -1259,6 +1267,7 @@ diesel::joinable!(agent_run_provenance -> agent_runs (run_id));
 diesel::joinable!(agent_tool_calls -> agent_runs (run_id));
 diesel::joinable!(agent_run_unread_output -> agent_runs (run_id));
 diesel::joinable!(microvm_sessions -> agent_runs (run_id));
+diesel::joinable!(agent_run_user_layers -> microvm_sessions (session_id));
 diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
 diesel::joinable!(review_mark -> provider_account (provider_account_id));
@@ -1308,6 +1317,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     bus_messages,
     bus_deliveries,
     microvm_sessions,
+    agent_run_user_layers,
     microvm_residue,
     recent_repository,
     recent_repository_import,

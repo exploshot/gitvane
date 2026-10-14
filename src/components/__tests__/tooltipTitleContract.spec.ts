@@ -8,6 +8,7 @@ import { defineComponent, h, ref } from 'vue'
 import type { Component } from 'vue'
 
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
+import GcIconAction from '@/components/atoms/GcIconAction.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
@@ -19,11 +20,12 @@ import { childCommit, FIXTURE_NOW_MS, makeBranch } from '@/components/molecules/
 import { COMMIT_GRAPH_VISIBLE_LANE_LIMIT } from '@/constants/graph'
 import { ISSUE_FILTER_IDS, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS } from '@/constants/repositoryIssues'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
+import { REPOSITORY_COMMAND_KINDS } from '@/constants/repositoryCommands'
 import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { commands } from '@/types/generated/bindings'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useRepositoryStore } from '@/stores/repository'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useSettingsStore } from '@/stores/settings'
 
 enableAutoUnmount(afterEach)
@@ -38,8 +40,8 @@ const components = import.meta.glob('../**/*.vue', { import: 'default' }) as Rec
 
 const oid = 'a'.repeat(40)
 const title = 'native title must not render'
-const expectedConsumers = 17
-const expectedDeclarations = 30
+const expectedConsumers = 18
+const expectedDeclarations = 31
 const switcherRepoPath = '/repo'
 const switcherBranch = makeBranch('main', childCommit.sha)
 
@@ -47,6 +49,7 @@ type Fixture = {
   props?: Record<string, unknown>
   stubs?: Record<string, boolean>
   trigger?: string
+  instances?: number
   prepare?: (pinia: Pinia) => void
   exercise?: (wrapper: VueWrapper) => Promise<void>
   cases?: { declaration: number; trigger: string; props?: Record<string, unknown>; exercise?: (wrapper: VueWrapper) => Promise<void> }[]
@@ -66,7 +69,11 @@ const contextFile = {
 const gap = { id: 0, oldStart: 1, newStart: 1, count: mixedHunk.oldStart - 1, head: [], tail: [], loading: false, error: null,
   allowUp: true, allowDown: true }
 const fixtures: Record<string, Fixture> = {
-  GcExplorerAction: { props: { label: 'Explorer action', icon: 'branch', title }, trigger: 'button[aria-label="Explorer action"]' },
+  GcIconAction: { props: { label: 'Icon action', icon: 'copy', variant: 'icon', title }, trigger: 'button[aria-label="Icon action"]' },
+  GcProviderCheckGroup: { props: { group: { name: 'Checks', counts: { failure: 0, pending: 0, success: 1, skipped: 0, cancelled: 0 },
+    rows: [{ source: 'check', state: 'success', jobId: null, check: { id: 'check', name: 'Check', status: 'completed',
+      conclusion: 'success', headOid: oid, workflow: 'Checks', jobId: null, webUrl: 'https://example.test/check',
+      startedAt: null, completedAt: null } }] }, headOid: oid, log: null, unavailableJobLogs: {} }, trigger: '.check-link' },
   GcRepositoryDiffPanel: {
     props: { file: contextFile, path: 'after.ts', repoPath: '/repo', comparison: 'Working tree to index', focused: false },
     trigger: '[data-ui="repo.diff.less-context"]',
@@ -96,7 +103,6 @@ const fixtures: Record<string, Fixture> = {
       { declaration: 2, trigger: '[data-ui="submodule-inspector.detached-help"]',
         props: { inspection: inspection({ checkout: available({ head: { kind: 'detached', oid } }) }) } },
     ] },
-  GcIconButton: { props: { label: 'Icon action', icon: 'copy', title }, trigger: 'button[aria-label="Icon action"]' },
   GcPrDiffViewer: { props: { files: [] }, cases: [
     { declaration: 0, trigger: `button[aria-label="${REVIEW_DIFF_COPY.previousFile}"]` },
     { declaration: 1, trigger: `button[aria-label="${REVIEW_DIFF_COPY.nextFile}"]` },
@@ -138,11 +144,11 @@ const fixtures: Record<string, Fixture> = {
       { declaration: 1, trigger: '[data-ui="branch.switch"]' },
     ],
   },
-  GcRepositoryCommands: { trigger: '[data-ui^="repo.command."]' },
+  GcRepositoryCommands: { trigger: '[data-ui^="repo.command."]', instances: REPOSITORY_COMMAND_KINDS.length },
   GcIssueIntakeToolbar: { props: { repoPath: '/repo', search: '', source: ISSUE_SOURCE_IDS.all,
     filter: ISSUE_FILTER_IDS.open, sort: ISSUE_SORT_IDS.updated, issueState: ISSUE_STATE_IDS.open,
     syncTooltip: 'Sync issues', syncIndicator: 'idle', loading: false, trackerLoading: false }, trigger: '[data-ui="issues.refresh"]' },
-  GcDiffComparisonLabels: { props: { target: { kind: 'treeToTree', oldSha: oid, newSha: 'b'.repeat(40) } }, trigger: 'code[aria-label]' },
+  GcDiffComparisonLabels: { props: { target: { kind: 'treeToTree', oldSha: oid, newSha: 'b'.repeat(40) } }, trigger: 'code[data-diff-label-side="before"][aria-label]' },
   GcVirtualDiff: { props: { hunks: [mixedHunk], gaps: [gap] }, cases: [
     { declaration: 0, trigger: '[data-context-up]' },
     { declaration: 1, trigger: '[data-context-down]' },
@@ -152,6 +158,7 @@ const fixtures: Record<string, Fixture> = {
     { declaration: 1, trigger: '[data-ui="commit-hash.copy"]' },
   ] },
   GcExplorerWorktreeControl: { props: { path: '/repo', dirtyCount: 0 }, trigger: '[data-ui="explorer-worktree-badge"]' },
+  GcExplorerRefRow: { props: { branch: switcherBranch }, trigger: '[data-ui="explorer-select-ref"]' },
 }
 
 function tooltipDeclarations(node: unknown): number {
@@ -199,7 +206,7 @@ describe('tooltip title contract', () => {
         await state.exercise?.(wrapper)
         const tooltips = wrapper.findAllComponents(GcTooltip)
         const matches = tooltips.filter(tooltip => tooltip.find(state.trigger).exists())
-        expect(matches.length, `${path} declaration ${state.declaration}`).toBeGreaterThan(0)
+        expect(matches, `${path} declaration ${state.declaration}`).toHaveLength(fixture.instances ?? 1)
         for (const tooltip of matches) {
           const trigger = tooltip.get('span')
           expect(trigger.findAll('[title]'), path).toHaveLength(0)
@@ -270,6 +277,21 @@ describe('tooltip title contract', () => {
     expect(button.attributes('title')).toBeUndefined()
   })
 
+  it('uses one outer tooltip and forwards button events when the icon action has no tooltip text', async () => {
+    const pressed = ref(false)
+    const host = defineComponent({ setup: () => () => h(GcTooltip, { text: 'Navigate' }, {
+      default: () => h(GcIconButton, { label: 'Navigate', icon: 'close', tooltip: true, title,
+        'aria-pressed': pressed.value, onClick: () => { pressed.value = !pressed.value } }),
+    }) })
+    const wrapper = mount(host)
+    expect(wrapper.findAllComponents(GcTooltip)).toHaveLength(1)
+    const button = wrapper.get('button')
+    expect(button.attributes('title')).toBeUndefined()
+    expect(button.attributes('aria-pressed')).toBe('false')
+    await button.trigger('click')
+    expect(button.attributes('aria-pressed')).toBe('true')
+  })
+
   it('uses the GcExplorerAction custom tooltip on icon-only rail controls', async () => {
     const wrapper = mount(GcExplorerAction, {
       props: { label: 'Worktrees', icon: 'worktree', iconOnly: true },
@@ -280,6 +302,14 @@ describe('tooltip title contract', () => {
     await wrapper.get('span').trigger('mouseenter')
     await flushPromises()
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Worktrees')
+  })
+
+  it('omits the trailing slot span for a labelled action without slot content', () => {
+    const wrapper = mount(GcExplorerAction, {
+      props: { label: 'Refresh', icon: 'refresh' },
+    })
+    expect(wrapper.get('button').text()).toContain('Refresh')
+    expect(wrapper.find('button > span.ml-auto').exists()).toBe(false)
   })
 
   it('updates the explorer collapse button aria state and rotation class', async () => {

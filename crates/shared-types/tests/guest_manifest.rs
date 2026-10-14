@@ -7,11 +7,13 @@ const SHA256_BYTES: usize = SHA256_HEX_BYTES / 2;
 const KERNEL_HEX_PATTERN: &str = "0123456789abcdef";
 const KERNEL_DIGEST_PATTERN: [u8; 8] = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef];
 const ROOTFS_BYTES: u64 = 16;
+const NIXPKGS_REVISION: &str = "11707dc2f618dd54ca8739b309ec4fc024de578b";
 
 fn fixture() -> Value {
     json!({
         "arch": "x86_64-linux",
         "format": "squashfs",
+        "nixpkgsRevision": NIXPKGS_REVISION,
         "kernelSha256": KERNEL_HEX_PATTERN.repeat(SHA256_HEX_BYTES / KERNEL_HEX_PATTERN.len()),
         "kernelBytes": ROOTFS_BYTES,
         "rootfsSha256": "a".repeat(SHA256_HEX_BYTES),
@@ -92,4 +94,41 @@ fn guest_manifest_requires_exact_nonempty_layer_set() {
         decode_guest_manifest(&serde_json::to_vec(&duplicate).expect("encode fixture")),
         Err(MicroVmRefusal::InvalidGuestDigest)
     ));
+}
+
+#[test]
+fn guest_manifest_accepts_optional_builder_with_fixed_device() {
+    let mut with_builder = fixture();
+    with_builder["layers"].as_array_mut().expect("layers").push(layer("nix-builder", "/dev/vdf"));
+    let manifest =
+        decode_guest_manifest(&serde_json::to_vec(&with_builder).expect("encode fixture"))
+            .expect("builder layer");
+    assert_eq!(manifest.layers().len(), 4);
+    with_builder["layers"][3]["device"] = json!("/dev/vdg");
+    assert!(matches!(
+        decode_guest_manifest(&serde_json::to_vec(&with_builder).expect("encode fixture")),
+        Err(MicroVmRefusal::InvalidGuestDigest)
+    ));
+}
+
+#[test]
+fn guest_manifest_exposes_pinned_nixpkgs_revision() {
+    let manifest = decode_guest_manifest(&serde_json::to_vec(&fixture()).expect("encode fixture"))
+        .expect("valid manifest");
+    assert_eq!(manifest.nixpkgs_revision().expect("pinned revision"), NIXPKGS_REVISION);
+}
+
+#[test]
+fn guest_manifest_refuses_missing_or_malformed_nixpkgs_revision_for_user_builds() {
+    let mut missing = fixture();
+    missing.as_object_mut().expect("manifest object").remove("nixpkgsRevision");
+    let manifest = decode_guest_manifest(&serde_json::to_vec(&missing).expect("encode fixture"))
+        .expect("valid legacy manifest");
+    assert!(matches!(manifest.nixpkgs_revision(), Err(MicroVmRefusal::InvalidGuestDigest)));
+
+    let mut malformed = fixture();
+    malformed["nixpkgsRevision"] = json!("../unsafe");
+    let manifest = decode_guest_manifest(&serde_json::to_vec(&malformed).expect("encode fixture"))
+        .expect("valid manifest envelope");
+    assert!(matches!(manifest.nixpkgs_revision(), Err(MicroVmRefusal::InvalidGuestDigest)));
 }

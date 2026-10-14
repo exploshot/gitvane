@@ -3,6 +3,7 @@ use specta::Type;
 
 use crate::agent_runtime::{AgentRun, AgentRunId, AgentRunStep};
 use crate::microvm::EgressDenyReason;
+use crate::user_guest_layer::UserLayerAttachment;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +31,7 @@ pub struct AgentArtifactChunk {
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunDetail {
     pub run: AgentRun,
+    pub user_layer: Option<UserLayerAttachment>,
     pub worktree_availability: AgentHistoryWorktreeAvailability,
     pub steps: Vec<AgentRunStep>,
     pub artifacts: Vec<AgentArtifact>,

@@ -154,6 +154,8 @@ mod tag;
 mod transport;
 #[path = "../typed_daemon_failure.rs"]
 mod typed_daemon_failure;
+#[path = "../user_layers.rs"]
+mod user_layers;
 #[path = "../views.rs"]
 mod views;
 #[path = "../worktree.rs"]

@@ -1,9 +1,10 @@
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcSettingsModelProviders from '@/components/organisms/GcSettingsModelProviders.vue'
+import { useModelProvidersStore } from '@/stores/modelProviders'
 import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY as copy, MODEL_PROVIDER_REFRESH_INTERVAL_MS } from '@/constants/settings'
 
 const event = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), callback: null as null | ((value: { payload: unknown }) => void) }))
@@ -75,6 +76,42 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('GcSettingsModelProviders', () => {
+  it('publishes a rejected event subscription from the model provider store', async () => {
+    event.listen.mockRejectedValueOnce(new Error('Private event detail'))
+    const wrapper = panel()
+    await flushPromises()
+    const entries = useMessagesStore().items.filter(item => item.text === copy.eventsUnavailable)
+    expect(event.listen.mock.calls.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+    expect(wrapper.text()).not.toContain('Private event detail')
+  })
+
+  it('owns event subscription failure publication in the store action', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const providers = useModelProvidersStore(pinia)
+    event.listen.mockRejectedValueOnce(new Error('Private event detail'))
+    const stop = await providers.subscribeRunEvents(vi.fn(), () => true)
+    const entries = useMessagesStore().items.filter(item => item.text === copy.eventsUnavailable)
+    expect(event.listen.mock.calls.length).toBeGreaterThan(0)
+    expect(stop).toBeNull()
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+  })
+
+  it('publishes a rejected copy from the model provider store', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('Private clipboard detail'))
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const providers = useModelProvidersStore(pinia)
+    await providers.copyCommand(copy.claudeInstallCommand)
+    const entries = useMessagesStore().items.filter(item => item.text === copy.copyFailed)
+    expect(writeText.mock.calls.length).toBeGreaterThan(0)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.count).toBe(1)
+  })
   it('refreshes on run events and stops polling after unmount', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const wrapper = panel()
@@ -108,7 +145,8 @@ describe('GcSettingsModelProviders', () => {
     })
     event.callback?.({ payload: { replay: { events: [{}] } } })
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === copy.loadFailed)).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
     expect(wrapper.text()).not.toContain(copy.loadFailed)
     expect(wrapper.text()).not.toContain('private detail')
   })
@@ -149,7 +187,8 @@ describe('GcSettingsModelProviders', () => {
     event.callback?.({ payload: { replay: { events: [{}] } } })
     await flushPromises()
     expect(wrapper.findAll('[data-model-provider-account]')).toHaveLength(0)
-    expect(useMessagesStore().items.some(item => item.text === copy.loadFailed)).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === copy.loadFailed)).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
     expect(useBackgroundTasksStore().failures.some(item => item.message === copy.loadFailed)).toBe(true)
     expect(wrapper.text()).not.toContain(copy.loadFailed)
     expect(wrapper.text()).not.toContain('private detail')

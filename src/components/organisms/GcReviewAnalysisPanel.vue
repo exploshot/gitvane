@@ -2,7 +2,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import { computed, ref, watch } from 'vue'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { unwrapIpc } from '@/api/ipcResult'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
@@ -104,7 +104,7 @@ const hotspotResult = ref<FileHotspots | null>(null)
 const ownership = useOwnershipGaps(() => props.repositoryPath)
 const hotspotError = ref<string | null>(null)
 const hotspotLoading = ref(false)
-useBackgroundStatusTask({ kind: 'component-progress', active: () => hotspotLoading.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => hotspotLoading.value,
   repoPath: () => props.repositoryPath ?? null, subject: () => copy.hotspotsUnavailable,
   failure: () => hotspotError.value ?? (hotspotResult.value?.state === 'unavailable'
     && ownership.repositoryAvailable.value ? copy.hotspotsUnavailable : null) })

@@ -13,6 +13,7 @@ LIVE_TESTS = (
     'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
     'session::live_guest_large_stdout_survives_delayed_reader_in_order',
     'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
+    'session::live_guest_agent_reads_file_written_by_setup_overlay',
 )
 
 ARTIFACTS = (

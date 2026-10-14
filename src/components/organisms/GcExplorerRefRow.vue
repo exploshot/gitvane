@@ -3,14 +3,12 @@ import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
-import { computed, inject, toRef, useId, watch } from 'vue'
+import { computed, inject, toRef, useId } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { branchIssueReferences } from '@/composables/issueReferences'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
@@ -18,6 +16,7 @@ import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import GcListRow from '@/components/molecules/GcListRow.vue'
 import GcExplorerWorktreeControl from '@/components/molecules/GcExplorerWorktreeControl.vue'
@@ -28,7 +27,7 @@ import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfi
 import type { ExplorerTreeItemAttrs } from '@/composables/explorerTree'
 import type { ExplorerDivergence, ExplorerWorktree } from '@/composables/useExplorer'
 import { localBranchNameOf } from '@/composables/useBranchTargets'
-import { useBranchActions } from '@/composables/useBranchActions'
+import { useBranchActionsStore } from '@/stores/branchActions'
 import { useContextTargetState } from '@/composables/useContextTargetState'
 import { useRemoteBranchReview } from '@/composables/useRemoteBranchReview'
 import { useStartPullRequest } from '@/composables/useStartPullRequest'
@@ -82,7 +81,7 @@ function dropIntegration(event: DragEvent): void {
 const seedFilter = computed(() => graphSeedFilterFor(repository.repoPath))
 const { labels, unavailable } = CONTEXT_MENU_COPY
 const branchCopy = BRANCH_ACTION_COPY
-const actions = useBranchActions(toRef(props, 'branch'))
+const actions = useBranchActionsStore().createSession(toRef(props, 'branch'))
 const targetState = useContextTargetState(
   computed(() => props.branch.targetSha),
   computed(() => props.branch.kind === 'localBranch' ? props.branch.name : null),
@@ -91,25 +90,12 @@ const targetState = useContextTargetState(
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
-  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
+  error, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
 } = actions.confirmation
 const promptCopy = computed(() => prompt.value === null ? null : branchCopy.prompts[prompt.value.kind])
-const messages = useMessagesStore()
-watch(error, failure => {
-  if (failure !== null) messages.add({ key: `branch-action:${props.branch.fullName}:error`, severity: 'error',
-    source: branchCopy.outcomeTitle, text: failure })
-})
-watch(notice, text => {
-  if (text !== null) messages.add({ key: `branch-action:${props.branch.fullName}:notice`, severity: 'info',
-    source: branchCopy.outcomeTitle, text })
-})
-watch(warnings, values => {
-  for (const text of values) messages.add({ key: `branch-action:${props.branch.fullName}:warning:${text}`,
-    severity: 'warning', source: branchCopy.outcomeTitle, text })
-})
 
 function actionItem(reason: string | null, id: string, label: string, destructive = false): ContextMenuAction {
   return conditionalItem(reason === null, id, label, reason ?? unavailable.branchMutation, destructive)
@@ -234,13 +220,9 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'view-pr') remoteReview.openReview()
   else if (action === 'pull-request') {
     await startPullRequest.open()
-    if (startPullRequest.error.value !== null) error.value = startPullRequest.error.value
   }
   else if (action === 'view-changes') remoteReview.openReview('files')
-  else if (action === 'review') {
-    try { await remoteReview.openBrowser() }
-    catch (reason: unknown) { error.value = errorMessage(reason, branchCopy.failed) }
-  }
+  else if (action === 'review') await remoteReview.openBrowser()
   else if (action === 'delete-remote') actions.requestRemoteDelete()
   else if (action === 'delete-local' && targetState.reason.value === null
     && targetState.state.value?.branchCheckedOut === false) actions.requestLocalDelete(targetState.state.value)
@@ -269,22 +251,25 @@ async function chooseContextAction(action: string): Promise<void> {
       :draggable="branch.kind === 'localBranch'" class="explorer-ref-row flex h-full min-w-0 items-center overflow-hidden px-gc-4"
       :class="[worktrees.length === 1 ? 'single-worktree' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
-      <GcListRow :full-title="trackingDescription"
-        v-bind="treeItemAttrs"
-        density="compact"
-        class="h-full min-w-0 flex-1 rounded-gc-4 border-0"
-        :class="branch.isHead ? 'current-branch-action font-semibold' : ''"
-        :selected="branch.isHead"
-        :aria-current="branch.isHead ? 'true' : undefined"
-        :aria-label="trackingDescription"
-        data-ui="explorer-select-ref"
-        data-tree-focus
-        @click="emit('select', branch.targetSha)"
-      >
-        <template #leading><GcIcon :name="branch.kind === 'tag' ? 'tag' : branch.kind === 'remoteBranch' ? 'remote' : 'branch'" size="nav" /></template>
-        <template #title>{{ label ?? branch.name }}</template>
-        <template v-if="shownDivergence !== null" #meta><GcAheadBehind :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" /></template>
-      </GcListRow>
+      <GcTooltip v-slot="{ describedBy }" :text="trackingDescription" trigger-class="h-full min-w-0 flex-1">
+        <GcListRow :full-title="trackingDescription" :native-title="false"
+          v-bind="treeItemAttrs"
+          density="compact"
+          class="h-full min-w-0 flex-1 rounded-gc-4 border-0"
+          :class="branch.isHead ? 'current-branch-action font-semibold' : ''"
+          :selected="branch.isHead"
+          :aria-current="branch.isHead ? 'true' : undefined"
+          :aria-label="trackingDescription"
+          :aria-describedby="describedBy"
+          data-ui="explorer-select-ref"
+          data-tree-focus
+          @click="emit('select', branch.targetSha)"
+        >
+          <template #leading><GcIcon :name="branch.kind === 'tag' ? 'tag' : branch.kind === 'remoteBranch' ? 'remote' : 'branch'" size="nav" /></template>
+          <template #title>{{ label ?? branch.name }}</template>
+          <template v-if="shownDivergence !== null" #meta><GcAheadBehind :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" /></template>
+        </GcListRow>
+      </GcTooltip>
       <GcIssueText v-for="reference in linkedIssues" :key="`${reference.start}:${reference.end}`" :text="branch.name.slice(reference.start, reference.end)" :reference="reference" class="shrink-0" />
       <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
         <GcExplorerWorktreeControl
@@ -368,7 +353,7 @@ async function chooseContextAction(action: string): Promise<void> {
           />
         </GcFormField>
         <GcFormField v-if="promptCopy.annotationField !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx" :label="promptCopy.annotationField">
-          
+
           <GcTextarea
             v-model="prompt.annotation"
             data-ui="branch-action.annotation"

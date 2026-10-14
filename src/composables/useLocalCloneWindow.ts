@@ -3,7 +3,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { onBeforeUnmount, onMounted } from 'vue'
 
 import { isLocalCloneProgressEvent } from '@/composables/remoteCloneEvents'
-import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import { LOCAL_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
 import { useLocalCloneStore } from '@/stores/localClone'
 
@@ -24,7 +23,7 @@ export function useLocalCloneWindow(): void {
       if (!alive) stop()
       else unlisten = stop
     }).catch(() => {
-      if (alive) clones.listenerError = LOCAL_CLONE_COPY.notificationsUnavailable
+      if (alive) clones.reportListenerFailure()
     })
   })
 

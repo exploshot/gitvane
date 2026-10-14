@@ -99,6 +99,33 @@ it('reports a Jira write failure through the message centre', async () => {
   await wrapper.get('textarea').setValue('Please review')
   await wrapper.findAll('button').find(button => button.text() === 'Add comment')!.trigger('click')
   await flushPromises()
-  expect(useMessagesStore().items.some(message => message.detail === 'Denied')).toBe(true)
+  const messages = useMessagesStore().items
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ severity: 'error', detail: 'Denied', count: 1 })
   expect(wrapper.text()).not.toContain('Denied')
+})
+
+it('reports a Jira transition-load failure once', async () => {
+  ipc.getJiraTransitions.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Denied' } })
+  const wrapper = mount(GcJiraIssueActions, { props: {
+    repoPath: '/repo', connectionId: 'jira-cloud', issueId: 'PROJ-123',
+  } })
+  await wrapper.findAll('button').find(button => button.text() === 'Load transitions')!.trigger('click')
+  await flushPromises()
+  const messages = useMessagesStore().items
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ severity: 'error', detail: 'Denied', count: 1 })
+})
+
+it('reports a rejected Jira write once', async () => {
+  ipc.commentOnJiraIssue.mockRejectedValue(new Error('Denied'))
+  const wrapper = mount(GcJiraIssueActions, { props: {
+    repoPath: '/repo', connectionId: 'jira-cloud', issueId: 'PROJ-123',
+  } })
+  await wrapper.get('textarea').setValue('Please review')
+  await wrapper.findAll('button').find(button => button.text() === 'Add comment')!.trigger('click')
+  await flushPromises()
+  const messages = useMessagesStore().items
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ severity: 'error', detail: 'Error: Denied', count: 1 })
 })

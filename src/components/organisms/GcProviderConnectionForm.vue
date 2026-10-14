@@ -32,8 +32,7 @@ const scopeProfile = ref<ProviderScopeProfile>('full')
 const status = computed(() => providers.signIn)
 const signingIn = computed(() => providers.signingIn)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => signingIn.value,
-  subject: () => copy.signInTitle,
-  failure: () => providers.error })
+  subject: () => copy.signInTitle })
 const githubReady = computed(() => providers.signInConfigured('gitHub'))
 const gitlabReady = computed(() => providers.signInConfigured('gitLab'))
 const blocked = computed(() => props.busy || signingIn.value)
@@ -156,7 +155,7 @@ function connect(): void {
         <GcButton variant="primary" :disabled="busy || signingIn || !gitlabReady" @click="signIn('gitLab')">{{ copy.signInGitlab }}</GcButton>
       </div>
     </template>
-    
+
     <div v-if="status" class="provider-attempt" role="status">
       <p v-if="stateCopy && !signingIn">{{ stateCopy }}</p>
       <template v-if="status.userCode">

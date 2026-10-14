@@ -17,7 +17,6 @@ import { REVIEW_CANVAS_ICONS } from '@/constants/reviewAnalysis'
 import { REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useSettingsStore } from '@/stores/settings'
-import { useMessagesStore } from '@/stores/messages'
 import type { DiffHunk, DiffLine, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
 
 defineOptions({ inheritAttrs: false })
@@ -52,7 +51,6 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ dependencyDetails: [anchor: HTMLElement | null] }>()
 const settings = useSettingsStore()
-const messages = useMessagesStore()
 const wholeFileRevealed = ref(false)
 watch(() => [props.contextKey, props.path], () => { wholeFileRevealed.value = false })
 const scoped = computed(() => scopeHunksToChangedRanges(props.hunks, props.changedRanges))
@@ -69,6 +67,7 @@ const dependencyContext = computed<DependencyDiffContext>(() => ({
 const lineComposer = ref<{ focus: () => void } | null>(null)
 const lineComments = useReviewLineComments({
   reviewTabId: () => props.reviewTabId,
+  path: () => props.path,
   baseOid: () => props.baseOid,
   headOid: () => props.headOid,
   comments: () => props.comments,
@@ -80,7 +79,6 @@ const {
   commentingPath,
   replyingKey,
   editingCommentId,
-  actionError,
   draftRecord,
   draftsSaving,
   commentActionsDisabled,
@@ -100,10 +98,6 @@ const {
   cancelEditComment,
   saveEditComment,
 } = lineComments
-watch(actionError, failure => {
-  if (failure) messages.add({ key: `${props.reviewTabId}:${props.path}:${failure}`, severity: 'error',
-    source: draftCopy.addComment, text: failure, detail: props.path })
-})
 
 const commentingEnabled = computed(() => props.reviewTabId !== null && props.baseOid !== null && props.headOid !== null)
 const disabledCommentTitle = computed(() => !commentActionsDisabled.value ? undefined

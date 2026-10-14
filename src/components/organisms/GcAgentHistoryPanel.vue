@@ -4,9 +4,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { useBackgroundStatusRequest, useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundStatusRequest, useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useMessagesStore } from '@/stores/messages'
+import { useAgentRunsStore } from '@/stores/agentRuns'
 import { getAgentRunDetail, getModelPoolObservability, readAgentArtifactChunk } from '@/api/agentRuns'
 import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
@@ -19,14 +19,15 @@ const props = defineProps<{ runId: AgentRunId; revision: number }>()
 const emit = defineEmits<{ state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }] }>()
 const detail = ref<AgentRunDetail | null>(null)
 const backgroundTasks = useBackgroundTasksStore()
-const messages = useMessagesStore()
-watch(detail, value => {
-  if (value === null) return
+const agentRuns = useAgentRunsStore()
+backgroundTasks.observeNotices(() => detail.value, value => {
+  if (value === null) return []
   if (value.worktreeAvailability === 'removed' || value.worktreeAvailability === 'missing' || value.worktreeAvailability === 'unavailable') {
-    backgroundTasks.warn({ kind: 'agentRuns', subject: AGENT_RUN_COPY.history,
+    return [{ kind: 'warning', start: { kind: 'agentRuns', subject: AGENT_RUN_COPY.history,
       identityKey: `${value.run.runId}:worktree` },
-    value.worktreeAvailability === 'removed' ? AGENT_RUN_COPY.worktreeRemoved : AGENT_RUN_COPY.worktreeMissing)
+    message: value.worktreeAvailability === 'removed' ? AGENT_RUN_COPY.worktreeRemoved : AGENT_RUN_COPY.worktreeMissing }]
   }
+  return []
 })
 const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const loadingMore = ref(false)
@@ -61,7 +62,7 @@ function formatReset(reset: LimitSignal['reset']): string {
   return `${AGENT_RUN_COPY.poolResetEstimated}: ${formatTime(reset.estimated.atMs)}`
 }
 
-useBackgroundStatusTask({ kind: 'component-progress', active: () => phase.value === 'loading',
+useStoreStatusTask({ kind: 'component-progress', active: () => phase.value === 'loading',
   subject: () => AGENT_RUN_COPY.historyLoading, identityKey: () => props.runId,
   failure: () => error.value })
 
@@ -151,8 +152,7 @@ async function download(artifact: AgentArtifact): Promise<void> {
     anchor.remove()
     setTimeout(() => URL.revokeObjectURL(url), AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS)
   } catch {
-    messages.add({ key: `${props.runId}:artifact:${artifact.id}`, severity: 'error',
-      source: AGENT_RUN_COPY.history, text: AGENT_RUN_COPY.downloadFailed })
+    agentRuns.reportArtifactDownloadFailure(props.runId, artifact.id)
   } finally {
     downloading.value = null
   }

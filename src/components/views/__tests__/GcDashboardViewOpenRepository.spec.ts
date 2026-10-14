@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { IpcError, RepositoryEndpoint, Result } from '@/types/generated/bindings'
 
-const { openRepository, canonicalizeRepositoryPath } = vi.hoisted(() => ({ openRepository: vi.fn(), canonicalizeRepositoryPath: vi.fn() }))
+const { openRepository, canonicalizeRepositoryPath, listRepositoryGrants } = vi.hoisted(() => ({
+  openRepository: vi.fn(), canonicalizeRepositoryPath: vi.fn(), listRepositoryGrants: vi.fn(),
+}))
 
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/types/generated/bindings')>()
-  return { ...actual, commands: { ...actual.commands, openRepository, canonicalizeRepositoryPath } }
+  return { ...actual, commands: { ...actual.commands, openRepository, canonicalizeRepositoryPath, listRepositoryGrants } }
 })
 
 const { default: GcTopBar } = await import('@/components/organisms/GcTopBar.vue')
@@ -39,6 +41,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   openRepository.mockReset()
   canonicalizeRepositoryPath.mockReset()
+  listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
 afterEach(() => { vi.restoreAllMocks() })
 

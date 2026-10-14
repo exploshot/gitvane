@@ -96,6 +96,7 @@ const contextFile: ProviderChangedFile[] = [
 
 const anchorBaseOid = 'a'.repeat(40)
 const anchorHeadOid = 'b'.repeat(40)
+const persistedCommentId = 'comment-1'
 const renamedFile: ProviderChangedFile[] = [
   { path: 'src/unrelated.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false, patch: '@@ -0,0 +1,1 @@\n+unrelated\n' },
   { path: 'src/new-name.ts', previousPath: 'src/old-name.ts', kind: 'renamed', additions: 2, deletions: 2, binary: false, patch: '@@ -4,2 +4,2 @@\n-old one\n-old two\n+new one\n+new two\n' },
@@ -120,6 +121,48 @@ function seedDraftRecord(id: string): void {
     draftGeneration: 0,
     sessionDraft: null,
   } satisfies ReviewDraftTabState
+}
+
+function seedPersistedComment(id: string): void {
+  seedDraftRecord(id)
+  const record = useReviewDraftsStore().records[id]
+  if (record === undefined) throw new Error('Review draft record was not seeded')
+  record.syncState = 'saved'
+  record.persistedCommentIds = { [persistedCommentId]: true }
+  record.draft = {
+    id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: 'ngg-341-pending-local-repo-id', worktreeId: null,
+    baseOid: anchorBaseOid, headOid: anchorHeadOid, state: 'drafting', verdict: 'pending', body: '', updatedAt: 0,
+    comments: [{
+      id: persistedCommentId, reviewDraftId: 'draft-1', path: 'src/single.ts', side: 'new',
+      lineStart: 1, lineEnd: 1, contextHash: 'c'.repeat(64), body: 'Persisted note',
+      anchorHeadOid: anchorHeadOid, anchorState: 'fresh', updatedAt: 0,
+    }],
+  } satisfies ReviewDraftDto
+}
+
+async function expectPersistedRemoveFailure(expectedText: string): Promise<void> {
+  const tabId = 'tab-1'
+  seedPersistedComment(tabId)
+  const wrapper = mount(GcPrDiffViewer, {
+    props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: tabId,
+      baseOid: anchorBaseOid, headOid: anchorHeadOid },
+  })
+  const removeButtons = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.removeDraftComment)
+  expect(removeButtons.length).toBeGreaterThan(0)
+  expect(removeButtons).toHaveLength(1)
+  await removeButtons[0]!.trigger('click')
+  await flushPromises()
+
+  expect(commands.deleteDraftComment).toHaveBeenCalledTimes(1)
+  expect(commands.deleteDraftComment).toHaveBeenCalledWith(persistedCommentId)
+  const retainedComments = useReviewDraftsStore().records[tabId]?.draft?.comments
+  expect(retainedComments?.length).toBeGreaterThan(0)
+  expect(retainedComments).toHaveLength(1)
+  const messages = useMessagesStore().items
+  expect(messages.length).toBeGreaterThan(0)
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ key: `review-draft:remove-comment:${tabId}`, text: expectedText, count: 1 })
+  wrapper.unmount()
 }
 
 afterEach(() => {
@@ -170,9 +213,10 @@ describe('GcPrDiffViewer', () => {
     finish({ status: 'error', error: { code: 'store', message: 'Draft storage is full' } })
     await saving
     await flushPromises()
-    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null, true, undefined)
+    expect(fail).toHaveBeenCalledWith(taskId, 'Draft storage is full', null, false, undefined)
     expect(settle).not.toHaveBeenCalledWith(taskId)
     expect(tasks.failures.some(failure => failure.message === 'Draft storage is full')).toBe(true)
+    expect(useMessagesStore().items.filter(item => item.text === 'Draft storage is full')).toHaveLength(1)
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: drafts.records['tab-1']!.draft })
     expect(await drafts.saveDraftNow('tab-1')).toBe(true)
     expect(settle).toHaveBeenCalledTimes(1)
@@ -737,6 +781,16 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('publishes one message when persisted comment removal returns an IPC error', async () => {
+    commands.deleteDraftComment.mockResolvedValue({ status: 'error', error: { code: 'storage', message: 'Deletion failed' } })
+    await expectPersistedRemoveFailure('Deletion failed')
+  })
+
+  it('publishes one message when persisted comment removal returns false', async () => {
+    commands.deleteDraftComment.mockResolvedValue({ status: 'ok', data: false })
+    await expectPersistedRemoveFailure(REVIEW_DRAFT_COPY.deleteFailed)
+  })
+
   it('expands a reply into a published thread as a new anchored draft comment', async () => {
     seedDraftRecord('tab-1')
     const published: ProviderReviewComment[] = [{
@@ -821,7 +875,9 @@ describe('GcPrDiffViewer', () => {
 
     expect(useReviewDraftsStore().records['tab-1']?.draft?.comments ?? []).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorUnavailable)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(REVIEW_DRAFT_COPY.anchorUnavailable)
+    const published = useMessagesStore().items.filter(item => item.text === REVIEW_DRAFT_COPY.anchorUnavailable)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(commands.saveReviewDraft).not.toHaveBeenCalled()
     await useReviewDraftsStore().close('tab-1')
     wrapper.unmount()
@@ -831,7 +887,7 @@ describe('GcPrDiffViewer', () => {
     useReviewDraftsStore().records['tab-1'] = {
       context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 },
       localRepositoryId: 'ngg-341-pending-local-repo-id',
-      repoPath: null,
+      repoPath: '/path',
       pullRequestId: 'pr-1',
       draft: null,
       syncState: 'unsynced',
@@ -844,7 +900,8 @@ describe('GcPrDiffViewer', () => {
       draftGeneration: 0,
       sessionDraft: null,
     } satisfies ReviewDraftTabState
-    vi.spyOn(useReviewDraftsStore(), 'resolveAnchorContextHash').mockRejectedValue(new Error('backend unreachable'))
+    const failure = 'backend unreachable'
+    commands.computeAnchorContextHash.mockRejectedValue(new Error(failure))
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
@@ -856,8 +913,11 @@ describe('GcPrDiffViewer', () => {
     await flushPromises()
 
     expect(useReviewDraftsStore().records['tab-1']?.draft?.comments ?? []).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(failure)
     expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorCheckFailed)
-    expect(useMessagesStore().items.at(-1)?.text).toBe(REVIEW_DRAFT_COPY.anchorCheckFailed)
+    const published = useMessagesStore().items.filter(item => item.text === failure)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
     expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorUnavailable)
     expect(commands.saveReviewDraft).not.toHaveBeenCalled()
     await useReviewDraftsStore().close('tab-1')

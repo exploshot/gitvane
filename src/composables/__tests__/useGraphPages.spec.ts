@@ -13,11 +13,12 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitNode, GraphPage } from '@/types/generated/bindings'
 
-const { getCommitGraphPage, getCommitGraphRefsPage, cancelJob, issueJobSequence } = vi.hoisted(() => ({ getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraphPage, getCommitGraphRefsPage, cancelJob, issueJobSequence } }))
+const { getCommitGraphPage, getCommitGraphRefsPage, cancelJob, issueJobSequence, getJobProgress } = vi.hoisted(() => ({ getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn(), getJobProgress: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraphPage, getCommitGraphRefsPage, cancelJob, issueJobSequence, getJobProgress } }))
 const REMOTE_REPO_PATH = 'remote://16-1234567890abcdef-fedcba0987654321/abcdef1234567890'
 const scopes: ReturnType<typeof effectScope>[] = []
 function node(index: number): CommitNode {
@@ -35,7 +36,7 @@ function setup(nodes: CommitNode[] = [], repoPath = '/repo') {
   const pages = scope.run(useGraphPages)!
   return { repository, pages }
 }
-beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: { snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null } })); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
+beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: { snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null } })); cancelJob.mockResolvedValue({ status: 'ok', data: {} }); getJobProgress.mockImplementation(async job => ({ status: 'ok', data: { job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null } })); let sequence = 0; issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++sequence })) })
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 
 describe('history snapshot paging', () => {
@@ -304,12 +305,16 @@ describe('history snapshot paging', () => {
     const loading = pages.loadMore()
     await flushPromises()
     const job = getCommitGraphPage.mock.calls[0]?.[2]
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.job).toEqual(job)
     await pages.cancel()
     expect(cancelJob).toHaveBeenCalledWith({ job, reason: 'requestedByUser' })
     resolve(respond(page([node(2)], null)))
     expect(await loading).toBe(false)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
     expect(pages.busy.value).toBe(false)
+    expect(tasks.tasks).toHaveLength(0)
   })
   it('distinguishes an absent commit from a truncated snapshot', async () => {
     const { pages } = setup()

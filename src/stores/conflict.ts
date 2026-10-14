@@ -9,6 +9,7 @@ import type { ConflictChoiceKind } from '@/constants/conflict'
 import type { TabId } from '@/stores/workspace'
 import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 import { commands } from '@/api/ipcCommands'
+import { useMessagesStore } from '@/stores/messages'
 import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict, RebasePause } from '@/types/generated/bindings'
 
 interface ConflictAdmission {
@@ -16,6 +17,11 @@ interface ConflictAdmission {
   sourceWorktreePath: string | null
   request: BranchIntegrationRequest
   pause: RebasePause | null
+}
+
+function publishConflictFailure(repoPath: string | null, error: IpcError, source: string): void {
+  useMessagesStore().add({ key: `${repoPath}:${source}:${error.code}`, severity: 'error',
+    source, text: error.message, detail: error.code })
 }
 
 interface ConflictTabState {
@@ -30,7 +36,10 @@ interface ConflictTabState {
   mergedText: Record<string, string>
   ancestorVisible: boolean
   submitting: boolean
-  submitError: IpcError | null
+}
+
+function clearConflictError(state: ConflictTabState): void {
+  state.error = null
 }
 
 interface ConflictTabHandles {
@@ -63,7 +72,6 @@ function initialTabState(): ConflictTabState {
     mergedText: {},
     ancestorVisible: false,
     submitting: false,
-    submitError: null,
   }
 }
 
@@ -84,7 +92,6 @@ function snapshotTabState(source: ConflictTabState): ConflictTabState {
     mergedText: source.mergedText,
     ancestorVisible: source.ancestorVisible,
     submitting: source.submitting,
-    submitError: source.submitError,
   }
 }
 
@@ -213,13 +220,12 @@ export const useConflictStore = defineStore('conflict', {
       tab.state.admission = null
       tab.state.loadState = 'idle'
       tab.state.conflicts = []
-      tab.state.error = null
+      clearConflictError(tab.state)
       tab.state.selectedPath = null
       tab.state.hunkIndex = {}
       tab.state.choices = {}
       tab.state.mergedText = {}
       tab.state.submitting = false
-      tab.state.submitError = null
     },
     adoptConflicts(tabId: TabId | null = null): void {
       const scope = tabId ?? this.activeTabId
@@ -254,7 +260,6 @@ export const useConflictStore = defineStore('conflict', {
       tab.state.admission = admission
       tab.state.loadState = 'loading'
       tab.state.error = null
-      tab.state.submitError = null
       tab.state.submitting = false
       tab.state.conflicts = []
       if (previousRepoPath !== repoPath) {
@@ -270,11 +275,13 @@ export const useConflictStore = defineStore('conflict', {
         if (result.status === 'error') {
           live.state.loadState = 'error'
           live.state.error = result.error
+          publishConflictFailure(repoPath, result.error, CONFLICT_COPY.loading)
           return
         }
         if (!isMergeConflictArray(result.data)) {
           live.state.loadState = 'error'
           live.state.error = { code: 'validation', message: CONFLICT_COPY.invalid }
+          publishConflictFailure(repoPath, live.state.error, CONFLICT_COPY.loading)
           return
         }
         live.state.conflicts = result.data
@@ -285,6 +292,7 @@ export const useConflictStore = defineStore('conflict', {
         if (live === null || generation !== live.handles.generation) return
         live.state.loadState = 'error'
         live.state.error = conflictError(reason)
+        publishConflictFailure(repoPath, live.state.error, CONFLICT_COPY.loading)
       }
     },
     rowFor(path: string, tabId: TabId | null = null): ConflictRow | null {
@@ -294,7 +302,8 @@ export const useConflictStore = defineStore('conflict', {
       const row = (this.isActiveScope(scope) ? this.rows : rowsOf(tab.state))
         .find((candidate) => candidate.conflict.path === path) ?? null
       if (row === null) {
-        tab.state.submitError = { code: 'validation', message: CONFLICT_COPY.unknownPath }
+        publishConflictFailure(tab.state.repoPath,
+          { code: 'validation', message: CONFLICT_COPY.unknownPath }, CONFLICT_COPY.submitFailed)
         return null
       }
       return row
@@ -305,7 +314,6 @@ export const useConflictStore = defineStore('conflict', {
       if (tab === null) return
       const row = this.rowFor(path, scope)
       if (row === null) return
-      tab.state.submitError = null
       tab.state.selectedPath = row.conflict.path
     },
     moveHunk(offset: number, tabId: TabId | null = null): void {
@@ -337,15 +345,13 @@ export const useConflictStore = defineStore('conflict', {
       const row = this.rowFor(path, scope)
       if (row === null) return
       if (kind === 'merged' && row.editor.kind === 'unavailable') {
-        tab.state.submitError = {
-          code: 'validation', message: row.binary ? CONFLICT_COPY.binaryMerge : CONFLICT_COPY.resultUnavailable,
-        }
+        publishConflictFailure(tab.state.repoPath, { code: 'validation',
+          message: row.binary ? CONFLICT_COPY.binaryMerge : CONFLICT_COPY.resultUnavailable }, CONFLICT_COPY.submitFailed)
         return
       }
       if (kind === 'merged' && !Object.hasOwn(tab.state.mergedText, path)) {
         tab.state.mergedText[path] = row.seed
       }
-      tab.state.submitError = null
       tab.state.choices[path] = kind
     },
     clearChoice(path: string, tabId: TabId | null = null): void {
@@ -363,9 +369,8 @@ export const useConflictStore = defineStore('conflict', {
       const row = this.rowFor(path, scope)
       if (row === null) return
       if (row.editor.kind === 'unavailable') {
-        tab.state.submitError = {
-          code: 'validation', message: row.binary ? CONFLICT_COPY.binaryMerge : CONFLICT_COPY.resultUnavailable,
-        }
+        publishConflictFailure(tab.state.repoPath, { code: 'validation',
+          message: row.binary ? CONFLICT_COPY.binaryMerge : CONFLICT_COPY.resultUnavailable }, CONFLICT_COPY.submitFailed)
         return
       }
       tab.state.mergedText[path] = text
@@ -379,15 +384,15 @@ export const useConflictStore = defineStore('conflict', {
       const resolutions = resolutionsOf(tab.state)
       if (repoPath === null || tab.state.loadState !== 'ready'
         || tab.state.conflicts.length === EMPTY_COUNT || resolutions.length !== tab.state.conflicts.length) {
-        tab.state.submitError = {
+        const failure = {
           code: 'validation',
           message: repoPath === null ? CONFLICT_COPY.noRepository : CONFLICT_COPY.incomplete,
         }
+        publishConflictFailure(repoPath, failure, CONFLICT_COPY.submitFailed)
         return false
       }
       const generation = tab.handles.generation
       tab.state.submitting = true
-      tab.state.submitError = null
       try {
         const result = admission === null
           ? await commands.resolveMergeConflicts(repoPath, resolutions)
@@ -395,7 +400,7 @@ export const useConflictStore = defineStore('conflict', {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') {
-          live.state.submitError = result.error
+          publishConflictFailure(repoPath, result.error, CONFLICT_COPY.submitFailed)
           return false
         }
         live.state.submitting = false
@@ -404,7 +409,7 @@ export const useConflictStore = defineStore('conflict', {
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
-        live.state.submitError = conflictError(reason)
+        publishConflictFailure(repoPath, conflictError(reason), CONFLICT_COPY.submitFailed)
         return false
       } finally {
         const live = this.resolveTab(scope)

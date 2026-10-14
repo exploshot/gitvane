@@ -1,3 +1,7 @@
+async getGuestLayerStatus(job: JobId) : Promise<Result<GuestLayerStatus[], IpcError>> {
+async fetchGuestLayer(name: string, job: JobId) : Promise<Result<GuestLayerStatus, IpcError>> {
+async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number, IpcError>> {
+async pruneGuestLayers(job: JobId) : Promise<Result<number, IpcError>> {
 async listFlows() : Promise<Result<FlowSummary[], IpcError>> {
 async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {
 async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {
@@ -51,6 +55,13 @@ async setPoolHistoryRetention(settings: PoolHistoryRetentionSettings) : Promise<
 async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
 async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSettingsStatus() : Promise<Result<AgentSettingsStatus, IpcError>> {
+async getUserLayerStatus() : Promise<Result<UserLayerStatus[], IpcError>> {
+async buildUserLayer(request: UserLayerBuildRequest) : Promise<Result<UserLayerStatus, IpcError>> {
+async activateUserLayer(name: string) : Promise<Result<UserLayerStatus, IpcError>> {
+async removeUserLayer(name: string) : Promise<Result<null, IpcError>> {
+async getAgentEnvironmentStatus(repoPath: string) : Promise<Result<AgentEnvironmentStatus, IpcError>> {
+async rebuildAgentEnvironment(repoPath: string) : Promise<Result<string, IpcError>> {
+async pruneAgentEnvironments() : Promise<Result<number, IpcError>> {
 async beginModelProviderLogin(tool: AccountToolKind, accountId: string | null) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
 async pollModelProviderLogin(accountId: string) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
 async cancelModelProviderLogin(accountId: string) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
@@ -86,6 +97,9 @@ async getIssueTrackerBindings(repoPath: string, refresh: boolean) : Promise<Resu
 async putIssueTrackerBinding(binding: RepositoryTrackerBinding) : Promise<Result<null, IpcError>> {
 async removeIssueTrackerBinding(repoPath: string, connectionId: string) : Promise<Result<null, IpcError>> {
 async getIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
+async getCancellableIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string, requestId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
+async warmIssueTrackerPreviews(repoPath: string, connectionId: string, issueIds: string[], requestId: string) : Promise<Result<number, IpcError>> {
+async cancelIssueTrackerPreview(requestId: string) : Promise<Result<null, IpcError>> {
 async listAssignedIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
 async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
 async getIssueTrackerAsset(repoPath: string, connectionId: string, issueId: string, assetId: string) : Promise<Result<number[], IpcError>> {
@@ -266,7 +280,7 @@ async listDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null) : P
 async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null) : Promise<Result<DiffFile, IpcError>> {
 async getFileHistory(repoPath: string, path: string, revision: string | null) : Promise<Result<FileHistoryEntry[], IpcError>> {
-async getFileBlame(repoPath: string, path: string, revision: string | null) : Promise<Result<FileBlame, IpcError>> {
+async getFileBlame(repoPath: string, path: string, revision: string | null, job: JobId) : Promise<Result<FileBlame, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {
 async getDiffContext(repoPath: string, request: DiffContextRequest, job: JobId) : Promise<Result<DiffLine[], IpcError>> {
 async readWorkingFile(repoPath: string, path: string) : Promise<Result<WorkingFileRead, IpcError>> {

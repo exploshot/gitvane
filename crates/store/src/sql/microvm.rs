@@ -9,10 +9,11 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+use shared_types::user_guest_layer::UserLayerAttachment;
 
 use crate::sql::error::{sql_err, transaction, write_transaction};
-use crate::sql::schema::{microvm_residue, microvm_sessions};
-use crate::sql::tables::MICROVM_SESSIONS_TABLE;
+use crate::sql::schema::{agent_run_user_layers, microvm_residue, microvm_sessions};
+use crate::sql::tables::{AGENT_RUN_USER_LAYERS_TABLE, MICROVM_SESSIONS_TABLE};
 use crate::sql::worker::SqlStore;
 
 const INSERT_OPERATION: &str = "microvm_insert";
@@ -34,6 +35,7 @@ pub struct NewMicroVmRecord {
     pub process_identity: String,
     pub scratch_path: String,
     pub worktree_identity: String,
+    pub user_layer: Option<UserLayerAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +78,14 @@ struct DbMicroVmResidue {
     kind: String,
     identifier: String,
     observed_at_ms: i64,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = agent_run_user_layers)]
+struct DbUserLayerAttachment {
+    session_id: String,
+    name: String,
+    sha256: String,
 }
 
 fn invalid_input() -> Error {
@@ -245,11 +255,26 @@ impl MicroVmRepository {
         record: &NewMicroVmRecord,
     ) -> Result<()> {
         let row = DbMicroVmSession::from_new(record)?;
-        diesel::insert_into(microvm_sessions::table)
-            .values(row)
-            .execute(connection)
-            .map_err(sql_err(INSERT_OPERATION, MICROVM_SESSIONS_TABLE))?;
-        Ok(())
+        if let Some(attachment) = &record.user_layer {
+            attachment.validate().map_err(|_| invalid_input())?;
+        }
+        transaction(connection, INSERT_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
+            diesel::insert_into(microvm_sessions::table)
+                .values(row)
+                .execute(connection)
+                .map_err(sql_err(INSERT_OPERATION, MICROVM_SESSIONS_TABLE))?;
+            if let Some(attachment) = &record.user_layer {
+                diesel::insert_into(agent_run_user_layers::table)
+                    .values(DbUserLayerAttachment {
+                        session_id: record.session.session_id.as_str().to_owned(),
+                        name: attachment.name.clone(),
+                        sha256: attachment.sha256.clone(),
+                    })
+                    .execute(connection)
+                    .map_err(sql_err(INSERT_OPERATION, AGENT_RUN_USER_LAYERS_TABLE))?;
+            }
+            Ok(())
+        })
     }
 
     pub fn transition_microvm_state(

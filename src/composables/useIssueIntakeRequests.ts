@@ -5,8 +5,8 @@ import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/cons
 import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
-import { useMessagesStore } from '@/stores/messages';
 import { useProvidersStore } from '@/stores/providers';
+import { useMessagesStore } from '@/stores/messages';
 import { useIssueTrackerStore } from '@/stores/issueTracker';
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents';
 import { parseBranchIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences';
@@ -150,8 +150,8 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     } else nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
     scheduleSync()
     if (automatic) background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues, identityKey: path }, copy.trackerFailed, null)
-    if (!automatic) messages.add({ key: trackerIssueToastKey(path, connectionId), severity: 'error', source: copy.title, text: copy.trackerFailed,
-      detail: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
+    if (!automatic) messages.add({ key: trackerIssueToastKey(path, connectionId), severity: 'error', source: copy.title,
+      text: copy.trackerFailed, detail: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
   }
 
   type MentionLookup = { kind: 'provider'; number: number; key: string }
@@ -183,7 +183,8 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
     }
     if (pending.length > ISSUE_MENTION_LOOKUP_LIMIT) {
       if (automatic) failure(path, true)
-      else messages.add({ key: `repository-issues:mentions:${path}`, severity: 'error', source: copy.title, text: copy.loadFailed, detail: copy.mentionLimit })
+      else messages.add({ key: `repository-issues:mentions:${path}`, severity: 'error', source: copy.title,
+        text: copy.loadFailed, detail: copy.mentionLimit })
     }
     const selected = pending.slice(0, ISSUE_MENTION_LOOKUP_LIMIT)
     const results = await Promise.allSettled(selected.map(async lookup => {
@@ -238,7 +239,8 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
           trackerError.value = detail
           background.recordFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues, identityKey: path }, copy.trackerFailed, null)
         }
-        else messages.add({ key: trackerIssueToastKey(path, lookup.connectionId), severity: 'error', source: copy.title, text: copy.trackerFailed, detail })
+        else messages.add({ key: trackerIssueToastKey(path, lookup.connectionId), severity: 'error', source: copy.title,
+          text: copy.trackerFailed, detail })
       }
     }
     mentionedProviderIssues.value = providerFound

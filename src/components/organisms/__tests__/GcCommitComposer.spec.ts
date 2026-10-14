@@ -295,8 +295,35 @@ describe('GcCommitComposer', () => {
     await wrapper.get(field('summary')).setValue('Commit with warning')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === 'stdout warning')).toBe(true)
-    expect(useMessagesStore().items.some(item => item.text === 'stderr warning')).toBe(true)
+    const warnings = useMessagesStore().items.filter(item => item.text === 'stdout warning' || item.text === 'stderr warning')
+    expect(warnings).toHaveLength(2)
+    expect(warnings.every(item => item.count === 1)).toBe(true)
+  })
+
+  it('publishes the empty staged commit refusal once', async () => {
+    const context = setup()
+    context.repository.$patch({ status: { ...statusOf(sha), entries: [] } })
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Commit without staged files')
+    await wrapper.get('form').trigger('submit')
+    const published = useMessagesStore().items.filter(item => item.text === copy.invalidInput)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(commands.createCommit).not.toHaveBeenCalled()
+  })
+
+  it('does not publish commit hook output after its composer unmounts', async () => {
+    const result = deferred<Result<{ commitOid: string; stdout: string }, IpcError>>()
+    commands.createCommit.mockReturnValue(result.promise)
+    const { wrapper } = composer()
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Commit with late hook')
+    await wrapper.get('form').trigger('submit')
+    wrapper.unmount()
+    result.resolve({ status: 'ok', data: { commitOid: sha, stdout: 'late hook warning' } })
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === 'late hook warning')).toHaveLength(0)
   })
 
   it('uses effective Git identity with collapsed options and joins summary and description', async () => {
@@ -619,6 +646,9 @@ describe('commit draft receipt', () => {
     expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('Retained after failure')
     expect(value(wrapper, 'summary')).toBe('Retained after failure')
     expect(wrapper.emitted('committed')).toBeUndefined()
+    const failures = useMessagesStore().items.filter(item => item.severity === 'error')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
   })
 
   it('clears the submitted draft even when the refresh after a successful commit fails', async () => {

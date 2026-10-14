@@ -30,7 +30,8 @@ const parts = computed(() => {
   return result
 })
 function enter(reference: IssueReference | undefined, event: Event): void {
-  if (reference && event.currentTarget instanceof HTMLElement) hover?.enter(reference, event.currentTarget, event.type === 'mouseenter')
+  if (!reference || !(event.currentTarget instanceof HTMLElement)) return
+  hover?.enter(reference, event.currentTarget)
 }
 function keydown(event: KeyboardEvent, reference: IssueReference): void {
   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); enter(reference, event) }

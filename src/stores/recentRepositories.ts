@@ -75,6 +75,7 @@ function applyMutation(entries: RecentRepository[], mutation: Mutation): RecentR
 }
 
 export const useRecentRepositories = defineStore('recentRepositories', () => {
+  const messages = useMessagesStore()
   const repositories = ref<RecentRepository[]>([])
   const storageUnavailable = ref(false)
   const displayRepositories = computed<DisplayRecentRepository[]>(() => repositories.value.map((entry) => {
@@ -89,9 +90,10 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
 
   function reportFailure(kind: string, reason: unknown): void {
     const code = ipcErrorCode(reason) ?? 'ipc'
-    useMessagesStore().add({ key: `recent-repository-${kind}`, severity: 'error',
+    const message = errorMessage(reason, WORKSPACE_COPY.accessUnavailable)
+    messages.add({ key: `recent-repository-${kind}`, severity: 'error',
       source: WORKSPACE_COPY.identityChangedSource,
-      text: errorMessage(reason, WORKSPACE_COPY.accessUnavailable),
+      text: message,
       failure: { kind, code } })
   }
 
@@ -133,7 +135,6 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
         const reportMismatch = (path: string) => {
           if (reported.has(path)) return
           reported.add(path)
-          const messages = useMessagesStore()
           if (messages.items.some((item) => item.key === `repository-identity-changed:${path}`)) return
           messages.add({ key: `repository-identity-changed:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged,
@@ -248,5 +249,5 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     repositories.value = pending.reduce(applyMutation, persisted)
   }
 
-  return { repositories, storageUnavailable, displayRepositories, pendingMutationCount: computed(() => pending.length), load, flush, recordRepository, removeRepository, restoreRepository, rollbackFailedMutation }
+  return { repositories, storageUnavailable, displayRepositories, load, flush, recordRepository, removeRepository, restoreRepository, rollbackFailedMutation }
 })

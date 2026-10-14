@@ -68,6 +68,47 @@ fn uninstalled_guest_layer_has_unavailable_error_class_and_ipc_refusal() {
 }
 
 #[test]
+fn incompatible_user_layer_has_distinct_conflict_code_and_ipc_refusal() {
+    let error = Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::UserLayerBaseIncompatible,
+    };
+    assert_eq!(error.code(), "microvm_user_layer_base_incompatible");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Conflict);
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmUserLayerBaseIncompatible);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_user_layer_base_incompatible");
+}
+
+#[test]
+fn in_use_guest_layer_has_busy_error_class_and_ipc_refusal() {
+    let error = Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestLayerInUse,
+    };
+    assert_eq!(error.code(), "microvm_guest_layer_in_use");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Busy);
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmGuestLayerInUse);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_guest_layer_in_use");
+    assert!(ipc.message.contains("guest layer in use"));
+}
+
+#[test]
+fn in_use_guest_base_view_has_busy_error_class_and_ipc_refusal() {
+    let error = Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestBaseViewInUse,
+    };
+    assert_eq!(error.code(), "microvm_guest_base_view_in_use");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Busy);
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmGuestBaseViewInUse);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_guest_base_view_in_use");
+    assert!(ipc.message.contains("guest base image in use"));
+}
+
+#[test]
 fn environment_refusals_have_distinct_ipc_codes() {
     let cases = [
         (
@@ -84,6 +125,41 @@ fn environment_refusals_have_distinct_ipc_codes() {
             AgentRunError::EnvironmentRepositoryUnavailable,
             IpcErrorCode::AgentEnvironmentRepositoryUnavailable,
             "environmentRepositoryUnavailable",
+        ),
+        (
+            AgentRunError::EnvironmentSetupUnsupported,
+            IpcErrorCode::AgentEnvironmentSetupUnsupported,
+            "environmentSetupUnsupported",
+        ),
+        (
+            AgentRunError::EnvironmentSetupFailed,
+            IpcErrorCode::AgentEnvironmentSetupFailed,
+            "environmentSetupFailed",
+        ),
+        (
+            AgentRunError::EnvironmentSetupTimedOut,
+            IpcErrorCode::AgentEnvironmentSetupTimedOut,
+            "environmentSetupTimedOut",
+        ),
+        (
+            AgentRunError::EnvironmentNetworkUnavailable,
+            IpcErrorCode::AgentEnvironmentNetworkUnavailable,
+            "environmentNetworkUnavailable",
+        ),
+        (
+            AgentRunError::EnvironmentLayerUnavailable,
+            IpcErrorCode::AgentEnvironmentLayerUnavailable,
+            "environmentLayerUnavailable",
+        ),
+        (
+            AgentRunError::EnvironmentRestoreUnavailable,
+            IpcErrorCode::AgentEnvironmentRestoreUnavailable,
+            "environmentRestoreUnavailable",
+        ),
+        (
+            AgentRunError::EnvironmentOverlayUnavailable,
+            IpcErrorCode::AgentEnvironmentOverlayUnavailable,
+            "environmentOverlayUnavailable",
         ),
     ];
     for (reason, code, wire_reason) in cases {

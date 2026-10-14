@@ -2001,7 +2001,7 @@ mod dispatch {
     }
     pub async fn run_git_operation<T, F>(kind: GitOperationKind, operation: F) -> Result<T>
     where
-        T: serde::Serialize + Send + 'static,
+        T: serde::Serialize + Clone + Send + 'static,
         F: FnOnce() -> Result<T> + Send + 'static,
     {
         scheduler()

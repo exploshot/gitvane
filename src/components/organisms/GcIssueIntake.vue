@@ -15,13 +15,11 @@ import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.
 import GcJiraIssueActions from '@/components/organisms/GcJiraIssueActions.vue'
 import GcIssueIntakeToolbar from '@/components/organisms/GcIssueIntakeToolbar.vue'
 import { useIssueIntake } from '@/composables/useIssueIntake'
-import { useMessagesStore } from '@/stores/messages'
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 
 const menuAnchor = ref<HTMLElement | null>(null)
 
 const props = defineProps<{ repoPath: string | null }>()
-const messages = useMessagesStore()
 const {
   state, issues, trackerBindings, trackerLoading, trackerError, trackerHosts, trackerSources, trackerListReady,
   source, filter, issueState, sort, search, selectedKey, menuKey,
@@ -37,11 +35,6 @@ const {
 function commentAge(createdAtMillis: number): string {
   return relativeShort(Math.floor(createdAtMillis / MILLISECONDS_PER_SECOND), now.value)
 }
-watch(state, current => {
-  if (current.kind !== 'unavailable' && current.kind !== 'authorization') return
-  if (messages.items.some(item => item.text === current.message)) return
-  messages.add({ key: `repository-issues:state:${props.repoPath ?? ''}`, severity: props.repoPath === null ? 'warning' : 'error', source: copy.title, text: current.message })
-}, { immediate: true })
 function onJiraUpdated(): void {
   void loadTrackerDetail()
   refreshTrackerList()

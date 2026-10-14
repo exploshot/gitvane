@@ -1428,9 +1428,33 @@ describe('GcAgentsView', () => {
     commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code: 'worktree', message: 'Missing' } })
     const { wrapper } = mountView()
     await flushPromises()
+    expect(wrapper.find('[data-ui="agent-workspace.user-layer-disclaimer"]').exists()).toBe(false)
     await wrapper.get('[data-ui="agent-workspace.open-worktree"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('.agents-detail [role="alert"]').exists()).toBe(false)
+  })
+
+  it('shows the recorded attached layer after the active selection changes', async () => {
+    const recorded = { name: 'old-tools', sha256: 'a'.repeat(64) }
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: agentRun(), userLayer: recorded, worktreeAvailability: 'none', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null,
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const label = wrapper.get('[data-ui="agent-workspace.user-layer-disclaimer"]').text()
+    expect(label).toContain(AGENT_WORKBENCH_COPY.userLayerAttached(recorded.name, recorded.sha256))
+    expect(label).toContain(AGENT_WORKBENCH_COPY.userLayerDisclaimer)
+  })
+
+  it('shows a base revision refusal in failed agent run details', async () => {
+    const run = agentRun({ state: 'failed', failure: 'userLayerBaseIncompatible' as AgentRun['failure'] })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.user-layer-incompatible"]').text()).toContain('another base image revision')
   })
 
   it('drops a pending worktree admission failure after selecting another run', async () => {

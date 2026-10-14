@@ -62,6 +62,23 @@ struct JobScope {
     origin: ReviewJobOrigin,
 }
 
+struct ReviewJobIdentity {
+    account_id: String,
+    key: String,
+    head_oid: String,
+}
+
+struct CurrentJobRequest {
+    identity: ReviewJobIdentity,
+    order_rule_digest: String,
+    retry_failed: bool,
+}
+
+struct EnqueuePolicy {
+    cooperative: bool,
+    retry_failed: bool,
+}
+
 enum ReviewJobOrigin {
     Interactive,
     Sync { account_id: String, repository_id: String },
@@ -200,11 +217,11 @@ impl ReviewPrecomputeQueue {
     {
         self.enqueue_current_with_policy(
             store,
-            account_id,
-            key,
-            head_oid,
-            order_rule_digest,
-            true,
+            CurrentJobRequest {
+                identity: ReviewJobIdentity { account_id, key, head_oid },
+                order_rule_digest,
+                retry_failed: true,
+            },
             work_for,
         )
         .await
@@ -225,11 +242,11 @@ impl ReviewPrecomputeQueue {
     {
         self.enqueue_current_with_policy(
             store,
-            account_id,
-            key,
-            head_oid,
-            order_rule_digest,
-            false,
+            CurrentJobRequest {
+                identity: ReviewJobIdentity { account_id, key, head_oid },
+                order_rule_digest,
+                retry_failed: false,
+            },
             work_for,
         )
         .await
@@ -239,36 +256,30 @@ impl ReviewPrecomputeQueue {
     async fn enqueue_current_with_policy<F, Fut>(
         &self,
         store: &SqlStore,
-        account_id: String,
-        key: String,
-        head_oid: String,
-        order_rule_digest: String,
-        retry_failed: bool,
+        request: CurrentJobRequest,
         work_for: F,
     ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
     where
         F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
+        let CurrentJobRequest { identity, order_rule_digest, retry_failed } = request;
         let _admission = self.admission.lock().await;
-        let current = current_review_job_key(store, &key).await?;
-        if current.head_oid != head_oid || current.order_rule_digest != order_rule_digest {
+        let current = current_review_job_key(store, &identity.key).await?;
+        if current.head_oid != identity.head_oid || current.order_rule_digest != order_rule_digest {
             return Err(Error::ReviewAnalysisStale {
-                pull_request_id: key,
-                requested_head_oid: head_oid,
+                pull_request_id: identity.key,
+                requested_head_oid: identity.head_oid,
                 current_head_oid: current.head_oid,
             });
         }
         self.enqueue_inner(
-            account_id,
-            key,
-            head_oid,
+            identity,
             JobScope {
                 order_rule_digest: Some(order_rule_digest),
                 origin: ReviewJobOrigin::Interactive,
             },
-            true,
-            retry_failed,
+            EnqueuePolicy { cooperative: true, retry_failed },
             work_for,
         )
     }
@@ -302,15 +313,12 @@ impl ReviewPrecomputeQueue {
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
         self.enqueue_inner(
-            account_id,
-            key,
-            head_oid,
+            ReviewJobIdentity { account_id, key, head_oid },
             JobScope {
                 order_rule_digest: Some(order_rule_digest),
                 origin: ReviewJobOrigin::Interactive,
             },
-            true,
-            true,
+            EnqueuePolicy { cooperative: true, retry_failed: true },
             work_for,
         )
     }
@@ -326,12 +334,9 @@ impl ReviewPrecomputeQueue {
         F: Future<Output = Result<()>> + Send + 'static,
     {
         self.enqueue_inner(
-            account_id,
-            key,
-            head_oid,
+            ReviewJobIdentity { account_id, key, head_oid },
             JobScope { order_rule_digest: None, origin: ReviewJobOrigin::Interactive },
-            false,
-            true,
+            EnqueuePolicy { cooperative: false, retry_failed: true },
             |_, _| work,
         )
         .map(|_| ())
@@ -351,9 +356,7 @@ impl ReviewPrecomputeQueue {
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
         self.enqueue_inner(
-            account_id,
-            key,
-            head_oid,
+            ReviewJobIdentity { account_id, key, head_oid },
             JobScope {
                 order_rule_digest: Some(order_rule_digest),
                 origin: ReviewJobOrigin::Sync {
@@ -361,8 +364,7 @@ impl ReviewPrecomputeQueue {
                     repository_id: sync_scope.1,
                 },
             },
-            true,
-            true,
+            EnqueuePolicy { cooperative: true, retry_failed: true },
             work_for,
         )
         .map(|_| ())
@@ -370,20 +372,19 @@ impl ReviewPrecomputeQueue {
 
     fn enqueue_inner<F, Fut>(
         &self,
-        account_id: String,
-        key: String,
-        head_oid: String,
+        identity: ReviewJobIdentity,
         scope: JobScope,
-        cooperative: bool,
-        retry_failed: bool,
+        policy: EnqueuePolicy,
         work_for: F,
     ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
     where
         F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
+        let EnqueuePolicy { cooperative, retry_failed } = policy;
         tokio::runtime::Handle::try_current()
             .map_err(|_| Error::ReviewPrecomputeRuntimeUnavailable)?;
+        let ReviewJobIdentity { account_id, key, head_oid } = identity;
         let JobScope { order_rule_digest, origin } = scope;
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         if state.shutdown {

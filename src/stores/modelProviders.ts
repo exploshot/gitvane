@@ -1,8 +1,13 @@
 import { defineStore } from 'pinia'
-import { MODEL_PROVIDER_COPY, MODEL_PROVIDER_LOGIN_POLL_INTERVAL_MS, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
+import { isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { AGENT_RUN_LIFECYCLE_EVENT, MODEL_PROVIDER_COPY, MODEL_PROVIDER_LOGIN_POLL_INTERVAL_MS, MODEL_PROVIDER_MIN_CONCURRENCY, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { AccountProfile, AccountToolKind, ModelProviderSnapshot } from '@/types/generated/bindings'
+
+const MODEL_PROVIDER_EVENT_SCOPE = 'events'
+const MODEL_PROVIDER_CLIPBOARD_SCOPE = 'clipboard'
 
 interface ModelProvidersState {
   snapshot: ModelProviderSnapshot | null
@@ -18,14 +23,42 @@ interface ModelProvidersState {
 export const useModelProvidersStore = defineStore('modelProviders', {
   state: (): ModelProvidersState => ({ snapshot: null, loading: false, pending: false, error: null, loginAccountIds: [], terminalFallbackIds: [], connectingTool: null, connectingAccountId: null }),
   actions: {
+    async subscribeRunEvents(refresh: () => void, isActive: () => boolean): Promise<(() => void) | null> {
+      if (!isTauri()) return null
+      try {
+        return await listen<unknown>(AGENT_RUN_LIFECYCLE_EVENT, event => {
+          if (typeof event.payload !== 'object' || event.payload === null) return
+          const replay = (event.payload as Record<string, unknown>).replay
+          if (typeof replay !== 'object' || replay === null) return
+          const events = (replay as Record<string, unknown>).events
+          if (Array.isArray(events) && events.length > 0 && isActive()) refresh()
+        })
+      } catch {
+        if (isActive()) useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load,
+          identityKey: MODEL_PROVIDER_EVENT_SCOPE }, MODEL_PROVIDER_COPY.eventsUnavailable, null, true)
+        return null
+      }
+    },
+    async copyCommand(command: string): Promise<void> {
+      try {
+        await navigator.clipboard.writeText(command)
+      } catch {
+        useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.copyCommand,
+          identityKey: MODEL_PROVIDER_CLIPBOARD_SCOPE }, MODEL_PROVIDER_COPY.copyFailed, null, true)
+      }
+    },
     async load(): Promise<boolean> {
       if (this.pending) return false
+      const tasks = useBackgroundTasksStore()
       this.loading = true
       try {
         const result = await commands.getModelProviderSnapshot()
         if (result.status === 'error') {
           this.snapshot = null
           this.error = MODEL_PROVIDER_COPY.loadFailed
+          this.loading = false
+          tasks.recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
+            MODEL_PROVIDER_COPY.loadFailed, null, true, result.error.code)
           return false
         }
         this.snapshot = result.data
@@ -34,6 +67,9 @@ export const useModelProvidersStore = defineStore('modelProviders', {
       } catch {
         this.snapshot = null
         this.error = MODEL_PROVIDER_COPY.loadFailed
+        this.loading = false
+        tasks.recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.load },
+          MODEL_PROVIDER_COPY.loadFailed, null, true)
         return false
       } finally {
         this.loading = false
@@ -47,12 +83,16 @@ export const useModelProvidersStore = defineStore('modelProviders', {
         const result = await command(this.snapshot.revision)
         if (result.status === 'error') {
           this.error = result.error.code === 'account_registry' ? MODEL_PROVIDER_COPY.invalidChange : MODEL_PROVIDER_COPY.changeFailed
+          useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.saveAccount },
+            this.error, null, true, result.error.code)
           return false
         }
         this.snapshot = result.data
         return true
       } catch {
         this.error = MODEL_PROVIDER_COPY.changeFailed
+        useBackgroundTasksStore().recordFailure({ kind: 'component-progress', subject: MODEL_PROVIDER_COPY.saveAccount },
+          MODEL_PROVIDER_COPY.changeFailed, null, true)
         return false
       } finally {
         this.pending = false

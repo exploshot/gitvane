@@ -1,18 +1,12 @@
 <script setup lang="ts">
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
 import { stackReviewParents, useStackReviewStore } from '@/stores/stackReview'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 const props = defineProps<{ id: string; disabled: boolean }>()
 const stacks = useStackReviewStore()
 const state = computed(() => stacks.records[props.id])
-const backgroundTasks = useBackgroundTasksStore()
-watch(() => state.value?.navigation?.join?.gateOpen, open => {
-  if (open === false) backgroundTasks.warn({ kind: 'component-progress',
-    subject: copy.title, identityKey: props.id }, copy.gateClosed)
-})
 const groups = computed(() => state.value?.navigation ? [
   { label: copy.parents, links: stackReviewParents(state.value.navigation) },
   { label: copy.children, links: state.value.navigation.children },

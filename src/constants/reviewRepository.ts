@@ -6,6 +6,7 @@ export const REVIEW_REPOSITORY_PATH_UNAVAILABLE = 'repository_path_unavailable'
 
 export const REVIEW_REPOSITORY_UNAVAILABLE = 'Link a local repository to save drafts and build a review plan.'
 export const REVIEW_REPOSITORY_AUTHORIZATION = 'Access to this repository has not been granted in this session. Reopen it to continue.'
+export const reviewRepositoryUnavailableMessageKey = (id: string): string => `review-repository-unavailable:${id}`
 
 export const REVIEW_REPOSITORY_LINK_COPY = {
   toastKey: 'review-repository-link',
@@ -13,6 +14,7 @@ export const REVIEW_REPOSITORY_LINK_COPY = {
   pickerFailed: 'The repository picker could not be opened.',
   noMatch: 'This local repository does not match the pull request. Choose a matching clone.',
   failed: 'The local repository could not be linked.',
+  resolveFailed: 'The local repository for this review could not be resolved.',
 } as const
 
 export const REVIEW_REPOSITORY_GRANT_RECOVERY_COPY = {

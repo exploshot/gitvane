@@ -3,7 +3,7 @@ use crate::remote_connections::{
 };
 use crate::remote_consent::DeploymentConsentService;
 use providers_remote::{SshConnectConfig, TransportLimits};
-use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
@@ -93,6 +93,8 @@ impl CloneProgressPublisher for LocalPublisher {
 pub struct LiveJobController {
     local: LocalCloneRegistry,
     store_path: Result<std::path::PathBuf>,
+    verification_probe: Option<workspace_runtime::guest_layers::VerificationProbe>,
+    operation_lock_probe: Option<store::guest_layer_cache::OperationLockProbe>,
     clones: Mutex<BTreeMap<RemoteCloneJobId, CloneEntry>>,
     workers: Mutex<BTreeMap<u64, WorkerEntry>>,
     clone_capacity: LiveCapacity,
@@ -101,9 +103,42 @@ pub struct LiveJobController {
 
 impl LiveJobController {
     pub fn new(scope: Arc<RepositoryScope>) -> Self {
+        Self::with_store_path(scope, workspace_runtime::data_dir::app_data_dir())
+    }
+
+    pub fn with_data_dir(scope: Arc<RepositoryScope>, data_dir: std::path::PathBuf) -> Self {
+        Self::with_store_path(scope, Ok(data_dir))
+    }
+
+    pub fn with_verification_probe(
+        scope: Arc<RepositoryScope>,
+        data_dir: std::path::PathBuf,
+        probe: workspace_runtime::guest_layers::VerificationProbe,
+    ) -> Self {
+        let mut controller = Self::with_data_dir(scope, data_dir);
+        controller.verification_probe = Some(probe);
+        controller
+    }
+
+    pub fn with_operation_lock_probe(
+        scope: Arc<RepositoryScope>,
+        data_dir: std::path::PathBuf,
+        probe: store::guest_layer_cache::OperationLockProbe,
+    ) -> Self {
+        let mut controller = Self::with_data_dir(scope, data_dir);
+        controller.operation_lock_probe = Some(probe);
+        controller
+    }
+
+    fn with_store_path(
+        scope: Arc<RepositoryScope>,
+        store_path: Result<std::path::PathBuf>,
+    ) -> Self {
         Self {
             local: LocalCloneRegistry::new(scope),
-            store_path: workspace_runtime::data_dir::app_data_dir(),
+            store_path,
+            verification_probe: None,
+            operation_lock_probe: None,
             clones: Mutex::new(BTreeMap::new()),
             workers: Mutex::new(BTreeMap::new()),
             clone_capacity: LiveCapacity::default(),
@@ -138,7 +173,12 @@ impl LiveJobController {
             }
             LiveOperation::LayerStatus => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
-                workspace_runtime::guest_layers::status(data).map(LiveResult::LayerStatus)
+                workspace_runtime::guest_layers::status_with_probe(
+                    data,
+                    self.verification_probe.clone(),
+                )
+                .await
+                .map(LiveResult::LayerStatus)
             }
             LiveOperation::LayerFetch { name } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
@@ -154,7 +194,48 @@ impl LiveJobController {
             }
             LiveOperation::LayerPrune => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
-                workspace_runtime::guest_layers::prune(data).map(LiveResult::LayerPruned)
+                workspace_runtime::guest_layers::prune_with_lock_probe(
+                    data,
+                    None,
+                    self.operation_lock_probe.clone(),
+                )
+                .await
+                .map(LiveResult::LayerPruned)
+            }
+            LiveOperation::LayerRemove { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::guest_layers::remove_with_lock_probe(
+                    data,
+                    name,
+                    None,
+                    self.operation_lock_probe.clone(),
+                )
+                .await
+                .map(LiveResult::LayerRemoved)
+            }
+            LiveOperation::UserLayerStatus => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::user_layers::status(data).await.map(LiveResult::UserLayerStatus)
+            }
+            LiveOperation::UserLayerBuild { request } => {
+                request.validate()?;
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                let resource = crate::agent_run_setup::discover_daemon_resource_directory()?
+                    .ok_or_else(user_layer_unavailable)?;
+                crate::user_layers::build(&resource, data, request)
+                    .await
+                    .map(LiveResult::UserLayerBuilt)
+            }
+            LiveOperation::UserLayerActivate { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::user_layers::activate(data, &name)
+                    .await
+                    .map(LiveResult::UserLayerActivated)
+            }
+            LiveOperation::UserLayerRemove { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::user_layers::remove(data, &name).await?;
+                Ok(LiveResult::UserLayerRemoved)
             }
         }
     }
@@ -588,4 +669,11 @@ fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
 
 fn unavailable(reason: &'static str) -> Error {
     Error::ProcessStateUnavailable { state: reason, owner: CONTROLLER_OWNER }
+}
+
+fn user_layer_unavailable() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
+    }
 }

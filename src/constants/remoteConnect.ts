@@ -3,6 +3,7 @@ import type { RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, R
 
 // see NGG-244: mirrors crates/shared-types/src/remote_connect.rs, keep in sync.
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
+export const REMOTE_REPOSITORY_LISTENER_TASK_KEY = 'remote-repository-listener'
 export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 2
 // see NGG-244: mirrors REMOTE_HOST_SPECS_SCHEMA_VERSION in
 // crates/shared-types/src/remote_host_specs.rs, keep in sync.

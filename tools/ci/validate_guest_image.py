@@ -18,6 +18,7 @@ LAYER_CEILINGS = {
     'claude-code': (CLAUDE_CODE_UNCOMPRESSED_BYTES_CEILING, CLAUDE_CODE_SHIPPED_BYTES_CEILING),
     'rust-toolchain': (RUST_TOOLCHAIN_UNCOMPRESSED_BYTES_CEILING, RUST_TOOLCHAIN_SHIPPED_BYTES_CEILING),
 }
+UNBOUNDED_LAYERS = {'nix-builder'}
 ARCHITECTURES = {'x86_64-linux', 'aarch64-linux'}
 BASE_FILES = {'kernel', 'kernel.config', 'rootfs.squashfs', 'manifest.json', 'size-report.json'}
 LAYER_FILES = {'layer.squashfs', 'manifest.json', 'size-report.json'}
@@ -35,8 +36,12 @@ KERNEL_ARCH_OPTIONS = {
 }
 SQUASHFS_MAGIC = b'hsqs'
 SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
+NIXPKGS_REVISION_PATTERN = re.compile(r'[0-9a-f]{40}')
 CONTRIBUTOR_SIZE_FIELDS = ('narBytes', 'closureBytes')
-LAYER_DEVICES = {'codex': '/dev/vdc', 'claude-code': '/dev/vdd', 'rust-toolchain': '/dev/vde'}
+LAYER_DEVICES = {'codex': '/dev/vdc', 'claude-code': '/dev/vdd', 'rust-toolchain': '/dev/vde',
+                 'nix-builder': '/dev/vdf'}
+USER_LAYER_DEVICE = {'name': 'user', 'device': '/dev/vdg',
+                     'mountPoint': '/run/gitvane/layers/user'}
 
 
 def positive_integer(document, field):
@@ -98,6 +103,9 @@ def validate(image, architecture):
     report = validate_report(base / 'size-report.json', architecture)
     if manifest['arch'] != architecture or manifest['format'] != 'squashfs':
         raise ValueError('guest architecture or format mismatch')
+    revision = manifest.get('nixpkgsRevision')
+    if not isinstance(revision, str) or NIXPKGS_REVISION_PATTERN.fullmatch(revision) is None:
+        raise ValueError('guest nixpkgs revision mismatch')
     if digest(base / 'kernel') != manifest['kernelSha256']:
         raise ValueError('kernel digest mismatch')
     validate_kernel_config(base / 'kernel.config', architecture)
@@ -109,16 +117,20 @@ def validate(image, architecture):
     if base_bytes > BASE_ROOTFS_BYTES_CEILING or shipped > BASE_SHIPPED_BYTES_CEILING:
         raise ValueError('base rootfs size exceeds ceiling')
     layers = manifest['layers']
-    if not isinstance(layers, list) or len(LAYER_CEILINGS) == 0:
+    if not isinstance(layers, list) or len(LAYER_DEVICES) == 0:
         raise ValueError('expected layer set is empty or invalid')
     names = [layer['name'] for layer in layers]
-    expected = set(LAYER_CEILINGS)
+    expected = set(LAYER_DEVICES)
     actual = {entry.name for entry in (image / 'layers').iterdir()}
     if len(names) != len(expected) or set(names) != expected or actual != expected:
         raise ValueError('guest layer set mismatch')
     devices = {entry['name']: entry['device'] for entry in manifest['layerDevices']}
     if devices != LAYER_DEVICES:
         raise ValueError('guest layer device contract mismatch')
+    if manifest.get('userLayerDevice') != USER_LAYER_DEVICE:
+        raise ValueError('guest user layer device contract mismatch')
+    if set(LAYER_CEILINGS) | UNBOUNDED_LAYERS != expected:
+        raise ValueError('guest layer size policy mismatch')
     for layer in layers:
         name = layer['name']
         directory = image / 'layers' / name
@@ -132,6 +144,8 @@ def validate(image, architecture):
             raise ValueError(f'{name} format or device mismatch')
         if layer['mountPoint'] != f'/run/gitvane/layers/{name}':
             raise ValueError(f'{name} mount point mismatch')
+        if name == 'nix-builder' and layer.get('nixpkgsRevision') != revision:
+            raise ValueError('nix-builder revision mismatch')
         if not layer['version'] or not isinstance(packages, list) or not packages:
             raise ValueError(f'{name} package metadata missing')
         uncompressed = positive_integer(layer, 'uncompressedBytes')
@@ -140,9 +154,10 @@ def validate(image, architecture):
         layer_report = validate_report(directory / 'size-report.json', architecture)
         if layer_report['uncompressedBytes'] != uncompressed or layer_report['shippedBytes'] != layer_shipped:
             raise ValueError(f'{name} size report mismatch')
-        uncompressed_ceiling, shipped_ceiling = LAYER_CEILINGS[name]
-        if uncompressed > uncompressed_ceiling or layer_shipped > shipped_ceiling:
-            raise ValueError(f'{name} size exceeds ceiling')
+        if name in LAYER_CEILINGS:
+            uncompressed_ceiling, shipped_ceiling = LAYER_CEILINGS[name]
+            if uncompressed > uncompressed_ceiling or layer_shipped > shipped_ceiling:
+                raise ValueError(f'{name} size exceeds ceiling')
     print(f'{architecture}: base {base_bytes}/{shipped} bytes; '
           + ', '.join(f'{layer["name"]} {layer["uncompressedBytes"]}/{layer["shippedBytes"]} bytes'
                       for layer in layers))

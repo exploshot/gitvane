@@ -58,7 +58,7 @@ function render(path = ref<string | null>(REPO)) {
 
 function expectOwnershipWarning(wrapper: VueWrapper): void {
   expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.ownersUnavailable)
-  expect(useMessagesStore().items.some(item => item.text === REVIEW_ANALYSIS_COPY.ownersUnavailable)).toBe(true)
+  expect(useMessagesStore().items.filter(item => item.text === REVIEW_ANALYSIS_COPY.ownersUnavailable)).toHaveLength(1)
 }
 
 function send(name: string, payload: unknown): void {

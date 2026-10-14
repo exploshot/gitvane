@@ -14,6 +14,10 @@ const AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("agent_run_stats_cache_v2");
 const ACTIVITY_META_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_meta_v1");
+const ACTIVITY_COMMITS_TABLE: TableDefinition<(&[u8], &[u8]), &[u8]> =
+    TableDefinition::new("repository_activity_commits_v1");
+const ACTIVITY_DAYS_TABLE: TableDefinition<(&[u8], u64), &[u8]> =
+    TableDefinition::new("repository_activity_days_v1");
 const ACTIVITY_LINE_META_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("repository_activity_line_meta_v1");
 const ACTIVITY_LINE_STATS_TABLE: TableDefinition<(&[u8], &str), &[u8]> =
@@ -40,7 +44,7 @@ const AFFECTED_TABLES: [&str; 7] = [
 ];
 
 #[test]
-fn v24_migrates_row_order_and_activity_rank_without_rebuilding_history() {
+fn v24_rebuilds_activity_and_migrates_row_order_without_rebuilding_history() {
     use shared_types::repository_insights::ActivityCommit;
     use shared_types::{CommitNode, GraphLayoutRow, Signature};
 
@@ -129,6 +133,34 @@ fn v24_migrates_row_order_and_activity_rank_without_rebuilding_history() {
     assert!(!order.is_empty());
     assert_eq!(order.len(), COMMIT_COUNT);
     assert_eq!(order, nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>());
+    assert!(
+        store::get_repository_activity_days(&upgraded, "repo", "before", 0, 0)
+            .expect("cleared activity")
+            .is_none()
+    );
+    store::begin_repository_activity(&upgraded, "repo", "before", 0).expect("rebuild activity");
+    store::append_repository_activity(&upgraded, "repo", "before", 0, activity.len(), &activity)
+        .expect("append rebuilt activity");
+    store::finish_repository_activity(
+        &upgraded,
+        "repo",
+        "before",
+        activity.len() as u64,
+        &membership,
+    )
+    .expect("finish rebuilt activity");
+    store::begin_repository_activity_lines(&upgraded, "repo", "before", activity.len() as u64)
+        .expect("rebuild lines");
+    store::append_repository_activity_lines(&upgraded, "repo", "before", 0, &activity)
+        .expect("append rebuilt lines");
+    store::finish_repository_activity_lines(
+        &upgraded,
+        "repo",
+        "before",
+        activity.len() as u64,
+        || Ok(()),
+    )
+    .expect("finish rebuilt lines");
     let delta = store::replace_repository_activity_prefix(
         &upgraded,
         "repo",
@@ -146,6 +178,80 @@ fn v24_migrates_row_order_and_activity_rank_without_rebuilding_history() {
     assert_eq!(days.len(), 1);
     assert_eq!(days[0].largest.len(), 1);
     assert_eq!(days[0].largest[0].sha, nodes[1].sha);
+}
+
+#[test]
+fn v24_discards_undecodable_activity_rows_and_recreates_all_activity_tables() {
+    const V24: u32 = 24;
+    const ACTIVITY_TABLE_COUNT: usize = 6;
+    const UNDECODABLE_ACTIVITY_COMMIT: &[u8] = b"\x01";
+
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let raw = Database::create(&path).expect("raw store");
+    let write = raw.begin_write().expect("write");
+    let repository = [1_u8; 32];
+    let key = repository.as_slice();
+    let stale = b"stale".as_slice();
+    write
+        .open_table(store::META_TABLE)
+        .expect("schema metadata")
+        .insert(store::SCHEMA_VERSION_KEY, V24)
+        .expect("old version");
+    write
+        .open_table(ACTIVITY_COMMITS_TABLE)
+        .expect("activity commits")
+        .insert((key, stale), UNDECODABLE_ACTIVITY_COMMIT)
+        .expect("undecodable commit");
+    write
+        .open_table(ACTIVITY_DAYS_TABLE)
+        .expect("activity days")
+        .insert((key, 0), stale)
+        .expect("stale day");
+    write
+        .open_table(ACTIVITY_RANK_TABLE)
+        .expect("activity rank")
+        .insert((key, stale), stale)
+        .expect("stale rank");
+    write
+        .open_table(ACTIVITY_META_TABLE)
+        .expect("activity metadata")
+        .insert(key, stale)
+        .expect("stale metadata");
+    write
+        .open_table(ACTIVITY_LINE_META_TABLE)
+        .expect("activity line metadata")
+        .insert(key, stale)
+        .expect("stale line metadata");
+    write
+        .open_table(ACTIVITY_LINE_STATS_TABLE)
+        .expect("activity line statistics")
+        .insert((key, "path"), stale)
+        .expect("stale line statistics");
+    write.commit().expect("commit old schema");
+    let activity_lengths = |db: &Database| {
+        let read = db.begin_read().expect("read");
+        [
+            read.open_table(ACTIVITY_COMMITS_TABLE).expect("commits").len().expect("commit rows"),
+            read.open_table(ACTIVITY_DAYS_TABLE).expect("days").len().expect("day rows"),
+            read.open_table(ACTIVITY_RANK_TABLE).expect("rank").len().expect("rank rows"),
+            read.open_table(ACTIVITY_META_TABLE).expect("metadata").len().expect("metadata rows"),
+            read.open_table(ACTIVITY_LINE_META_TABLE)
+                .expect("line metadata")
+                .len()
+                .expect("line metadata rows"),
+            read.open_table(ACTIVITY_LINE_STATS_TABLE)
+                .expect("line statistics")
+                .len()
+                .expect("line statistics rows"),
+        ]
+    };
+    assert_eq!(activity_lengths(&raw), [1; ACTIVITY_TABLE_COUNT]);
+    drop(raw);
+
+    let upgraded = store::open_or_create(&path).expect("upgrade");
+    assert_eq!(schema_version(&upgraded), CURRENT_SCHEMA_VERSION);
+    assert_eq!(activity_lengths(&upgraded), [0; ACTIVITY_TABLE_COUNT]);
 }
 
 #[test]
@@ -179,7 +285,7 @@ fn v23_adds_row_origin_without_dropping_durable_state() {
 }
 
 #[test]
-fn v22_adds_oid_line_statistics_without_dropping_activity() {
+fn v22_adds_oid_line_statistics_and_rebuilds_activity() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");
     let db = Database::create(&path).expect("database");
@@ -206,11 +312,7 @@ fn v22_adds_oid_line_statistics_without_dropping_activity() {
     assert_eq!(schema_version(&upgraded), CURRENT_SCHEMA_VERSION);
     let read = upgraded.begin_read().expect("read");
     let activity = read.open_table(ACTIVITY_META_TABLE).expect("activity table");
-    assert_eq!(activity.len().expect("activity population"), 1);
-    assert_eq!(
-        activity.get(b"repo".as_slice()).expect("activity row").expect("retained row").value(),
-        b"retained"
-    );
+    assert_eq!(activity.len().expect("activity population"), 0);
     assert_eq!(
         read.open_table(ACTIVITY_LINE_STATS_TABLE)
             .expect("statistics table")
@@ -274,7 +376,7 @@ fn v21_commit_index_cache_is_rebuilt_without_touching_durable_state() {
 }
 
 #[test]
-fn v20_cache_adds_line_metadata_without_dropping_count_metadata() {
+fn v20_cache_adds_line_metadata_and_rebuilds_activity() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join(GUI_CACHE_FILE);
     let db = Database::create(&path).expect("database");
@@ -296,11 +398,7 @@ fn v20_cache_adds_line_metadata_without_dropping_count_metadata() {
     assert_eq!(schema_version(&upgraded), CURRENT_SCHEMA_VERSION);
     let read = upgraded.begin_read().expect("read");
     let counts = read.open_table(ACTIVITY_META_TABLE).expect("count table");
-    assert_eq!(counts.len().expect("count rows"), 1);
-    assert_eq!(
-        counts.get(b"repo".as_slice()).expect("count row").expect("saved row").value(),
-        b"cached"
-    );
+    assert_eq!(counts.len().expect("count rows"), 0);
     assert_eq!(
         read.open_table(ACTIVITY_LINE_META_TABLE).expect("line table").len().expect("line rows"),
         0

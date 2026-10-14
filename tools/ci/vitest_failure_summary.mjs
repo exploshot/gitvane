@@ -2,6 +2,19 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+const REASON_MAX_CHARS = 240
+const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g
+
+function firstReason(assertion) {
+  if (!Array.isArray(assertion.failureMessages)) return null
+  for (const message of assertion.failureMessages) {
+    if (typeof message !== 'string') continue
+    const line = message.replace(ANSI_ESCAPE, '').split(/\r?\n/).find((text) => text.trim().length > 0)
+    if (line) return line.trim().slice(0, REASON_MAX_CHARS)
+  }
+  return null
+}
+
 function validateReport(report) {
   if (!report || typeof report !== 'object'
       || !Number.isSafeInteger(report.numFailedTests) || report.numFailedTests < 0
@@ -34,6 +47,8 @@ export function formatVitestFailureSummary(report) {
       if (seen.has(name)) continue
       seen.add(name)
       lines.push(`FAILED ${name}`)
+      const reason = firstReason(assertion)
+      if (reason) lines.push(`REASON ${reason}`)
     }
     if (file.status === 'failed' && file.assertionResults.length === 0) {
       lines.push(`FILEFAIL ${file.name}: ${(file.message || '').split(/\r?\n/, 1)[0]}`)

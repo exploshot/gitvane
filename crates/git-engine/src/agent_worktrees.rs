@@ -7,7 +7,9 @@ use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use git2::{AttrCheckFlags, AttrValue, ErrorCode, Oid, Repository, build::CheckoutBuilder};
+use git2::{
+    AttrCheckFlags, AttrValue, ErrorCode, Oid, Repository, Signature, build::CheckoutBuilder,
+};
 use shared_errors::{AgentRunError, Error};
 use shared_types::{AgentRunId, WorktreeId};
 
@@ -54,6 +56,10 @@ const ROOT_WRONG_OWNER: &str = "not owned by the effective user";
 const ROOT_WRITABLE_BY_OTHERS: &str = "writable by group or others";
 const ROOT_CHANGED: &str = "directory identity changed";
 const IDENTITY_PATH_MISMATCH: &str = "identity path does not match run directory";
+const BUILDER_CHECKOUT_DIRECTORY: &str = "checkout";
+const BUILDER_AUTHOR_NAME: &str = "GitVane";
+const BUILDER_AUTHOR_EMAIL: &str = "gitvane@localhost";
+const BUILDER_INITIAL_COMMIT: &str = "Initialize private builder";
 #[cfg(unix)]
 const OTHER_WRITE_BITS: u32 = 0o022;
 
@@ -232,6 +238,36 @@ pub fn create_agent_worktree(
             rollback_created_worktree(&repo, &root, run_id, &run_handle, &name),
         )),
     }
+}
+
+pub fn create_private_builder_worktree(
+    root: &Path,
+    run_id: AgentRunId,
+    worktree_id: WorktreeId,
+) -> Result<(PathBuf, AgentWorktreeIdentity), Error> {
+    let root = root.canonicalize().map_err(|_| invalid_request())?;
+    if !root.is_absolute() {
+        return Err(invalid_request());
+    }
+    let checkout = root.join(BUILDER_CHECKOUT_DIRECTORY);
+    let repository = Repository::init(&checkout)
+        .map_err(|error| git_err("create_private_builder_worktree", error))?;
+    let tree_id = repository
+        .index()
+        .and_then(|mut index| index.write_tree())
+        .map_err(|error| git_err("create_private_builder_worktree", error))?;
+    let tree = repository
+        .find_tree(tree_id)
+        .map_err(|error| git_err("create_private_builder_worktree", error))?;
+    let author = Signature::now(BUILDER_AUTHOR_NAME, BUILDER_AUTHOR_EMAIL)
+        .map_err(|error| git_err("create_private_builder_worktree", error))?;
+    repository
+        .commit(Some("HEAD"), &author, &author, BUILDER_INITIAL_COMMIT, &tree, &[])
+        .map_err(|error| git_err("create_private_builder_worktree", error))?;
+    let checkout = checkout.canonicalize().map_err(|_| invalid_request())?;
+    let path = checkout.to_str().ok_or_else(invalid_request)?;
+    let identity = create_agent_worktree(path, run_id, worktree_id)?;
+    Ok((checkout, identity))
 }
 
 pub fn position_agent_worktree(

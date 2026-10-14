@@ -1,5 +1,5 @@
 import { defineComponent, h, watch } from 'vue'
-import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -56,7 +56,7 @@ const mockCommands = vi.hoisted(() => ({
   getReviewFileDiff: vi.fn(),
   getJobProgress: vi.fn(),
   issueJobSequence: vi.fn(),
-  listProviderAccounts: vi.fn(),
+  resolveReviewTabRepository: vi.fn(),
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
@@ -174,7 +174,7 @@ async function mountedFailure(routeControlled = false) {
 
 beforeEach(() => {
   setActivePinia(createPinia())
-  useReviewAnalysisStore().updateFailureToast({ kind: 'mount' })
+  useReviewAnalysisStore().publishToastFailure({ kind: 'mount' })
   for (const command of Object.values(mockCommands)) command.mockReset()
   let sequence = 0
   mockCommands.issueJobSequence.mockImplementation(async () => ok(++sequence))
@@ -182,6 +182,10 @@ beforeEach(() => {
   mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
   mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok(null))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(null))
+  mockCommands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: {
+    code: 'not_found', message: REVIEW_REPOSITORY_UNAVAILABLE,
+  } })
   pages = []
   mockCommands.getReviewAnalysisManifest.mockImplementation(async (...args) => {
     const result = await mockCommands.fixtureAnalysis(...args)
@@ -190,6 +194,7 @@ beforeEach(() => {
   mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
 })
 
+enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
 
 it('publishes a missing review account explanation to the message centre', async () => {
@@ -300,7 +305,7 @@ describe('review analysis store', () => {
     expect(keys).toHaveLength(5)
     expect(keys[0]).toBe(keys[2])
     expect(new Set(keys).size).toBe(4)
-    expect(keys.every(key => key.startsWith('review-card-diff:'))).toBe(true)
+    expect(keys.every(key => JSON.parse(key)[0] === 'review-card-diff:')).toBe(true)
   })
 
   it('reports precompute detail and percentage on the existing analysis task', () => {
@@ -385,7 +390,7 @@ describe('review analysis store', () => {
 
   it('dismisses a failed review when its view unmounts', async () => {
     const { wrapper, store, toast } = await mountedFailure()
-    const update = vi.spyOn(store, 'updateFailureToast')
+    const update = vi.spyOn(store, 'publishToastFailure')
     wrapper.unmount()
     expect(update).toHaveBeenCalledWith({ kind: 'unmount' })
     expect(useToastStore().items).toHaveLength(0)
@@ -397,7 +402,7 @@ describe('review analysis store', () => {
 
   it('dismisses a failed review when navigation leaves the review route', async () => {
     const { wrapper, store, toast } = await mountedFailure(true)
-    const update = vi.spyOn(store, 'updateFailureToast')
+    const update = vi.spyOn(store, 'publishToastFailure')
     const shell = useShellStore()
     shell.navigate({ view: 'settings', surface: shell.repositorySurface })
     await flushPromises()
@@ -421,7 +426,7 @@ describe('review analysis store', () => {
     await store.ensureFileDiff('runtime')
     expect(useToastStore().items).toHaveLength(1)
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
-    const update = vi.spyOn(store, 'updateFailureToast')
+    const update = vi.spyOn(store, 'publishToastFailure')
     const state = await store.ensureFileDiff('runtime', true)
     expect(state.diff).not.toBeNull()
     expect(update).toHaveBeenCalledWith({ kind: 'success', review, headOid })
@@ -495,7 +500,7 @@ describe('review analysis store', () => {
     await store.focusStack(2)
     expect(store.active.pageErrors[2]).toBeDefined()
     expect(useToastStore().items).toHaveLength(1)
-    const update = vi.spyOn(store, 'updateFailureToast')
+    const update = vi.spyOn(store, 'publishToastFailure')
     await store.requestPage(2, true)
     expect(store.active.pageErrors[2]).toBeUndefined()
     expect(update).toHaveBeenCalledWith({ kind: 'success', review, headOid })
@@ -508,7 +513,7 @@ describe('review analysis store', () => {
     const store = useReviewAnalysisStore()
     await store.analyze(review, headOid)
     expect(useToastStore().items).toHaveLength(1)
-    const update = vi.spyOn(store, 'updateFailureToast')
+    const update = vi.spyOn(store, 'publishToastFailure')
     await store.load(review, '3'.repeat(headOid.length))
     expect(update).toHaveBeenCalledWith({ kind: 'switch', review })
     expect(useToastStore().items).toHaveLength(0)
@@ -519,7 +524,7 @@ describe('review analysis store', () => {
     const store = useReviewAnalysisStore()
     await store.analyze(review, headOid)
     expect(useToastStore().items).toHaveLength(1)
-    const update = vi.spyOn(store, 'updateFailureToast')
+    const update = vi.spyOn(store, 'publishToastFailure')
     store.closeReview(review)
     expect(update).toHaveBeenCalledWith({ kind: 'close', review })
     expect(useToastStore().items).toHaveLength(0)
@@ -532,7 +537,7 @@ describe('review analysis store', () => {
     await store.analyze(review, headOid)
     expect(useToastStore().items).toHaveLength(1)
     const nextReview = { ...review, number: review.number + 1 }
-    const update = vi.spyOn(store, 'updateFailureToast')
+    const update = vi.spyOn(store, 'publishToastFailure')
     await store.load(nextReview, headOid)
     expect(update).toHaveBeenCalledWith({ kind: 'switch', review: nextReview })
     expect(useToastStore().items).toHaveLength(0)
@@ -1248,9 +1253,9 @@ describe('review analysis store', () => {
     const selected = store.selectAnchor(anchor(), 'runtime')
     await flushPromises()
     const tasks = useBackgroundTasksStore()
-    const running = tasks.running.filter(task => task.kind === 'review-file-diff')
-    expect(running.length).toBe(1)
-    expect(running[0]).toMatchObject({ subject: 'runtime', revealed: true })
+    const active = [...tasks.running, ...tasks.queued].filter(task => task.kind === 'review-file-diff')
+    expect(active.length).toBe(1)
+    expect(active[0]).toMatchObject({ subject: 'runtime', revealed: true })
     finishDiff(ok(null))
     await selected
     const failures = tasks.failures.filter(task => task.kind === 'review-file-diff')
@@ -1261,9 +1266,10 @@ describe('review analysis store', () => {
       identityKey: JSON.stringify([reviewAnalysisScopeKey(analysis().scope), 'runtime']),
       message: REVIEW_ANALYSIS_COPY.anchorDiffMissing,
     })
-    const messages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-file-diff')
-    expect(messages.length).toBe(1)
-    expect(messages[0]?.source).toContain('runtime')
+    const messages = useMessagesStore().items.filter(item => item.text === REVIEW_ANALYSIS_COPY.anchorDiffMissing)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.failure?.kind).toBe('review-analysis')
+    expect(messages[0]?.text).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
   })
 
@@ -1605,7 +1611,7 @@ describe('review analysis store', () => {
       status: 'error', error: { code: 'store', message: diagnostic },
     })
     const store = useReviewAnalysisStore()
-    store.updateFailureToast({ kind: 'mount' })
+    store.publishToastFailure({ kind: 'mount' })
     await store.analyze(review, headOid)
     expect(store.active.errorDetails).toBe(diagnostic)
     expect(useMessagesStore().items).toMatchObject([{
@@ -1624,9 +1630,9 @@ describe('review analysis store', () => {
     const cause = 'Review target is not present in the local cache'
     mockCommands.getReviewAnalysisManifest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'store', message: cause }))
     const store = useReviewAnalysisStore()
-    store.updateFailureToast({ kind: 'mount' })
+    store.publishToastFailure({ kind: 'mount' })
     await store.load(review, headOid)
-    store.updateFailureToast({ kind: 'mount' })
+    store.publishToastFailure({ kind: 'mount' })
     expect(useMessagesStore().items).toMatchObject([{ text: REVIEW_ANALYSIS_COPY.storageFailed, detail: cause }])
     expect(useToastStore().items).toHaveLength(1)
     expect(useToastStore().items[0]?.details).toBe(cause)
@@ -1813,7 +1819,7 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   setActivePinia(pinia)
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
   const store = useReviewAnalysisStore()
-  store.updateFailureToast({ kind: 'mount' })
+  store.publishToastFailure({ kind: 'mount' })
   await store.load(review, headOid)
   const wrapper = mountAnalysisSurfaces(pinia)
   mockCommands.getReviewFileDiff
@@ -2245,7 +2251,7 @@ it('requires re-analysis when a stored stack page fails validation', async () =>
     status: 'error', error: { code: 'validation', message: 'review analysis stack page is missing' },
   })
   const store = useReviewAnalysisStore()
-  store.updateFailureToast({ kind: 'mount' })
+  store.publishToastFailure({ kind: 'mount' })
   await store.load(review, headOid)
   expect(store.active.pageRecoveries[0]).toBe('reanalyze')
   expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)

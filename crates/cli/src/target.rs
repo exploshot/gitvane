@@ -1365,7 +1365,6 @@ impl Local {
         .await?)
     }
 
-    #[track_caller]
     pub async fn stack_mutation<T, F>(
         &self,
         interruption: MutationInterruption,

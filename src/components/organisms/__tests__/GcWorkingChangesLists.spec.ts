@@ -1,6 +1,6 @@
 import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import type { VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'vue'
@@ -16,6 +16,7 @@ import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useRepositoryStore } from '@/stores/repository'
 import type { DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
 const { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile, refresh, viewport } = vi.hoisted(() => ({
@@ -23,7 +24,6 @@ const { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile, ref
   refresh: vi.fn(), viewport: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffFileStats, openWorkdirFile, revealWorkdirFile } }))
-vi.mock('@/stores/repository', () => ({ useRepositoryStore: () => ({ listDiffFiles }) }))
 vi.mock('@/composables/useDiffStatsViewport', () => ({ useDiffStatsViewport: viewport }))
 
 type Pending = { resolve: (value: Result<DiffFileSummary[], IpcError>) => void }
@@ -33,11 +33,14 @@ const file = (path: string): DiffFileSummary => ({ oldPath: path, newPath: path,
 const groupSelector = (comparison: WorkingComparison) => `[data-comparison="${comparison}"]`
 
 function create() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  vi.spyOn(useRepositoryStore(pinia), 'listDiffFiles').mockImplementation(listDiffFiles)
   const wrapper = mount(GcWorkingChangesLists, { props: {
     repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [file('active.ts')],
     stats: { 'active.ts': { kind: 'ready', path: 'active.ts', additions: 9, deletions: 2, binary: false } },
     selectedPath: 'active.ts', loadedFor: workingListScope('/repo', { kind: 'workdirToIndex' }), target: { kind: 'workdirToIndex' }, query: '', revision: 1,
-  }, global: { plugins: [createPinia()] } })
+  }, global: { plugins: [pinia] } })
   wrappers.push(wrapper)
   return wrapper
 }
@@ -327,7 +330,9 @@ describe('working changes groups', () => {
     expect(openWorkdirFile).toHaveBeenCalledTimes(1)
     expect(openWorkdirFile).toHaveBeenCalledWith('/repo', 'active.ts')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes(refusal.message))).toBe(true)
+    const published = useMessagesStore().items.filter(item => item.text === refusal.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('keeps valid peer rows on refresh failure and exposes invalid data and retry', async () => {
@@ -379,10 +384,12 @@ const loadedFor = (repoPath: string, comparison: WorkingComparison = 'workdirToI
 
 describe('background refresh', () => {
   it('keeps loading groups empty until the owning store records a load', async () => {
+    const pinia = createPinia()
+    vi.spyOn(useRepositoryStore(pinia), 'listDiffFiles').mockImplementation(listDiffFiles)
     const wrapper = mount(GcWorkingChangesLists, { props: {
       repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
       selectedPath: null, loadedFor: null, target: { kind: 'workdirToIndex' }, query: '', revision: 1,
-    }, global: { plugins: [createPinia()] } })
+    }, global: { plugins: [pinia] } })
     wrappers.push(wrapper)
     const unstaged = () => wrapper.get(groupSelector('workdirToIndex'))
     const staged = () => wrapper.get(groupSelector('indexToHead'))

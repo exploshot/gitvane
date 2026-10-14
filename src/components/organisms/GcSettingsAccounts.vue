@@ -11,7 +11,7 @@ import type { ProviderConnectRequest } from '@/types/generated/bindings'
 
 const providers = useProvidersStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => providers.accountsLoading,
-  subject: () => copy.restoringAccounts, failure: () => providers.error })
+  subject: () => copy.restoringAccounts, failure: () => null })
 const showConnect = ref(false)
 const connectFormDismissed = ref(false)
 const connectFormVisible = computed(() => showConnect.value

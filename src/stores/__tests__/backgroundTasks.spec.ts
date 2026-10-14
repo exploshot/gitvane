@@ -8,6 +8,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { supersededJob } from '@/utils/jobSupersession'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
@@ -25,6 +26,23 @@ afterEach(() => {
 })
 
 describe('background tasks store', () => {
+  it('owns one failure when opening a finished local clone throws', async () => {
+    const tasks = useBackgroundTasksStore()
+    const destination = '/srv/cloned'
+    const id = tasks.begin({ kind: 'clone', phase: 'running', subject: destination,
+      identityKey: `${LOCAL_CLONE_TASK_SCOPE}:job` })
+    tasks.finishClone(id, 'finished', undefined, destination)
+    const openPath = vi.fn().mockRejectedValue(new Error('Open failed'))
+    await tasks.openCompletedClone(id, openPath)
+    expect(openPath).toHaveBeenCalledOnce()
+    expect(openPath).toHaveBeenCalledWith(destination)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.message).toBe('Open failed')
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ text: 'Open failed', count: 1 })
+  })
+
   it('supersedes an active status task when its identity changes', () => {
     const busy = ref(true)
     const identityKey = ref('history:/repo:file.txt:revision')
@@ -39,6 +57,45 @@ describe('background tasks store', () => {
     busy.value = false
     expect(tasks.tasks).toHaveLength(0)
     scope.stop()
+  })
+
+  it('publishes a status failure once from the store observer', () => {
+    const busy = ref(true)
+    const failure = ref<string | null>(null)
+    const scope = effectScope()
+    scope.run(() => useBackgroundStatusTask({ kind: 'component-progress', active: () => busy.value,
+      repoPath: () => REPO, failure: () => failure.value }))
+    failure.value = 'Inspection failed'
+    busy.value = false
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Inspection failed', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    scope.stop()
+  })
+
+  it('publishes one message for a watched notice', () => {
+    const detail = ref<string | null>(null)
+    const tasks = useBackgroundTasksStore()
+    const scope = effectScope()
+    scope.run(() => tasks.observeNotices(() => detail.value, value => value === null ? [] : [{
+      kind: 'failure', start: { kind: 'component-progress', repoPath: REPO }, message: value,
+    }], { flush: 'sync' }))
+    detail.value = 'Snapshot unavailable'
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Snapshot unavailable', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    scope.stop()
+  })
+
+  it('publishes one failed gap task after it stops loading', () => {
+    const tasks = useBackgroundTasksStore()
+    const gaps = ref([{ key: 'file:0', loading: true, error: null as string | null,
+      job: null, submitted: false }])
+    const stop = tasks.observeGaps(() => gaps.value)
+    expect(tasks.tasks).toHaveLength(1)
+    gaps.value = [{ key: 'file:0', loading: false, error: 'Context unavailable', job: null, submitted: false }]
+    expect(tasks.tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Context unavailable', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
+    stop()
   })
 
   it('keeps a queued mailbox revision in one task until its latest request settles', async () => {
@@ -240,6 +297,64 @@ describe('background tasks store', () => {
     tasks.settle(id)
   })
 
+  it('tracks a replacement page job without applying a stale poll', async () => {
+    const tasks = useBackgroundTasksStore()
+    const firstJob = { queryKey: 'history-page', sequence: 1 }
+    const secondJob = { queryKey: 'history-page', sequence: 2 }
+    const responses: Array<{ job: typeof firstJob; resolve: (value: unknown) => void }> = []
+    getJobProgress.mockImplementation((job: typeof firstJob) => new Promise(resolve => {
+      responses.push({ job, resolve })
+    }))
+    const id = tasks.begin({ kind: 'component-progress', repoPath: REPO, phase: 'running' })
+    tasks.reveal(id)
+    tasks.submitted(id, firstJob)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(1)
+    responses[0]?.resolve({ status: 'ok', data: {
+      job: firstJob, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+    } })
+    await Promise.resolve()
+    expect(tasks.running).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(2)
+    tasks.submitted(id, secondJob)
+    expect(tasks.tasks[0]?.progress).toBeNull()
+    responses[1]?.resolve({ status: 'error', error: { code: 'provider', message: 'Old page failed' } })
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(3)
+    expect(responses[2]?.job).toEqual(secondJob)
+    responses[2]?.resolve({ status: 'error', error: { code: 'job_not_found', message: 'Pending registration' } })
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(4)
+    responses[3]?.resolve({ status: 'ok', data: {
+      job: secondJob, phase: { kind: 'queued' }, completedUnits: 0, totalUnits: null,
+    } })
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.queued).toHaveLength(1)
+    expect(tasks.running).toHaveLength(0)
+    expect(tasks.tasks[0]?.queuedWaitMs).toBeNull()
+    vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(responses).toHaveLength(5)
+    responses[4]?.resolve({ status: 'ok', data: {
+      job: secondJob, phase: { kind: 'running' }, completedUnits: 2, totalUnits: null,
+    } })
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.running).toHaveLength(1)
+    expect(tasks.tasks[0]?.job).toEqual(secondJob)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 2, total: null })
+    tasks.settle(id)
+  })
+
   it('keeps a tracked submission unpolled while its IPC promise is pending', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'tracked-submission', sequence: 1 }
@@ -252,6 +367,28 @@ describe('background tasks store', () => {
     resolve('done')
     await tracked
     expect(getJobProgress).not.toHaveBeenCalled()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('polls a tracked job during a pending long-running command when requested', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'guest-layer-fetch', sequence: 1 }
+    getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'job_not_found', message: 'Job is not registered',
+    } }).mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+    } })
+    let resolve!: (value: string) => void
+    const pending = new Promise<string>(done => { resolve = done })
+    const tracked = tasks.track({ kind: 'guest-layer', job }, () => pending, { pollDuringRun: true })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledWith(job)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
+    resolve('done')
+    await tracked
     expect(tasks.tasks).toHaveLength(0)
   })
 

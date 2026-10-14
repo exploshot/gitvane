@@ -1,8 +1,9 @@
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
+import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -18,6 +19,10 @@ const commands = vi.hoisted(() => ({
   listLocalPullRequests: vi.fn(),
   readLocalPullRequestDiff: vi.fn(),
   listLocalReviewThreads: vi.fn(),
+  replyLocalReviewThread: vi.fn(),
+  runLocalChecks: vi.fn(),
+  advanceLocalPullRequest: vi.fn(),
+  mergeLocalPullRequest: vi.fn(),
   issueJobSequence: vi.fn(),
   getJobProgress: vi.fn(),
 }))
@@ -69,6 +74,28 @@ beforeEach(() => {
 })
 
 describe('local pull requests', () => {
+  it('publishes thread, check, advance and merge failures without duplicate messages', async () => {
+    const store = useLocalPullRequestsStore()
+    store.registerReview('failure-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const review = store.reviews['failure-tab']
+    if (review === undefined) throw new Error('local review state is missing')
+    review.record = record
+    commands.replyLocalReviewThread.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Reply failed' } })
+    commands.runLocalChecks.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Checks failed' } })
+    commands.advanceLocalPullRequest.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Advance failed' } })
+    commands.mergeLocalPullRequest.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Merge failed' } })
+
+    expect(await store.replyThread('failure-tab', 'thread-1', 'body')).toBe(false)
+    expect(await store.runChecks('failure-tab')).toBe(false)
+    expect(await store.advance('failure-tab', 'topic')).toBe(false)
+    expect(await store.merge('failure-tab', 'squash', 'main')).toBe(false)
+
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(4)
+    expect(messages.map(item => item.text)).toEqual(['Reply failed', 'Checks failed', 'Advance failed', 'Merge failed'])
+    expect(messages.every(item => item.count === 1)).toBe(true)
+  })
+
   it('allows another thread load after a successful load', async () => {
     commands.listLocalReviewThreads
       .mockResolvedValueOnce({ status: 'ok', data: { kind: 'listed', result: { revisionOid: record.revision_oid, threads: [{ id: 'first' }] } } })
@@ -269,6 +296,31 @@ describe('local pull requests', () => {
     })
     expect(await store.create(REPO_PATH, { title: 'Refused', baseRef: 'main', headRef: 'feature' })).toBeNull()
     expect(store.createError).toContain('changed')
+    expect(useMessagesStore().items).toMatchObject([{ text: store.createError, count: 1 }])
+  })
+
+  it('publishes one create failure with the full modal mounted', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: REPO_PATH, branches: [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null,
+        targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', remoteName: null,
+        targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
+    ] })
+    useLocalPullRequestsStore().repoPath = REPO_PATH
+    commands.createLocalPullRequest.mockResolvedValueOnce({ status: 'error', error: { code: 'storage', message: 'Create failed' } })
+    const wrapper = mount(GcLocalPullRequests, { props: { open: true }, global: { plugins: [pinia], stubs: { teleport: true } } })
+    await wrapper.get('input').setValue('Review')
+    const create = wrapper.findAll('button').find(button => button.text() === LOCAL_PULL_REQUEST_COPY.create)
+    if (create === undefined) throw new Error('Create button is missing')
+
+    await create.trigger('click')
+    await flushPromises()
+
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Create failed', count: 1 }])
+    wrapper.unmount()
   })
 
   it('releases a pending create lock on repository switch without clearing a newer lock', async () => {

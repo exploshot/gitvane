@@ -117,6 +117,12 @@ jobs:
           path: dist/guest-images/${{ matrix.arch }}/layers/rust-toolchain
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gitvane-agent-guest-${{ matrix.arch }}-nix-builder
+          path: dist/guest-images/${{ matrix.arch }}/layers/nix-builder
+          if-no-files-found: error
+
 
   publish:
     needs: guest-image
@@ -163,6 +169,11 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          name: gitvane-agent-guest-x86_64-linux-nix-builder
+          path: dist/guest-images/x86_64-linux/layers/nix-builder
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           name: gitvane-agent-guest-aarch64-linux-base
           path: dist/guest-images/aarch64-linux/base
 
@@ -180,6 +191,11 @@ jobs:
         with:
           name: gitvane-agent-guest-aarch64-linux-rust-toolchain
           path: dist/guest-images/aarch64-linux/layers/rust-toolchain
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-nix-builder
+          path: dist/guest-images/aarch64-linux/layers/nix-builder
 
       - name: Install publishing tools
         run: |
@@ -204,7 +220,7 @@ jobs:
           : > "$pins"
           for arch in x86_64-linux aarch64-linux; do
             GUEST_IMAGE_ARCH="$arch" python3 tools/ci/validate_guest_image.py
-            for artifact in base codex claude-code rust-toolchain; do
+            for artifact in base codex claude-code rust-toolchain nix-builder; do
               if [ "$artifact" = base ]; then
                 image="dist/guest-images/$arch/base"
                 disk="rootfs.squashfs"

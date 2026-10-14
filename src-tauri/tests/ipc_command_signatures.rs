@@ -22,15 +22,34 @@ const FLOW_EXECUTION_SIGNATURES: [&str; 7] = [
     "async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
 ];
 const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
+const USER_LAYER_SIGNATURES: [&str; 4] = [
+    "async getUserLayerStatus() : Promise<Result<UserLayerStatus[], IpcError>> {",
+    "async buildUserLayer(request: UserLayerBuildRequest) : Promise<Result<UserLayerStatus, IpcError>> {",
+    "async activateUserLayer(name: string) : Promise<Result<UserLayerStatus, IpcError>> {",
+    "async removeUserLayer(name: string) : Promise<Result<null, IpcError>> {",
+];
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
 const COMMAND_SIGNATURE_PREFIX: &str = "async ";
+const ADDED_COMMAND_SIGNATURES: [&str; 7] = [
+    "async getGuestLayerStatus(job: JobId) : Promise<Result<GuestLayerStatus[], IpcError>> {",
+    "async fetchGuestLayer(name: string, job: JobId) : Promise<Result<GuestLayerStatus, IpcError>> {",
+    "async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number, IpcError>> {",
+    "async pruneGuestLayers(job: JobId) : Promise<Result<number, IpcError>> {",
+    "async getCancellableIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string, requestId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {",
+    "async warmIssueTrackerPreviews(repoPath: string, connectionId: string, issueIds: string[], requestId: string) : Promise<Result<number, IpcError>> {",
+    "async cancelIssueTrackerPreview(requestId: string) : Promise<Result<null, IpcError>> {",
+];
 const GRAPH_INSIGHT_SIGNATURES: [&str; 3] = [
     "async getGraphDateMap(repoPath: string, snapshot: string, job: JobId) : Promise<Result<GraphDateMapOutcome, IpcError>> {",
     "async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest, job: JobId) : Promise<Result<GraphDateSelectionOutcome, IpcError>> {",
     "async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest, job: JobId) : Promise<Result<GraphHeatRangeOutcome, IpcError>> {",
 ];
+const GUEST_LAYER_COMMAND_NAMES: [&str; 4] =
+    ["get_guest_layer_status", "fetch_guest_layer", "remove_guest_layer", "prune_guest_layers"];
+const MINIMUM_GUEST_LAYER_COMMAND_POPULATION: usize = 3;
+const SHARED_GUEST_DATA_DIR_RESOLVER: &str = "workspace_runtime::data_dir::app_data_dir()";
 const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT] = [
     "async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeExpansion, IpcError>> {",
     "async setReviewNodesExpanded(request: SetReviewNodesExpandedRequest) : Promise<Result<ReviewNodeExpansion[], IpcError>> {",
@@ -40,6 +59,50 @@ const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SI
 fn assert_registered_signature_counts(registered: &[String], fixture: &[&str], exported: &[&str]) {
     assert_eq!(fixture.len(), registered.len());
     assert_eq!(exported.len(), registered.len());
+}
+
+fn assert_guest_layer_command_population(commands: &[String]) {
+    assert!(commands.len() >= MINIMUM_GUEST_LAYER_COMMAND_POPULATION);
+    assert_eq!(commands.len(), GUEST_LAYER_COMMAND_NAMES.len());
+}
+
+#[test]
+fn guest_layer_command_population_rejects_empty_sets() {
+    assert!(std::panic::catch_unwind(|| assert_guest_layer_command_population(&[])).is_err());
+}
+
+#[test]
+fn added_command_signatures_follow_registration_order() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
+    let fixture: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(fixture.len(), registered.len());
+    let actual: Vec<_> = fixture
+        .iter()
+        .copied()
+        .filter(|signature| ADDED_COMMAND_SIGNATURES.contains(signature))
+        .collect();
+    assert!(actual.len() >= 4);
+    assert_eq!(actual, ADDED_COMMAND_SIGNATURES);
+}
+
+#[test]
+fn guest_layer_commands_use_the_shared_data_directory() {
+    let source = include_str!("../src/guest_layer_commands.rs");
+    let file = syn::parse_file(source).expect("guest layer commands parse");
+    let commands: Vec<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some(function.sig.ident.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_guest_layer_command_population(&commands);
+    let names: Vec<_> = commands.iter().map(String::as_str).collect();
+    assert_eq!(names, GUEST_LAYER_COMMAND_NAMES);
+    assert_eq!(source.matches(SHARED_GUEST_DATA_DIR_RESOLVER).count(), commands.len());
+    assert!(!source.contains(".app_data_dir()"));
 }
 
 #[test]
@@ -155,6 +218,19 @@ fn registered_command_signatures_match_the_specta_export() {
     for (index, (expected, actual)) in expected.iter().zip(&actual).enumerate() {
         assert_eq!(actual, expected, "registered command signature {index}");
     }
+}
+
+#[test]
+fn user_layer_signatures_match_the_registered_order() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(signatures.len(), registered.len());
+    let user_layers: Vec<&str> =
+        signatures.into_iter().filter(|line| USER_LAYER_SIGNATURES.contains(line)).collect();
+    assert_eq!(user_layers.len(), USER_LAYER_SIGNATURES.len());
+    assert_eq!(user_layers, USER_LAYER_SIGNATURES);
 }
 #[test]
 fn graph_insight_signatures_are_pinned_in_the_registered_order() {

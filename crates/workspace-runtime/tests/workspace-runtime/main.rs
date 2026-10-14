@@ -86,6 +86,8 @@ mod local_checks;
 mod local_clone;
 #[path = "../local_review_quality_conversions.rs"]
 mod local_review_quality_conversions;
+#[path = "../long_read_status.rs"]
+mod long_read_status;
 #[path = "../message_insights.rs"]
 mod message_insights;
 #[path = "../microvm_launch.rs"]

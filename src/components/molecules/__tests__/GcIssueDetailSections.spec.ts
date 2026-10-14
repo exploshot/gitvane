@@ -1,6 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.vue'
 import { REPOSITORY_ISSUES_COPY as labels } from '@/constants/repositoryIssues'
 import type { ProviderIssue } from '@/types/generated/bindings'
@@ -66,14 +67,14 @@ it('keeps full layout empty states for available but empty details', () => {
 
 it('scopes intake paragraph and list colours to the full variant', () => {
   const compact = mount(GcIssueDetailSections, { props: { ...props, variant: 'compact' } })
-  const compactLabels = compact.findAll('.issue-detail-sections > div > p')
+  const compactLabels = compact.findAll('[data-issue-compact-label]')
   expect(compactLabels).toHaveLength(3)
   for (const label of compactLabels) expect(label.classes()).toContain('text-tx3')
   expect(compact.find('.issue-detail-sections-full').exists()).toBe(false)
 
   const full = mount(GcIssueDetailSections, { props: { ...props, variant: 'full' } })
   expect(full.find('.issue-detail-sections-full').exists()).toBe(true)
-  const source = readFileSync(new URL('../GcIssueDetailSections.vue', import.meta.url), 'utf8')
+  const source = readFileSync(resolve(process.cwd(), 'src/components/molecules/GcIssueDetailSections.vue'), 'utf8')
   expect(source).toContain('.issue-detail-sections-full p, .issue-detail-sections-full li { color: var(--gc-tx2); }')
   expect(source).not.toContain('.issue-detail-sections p, .issue-detail-sections li { color: var(--gc-tx2); }')
 })

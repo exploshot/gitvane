@@ -155,7 +155,6 @@ pub(crate) fn scheduler() -> Result<&'static GitScheduler, shared_errors::Error>
         .map_err(Clone::clone)
 }
 
-#[track_caller]
 pub async fn run_git_operation<T, F>(kind: GitOperationKind, operation: F) -> Result<T, IpcError>
 where
     T: Serialize + Clone + Send + 'static,
@@ -220,7 +219,6 @@ async fn identity_on(
         .await
 }
 
-#[track_caller]
 pub async fn run_repository_operation<T, F>(
     repo_path: String,
     kind: GitOperationKind,
@@ -252,7 +250,6 @@ where
 
 // see NGG-344: the admitted common dir is the repository identity a caller
 // may persist; a second canonicalize would key a worktree, not its repository.
-#[track_caller]
 pub async fn run_repository_identity_operation<T, F>(
     repo_path: String,
     kind: GitOperationKind,
@@ -278,7 +275,6 @@ where
     repository_operation_on(scheduler()?, repo_path, kind, Some(job), operation).await
 }
 
-#[track_caller]
 pub async fn run_repository_workdir_operation<T, F>(
     repo_path: String,
     kind: GitOperationKind,
@@ -291,7 +287,6 @@ where
     run_repository_workdir_job_operation(repo_path, kind, None, operation).await
 }
 
-#[track_caller]
 pub async fn run_repository_workdir_job_operation<T, F>(
     repo_path: String,
     kind: GitOperationKind,
@@ -325,7 +320,6 @@ where
         .await
 }
 
-#[track_caller]
 async fn repository_operation_on<T, F>(
     scheduler: &GitScheduler,
     repo_path: String,
@@ -457,7 +451,6 @@ where
         .await
 }
 
-#[track_caller]
 pub(crate) async fn run_history_query<T, F>(
     repo_path: String,
     kind: GitOperationKind,
@@ -470,7 +463,6 @@ where
     run_history_query_job(repo_path, kind, None, operation).await
 }
 
-#[track_caller]
 pub(crate) async fn run_history_query_job<T, F>(
     repo_path: String,
     kind: GitOperationKind,
@@ -548,7 +540,6 @@ pub async fn run_repository_mutation(
     scheduler()?.run_mutation(repository_scope_handle(), path, operation, job, owner.gate()).await
 }
 
-#[track_caller]
 pub async fn run_custom_repository_mutation<T, F>(
     repo_path: String,
     operation: F,
@@ -570,7 +561,6 @@ where
     .await
 }
 
-#[track_caller]
 pub async fn run_custom_repository_identity_mutation<T, F>(
     repo_path: String,
     operation: F,
@@ -622,7 +612,6 @@ pub async fn run_repository_review_commit_fetch(
     .await
 }
 
-#[track_caller]
 async fn custom_repository_mutation_on<T, A, F>(
     scheduler: &GitScheduler,
     repo_path: String,
@@ -697,7 +686,6 @@ where
 // see NGG-374: arbitrary-closure admit/validate/gate dance, since restack
 // apply/continue/skip/abort need a store-backed journal mid-mutation that
 // `run_repository_mutation`'s fixed `MutationOperation` enum cannot carry.
-#[track_caller]
 pub async fn run_repository_stack_mutation<T, F>(
     route: Option<RemoteRoute<'_>>,
     repo_path: String,
@@ -711,7 +699,6 @@ where
     stack_mutation(route, repo_path, job, MutationInterruption::Unsupported, operation).await
 }
 
-#[track_caller]
 pub async fn run_resumable_repository_stack_mutation<T, F>(
     route: Option<RemoteRoute<'_>>,
     repo_path: String,
@@ -726,7 +713,6 @@ where
         .await
 }
 
-#[track_caller]
 async fn stack_mutation<T, F>(
     route: Option<RemoteRoute<'_>>,
     repo_path: String,

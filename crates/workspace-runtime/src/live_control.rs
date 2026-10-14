@@ -7,6 +7,7 @@ use shared_types::remote_clone::{
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_protocol::{RemoteCloneJobId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::WorkerOutputFrame;
+use shared_types::user_guest_layer::{UserLayerBuildRequest, UserLayerStatus};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -84,7 +85,12 @@ pub enum LiveOperation {
     AcknowledgeWorkerOutput { subscription: u64, delivered: u64 },
     LayerStatus,
     LayerFetch { name: Option<String> },
+    LayerRemove { name: Option<String> },
     LayerPrune,
+    UserLayerStatus,
+    UserLayerBuild { request: UserLayerBuildRequest },
+    UserLayerActivate { name: String },
+    UserLayerRemove { name: String },
 }
 
 impl RpcOperation for LiveOperation {
@@ -94,14 +100,21 @@ impl RpcOperation for LiveOperation {
 
     fn interrupted_outcome_unknown(&self) -> bool {
         match self {
-            Self::CloneProgress { .. } | Self::WorkerOutput { .. } | Self::LayerStatus => false,
+            Self::CloneProgress { .. }
+            | Self::WorkerOutput { .. }
+            | Self::LayerStatus
+            | Self::UserLayerStatus => false,
             Self::StartLocal { .. }
             | Self::StartRemote { .. }
             | Self::CancelClone { .. }
             | Self::LaunchWorker { .. }
             | Self::AcknowledgeWorkerOutput { .. }
             | Self::LayerFetch { .. }
-            | Self::LayerPrune => true,
+            | Self::LayerRemove { .. }
+            | Self::LayerPrune
+            | Self::UserLayerBuild { .. }
+            | Self::UserLayerActivate { .. }
+            | Self::UserLayerRemove { .. } => true,
         }
     }
 }
@@ -144,7 +157,12 @@ pub enum LiveResult {
     WorkerOutputAcknowledged { subscription: u64, delivered: u64 },
     LayerStatus(Vec<GuestLayerStatus>),
     LayerFetched(Vec<GuestLayerStatus>),
+    LayerRemoved(usize),
     LayerPruned(usize),
+    UserLayerStatus(Vec<UserLayerStatus>),
+    UserLayerBuilt(UserLayerStatus),
+    UserLayerActivated(UserLayerStatus),
+    UserLayerRemoved,
 }
 
 impl LiveResult {
@@ -164,7 +182,12 @@ impl LiveResult {
                 )
                 | (Self::LayerStatus(_), LiveOperation::LayerStatus)
                 | (Self::LayerFetched(_), LiveOperation::LayerFetch { .. })
+                | (Self::LayerRemoved(_), LiveOperation::LayerRemove { .. })
                 | (Self::LayerPruned(_), LiveOperation::LayerPrune)
+                | (Self::UserLayerStatus(_), LiveOperation::UserLayerStatus)
+                | (Self::UserLayerBuilt(_), LiveOperation::UserLayerBuild { .. })
+                | (Self::UserLayerActivated(_), LiveOperation::UserLayerActivate { .. })
+                | (Self::UserLayerRemoved, LiveOperation::UserLayerRemove { .. })
         )
     }
 }

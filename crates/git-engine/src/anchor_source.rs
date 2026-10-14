@@ -11,7 +11,8 @@ use crate::mode_evidence::is_blob_mode;
 use crate::repository::{git_err, open_repository};
 
 pub const MAX_BLOB_TEXT_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_AGENT_LOCKFILE_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_AGENT_SETUP_INPUT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_AGENT_SETUP_SYMLINK_DEPTH: usize = 16;
 pub const MAX_MANIFEST_BLOB_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_MANIFEST_TREE_ENTRIES_WALKED: usize = 50_000;
 pub const MAX_MANIFEST_TREE_DEPTH: usize = 32;
@@ -91,6 +92,32 @@ fn repository_relative_path(candidate: &str) -> Result<&Path, Error> {
     Ok(path)
 }
 
+fn resolve_agent_setup_symlink(source: &str, target: &str) -> Result<String, Error> {
+    let invalid = || Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() };
+    if target.is_empty()
+        || target.starts_with('/')
+        || target.contains('\\')
+        || target.as_bytes().get(1) == Some(&b':')
+        || target.contains('\0')
+    {
+        return Err(invalid());
+    }
+    let mut parts = source.split('/').collect::<Vec<_>>();
+    parts.pop();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop().ok_or_else(invalid)?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    let resolved = parts.join("/");
+    repository_relative_path(&resolved)?;
+    Ok(resolved)
+}
+
 pub struct RevisionBlobSource {
     repository: Repository,
     tree_resolutions: Cell<usize>,
@@ -132,25 +159,180 @@ pub enum RevisionTreeListingTruncation {
 }
 
 impl RevisionBlobReader<'_> {
-    pub fn agent_lockfile_sha256(&self, repo_relative_path: &str) -> Result<String, Error> {
+    pub fn agent_setup_input_bytes(
+        &self,
+        repo_relative_path: &str,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let mut visited = BTreeSet::new();
+        self.agent_setup_resolved_bytes(repo_relative_path, &mut visited)
+    }
+
+    fn agent_setup_resolved_bytes(
+        &self,
+        repo_relative_path: &str,
+        visited: &mut BTreeSet<String>,
+    ) -> Result<Option<Vec<u8>>, Error> {
         let relative_path = repository_relative_path(repo_relative_path)?;
-        let entry = self
-            .tree
-            .get_path(relative_path)
-            .map_err(|error| git_err("agent_lockfile_path", error))?;
-        if !is_blob_mode(entry.filemode()) {
+        if visited.len() >= MAX_AGENT_SETUP_SYMLINK_DEPTH
+            || !visited.insert(repo_relative_path.to_owned())
+        {
+            return Err(Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() });
+        }
+        let entry = match self.tree.get_path(relative_path) {
+            Ok(entry) => entry,
+            Err(error)
+                if matches!(
+                    error.code(),
+                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(git_err("agent_setup_input_path", error)),
+        };
+        if !is_blob_mode(entry.filemode()) && entry.filemode() != i32::from(git2::FileMode::Link) {
             return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() });
         }
         let object = entry
             .to_object(self.repository)
-            .map_err(|error| git_err("agent_lockfile_object", error))?;
+            .map_err(|error| git_err("agent_setup_input_object", error))?;
         let blob = object
             .as_blob()
             .ok_or_else(|| Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() })?;
-        if blob.content().len() > MAX_AGENT_LOCKFILE_BYTES {
+        if blob.content().len() > MAX_AGENT_SETUP_INPUT_BYTES {
             return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
         }
-        Ok(format!("{:x}", Sha256::digest(blob.content())))
+        let bytes = if entry.filemode() == i32::from(git2::FileMode::Link) {
+            let target = std::str::from_utf8(blob.content())
+                .map_err(|_| Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() })?;
+            let resolved = resolve_agent_setup_symlink(repo_relative_path, target)?;
+            self.agent_setup_resolved_bytes(&resolved, visited)?
+        } else {
+            Some(blob.content().to_vec())
+        };
+        visited.remove(repo_relative_path);
+        Ok(bytes)
+    }
+
+    pub fn agent_setup_input_sha256(
+        &self,
+        repo_relative_path: &str,
+    ) -> Result<Option<String>, Error> {
+        let mut visited = BTreeSet::new();
+        self.agent_setup_input_digest(repo_relative_path, &mut visited)
+    }
+
+    fn agent_setup_input_digest(
+        &self,
+        repo_relative_path: &str,
+        visited: &mut BTreeSet<String>,
+    ) -> Result<Option<String>, Error> {
+        let relative_path = repository_relative_path(repo_relative_path)?;
+        if visited.len() >= MAX_AGENT_SETUP_SYMLINK_DEPTH
+            || !visited.insert(repo_relative_path.to_owned())
+        {
+            return Err(Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() });
+        }
+        let entry = match self.tree.get_path(relative_path) {
+            Ok(entry) => entry,
+            Err(error)
+                if matches!(
+                    error.code(),
+                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(git_err("agent_setup_input_path", error)),
+        };
+        let kind = if is_blob_mode(entry.filemode()) {
+            b"file".as_slice()
+        } else if entry.filemode() == i32::from(git2::FileMode::Link) {
+            b"symlink".as_slice()
+        } else {
+            return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() });
+        };
+        let object = entry
+            .to_object(self.repository)
+            .map_err(|error| git_err("agent_setup_input_object", error))?;
+        let blob = object
+            .as_blob()
+            .ok_or_else(|| Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() })?;
+        if blob.content().len() > MAX_AGENT_SETUP_INPUT_BYTES {
+            return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
+        }
+        let mut digest = Sha256::new();
+        digest.update(kind);
+        digest.update([NUL_BYTE]);
+        digest.update(blob.content());
+        if kind == b"symlink" {
+            let target = std::str::from_utf8(blob.content())
+                .map_err(|_| Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() })?;
+            let resolved = resolve_agent_setup_symlink(repo_relative_path, target)?;
+            let target_digest =
+                self.agent_setup_input_digest(&resolved, visited)?.ok_or_else(|| {
+                    Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() }
+                })?;
+            digest.update(target_digest.as_bytes());
+        }
+        visited.remove(repo_relative_path);
+        Ok(Some(format!("{:x}", digest.finalize())))
+    }
+
+    pub fn list_agent_setup_input_paths(&self) -> Result<RevisionTreeListing, Error> {
+        let mut paths = Vec::new();
+        let mut visited = 0;
+        let mut entries_budget_exceeded = false;
+        let mut depth_budget_pruned = false;
+        let mut failure = None;
+        let walked = self.tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+            if root.matches(TREE_DEPTH_SEPARATOR).count() > MAX_MANIFEST_TREE_DEPTH {
+                depth_budget_pruned = true;
+                return TreeWalkResult::Skip;
+            }
+            visited += 1;
+            if visited > MAX_MANIFEST_TREE_ENTRIES_WALKED {
+                entries_budget_exceeded = true;
+                return TreeWalkResult::Abort;
+            }
+            if !is_blob_mode(entry.filemode())
+                && entry.filemode() != i32::from(git2::FileMode::Link)
+            {
+                return TreeWalkResult::Ok;
+            }
+            let name = match entry.name() {
+                Ok(name) => name,
+                Err(_) => {
+                    failure =
+                        Some(Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() });
+                    return TreeWalkResult::Abort;
+                }
+            };
+            let path = format!("{root}{name}");
+            if let Err(error) = repository_relative_path(&path) {
+                failure = Some(error);
+                return TreeWalkResult::Abort;
+            }
+            paths.push(path);
+            TreeWalkResult::Ok
+        });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        match walked {
+            Ok(()) => {}
+            Err(_) if entries_budget_exceeded => {}
+            Err(error) => return Err(git_err("agent_setup_input_tree_walk", error)),
+        }
+        paths.sort();
+        let truncation = if entries_budget_exceeded {
+            RevisionTreeListingTruncation::EntriesWalkedBudgetExceeded
+        } else if depth_budget_pruned {
+            RevisionTreeListingTruncation::DepthBudgetPruned
+        } else {
+            RevisionTreeListingTruncation::Complete
+        };
+        Ok(RevisionTreeListing { paths, truncation, entries_walked: visited })
     }
 
     pub fn path_entry_exists(&self, repo_relative_path: &str) -> Result<bool, Error> {

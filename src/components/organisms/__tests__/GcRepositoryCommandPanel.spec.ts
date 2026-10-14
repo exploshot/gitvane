@@ -28,6 +28,24 @@ beforeEach(() => { vi.resetAllMocks() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('repository command panels', () => {
+  it('publishes one completed branch command while mounted', async () => {
+    commands.createBranch.mockResolvedValue({ status: 'ok', data: null })
+    const wrapper = setup()
+    vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+    await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
+    await flushPromises()
+    const inputs = wrapper.findAll('input')
+    expect(inputs.length).toBeGreaterThanOrEqual(2)
+    await inputs[0]!.setValue('topic')
+    await inputs[1]!.setValue('a'.repeat(40))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    const published = useMessagesStore().items.filter(item => item.text === copy.completed)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+  })
+
   it('renders a fixed command panel with the consumer scope', async () => {
     const wrapper = setup()
     await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')

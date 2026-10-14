@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::future::Future;
 use std::io::Write;
 use std::io::{self, Read};
@@ -24,17 +25,19 @@ use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmState, SessionDescription,
     SessionEvent, TeardownReport, TeardownResidue, read_bounded_sha256,
 };
+use shared_types::user_guest_layer::UserLayerAttachment;
 use store::{MicroVmRecord, NewMicroVmRecord, SqlStore};
 use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
-    AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch, MicroVmBackendHandle,
-    RepositoryLeaseFence, RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness,
-    RunnerStopProof, RunnerStopReport,
+    AgentEnvironmentCommand, AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch,
+    MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunnerExitEvidence,
+    RunnerLiveness, RunnerStopProof, RunnerStopReport,
 };
 use crate::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerSession, GuestTask,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
 use shared_errors::{WorkerError, WorkerResult};
 
@@ -65,6 +68,14 @@ const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const OUTPUT_EVENT_RESERVATION: usize = TERMINAL_EVENT_RESERVATION + TRUNCATION_EVENT_RESERVATION;
 const EMPTY_FRAME_CHARGE_BYTES: u64 = 1;
 const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
+const ENVIRONMENT_SETUP_RUNTIME: Duration = Duration::from_secs(15 * 60);
+const ENVIRONMENT_SETUP_STOP_WINDOW: Duration = Duration::from_secs(5);
+const ENVIRONMENT_GUEST_BIN: &str = "/bin";
+const ENVIRONMENT_LAYER_ROOT: &str = "/run/gitvane/layers";
+const ENVIRONMENT_PATH_KEY: &str = "PATH";
+const ENVIRONMENT_STAGE_KEY: &str = "GITVANE_SETUP_STAGE";
+const ENVIRONMENT_DIGEST_PREFIX: &str = "sha256:";
+const ENVIRONMENT_PATH_SEPARATOR: &str = ":";
 const PROFILE_REVOKE_TIMEOUT: Duration = Duration::from_secs(2);
 const PROFILE_INSTALL_TIMEOUT: Duration = Duration::from_secs(2);
 const CLI_ACK_DEADLINE: Duration = Duration::from_secs(10);
@@ -97,6 +108,7 @@ const CODEX_PROGRAM: &str = "/bin/codex";
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_CLI: &str = "codex";
 const CLAUDE_CLI: &str = "claude";
+const CLAUDE_CLI_LAYER: &str = "claude-code";
 const CODEX_HOME_KEY: &str = "CODEX_HOME";
 const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
@@ -759,6 +771,10 @@ impl ResourceLimits {
         self.scratch_bytes
     }
 
+    pub fn runtime(&self) -> Duration {
+        self.runtime
+    }
+
     pub fn new(
         vcpus: u8,
         memory_bytes: u64,
@@ -793,8 +809,11 @@ pub struct SessionArtifacts {
     sidecar_digest: Option<String>,
     runtime_directory: PathBuf,
     layers: Vec<GuestLayerDisk>,
+    user_layer: Option<UserLayerAttachment>,
     _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
+
+const USER_LAYER_DISK_NAME: &str = "user";
 
 pub struct SessionArtifactFiles {
     pub manifest: PathBuf,
@@ -818,8 +837,14 @@ pub struct DevicePlanRequest<'a> {
 }
 
 impl SessionArtifacts {
+    pub fn with_user_layer(mut self, user_layer: Option<UserLayerAttachment>) -> Self {
+        self.user_layer = user_layer;
+        self
+    }
+
     pub fn with_layers(mut self, layers: Vec<GuestLayerDisk>) -> Self {
         self.layers = layers;
+        self.user_layer = None;
         self
     }
 
@@ -828,6 +853,11 @@ impl SessionArtifacts {
         leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
     ) -> Self {
         self._artifact_leases = leases;
+        self
+    }
+
+    pub fn with_artifact_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        self._artifact_leases.push(lease);
         self
     }
 
@@ -937,6 +967,7 @@ impl SessionArtifacts {
             sidecar_digest,
             runtime_directory,
             layers: Vec::new(),
+            user_layer: None,
             _artifact_leases: Vec::new(),
         })
     }
@@ -946,6 +977,19 @@ impl SessionArtifacts {
         architecture: shared_types::microvm::GuestArchitecture,
         manifest_digest: &str,
     ) -> Result<()> {
+        if let Some(attachment) = &self.user_layer {
+            attachment
+                .validate()
+                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
+            let disk =
+                self.layers.iter().find(|layer| layer.name == USER_LAYER_DISK_NAME).ok_or_else(
+                    || refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest),
+                )?;
+            let digest = disk.sha256.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            if digest != attachment.sha256 {
+                return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+            }
+        }
         verify_session_artifacts(self, architecture, manifest_digest)
     }
 }
@@ -1003,6 +1047,7 @@ pub struct SessionSpec {
     limits: ResourceLimits,
     egress_revision: u64,
     egress_account_id: Option<shared_types::account_registry::AccountId>,
+    network_policy: Option<Vec<String>>,
     selected_cli_profile: Option<SelectedCliProfile>,
 }
 
@@ -1046,6 +1091,7 @@ impl SessionSpec {
             limits: capacity.limits,
             egress_revision,
             egress_account_id: None,
+            network_policy: None,
             selected_cli_profile: None,
         })
     }
@@ -1060,6 +1106,11 @@ impl SessionSpec {
         account_id: Option<shared_types::account_registry::AccountId>,
     ) -> Self {
         self.egress_account_id = account_id;
+        self
+    }
+
+    pub fn with_network_policy(mut self, hosts: Vec<String>) -> Self {
+        self.network_policy = Some(hosts);
         self
     }
 
@@ -1155,6 +1206,14 @@ pub trait SessionGateway: Send + Sync {
         account_id: Option<&shared_types::account_registry::AccountId>,
     ) -> Result<Vec<u8>>;
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()>;
+    fn switch_policy(
+        &self,
+        _session: &MicroVmSessionId,
+        _hosts: &[String],
+        _credentials_enabled: bool,
+    ) -> Result<()> {
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
+    }
     fn request(
         &self,
         session: MicroVmSessionId,
@@ -1374,7 +1433,7 @@ struct SessionInner {
     traffic_lock: Arc<tokio::sync::Mutex<()>>,
     status_tx: watch::Sender<RunnerLiveness>,
     stopped_tx: watch::Sender<bool>,
-    profile_cli: Option<String>,
+    profile_cli: Mutex<Option<String>>,
     guest_mcp_servers: Mutex<BTreeSet<String>>,
 }
 
@@ -1382,6 +1441,7 @@ pub struct MicroVmSession {
     inner: Arc<SessionInner>,
 }
 
+#[derive(Debug)]
 pub struct GuestTaskResult {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -1630,6 +1690,7 @@ impl MicroVmSession {
             process_identity: format!("{RECORD_IDENTITY_PREFIX}{}", spec.description.session_id),
             scratch_path,
             worktree_identity: spec.worktree.admin_identity.clone(),
+            user_layer: spec.artifacts.user_layer.clone(),
         };
         if let Err(error) = guard.persist(services.records.preparing(record)).await {
             return guard.abort(error).await;
@@ -1770,6 +1831,12 @@ impl MicroVmSession {
             Ok(capability) => capability,
             Err(error) => return guard.abort(error).await,
         };
+        if let Some(hosts) = spec.network_policy.as_ref()
+            && let Err(error) =
+                services.gateway.switch_policy(&spec.description.session_id, hosts, false)
+        {
+            return guard.abort(error).await;
+        }
         if capability.is_empty()
             || capability.len()
                 > FrameLimits::default().max_payload_bytes() - CONTROL_CAPABILITY.len()
@@ -1901,7 +1968,7 @@ impl MicroVmSession {
             traffic_lock: Arc::new(tokio::sync::Mutex::new(())),
             status_tx,
             stopped_tx,
-            profile_cli,
+            profile_cli: Mutex::new(profile_cli),
             guest_mcp_servers: Mutex::new(BTreeSet::new()),
         });
         tokio::spawn(monitor(Arc::clone(&inner)));
@@ -1914,6 +1981,48 @@ impl MicroVmSession {
 
     pub fn vm_start_timing(&self) -> Option<VmStartTiming> {
         self.inner.backend.start_timing()
+    }
+
+    pub fn switch_network_policy(&self, hosts: &[String]) -> Result<()> {
+        self.inner.services.gateway.switch_policy(&self.inner.description.session_id, hosts, true)
+    }
+
+    async fn install_profile(&self, profile: SelectedCliProfile) -> Result<()> {
+        let _traffic = Arc::clone(&self.inner.traffic_lock).lock_owned().await;
+        let id = &self.inner.description.session_id;
+        if self.inner.stopping.load(Ordering::Acquire)
+            || lock(&self.inner.profile_cli, id)?.is_some()
+        {
+            return Err(failed(MicroVmStage::Handshake, id));
+        }
+        let sequence = self.inner.next_sequence()?;
+        let frame = GuestFrame::new(
+            GuestChannel::Control,
+            id.clone(),
+            self.inner.nonce,
+            sequence,
+            profile.install_payload(),
+            FrameLimits::default(),
+        )?;
+        let transport = Arc::clone(&self.inner.services.transport);
+        let expected_id = id.clone();
+        let reply = tokio::time::timeout(
+            PROFILE_INSTALL_TIMEOUT,
+            tokio::task::spawn_blocking(move || transport.exchange(frame)),
+        )
+        .await
+        .map_err(|_| failed(MicroVmStage::Handshake, &expected_id))?
+        .map_err(|_| failed(MicroVmStage::Handshake, &expected_id))??;
+        verify_profile_ack(
+            &reply,
+            id,
+            &self.inner.nonce,
+            CONTROL_PROFILE_INSTALLED,
+            &profile.cli,
+            sequence,
+        )?;
+        *lock(&self.inner.profile_cli, id)? = Some(profile.cli.clone());
+        Ok(())
     }
 
     pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
@@ -2026,14 +2135,18 @@ impl MicroVmSession {
                             .await;
                             let _ = worker.await;
                         });
-                        cancelled?;
-                        return Err(refused(
-                            MicroVmStage::Stream,
-                            MicroVmRefusal::GuestTaskTimedOut,
-                        ));
+                        let timeout =
+                            refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut);
+                        return Err(match cancelled {
+                            Ok(()) => timeout,
+                            Err(send_error) => timeout.with_cleanup(send_error),
+                        });
                     }
-                    cancelled?;
-                    return Err(refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut));
+                    let timeout = refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut);
+                    return Err(match cancelled {
+                        Ok(()) => timeout,
+                        Err(send_error) => timeout.with_cleanup(send_error),
+                    });
                 }
             };
             match result {
@@ -2044,10 +2157,15 @@ impl MicroVmSession {
                 Err(error) => {
                     flight_inner.stopping.store(true, Ordering::Release);
                     let backend = Arc::clone(&flight_inner.backend);
-                    tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
-                        .await
-                        .map_err(|_| failed(MicroVmStage::Stop, &task_id))??;
-                    Err(error)
+                    let cleanup =
+                        tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
+                            .await
+                            .map_err(|_| failed(MicroVmStage::Stop, &task_id))
+                            .and_then(|result| result.map(|_| ()));
+                    match cleanup {
+                        Ok(()) => Err(error),
+                        Err(cleanup) => Err(error.with_cleanup(cleanup)),
+                    }
                 }
             }
         });
@@ -2222,10 +2340,39 @@ impl MicroVmSession {
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
     }
 
-    async fn launch_cli(&self, command: &GuestCommandSpec) -> Result<()> {
+    async fn launch_cli(
+        &self,
+        command: &GuestCommandSpec,
+        environment_overlay: bool,
+    ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
-        let request =
-            task_protocol::encode_cli_request(command, runtime, crate::MAX_WORKER_OUTPUT_UPDATES)?;
+        let request = task_protocol::encode_cli_request(
+            command,
+            runtime,
+            crate::MAX_WORKER_OUTPUT_UPDATES,
+            environment_overlay,
+        )?;
+        self.launch_guest_request(request).await
+    }
+
+    async fn launch_agent(
+        &self,
+        profile: &WorkerProcessProfile,
+        input: &[u8],
+        environment_overlay: bool,
+    ) -> Result<()> {
+        let request = task_protocol::encode_agent_request(
+            profile,
+            input,
+            self.inner.limits.runtime,
+            crate::MAX_WORKER_OUTPUT_UPDATES,
+            environment_overlay,
+        )?;
+        self.launch_guest_request(request).await
+    }
+
+    async fn launch_guest_request(&self, request: Vec<u8>) -> Result<()> {
+        let runtime = self.inner.limits.runtime;
         let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
         let (mut stream, mut protocol) = tokio::time::timeout(
@@ -3024,7 +3171,8 @@ async fn stop_inner_with_failure(
     if guest_mcp_revocation_failed {
         residue.push(residue_step(ResidueKind::Socket, id, GUEST_MCP_RESIDUE));
     }
-    if let Some(cli) = &inner.profile_cli {
+    let profile_cli = lock(&inner.profile_cli, id)?.clone();
+    if let Some(cli) = &profile_cli {
         let sequence = inner.next_sequence()?;
         if revoke_profile(&inner.services, id, inner.nonce, cli, sequence).await.is_err() {
             residue.push(residue_step(ResidueKind::Socket, id, PROFILE_RESIDUE));
@@ -3929,6 +4077,72 @@ impl MicroVmBackendHandle for RunnerVmHandle {
     }
 }
 
+fn environment_setup_task(
+    command: &AgentEnvironmentCommand,
+    runtime: Duration,
+    path: Option<&str>,
+    stage: &str,
+) -> Result<GuestTask> {
+    let executable = if command.executable.starts_with('/') {
+        PathBuf::from(&command.executable)
+    } else {
+        Path::new(ENVIRONMENT_GUEST_BIN).join(&command.executable)
+    };
+    task_protocol::supported_executable(&executable)
+        .map_err(|_| Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported })?;
+    let mut environment = match path {
+        Some(value) => vec![(OsString::from(ENVIRONMENT_PATH_KEY), OsString::from(value))],
+        None => Vec::new(),
+    };
+    environment.push((OsString::from(ENVIRONMENT_STAGE_KEY), OsString::from(stage)));
+    let profile = WorkerProcessProfile::new(
+        executable,
+        command.args.iter().map(OsString::from).collect(),
+        environment,
+    )
+    .map_err(|_| Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported })?;
+    GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: runtime.min(ENVIRONMENT_SETUP_RUNTIME),
+            termination_grace: ENVIRONMENT_SETUP_STOP_WINDOW,
+            drain_deadline: ENVIRONMENT_SETUP_STOP_WINDOW,
+            output_updates: crate::MAX_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .map(GuestTask::for_environment_setup)
+    .map_err(|_| Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported })
+}
+
+async fn stop_after_launch_failure(session: &MicroVmSession, primary: Error) -> Error {
+    match session.stop(DEFAULT_STOP_GRACE).await {
+        Ok(_) => primary,
+        Err(cleanup) => primary.with_cleanup(cleanup),
+    }
+}
+
+fn environment_layer_path(layers: &[GuestLayerDisk], digests: &[String]) -> Result<Option<String>> {
+    if digests.is_empty() {
+        return Ok(None);
+    }
+    let mut paths = Vec::new();
+    for digest in digests {
+        let layer = layers
+            .iter()
+            .find(|layer| environment_layer_matches(layer, digest))
+            .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable })?;
+        paths.push(format!("{ENVIRONMENT_LAYER_ROOT}/{}/bin", layer.name));
+    }
+    paths.push(ENVIRONMENT_GUEST_BIN.to_owned());
+    Ok(Some(paths.join(ENVIRONMENT_PATH_SEPARATOR)))
+}
+
+fn environment_layer_matches(layer: &GuestLayerDisk, digest: &str) -> bool {
+    let hash = layer.sha256.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    digest == format!("{ENVIRONMENT_DIGEST_PREFIX}{hash}")
+}
+
 impl AgentRunner for MicroVmRunner {
     fn isolation(&self) -> IsolationClass {
         IsolationClass::MicroVm
@@ -3979,6 +4193,8 @@ impl AgentRunner for MicroVmRunner {
             let repository_identity = context.worktree.repository_id.clone();
             let worktree_path = context.worktree.canonical_path.clone();
             let admission = context.guest_mcp;
+            let mut environment = context.environment;
+            let restored_environment_key = context.restored_environment_key;
             let egress_account_id = context.egress_account_id;
             let mut spec = SessionSpec::new(
                 description,
@@ -3990,7 +4206,11 @@ impl AgentRunner for MicroVmRunner {
                 revision,
             )?
             .with_egress_account_id(egress_account_id);
+            if let Some(environment) = environment.as_ref() {
+                spec = spec.with_network_policy(environment.setup_network.clone());
+            }
             let mut guest_command = None;
+            let mut deferred_profile = None;
             if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
                 let lease = context.account_lease.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
@@ -4017,7 +4237,7 @@ impl AgentRunner for MicroVmRunner {
                 }
                 let needed_layer = match profile.cli.as_str() {
                     CODEX_CLI => CODEX_CLI,
-                    CLAUDE_CLI => "claude-code",
+                    CLAUDE_CLI => CLAUDE_CLI_LAYER,
                     _ => {
                         return Err(refused(
                             MicroVmStage::Artifact,
@@ -4025,7 +4245,9 @@ impl AgentRunner for MicroVmRunner {
                         ));
                     }
                 };
-                if !spec.artifacts.layers.iter().any(|layer| layer.name == needed_layer) {
+                if environment.is_none()
+                    && !spec.artifacts.layers.iter().any(|layer| layer.name == needed_layer)
+                {
                     let fetch = layer_loader.as_ref().ok_or_else(|| {
                         refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
                     })?;
@@ -4041,11 +4263,195 @@ impl AgentRunner for MicroVmRunner {
                     spec.artifacts.layers.push(layer);
                 }
                 guest_command = Some(guest_subscription_command(command, &profile.cli)?);
-                spec = spec.with_selected_cli_profile(profile);
+                if environment.as_ref().is_some_and(|plan| !plan.setup.is_empty()) {
+                    deferred_profile = Some(profile);
+                } else {
+                    spec = spec.with_selected_cli_profile(profile);
+                }
             }
+            let layer_path = if let Some(environment) = environment.as_ref() {
+                if let Some(prepared) = environment.prepared_key.as_ref() {
+                    spec.artifacts.layers.retain(|layer| {
+                        prepared
+                            .mounted_layers
+                            .iter()
+                            .any(|(name, digest)| layer.name == *name && layer.sha256 == *digest)
+                    });
+                }
+                for digest in &environment.toolchain_layers {
+                    if spec
+                        .artifacts
+                        .layers
+                        .iter()
+                        .any(|layer| environment_layer_matches(layer, digest))
+                    {
+                        continue;
+                    }
+                    let fetch = layer_loader.as_ref().ok_or(Error::AgentRun {
+                        reason: AgentRunError::EnvironmentLayerUnavailable,
+                    })?;
+                    let layer = fetch(digest).await.map_err(|_| Error::AgentRun {
+                        reason: AgentRunError::EnvironmentLayerUnavailable,
+                    })?;
+                    if !environment_layer_matches(&layer, digest)
+                        || spec.artifacts.layers.iter().any(|existing| existing.name == layer.name)
+                    {
+                        return Err(Error::AgentRun {
+                            reason: AgentRunError::EnvironmentLayerUnavailable,
+                        });
+                    }
+                    spec.artifacts.layers.push(layer);
+                }
+                for (name, digest) in &environment.cli_layers {
+                    if spec.artifacts.layers.iter().any(|layer| {
+                        layer.name == *name && environment_layer_matches(layer, digest)
+                    }) {
+                        continue;
+                    }
+                    let fetch = layer_loader.as_ref().ok_or(Error::AgentRun {
+                        reason: AgentRunError::EnvironmentLayerUnavailable,
+                    })?;
+                    let layer = fetch(name).await.map_err(|_| Error::AgentRun {
+                        reason: AgentRunError::EnvironmentLayerUnavailable,
+                    })?;
+                    if layer.name != *name
+                        || !environment_layer_matches(&layer, digest)
+                        || spec.artifacts.layers.iter().any(|existing| existing.name == layer.name)
+                    {
+                        return Err(Error::AgentRun {
+                            reason: AgentRunError::EnvironmentLayerUnavailable,
+                        });
+                    }
+                    spec.artifacts.layers.push(layer);
+                }
+                if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+                    let required = match command.program {
+                        CODEX_PROGRAM => CODEX_CLI,
+                        CLAUDE_PROGRAM => CLAUDE_CLI_LAYER,
+                        _ => {
+                            return Err(Error::AgentRun {
+                                reason: AgentRunError::EnvironmentLayerUnavailable,
+                            });
+                        }
+                    };
+                    if !spec.artifacts.layers.iter().any(|layer| layer.name == required) {
+                        return Err(Error::AgentRun {
+                            reason: AgentRunError::EnvironmentLayerUnavailable,
+                        });
+                    }
+                }
+                environment_layer_path(&spec.artifacts.layers, &environment.toolchain_layers)?
+            } else {
+                None
+            };
+            if let Some(plan) = environment.take() {
+                let mounted = spec
+                    .artifacts
+                    .layers
+                    .iter()
+                    .map(|layer| (layer.name.clone(), layer.sha256))
+                    .collect::<Vec<_>>();
+                if let Some(prepared) = plan.prepared_key.as_ref() {
+                    prepared.verify(architecture, spec.artifacts.image_digest(), &mounted)?;
+                    environment = Some(plan);
+                } else {
+                    environment = Some(plan.with_guest_artifacts(
+                        architecture,
+                        spec.artifacts.image_digest(),
+                        &mounted,
+                    )?);
+                }
+            }
+            if let Some(path) = layer_path.as_ref()
+                && let Some(command) = guest_command.as_mut()
+            {
+                command.environment.push((ENVIRONMENT_PATH_KEY.to_owned(), path.clone()));
+            }
+            let setup_required = match environment.as_ref() {
+                Some(environment) => {
+                    environment.setup_required(restored_environment_key.as_deref())?
+                }
+                None => false,
+            };
+            let setup_tasks = match (environment.as_ref(), setup_required) {
+                (Some(environment), true) if !environment.setup.is_empty() => {
+                    let stage = environment.staged_directory_name()?;
+                    environment
+                        .setup
+                        .iter()
+                        .map(|command| {
+                            environment_setup_task(
+                                command,
+                                limits.runtime,
+                                layer_path.as_deref(),
+                                stage,
+                            )
+                        })
+                        .collect::<Result<Vec<_>>>()?
+                }
+                _ => Vec::new(),
+            };
+            let setup_skipped = environment.is_some() && !setup_required;
             let attempt = context.attempt;
             let (session, events) = MicroVmSession::start(spec, services).await?;
             let session = Arc::new(session);
+            if let Some(environment) = environment.as_ref() {
+                for task in &setup_tasks {
+                    match session.run_guest_task(task).await {
+                        Ok(result) if result.exit_code == 0 => {}
+                        Ok(_) => {
+                            let primary =
+                                Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed };
+                            return Err(stop_after_launch_failure(&session, primary).await);
+                        }
+                        Err(error) => {
+                            let primary = if matches!(
+                                error.root_cause(),
+                                Error::MicroVmRefused {
+                                    reason: MicroVmRefusal::GuestTaskTimedOut,
+                                    ..
+                                }
+                            ) {
+                                let timeout = Error::AgentRun {
+                                    reason: AgentRunError::EnvironmentSetupTimedOut,
+                                };
+                                match error {
+                                    Error::PrimaryCleanup { cleanup, .. } => {
+                                        timeout.with_cleanup(*cleanup)
+                                    }
+                                    _ => timeout,
+                                }
+                            } else {
+                                error
+                            };
+                            return Err(stop_after_launch_failure(&session, primary).await);
+                        }
+                    }
+                }
+                if !setup_skipped
+                    && let Err(error) = environment.cache.record_setup(&environment.snapshot_key)
+                {
+                    session.stop(DEFAULT_STOP_GRACE).await?;
+                    return Err(error);
+                }
+                if let Err(error) = environment
+                    .cache
+                    .record_setup_decision(&environment.snapshot_key, setup_skipped)
+                {
+                    session.stop(DEFAULT_STOP_GRACE).await?;
+                    return Err(error);
+                }
+                if let Err(error) = session.switch_network_policy(&environment.agent_network) {
+                    session.stop(DEFAULT_STOP_GRACE).await?;
+                    return Err(error);
+                }
+            }
+            if let Some(profile) = deferred_profile
+                && let Err(error) = session.install_profile(profile).await
+            {
+                session.stop(DEFAULT_STOP_GRACE).await?;
+                return Err(error);
+            }
             let guest_mcp = if let Some(admission) = admission {
                 let vm: Arc<dyn GuestMcpVm> = session.clone();
                 let run = match GuestMcpRun::new(
@@ -4075,10 +4481,36 @@ impl AgentRunner for MicroVmRunner {
             } else {
                 None
             };
+            let environment_overlay =
+                environment.as_ref().is_some_and(|plan| !plan.setup.is_empty());
             if let Some(command) = guest_command.as_ref() {
-                if let Err(error) = session.launch_cli(command).await {
-                    session.stop(DEFAULT_STOP_GRACE).await?;
-                    return Err(error);
+                if let Err(error) = session.launch_cli(command, environment_overlay).await {
+                    return Err(stop_after_launch_failure(&session, error).await);
+                }
+            } else if layer_path.is_some() || environment_overlay {
+                let launch_profile = context.launch.profile.as_ref();
+                let mut environment = launch_profile.environment().to_vec();
+                if let Some(path) = layer_path.as_ref() {
+                    environment.retain(|(name, _)| {
+                        name.as_os_str() != std::ffi::OsStr::new(ENVIRONMENT_PATH_KEY)
+                    });
+                    environment.push((OsString::from(ENVIRONMENT_PATH_KEY), OsString::from(path)));
+                }
+                let profile = WorkerProcessProfile::new(
+                    launch_profile.executable().to_path_buf(),
+                    launch_profile.arguments().to_vec(),
+                    environment,
+                )
+                .map_err(|_| {
+                    refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol)
+                })?;
+                let input = serde_json::to_vec(&context.input).map_err(|_| {
+                    refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
+                })?;
+                if let Err(error) =
+                    session.launch_agent(&profile, &input, environment_overlay).await
+                {
+                    return Err(stop_after_launch_failure(&session, error).await);
                 }
             } else {
                 let input = serde_json::to_vec(&context.input).map_err(|_| {

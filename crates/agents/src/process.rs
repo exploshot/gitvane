@@ -263,6 +263,8 @@ pub struct GuestTask {
     launch: WorkerProcessLaunch,
     max_processes: u16,
     preview: bool,
+    setup: bool,
+    agent_overlay: bool,
 }
 
 pub struct ContainedVmLaunch {
@@ -304,6 +306,8 @@ impl GuestTask {
             launch,
             max_processes: crate::microvm::task_protocol::DEFAULT_PROCESS_CAP,
             preview: false,
+            setup: false,
+            agent_overlay: false,
         })
     }
 
@@ -322,8 +326,26 @@ impl GuestTask {
         self
     }
 
+    pub fn for_environment_setup(mut self) -> Self {
+        self.setup = true;
+        self
+    }
+
+    pub fn for_environment_agent(mut self) -> Self {
+        self.agent_overlay = true;
+        self
+    }
+
+    pub fn uses_environment_overlay(&self) -> bool {
+        self.agent_overlay
+    }
+
     pub fn is_preview(&self) -> bool {
         self.preview
+    }
+
+    pub fn is_environment_setup(&self) -> bool {
+        self.setup
     }
 
     pub fn profile(&self) -> &WorkerProcessProfile {

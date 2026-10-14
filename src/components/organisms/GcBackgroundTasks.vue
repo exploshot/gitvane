@@ -12,19 +12,15 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { useStatusPanelPopover } from '@/composables/useStatusPanelPopover'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { useMessagesStore } from '@/stores/messages'
-import { LOCAL_CLONE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
-import { errorMessage } from '@/utils/ipcError'
 import {
   BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY as copy, BACKGROUND_TASK_ELAPSED_TICK_MS, BACKGROUND_TASK_PERCENT,
 } from '@/constants/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { canOpenCompletedClone, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTask, BackgroundTaskId } from '@/stores/backgroundTasks'
 
 const store = useBackgroundTasksStore()
 const navigation = useRepositoryNavigation()
-const messages = useMessagesStore()
 const { running, queued, completed } = storeToRefs(store)
 const trigger = ref<InstanceType<typeof GcButton> | null>(null)
 const panelId = `gc-background-tasks-${useId()}`
@@ -92,7 +88,7 @@ function handleHistoryProgress(value: unknown): void {
       else if (value.activityFailure !== null) store.fail(existing.id, value.activityFailure, null)
       historyTasks.delete(key)
     } else if (value.activityFailure !== null) {
-      store.recordFailure({ kind: 'indexing', repoPath: value.repoPath }, value.activityFailure, null)
+      store.recordIndexingFailure(value.repoPath, value.activityFailure)
     }
     return
   }
@@ -107,14 +103,15 @@ function handleHistoryProgress(value: unknown): void {
 
 onMounted(() => {
   if (!isTauri()) return
-  void listen<unknown>(HISTORY_PROGRESS_EVENT, event => { handleHistoryProgress(event.payload) })
+  void listen<unknown>(HISTORY_PROGRESS_EVENT, event => {
+    if (historyMounted) handleHistoryProgress(event.payload)
+  })
     .then(stop => {
       if (historyMounted) stopHistoryProgress = stop
       else stop()
     })
     .catch(error => {
-      store.recordFailure({ kind: 'indexing' },
-        String(error), null)
+      if (historyMounted) store.recordIndexingFailure(null, String(error))
     })
 })
 
@@ -135,16 +132,7 @@ function label(task: { kind: BackgroundTaskKind; subject: string | null }): stri
 }
 
 async function openClone(task: BackgroundTask): Promise<void> {
-  const destination = task.completedDestination
-  if (destination === null) return
-  try {
-    const opened = await navigation.openPath(destination)
-    if (opened.status === 'unavailable') messages.add({ key: `clone:open:${task.id}`, severity: 'error',
-      source: copy.label('clone', destination), text: opened.error?.message ?? LOCAL_CLONE_COPY.openFailed })
-  } catch (reason: unknown) {
-    messages.add({ key: `clone:open:${task.id}`, severity: 'error',
-      source: copy.label('clone', destination), text: errorMessage(reason, LOCAL_CLONE_COPY.openFailed) })
-  }
+  await store.openCompletedClone(task.id, navigation.openPath)
 }
 
 function percent(task: BackgroundTask): number | null {
@@ -223,9 +211,7 @@ onBeforeUnmount(() => {
           <GcSectionHeader variant="eyebrow" as="h3" :title="copy.outcomes" class="px-gc-4 pb-gc-4 pt-gc-8" />
           <ul :aria-label="copy.outcomes" class="flex flex-col gap-gc-2">
           <GcBackgroundTaskRow v-for="task in completed" :key="task.id" :task="task" :label="label(task)"
-            :now="now" :percent="percent(task)" :openable="task.kind === 'clone'
-              && task.completedDestination !== null && task.identityKey?.startsWith(`${LOCAL_CLONE_TASK_SCOPE}:`) === true
-              && task.outcome === 'finished'"
+            :now="now" :percent="percent(task)" :openable="canOpenCompletedClone(task)"
             @open="openClone(task)" />
           </ul>
         </template>

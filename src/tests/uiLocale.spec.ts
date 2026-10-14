@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import { relativeLong, relativeShort } from '@/composables/useRelativeTime'
-import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useRecentRepositories } from '@/stores/recentRepositories'
 import { DASHBOARD_CHECKED_TIME_FORMAT } from '@/constants/dashboard'
 import { UI_LOCALE } from '@/constants/locale'
 import { currentRecentRepositoriesKey, OPENED_DATE_FORMAT } from '@/constants/shell'

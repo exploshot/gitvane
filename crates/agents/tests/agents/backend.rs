@@ -40,6 +40,36 @@ const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
 const TIMING_SAMPLE: Duration = Duration::from_millis(17);
 
 #[test]
+fn user_layer_occupies_single_slot_after_optional_builder() {
+    let (root, spec) = fixture();
+    let user_path = root.path().join("user-layer");
+    fs::write(&user_path, LAYER_BYTES).expect("user layer");
+    let plan = DevicePlan::from_spec(
+        &spec
+            .with_layers(vec![GuestLayerDisk::new(
+                "user".to_owned(),
+                user_path.clone(),
+                Sha256::digest(LAYER_BYTES).into(),
+                LAYER_BYTES.len() as u64,
+            )])
+            .expect("user slot"),
+    )
+    .expect("device plan");
+    let disks: Vec<_> = plan
+        .devices()
+        .iter()
+        .filter_map(|device| match device {
+            Device::LayerDisk { path, read_only } => Some((path, *read_only)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(disks.len(), 5);
+    assert_eq!(disks.iter().filter(|(path, _)| *path == &user_path).count(), 1);
+    assert_eq!(disks.last(), Some(&(&user_path, true)));
+    assert!(disks.iter().all(|(_, read_only)| *read_only));
+}
+
+#[test]
 fn snapshot_key_changes_with_layer_digest_and_ignores_task_paths() {
     let (root, spec) = fixture();
     let original = DevicePlan::from_spec(&spec).expect("base plan").snapshot_key();
@@ -237,6 +267,7 @@ fn every_vm_launch_path_attaches_installed_layer() {
         name: "codex".to_owned(),
         sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
         bytes: LAYER_BYTES.len() as u64,
+        nixpkgs_revision: None,
     };
     cache.install(layer.clone(), &source).expect("installed layer");
     let installed = cache

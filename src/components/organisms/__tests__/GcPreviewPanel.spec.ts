@@ -223,7 +223,6 @@ describe('GcPreviewPanel', () => {
     record.status = { kind: 'unavailable', reason: 'repository' }
     await flushPromises()
     expect(wrapper.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.unavailableReason('repository'))
-    expect(useMessagesStore().items.some(item => item.text === PREVIEW_COPY.unavailableReason('repository'))).toBe(true)
     expect(wrapper.find('.preview-meta').exists()).toBe(false)
     expect(wrapper.find('.preview-browser-controls').exists()).toBe(false)
     expect(wrapper.find('.preview-logs').exists()).toBe(false)

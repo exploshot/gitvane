@@ -64,6 +64,12 @@ pub enum IpcErrorCode {
     MicroVmRefused,
     #[serde(rename = "microvm_guest_layer_unavailable")]
     MicroVmGuestLayerUnavailable,
+    #[serde(rename = "microvm_user_layer_base_incompatible")]
+    MicroVmUserLayerBaseIncompatible,
+    #[serde(rename = "microvm_guest_layer_in_use")]
+    MicroVmGuestLayerInUse,
+    #[serde(rename = "microvm_guest_base_view_in_use")]
+    MicroVmGuestBaseViewInUse,
     #[serde(rename = "microvm_failed")]
     MicroVmFailed,
     #[serde(rename = "microvm_teardown")]
@@ -71,6 +77,13 @@ pub enum IpcErrorCode {
     AgentEnvironmentConfigurationInvalid,
     AgentEnvironmentConfigurationVersion,
     AgentEnvironmentRepositoryUnavailable,
+    AgentEnvironmentSetupUnsupported,
+    AgentEnvironmentSetupFailed,
+    AgentEnvironmentSetupTimedOut,
+    AgentEnvironmentNetworkUnavailable,
+    AgentEnvironmentLayerUnavailable,
+    AgentEnvironmentRestoreUnavailable,
+    AgentEnvironmentOverlayUnavailable,
     AgentRunInvalidRequest,
     AgentRunNotFound,
     AgentRunInvalidTransition,
@@ -290,6 +303,7 @@ macro_rules! define_ipc_error_codes {
         fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
             match err {
                 shared_errors::Error::Dispatch { source, .. } => ipc_error_code(source),
+                shared_errors::Error::PrimaryCleanup { primary, .. } => ipc_error_code(primary),
                 $($pattern => IpcErrorCode::$ipc,)+
             }
         }
@@ -327,6 +341,18 @@ define_ipc_error_codes! {
         reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
         ..
     } => MicroVmGuestLayerUnavailable,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::UserLayerBaseIncompatible,
+        ..
+    } => MicroVmUserLayerBaseIncompatible,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::GuestLayerInUse,
+        ..
+    } => MicroVmGuestLayerInUse,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::GuestBaseViewInUse,
+        ..
+    } => MicroVmGuestBaseViewInUse,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
@@ -353,6 +379,13 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentConfigurationInvalid } => AgentEnvironmentConfigurationInvalid,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentConfigurationVersion } => AgentEnvironmentConfigurationVersion,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRepositoryUnavailable } => AgentEnvironmentRepositoryUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupUnsupported } => AgentEnvironmentSetupUnsupported,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupFailed } => AgentEnvironmentSetupFailed,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupTimedOut } => AgentEnvironmentSetupTimedOut,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentNetworkUnavailable } => AgentEnvironmentNetworkUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentLayerUnavailable } => AgentEnvironmentLayerUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRestoreUnavailable } => AgentEnvironmentRestoreUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentOverlayUnavailable } => AgentEnvironmentOverlayUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidTransition { .. } } => AgentRunInvalidTransition,

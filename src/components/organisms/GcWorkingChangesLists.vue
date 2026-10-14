@@ -13,7 +13,7 @@ import { isDiffFileSummaryArray, useDiffFileStats } from '@/composables/useDiffF
 import type { PathDiffFileStats } from '@/composables/useDiffFileStats'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { fuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
@@ -32,7 +32,6 @@ import { diffTargetKey } from '@/composables/useDiffTarget'
 import type { DiffFileSummary, DiffTarget } from '@/types/generated/bindings'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
-import { useMessagesStore } from '@/stores/messages'
 
 const props = defineProps<{
   repoPath: string
@@ -53,7 +52,6 @@ const props = defineProps<{
 }>()
 const historyPurge = useHistoryPurgeStore()
 const repository = useRepositoryStore()
-const messages = useMessagesStore()
 const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
 const bulkPending = computed(() => props.stagingBatch?.pending === true)
 const query = computed({ get: () => props.query, set: value => emit('update:query', value) })
@@ -68,15 +66,11 @@ const peerLoading = ref(false)
 const peerSettled = ref(false)
 const peerError = ref<string | null>(null)
 const peerErrorCode = ref<string | null>(null)
-useBackgroundStatusTask({ kind: 'component-progress', active: () => peerLoading.value,
+useStoreStatusTask({ kind: 'component-progress', active: () => peerLoading.value,
   repoPath: () => props.repoPath, subject: () => copy.loading,
   identityKey: () => peerComparison.value, failure: () => peerError.value, failureCode: () => peerErrorCode.value })
 const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
-const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
-watch(() => workdirFileError.value?.message, failure => {
-  if (failure) messages.add({ key: `${props.repoPath}:${failure}`, severity: 'error', source: copy.changes, text: failure,
-    detail: workdirFileError.value?.code })
-})
+const { open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener(copy.changes)
 const peerCounts = useDiffFileStats()
 const peerViewport = computed(() => peerComparison.value === 'workdirToIndex' ? unstagedViewport.value : stagedViewport.value)
 const viewport = useDiffStatsViewport(peerViewport, peerCounts.prioritize)

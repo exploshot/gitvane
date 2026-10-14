@@ -1,8 +1,12 @@
 {
   "version": 1,
-  "baselineCommit": "899f29b7692cc32b1f88dea7dcd34c755db400ca",
-  "commandCount": 400,
+  "baselineCommit": "8f279840131211eb9dcffe70eb9b9fcfa68212f5",
+  "commandCount": 414,
   "commands": [
+    "get_guest_layer_status",
+    "fetch_guest_layer",
+    "remove_guest_layer",
+    "prune_guest_layers",
     "list_flows",
     "list_flow_executions",
     "get_flow_execution",
@@ -56,6 +60,13 @@
     "read_agent_artifact_chunk",
     "get_model_provider_snapshot",
     "get_agent_settings_status",
+    "get_user_layer_status",
+    "build_user_layer",
+    "activate_user_layer",
+    "remove_user_layer",
+    "get_agent_environment_status",
+    "rebuild_agent_environment",
+    "prune_agent_environments",
     "begin_model_provider_login",
     "poll_model_provider_login",
     "cancel_model_provider_login",
@@ -91,6 +102,9 @@
     "put_issue_tracker_binding",
     "remove_issue_tracker_binding",
     "get_issue_tracker_preview",
+    "get_cancellable_issue_tracker_preview",
+    "warm_issue_tracker_previews",
+    "cancel_issue_tracker_preview",
     "list_assigned_issue_tracker_issues",
     "list_open_issue_tracker_issues",
     "get_issue_tracker_asset",
@@ -404,6 +418,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 284657,
-  "sha256": "9d1f86615b95b8ff70b0d6215a31d6fa87084073b23110e09577d374b08cd80e"
+  "byteLength": 290990,
+  "sha256": "75f8182408d9b61cf96ba2e041edf86c55276493cb06b0e80b1f6a942d0f9f01"
 }

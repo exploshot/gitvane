@@ -148,7 +148,7 @@ describe('GcReviewDetailPane', () => {
 
   it('offers retry and the sync recovery when the diff failed', async () => {
     const wrapper = mountPane({ failed: true, recovery: 'syncAndRetry' })
-    const buttons = wrapper.findAll('.review-detail-pane-body button')
+    const buttons = wrapper.findAll('.review-detail-pane-error button')
     expect(buttons).toHaveLength(2)
     const recover = buttons.find((button) => button.text() === REVIEW_RECOVERY_COPY.syncAndRetry)
     const retry = buttons.find((button) => button.text() === REVIEW_DETAIL_PANE_COPY.retry)
@@ -163,7 +163,7 @@ describe('GcReviewDetailPane', () => {
 
   it('withholds the sync recovery when the store offers none', () => {
     const wrapper = mountPane({ failed: true })
-    const buttons = wrapper.findAll('.review-detail-pane-body button')
+    const buttons = wrapper.findAll('.review-detail-pane-error button')
     expect(buttons).toHaveLength(1)
     expect(buttons[0]?.text()).toBe(REVIEW_DETAIL_PANE_COPY.retry)
     wrapper.unmount()

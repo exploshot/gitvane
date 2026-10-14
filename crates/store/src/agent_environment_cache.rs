@@ -17,6 +17,10 @@ const CACHE_DIRECTORY: &str = "agent-environment-cache";
 const LOCK_NAME: &str = ".lock";
 const IMAGE_SUFFIX: &str = ".img";
 const RECORD_SUFFIX: &str = ".json";
+const SETUP_SUFFIX: &str = ".setup";
+const SETUP_DECISION_SUFFIX: &str = ".decision";
+const SETUP_RAN_BYTES: &[u8] = b"ran";
+const SETUP_SKIPPED_BYTES: &[u8] = b"skipped";
 const CACHE_SUBJECT: &str = "agent_environment_cache";
 const KEY_HEX_BYTES: usize = 64;
 const DIGEST_HEX_BYTES: usize = 64;
@@ -26,6 +30,7 @@ const PRIVATE_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
 const MAX_RECORD_BYTES: u64 = 1024;
 const MAX_RECORD_READ_BYTES: u64 = MAX_RECORD_BYTES + 1;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
+const MAX_SETUP_RECORDS: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentEnvironmentCacheStatus {
@@ -61,6 +66,14 @@ fn image_name(key: &str) -> String {
 
 fn record_name(key: &str) -> String {
     format!("{key}{RECORD_SUFFIX}")
+}
+
+fn setup_name(key: &str) -> String {
+    format!("{key}{SETUP_SUFFIX}")
+}
+
+fn setup_decision_name(key: &str) -> String {
+    format!("{key}{SETUP_DECISION_SUFFIX}")
 }
 
 fn private_file(path: &Path) -> Result<File> {
@@ -216,6 +229,126 @@ impl AgentEnvironmentCache {
         Ok(format!("{:x}", hasher.finalize()) == record.sha256)
     }
 
+    pub fn setup_recorded(&self, key: &str) -> Result<bool> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let path = self.directory.join(setup_name(key));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                let file = private_file(&path)?;
+                let mut contents = Vec::new();
+                file.take(MAX_RECORD_READ_BYTES)
+                    .read_to_end(&mut contents)
+                    .map_err(|error| failure("read_setup", error))?;
+                Ok(contents == key.as_bytes())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(failure("setup_metadata", error)),
+        }
+    }
+
+    pub fn record_setup(&self, key: &str) -> Result<()> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let mut record =
+            NamedTempFile::new_in(&self.directory).map_err(|error| failure("temp_setup", error))?;
+        record.write_all(key.as_bytes()).map_err(|error| failure("write_setup", error))?;
+        record.as_file().sync_all().map_err(|error| failure("sync_setup", error))?;
+        record
+            .persist(self.directory.join(setup_name(key)))
+            .map_err(|error| failure("publish_setup", error))?;
+        self.evict_setup_records(key)
+    }
+
+    fn evict_setup_records(&self, keep: &str) -> Result<()> {
+        let mut entries = Vec::new();
+        for item in fs::read_dir(&self.directory).map_err(|error| failure("list_setup", error))? {
+            let item = item.map_err(|error| failure("list_setup_entry", error))?;
+            let name = item.file_name();
+            let name = name
+                .to_str()
+                .ok_or_else(|| failure("setup_entry_name", "non UTF-8 setup entry"))?;
+            let Some(key) = name.strip_suffix(SETUP_SUFFIX) else {
+                continue;
+            };
+            if !valid_key(key) {
+                return Err(failure("setup_entry_name", "invalid setup entry"));
+            }
+            let modified = private_file(&item.path())?
+                .metadata()
+                .map_err(|error| failure("setup_metadata", error))?
+                .modified()
+                .map_err(|error| failure("setup_modified", error))?;
+            entries.push((key.to_owned(), modified));
+        }
+        entries.sort_by_key(|(_, modified)| *modified);
+        let mut excess = entries.len().saturating_sub(MAX_SETUP_RECORDS);
+        for (key, _) in entries {
+            if excess == 0 {
+                break;
+            }
+            if key == keep {
+                continue;
+            }
+            for name in [setup_name(&key), setup_decision_name(&key)] {
+                let path = self.directory.join(name);
+                match fs::remove_file(path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(failure("evict_setup", error)),
+                }
+            }
+            excess -= 1;
+        }
+        Ok(())
+    }
+
+    pub fn record_setup_decision(&self, key: &str, skipped: bool) -> Result<()> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let mut record = NamedTempFile::new_in(&self.directory)
+            .map_err(|error| failure("temp_decision", error))?;
+        let value = if skipped { SETUP_SKIPPED_BYTES } else { SETUP_RAN_BYTES };
+        record.write_all(value).map_err(|error| failure("write_decision", error))?;
+        record.as_file().sync_all().map_err(|error| failure("sync_decision", error))?;
+        record
+            .persist(self.directory.join(setup_decision_name(key)))
+            .map_err(|error| failure("publish_decision", error))?;
+        Ok(())
+    }
+
+    pub fn last_setup_skipped(&self, key: &str) -> Result<Option<bool>> {
+        if !valid_key(key) {
+            return Err(failure("key", "invalid snapshot key"));
+        }
+        let _lock = self.lock()?;
+        let path = self.directory.join(setup_decision_name(key));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                let file = private_file(&path)?;
+                let mut contents = Vec::new();
+                file.take(MAX_RECORD_READ_BYTES)
+                    .read_to_end(&mut contents)
+                    .map_err(|error| failure("read_decision", error))?;
+                if contents == SETUP_RAN_BYTES {
+                    Ok(Some(false))
+                } else if contents == SETUP_SKIPPED_BYTES {
+                    Ok(Some(true))
+                } else {
+                    Err(failure("read_decision", "invalid setup decision"))
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(failure("decision_metadata", error)),
+        }
+    }
+
     pub fn restore_into(&self, key: &str, destination: &mut File) -> Result<bool> {
         if !valid_key(key) {
             return Err(failure("key", "invalid snapshot key"));
@@ -323,7 +456,7 @@ impl AgentEnvironmentCache {
     }
 
     fn remove_entry(&self, key: &str) -> Result<()> {
-        for name in [image_name(key), record_name(key)] {
+        for name in [image_name(key), record_name(key), setup_name(key), setup_decision_name(key)] {
             let path = self.directory.join(name);
             match fs::remove_file(path) {
                 Ok(()) => {}
@@ -348,6 +481,21 @@ impl AgentEnvironmentCache {
         let count = entries.len();
         for (key, _, _) in entries {
             self.remove_entry(&key)?;
+        }
+        for item in fs::read_dir(&self.directory).map_err(|error| failure("list", error))? {
+            let item = item.map_err(|error| failure("list_entry", error))?;
+            let name = item.file_name();
+            let name =
+                name.to_str().ok_or_else(|| failure("entry_name", "non UTF-8 cache entry"))?;
+            let key = name
+                .strip_suffix(SETUP_SUFFIX)
+                .or_else(|| name.strip_suffix(SETUP_DECISION_SUFFIX));
+            if let Some(key) = key {
+                if !valid_key(key) {
+                    return Err(failure("entry_name", "invalid setup cache entry"));
+                }
+                fs::remove_file(item.path()).map_err(|error| failure("remove_setup", error))?;
+            }
         }
         Ok(count)
     }

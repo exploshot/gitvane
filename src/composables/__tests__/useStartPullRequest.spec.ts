@@ -8,6 +8,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 import { useStartPullRequest } from '@/composables/useStartPullRequest'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { useProvidersStore } from '@/stores/providers'
+import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import type { BranchRef } from '@/types/generated/bindings'
 
@@ -47,6 +48,18 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('useStartPullRequest', () => {
+  it('does not publish a start refusal after its scope is disposed', async () => {
+    let finishStart: ((result: unknown) => void) | undefined
+    commands.startPullRequestInBrowser.mockReturnValueOnce(new Promise(resolve => { finishStart = resolve }))
+    const state = fixture()
+    await state.consumer.check()
+    const opening = state.consumer.open()
+    state.scope.stop()
+    finishStart?.({ status: 'error', error: { code: 'pull_request_start_refused', message: 'Late refusal' } })
+    await opening
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it.each(['response', 'rejection'] as const)(
     'ignores a stale browser start %s after the selected branch changes',
     async failureMode => {
@@ -68,7 +81,7 @@ describe('useStartPullRequest', () => {
       await opening
 
       expect(state.consumer.reason.value).toBe(CONTEXT_MENU_COPY.unavailable.staleRemoteBranch)
-      expect(state.consumer.error.value).toBeNull()
+      expect(useMessagesStore().items).toHaveLength(0)
       state.scope.stop()
     },
   )

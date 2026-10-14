@@ -5,7 +5,7 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import GcTextarea from '@/components/atoms/GcTextarea.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { JIRA_COPY as copy } from '@/constants/jira'
 import { useMessagesStore } from '@/stores/messages'
 import { commands } from '@/api/ipcCommands'
@@ -22,8 +22,9 @@ const pullRequestTitle = ref('')
 const busy = ref(false)
 const failure = ref<string | null>(null)
 let selectionVersion = 0
-useBackgroundStatusTask({ kind: 'issues', repoPath: () => props.repoPath,
-  subject: () => `${copy.actions}: ${props.issueId}`, active: () => busy.value, failure: () => failure.value })
+useStoreStatusTask({ kind: 'issues', repoPath: () => props.repoPath,
+  subject: () => `${copy.actions}: ${props.issueId}`, active: () => busy.value, failure: () => failure.value,
+  publishMessage: false })
 watch(() => [props.repoPath, props.connectionId, props.issueId], () => {
   selectionVersion += 1
   busy.value = false; failure.value = null

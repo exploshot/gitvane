@@ -37,6 +37,7 @@ use store::{
     PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, StoredDeployment,
     StoredProviderKind,
 };
+use workspace_runtime::review_precompute::ReviewPrecomputeStatus;
 
 use crate::ipc::dispatch::{
     GrantSource, grant_repository_to_scope, remove_repository_grant,

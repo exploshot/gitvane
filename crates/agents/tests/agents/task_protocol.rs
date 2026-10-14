@@ -12,7 +12,7 @@ use agents::{
     GuestCommandSpec, GuestTask, MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::{CliSessionId, MAX_CLI_SESSION_ID_BYTES};
 use shared_types::microvm::{GuestExit, SessionEvent};
@@ -21,6 +21,8 @@ use shared_types::preview::PreviewCommand;
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
 const DECLARED_COMMAND_COUNT: usize = 18;
 const UNAVAILABLE_REPLY: &[u8] = b"\0\0\0\x04UNA1";
+const OVERLAY_FAILED_REPLY: &[u8] = b"\0\0\0\x04MNT1";
+const AGENT_OVERLAY_FLAG: u8 = 3;
 
 #[test]
 fn unavailable_guest_layer_has_typed_refusal() {
@@ -33,6 +35,29 @@ fn unavailable_guest_layer_has_typed_refusal() {
             reason: MicroVmRefusal::GuestLayerUnavailable,
         }
     ));
+}
+
+#[test]
+fn failed_environment_mount_has_typed_refusal() {
+    let mut reply = Cursor::new(OVERLAY_FAILED_REPLY);
+    let error = GuestTaskProtocol::new().acknowledge(&mut reply).expect_err("overlay mount");
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable }
+    ));
+}
+
+#[test]
+fn agent_environment_request_requires_overlay_mode() {
+    let command = cli_command();
+    let cli = encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES, true)
+        .expect("overlay CLI request");
+    assert_eq!(cli[REQUEST_PREFIX_BYTES + PREVIEW_FLAG_OFFSET], AGENT_OVERLAY_FLAG);
+    let agent = encode_request(
+        &task("/bin/true", TEST_RUNTIME, TEST_OUTPUT_UPDATES).for_environment_agent(),
+    )
+    .expect("overlay agent request");
+    assert_eq!(agent[REQUEST_PREFIX_BYTES + PREVIEW_FLAG_OFFSET], AGENT_OVERLAY_FLAG);
 }
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
@@ -113,8 +138,8 @@ fn cli_command() -> GuestCommandSpec {
 #[test]
 fn cli_launch_frame_round_trips_selected_program_arguments_and_resume_session() {
     let command = cli_command();
-    let request =
-        encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES).expect("CLI request");
+    let request = encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES, false)
+        .expect("CLI request");
     let body = &request[REQUEST_PREFIX_BYTES..];
     assert_eq!(
         usize::try_from(u32::from_be_bytes(
@@ -183,7 +208,7 @@ fn cli_launch_frame_refuses_oversized_arguments_and_invalid_session_id() {
     command.arguments = vec!["arg".to_owned(); MAX_WORKER_PROFILE_ARGUMENTS + 1];
     assert_eq!(command.arguments.len(), MAX_WORKER_PROFILE_ARGUMENTS + 1);
     assert!(matches!(
-        encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES),
+        encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES, false),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::InvalidGuestProtocol
@@ -198,7 +223,7 @@ fn cli_launch_frame_refuses_oversized_arguments_and_invalid_session_id() {
     let mut command = cli_command();
     command.stdin = vec![0xff];
     assert!(matches!(
-        encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES),
+        encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES, false),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::InvalidGuestProtocol

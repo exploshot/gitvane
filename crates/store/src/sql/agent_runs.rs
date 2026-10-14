@@ -1249,6 +1249,7 @@ impl AgentRunRepository {
         let rows: Vec<DbAgentRun> = agent_runs::table
             .inner_join(agent_run_steps::table)
             .filter(agent_runs::state.eq(encode(&RunState::Queued)?))
+            .filter(agent_runs::kind.ne(encode(&RunKind::UserLayerBuild)?))
             .filter(agent_run_steps::run_state.eq(encode(&RunState::Queued)?))
             .filter(agent_run_steps::attempt.eq(agent_runs::attempt))
             .group_by(agent_runs::run_id)

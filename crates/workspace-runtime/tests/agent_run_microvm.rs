@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, GuestLayerStaging};
 use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
@@ -23,8 +24,6 @@ use shared_types::microvm::GuestExit;
 #[cfg(target_os = "linux")]
 use std::io::{Cursor, Read, Write};
 #[cfg(target_os = "linux")]
-use std::sync::Arc;
-#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
 use std::time::Instant;
@@ -32,6 +31,13 @@ use std::time::Instant;
 use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
+
+#[test]
+fn builder_tempdir_clone_coerces_to_session_artifact_lease() {
+    let root = Arc::new(tempfile::tempdir().expect("builder root"));
+    let lease: Arc<dyn std::any::Any + Send + Sync> = root.clone();
+    assert!(lease.downcast_ref::<tempfile::TempDir>().is_some());
+}
 const DISK_BYTES: &[u8] = b"fixture-rootfs";
 const SUBSTITUTED_KERNEL_BYTES: &[u8] = b"substituted-kernel";
 const SUBSTITUTED_DISK_BYTES: &[u8] = b"substituted-rootfs";
@@ -364,6 +370,31 @@ fn fetched_base_passes_bundle_validation() {
     let cache = GuestLayerCache::new(&app_data).expect("cache");
     install_fixture_base(&cache, &app_data, &staged);
     assert!(locate_fixture(&resource, &app_data).is_ok());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn located_bundle_refuses_base_removal_until_released() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let guest = fixture(&resource, &app_data);
+    let bundle = locate_fixture(&resource, &app_data).expect("bundle");
+    let cache = GuestLayerCache::new(&app_data).expect("cache");
+    for removal in [cache.remove("base"), cache.remove_all()] {
+        assert!(matches!(
+            removal,
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestBaseViewInUse,
+            })
+        ));
+        assert_eq!(fs::read(guest.join("kernel")).expect("kernel"), KERNEL_BYTES);
+        assert_eq!(fs::read(guest.join("rootfs.squashfs")).expect("rootfs"), DISK_BYTES);
+    }
+    drop(bundle);
+    assert_eq!(cache.remove_all().expect("remove after release"), 1);
+    assert!(!guest.exists());
 }
 
 #[test]

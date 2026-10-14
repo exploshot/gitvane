@@ -212,7 +212,12 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(rows.length).toBeGreaterThan(0)
     const row = wrapper.get(selector)
     expect(row.get('span.truncate').text()).toBe(branch.name)
-    expect(row.attributes('title')).toContain(branch.fullName)
+    expect(row.attributes('title')).toBeUndefined()
+    row.element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    const tooltip = wrapper.get('[role="tooltip"]')
+    expect(row.attributes('aria-describedby')).toBe(tooltip.attributes('id'))
+    expect(tooltip.text()).toContain(branch.fullName)
   })
 
   it('truncates long remote names and exposes the full name in the tooltip', async () => {
@@ -226,7 +231,12 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(rows.length).toBeGreaterThan(0)
     const row = wrapper.get(selector)
     expect(row.get('span.truncate').text()).toBe(leaf)
-    expect(row.attributes('title')).toContain(branch.fullName)
+    expect(row.attributes('title')).toBeUndefined()
+    row.element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    const tooltip = wrapper.get('[role="tooltip"]')
+    expect(row.attributes('aria-describedby')).toBe(tooltip.attributes('id'))
+    expect(tooltip.text()).toContain(branch.fullName)
   })
 
   it('truncates long folder names and keeps the full path in the title', async () => {
@@ -1669,6 +1679,43 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(published[0]?.failure?.code).toBe(error.code)
   })
 
+  it('publishes one rejected worktree comparison with the sidebar and manager mounted', async () => {
+    const { pinia, wrapper } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const error = { code: 'worktree' as const, message: 'Worktree comparison request rejected' }
+    commands.getWorktreeWipDiff.mockRejectedValueOnce(error)
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.compareWip).trigger('click')
+    const comparison = wrapper.get(ui('worktree-wip-comparison'))
+    await comparison.get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
+    await comparison.get('form').trigger('submit')
+    await flushPromises()
+
+    const published = useMessagesStore(pinia).items.filter(item => item.text === error.message)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.failure?.code).toBe(error.code)
+  })
+
+  it('publishes one invalid worktree comparison with the sidebar and manager mounted', async () => {
+    const { pinia, wrapper } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    await flushPromises()
+    commands.getWorktreeWipDiff.mockResolvedValueOnce({ status: 'ok', data: [null] })
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.compareWip).trigger('click')
+    const comparison = wrapper.get(ui('worktree-wip-comparison'))
+    await comparison.get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
+    await comparison.get('form').trigger('submit')
+    await flushPromises()
+
+    const published = useMessagesStore(pinia).items.filter(item => item.text === SHELL_COPY.invalidDto)
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+    expect(published[0]?.failure?.code).toBe('validation')
+  })
+
   async function mountLoaded(records: readonly Worktree[] = worktrees) {
     seedWorktrees(records)
     const mounted = mountSidebar(true)
@@ -2047,7 +2094,9 @@ describe('GcWorkspaceSidebar remote host section', () => {
     seedRemoteConnections(pinia)
     await flushPromises()
     expect(wrapper.find(ui('explorer-remote-host-specs')).exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text.includes('ssh: connection refused'))).toBe(true)
+    const published = useMessagesStore().items.filter(item => item.text.includes('ssh: connection refused'))
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
   })
 
   it('lists only same-session sibling repositories as one-click switch targets', async () => {

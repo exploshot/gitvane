@@ -7,6 +7,7 @@ import { REVIEW_REPOSITORY_AUTHORIZATION, REVIEW_REPOSITORY_UNAVAILABLE } from '
 import { IpcApiError } from '@/api/ipcResult'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { DraftCommentDto, ReviewDraftDto, SaveReviewDraftRequest, WorkspaceReview } from '@/types/generated/bindings'
@@ -27,6 +28,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 const { useReviewDraftsStore } = await import('@/stores/reviewDrafts')
+const { useReviewLineComments } = await import('@/composables/useReviewLineComments')
 
 const TAB_ID = 'tab-1'
 
@@ -116,16 +118,55 @@ describe('review draft repository authorization', () => {
     await store.register(TAB_ID, context())
     expect(store.records[TAB_ID].syncState).toBe('authorization')
     expect(store.records[TAB_ID].error).toBe(REVIEW_REPOSITORY_AUTHORIZATION)
+    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_AUTHORIZATION)).toHaveLength(1)
     commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
       code: 'not_found', message: 'repository missing',
     } })
     await store.refreshRepository(TAB_ID)
     expect(store.records[TAB_ID].syncState).toBe('unavailable')
     expect(store.records[TAB_ID].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(useMessagesStore().items.filter(item => item.text === REVIEW_REPOSITORY_UNAVAILABLE)).toHaveLength(1)
+  })
+})
+
+describe('review draft failure publication', () => {
+  it('publishes a save failure once from the store action', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft() })
+    commands.saveReviewDraft.mockResolvedValueOnce({ status: 'error', error: { code: 'storage', message: 'Save failed' } })
+
+    expect(await store.saveDraftNow(TAB_ID)).toBe(false)
+    expect(store.records[TAB_ID]?.error).toBe('Save failed')
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Save failed', count: 1 }])
+  })
+
+  it('publishes an anchor failure once while preserving the rejection', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { repoPath: '/path' })
+    commands.computeAnchorContextHash.mockResolvedValueOnce({ status: 'error', error: { code: 'storage', message: 'Anchor failed' } })
+
+    await expect(store.resolveAnchorContextHash(TAB_ID, 'src/index.ts', 'new', 1, 'a'.repeat(40), 'b'.repeat(40)))
+      .rejects.toBeInstanceOf(IpcApiError)
+    expect(useMessagesStore().items).toMatchObject([{ text: 'Anchor failed', count: 1 }])
   })
 })
 
 describe('review draft head reconciliation', () => {
+  it('publishes one reanchor failure without storing unread error state', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { repoPath: '/path', draft: draft({ comments: [comment()] }) })
+    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: {
+      ...request, state: 'drafting', comments: request.comments,
+    } }))
+    commands.reconcileReviewDraftAnchors.mockResolvedValue({ status: 'error', error: { code: 'diff', message: 'Reanchor failed' } })
+
+    expect(await store.reconcileOnHeadMove(TAB_ID, 'a'.repeat(40), 'd'.repeat(40))).toBe(false)
+
+    const published = useMessagesStore().items.filter(item => item.text === 'Reanchor failed')
+    expect(published).toHaveLength(1)
+    expect(published[0]?.count).toBe(1)
+  })
+
   it('saves the new head, re-anchors pending comments, and exposes orphaned drafts', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { repoPath: '/path', draft: draft({ comments: [comment()] }) })
@@ -649,6 +690,48 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
     expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
     expect(store.records[TAB_ID]?.syncState).toBe('saved')
     expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+  })
+
+  it('publishes a failed line comment removal once from the draft store', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
+    commands.deleteDraftComment.mockResolvedValue({ status: 'error', error: { code: 'storage', message: 'Deletion failed' } })
+    const lineComments = useReviewLineComments({
+      reviewTabId: () => TAB_ID,
+      path: () => 'src/index.ts',
+      baseOid: () => 'a'.repeat(40),
+      headOid: () => 'b'.repeat(40),
+      comments: () => [],
+      prAuthor: () => 'octocat',
+      localAnalysisMode: () => false,
+    })
+
+    expect(store.records[TAB_ID]?.draft?.comments.length).toBeGreaterThan(0)
+    await lineComments.removeLineComment('comment-1')
+
+    expect(commands.deleteDraftComment).toHaveBeenCalledTimes(1)
+    expect(commands.deleteDraftComment).toHaveBeenCalledWith('comment-1')
+    const messages = useMessagesStore().items
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ key: `review-draft:remove-comment:${TAB_ID}`, text: 'Deletion failed', count: 1 })
+  })
+
+  it('publishes a returned false deletion once from the draft store', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
+    commands.deleteDraftComment.mockResolvedValue({ status: 'ok', data: false })
+
+    expect(await store.removeComment(TAB_ID, 'comment-1')).toBe(false)
+    expect(commands.deleteDraftComment).toHaveBeenCalledTimes(1)
+    const retainedComments = store.records[TAB_ID]?.draft?.comments
+    expect(retainedComments?.length).toBeGreaterThan(0)
+    expect(retainedComments).toHaveLength(1)
+    expect(store.records[TAB_ID]?.error).toBe(REVIEW_DRAFT_COPY.deleteFailed)
+    const messages = useMessagesStore().items
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ key: `review-draft:remove-comment:${TAB_ID}`, text: REVIEW_DRAFT_COPY.deleteFailed, count: 1 })
   })
 
   it('keeps a persisted comment and its marker when deletion throws', async () => {

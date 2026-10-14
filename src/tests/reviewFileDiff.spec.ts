@@ -79,7 +79,8 @@ describe('NGG-939 review card request supersession', () => {
     const firstJob = api.getReviewFileDiff.mock.calls[0]?.[2]
     const latestJob = api.getReviewFileDiff.mock.calls[1]?.[2]
     expect(firstJob).toEqual({ queryKey: expect.any(String), sequence: 1 })
-    expect(latestJob).toEqual({ queryKey: firstJob.queryKey, sequence: 2 })
+    expect(latestJob).toEqual({ queryKey: expect.any(String), sequence: 2 })
+    expect(latestJob.queryKey).not.toBe(firstJob.queryKey)
     expect(store.active.fileDiffs.first?.diff?.newPath).toBe('first.ts')
     expect(store.selectedDiff).toBeNull()
     latest.resolve(diff('latest'))

@@ -193,7 +193,8 @@ struct AgentEnvStatus {
 
 async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
-    let cache = store::AgentEnvironmentCache::open(&data_dir::app_data_dir()?)?;
+    let app_data = data_dir::app_data_dir()?;
+    let cache = store::AgentEnvironmentCache::open(&app_data)?;
     match command {
         AgentEnvCommand::Prune => {
             let removed = cache.prune()?;
@@ -215,10 +216,11 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
         .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable })?;
     let repository_id =
         workspace_runtime::repository_scope::repository_identity_from_directory(repository)?;
-    let plan = workspace_runtime::agent_environment::agent_environment_at_revision(
+    let plan = workspace_runtime::agent_environment::runtime_environment_plan(
         repository_path,
         &revision,
         repository_id.as_str(),
+        &app_data,
     )?;
     match command {
         AgentEnvCommand::Status => {

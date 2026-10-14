@@ -3,7 +3,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { computed, nextTick, onBeforeUnmount, useId, watch } from 'vue'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
 import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
@@ -254,7 +254,7 @@ const viewPersistence = useWorktreeViewPersistence({
 })
 bind({ clearNotice: viewPersistence.clearNotice, interact: viewPersistence.interact, restoreScroll })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
-useBackgroundStatusTask({
+useStoreStatusTask({
   kind: 'workspace-restore',
   status: () => ({ state: restoringView.value, error: viewPersistence.restoreFailure.value,
     cancelled: viewPersistence.restoreOutcome.value === 'cancelled' }),

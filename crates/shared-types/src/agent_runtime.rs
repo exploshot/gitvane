@@ -214,6 +214,7 @@ pub enum RunKind {
     Author,
     Reviewer,
     Conflict,
+    UserLayerBuild,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -272,12 +273,23 @@ pub enum WorktreeDisposition {
 #[serde(rename_all = "camelCase")]
 pub enum RunFailure {
     Admission,
+    EnvironmentConfigurationInvalid,
+    EnvironmentConfigurationVersion,
+    EnvironmentRepositoryUnavailable,
+    EnvironmentSetupUnsupported,
+    EnvironmentSetupFailed,
+    EnvironmentSetupTimedOut,
+    EnvironmentNetworkUnavailable,
+    EnvironmentLayerUnavailable,
+    EnvironmentRestoreUnavailable,
+    EnvironmentOverlayUnavailable,
     IsolationUnavailable,
     LeaseOccupied,
     LeaseFenced,
     WorktreeChanged,
     SourceUnavailable,
     SessionUnavailable,
+    UserLayerBaseIncompatible,
     RunnerLost,
     RunnerFailed,
     LimitAttemptsExhausted,
@@ -605,7 +617,7 @@ impl AgentRunRequest {
         input: AgentRunInput,
     ) -> Result<Self> {
         validate_agent_run_repository_path(&repository_path)?;
-        if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
+        if kind == RunKind::UserLayerBuild || !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
             return Err(invalid_request());
         }
         input.validate()?;

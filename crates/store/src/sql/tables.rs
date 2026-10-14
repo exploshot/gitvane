@@ -25,6 +25,7 @@ pub const BUS_DELIVERIES_TABLE: &str = "bus_deliveries";
 pub const BUS_CLOCK_STATE_TABLE: &str = "bus_clock_state";
 pub const BUS_RETENTION_CURSOR_TABLE: &str = "bus_retention_cursor";
 pub const MICROVM_SESSIONS_TABLE: &str = "microvm_sessions";
+pub const AGENT_RUN_USER_LAYERS_TABLE: &str = "agent_run_user_layers";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
 pub const REPOSITORY_SETTINGS_TABLE: &str = "repository_settings";
@@ -107,7 +108,7 @@ pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
 pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
 pub const PREVIEW_MAPPING_TABLE: &str = "preview_mapping";
 pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const SQL_TABLE_NAMES: [&str; 106] = [
+pub const SQL_TABLE_NAMES: [&str; 107] = [
     FLOW_EXECUTIONS_TABLE,
     FLOW_EXECUTION_AGENT_RUNS_TABLE,
     PREVIEW_SETTINGS_TABLE,
@@ -119,6 +120,7 @@ pub const SQL_TABLE_NAMES: [&str; 106] = [
     MCP_APPROVAL_BOUNDARIES_TABLE,
     MCP_TOOL_APPROVALS_TABLE,
     AGENT_RUNS_TABLE,
+    AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
     AGENT_RUN_USAGE_TABLE,
     AGENT_ARTIFACTS_TABLE,

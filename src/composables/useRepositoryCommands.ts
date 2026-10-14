@@ -4,13 +4,13 @@ import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
-import { READ_LANE } from '@/constants/repositoryRefresh'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import { useCommitOperationsStore } from '@/stores/commitOperations'
 import { useMessagesStore } from '@/stores/messages'
 import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -31,13 +31,14 @@ const isPushOutcome = (value: unknown, remoteName: string, branchName: string): 
   && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
 
 export function useRepositoryCommands() {
+  const messages = useMessagesStore()
   const repository = useRepositoryStore()
+  const commitOperations = useCommitOperationsStore()
   const tasks = useBackgroundTasksStore()
   const pending = ref(false)
   const error = ref<string | null>(null)
   const errorCode = ref<string | null>(null)
   const notice = ref<string | null>(null)
-  const commitOutput = ref<string[]>([])
   const remotes = ref<RemoteEntry[]>([])
   const remotesLoading = ref(false)
   const remotesLoaded = ref(false)
@@ -56,7 +57,7 @@ export function useRepositoryCommands() {
   const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
   watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
-    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; errorCode.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; remotesLoaded.value = false; pullOutcome.value = null; pullJob.value = null
+    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; errorCode.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false; remotesLoaded.value = false; pullOutcome.value = null; pullJob.value = null
     fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
   watch(notice, (message, _previous, onCleanup) => {
@@ -93,7 +94,7 @@ export function useRepositoryCommands() {
     })
   }
 
-  async function execute(action: (path: string) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
+  async function execute(action: (path: string, current: () => boolean) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
     if (busy.value) return false
     const scope = repository.activeTabId
     const original = repository.resolveTab(scope)
@@ -122,7 +123,7 @@ export function useRepositoryCommands() {
       lockReleased = true
     }
     try {
-      const result = await action(path)
+      const result = await action(path, () => current() !== null && epoch === requestEpoch)
       const slice = current()
       if (slice === null) return false
       if (result.status === 'error') {
@@ -130,12 +131,9 @@ export function useRepositoryCommands() {
         if (epoch === requestEpoch) { error.value = result.error.message; errorCode.value = result.error.code }
         return false
       }
-      if (!validate(result.data)) {
+      if (!repository.validateCommandData(result.data, validate, path, epoch === requestEpoch)) {
         releaseLock()
-        if (epoch === requestEpoch) {
-          error.value = copy.invalid
-          useMessagesStore().add({ key: `repository-command:${path}:invalid`, severity: 'error', source: copy.error, text: copy.invalid })
-        }
+        if (epoch === requestEpoch) error.value = copy.invalid
         return false
       }
       if (epoch === requestEpoch) onValid?.(result.data)
@@ -150,10 +148,16 @@ export function useRepositoryCommands() {
         }
       })
       const revision = repository.refreshRevision
-      const refreshed = await repository.refreshRepository(scope, false, { lane: READ_LANE.interactive, holdsCommandLock: true, onStatusApplied: releaseLock })
+      const refreshed = await repository.completeCommand(scope, revision, releaseLock,
+        () => epoch === requestEpoch && current() !== null, pullOutcome.value === null)
       releaseLock()
       if (epoch !== requestEpoch || current() === null) return false
-      if (!refreshed && repository.refreshRevision === revision) { error.value = copy.refreshFailed; return true }
+      if (!refreshed) {
+        error.value = copy.refreshFailed
+        messages.add({ key: `${repository.repoPath}:${copy.refreshFailed}`,
+          severity: 'error', source: copy.error, text: copy.refreshFailed })
+        return true
+      }
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {
@@ -186,21 +190,17 @@ export function useRepositoryCommands() {
     } finally { if (requestEpoch === epoch && request === remoteRequest) remotesLoading.value = false }
   }
   function invalid(): Promise<boolean> { error.value = copy.invalidInput; return Promise.resolve(false) }
+  function canCommitStaged(amend: boolean): boolean {
+    return commitOperations.canCommitStaged(repository.repoPath, stagedCount.value, amend)
+  }
   // see NGG-136: the receipt reports a confirmed backend commit even when the
   // originating tab is gone; execute keeps its own epoch guards for the view.
   function commit(message: string, name: string, email: string, amend = false, onCommitted?: (commitOid: string) => void): Promise<boolean> {
     if (!message.trim() || !name.trim() || !email.trim() || (!amend && stagedCount.value === 0) || amend && !repository.status?.headSha) return invalid()
-    commitOutput.value = []
     const date = new Date()
     const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() }, authorDate: null, committerDate: null, noVerify: false }
-    return execute(async path => {
-      const result = await (amend ? commands.amendCommit(path, request) : commands.createCommit(path, request))
-      if (result.status === 'ok' && record(result.data) && validOid(result.data.commitOid)) onCommitted?.(result.data.commitOid)
-      return result
-    }, data => record(data) && validOid(data.commitOid), data => {
-      if (!record(data)) return
-      commitOutput.value = [data.stdout, data.stderr].filter((value): value is string => typeof value === 'string' && value.length > 0)
-    })
+    return execute((path, current) => commitOperations.commit(path, request, amend, onCommitted, current, validOid),
+      data => record(data) && validOid(data.commitOid))
   }
   function createBranch(branchName: string, startPoint: string): Promise<boolean> {
     if (!branchName.trim() || !startPoint.trim()) return invalid()
@@ -273,7 +273,14 @@ export function useRepositoryCommands() {
       })
       const outcome = unref(pullOutcome)
       if (requestEpoch !== epoch || outcome === null) return false
-      if (completed) notice.value = outcome.refusalReason === null ? PULL_STATUS_COPY[outcome.status] : PULL_REFUSAL_COPY[outcome.refusalReason]
+      if (completed) {
+        const message = outcome.refusalReason === null ? PULL_STATUS_COPY[outcome.status] : PULL_REFUSAL_COPY[outcome.refusalReason]
+        notice.value = message
+        if (repository.repoPath !== null) messages.add({
+          key: `repository-command:${repository.repoPath}:pull:${outcome.status}`,
+          severity: 'info', source: copy.pull, text: message,
+        })
+      }
       return completed && outcome.status !== 'refused' && outcome.status !== 'cancelled'
     } finally { if (requestEpoch === epoch) pullJob.value = null }
   }
@@ -290,5 +297,5 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
     }
   }
-  return { pending, busy, error, errorCode, notice, commitOutput, remotes, remotesLoading, remotesLoaded, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
+  return { pending, busy, error, errorCode, notice, remotes, remotesLoading, remotesLoaded, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, canCommitStaged, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

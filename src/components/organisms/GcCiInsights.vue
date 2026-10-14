@@ -5,7 +5,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import { CiInsightsApiError, getCiInsights } from '@/api/ciInsights'
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { CI_INSIGHTS_COPY as copy } from '@/constants/ciInsights'
 import { REMOTE_SESSION_ERROR_CODES, REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { CiInsights, ProviderRepository } from '@/types/generated/bindings'
@@ -16,7 +16,7 @@ const loading = ref(false)
 const failure = ref<{ code: string; message: string } | null>(null)
 let generation = 0
 
-useBackgroundStatusTask({
+useStoreStatusTask({
   kind: 'component-progress',
   active: () => loading.value,
   repoPath: () => props.repoPath,

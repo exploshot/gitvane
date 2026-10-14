@@ -2,6 +2,8 @@
 mod admitted_worktree_lookup;
 #[path = "../agent_bus_commands.rs"]
 mod agent_bus_commands;
+#[path = "../agent_environment_key_parity.rs"]
+mod agent_environment_key_parity;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
 #[path = "../agent_run_commands.rs"]

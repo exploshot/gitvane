@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcCheckbox from '@/components/atoms/GcCheckbox.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
@@ -56,9 +57,9 @@ const changes = computed(() => {
     <span class="review-plan-file-path" :title="pathTitle">
       <span v-if="separatorIndex >= 0" class="review-plan-file-directory">{{ directory }}{{ REVIEW_STACK_PATH_SEPARATOR }}</span><strong class="review-plan-file-basename">{{ basename }}</strong>
     </span>
-    <input class="review-plan-file-checkbox" type="checkbox" :checked="markStatus === 'reviewed'"
-      :disabled="marks.pending || marks.scope === null" :aria-label="markLabel" :title="markTitle"
-      @change="marks.toggle(fileNode)">
+    <GcCheckbox class="review-plan-file-checkbox" :model-value="markStatus === 'reviewed'"
+      :disabled="marks.pending || marks.scope === null" :label="markLabel" :title="markTitle"
+      @update:model-value="marks.toggle(fileNode)" />
     <span class="review-plan-file-meta">
       <span v-if="hotspot" class="review-analysis-hotspot" :title="REVIEW_ANALYSIS_COPY.hotspotDetail(hotspot)">{{ REVIEW_ANALYSIS_COPY.hotspotBadge(hotspot) }}</span>
       <GcStatusPill :tone="REVIEW_KIND_TONES[REVIEW_CHANGE_KIND_GROUPS[file.changeKind]]" :label="REVIEW_CHANGE_KIND_LABELS[file.changeKind]" :data-review-kind="file.changeKind" :data-review-kind-group="REVIEW_CHANGE_KIND_GROUPS[file.changeKind]" />

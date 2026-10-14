@@ -4,11 +4,11 @@ use agents::microvm::session::{
     SessionGateway,
 };
 use providers::egress::{
-    CredentialAttachment, EgressBody, EgressDecision, EgressMethod, EgressPolicy, EgressRefusal,
-    EgressRequest, EgressService, Gateway, GatewayCapability, HttpTransport, NoCredentials,
-    PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
+    AllowedHost, CredentialAttachment, EgressBody, EgressDecision, EgressMethod, EgressPolicy,
+    EgressRefusal, EgressRequest, EgressService, Gateway, GatewayCapability, HttpTransport,
+    NoCredentials, PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
 };
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::AgentNetworkPolicy;
 use shared_types::account_registry::AccountId;
 use shared_types::microvm::{EgressDenyReason, EgressHost};
@@ -24,6 +24,7 @@ struct SessionCapability {
     revision: u64,
     revoked: bool,
     egress: Arc<SessionEgress>,
+    credentials: Arc<dyn CredentialAttachment>,
 }
 
 struct SessionEgress {
@@ -160,9 +161,10 @@ impl SessionGateway for ProviderSessionGateway {
         let (mut gateway, capability) = Gateway::new(session.clone())?;
         let _channel = gateway.open(session, &capability)?;
         let bytes = capability.as_bytes().to_vec();
+        let credentials = Arc::clone(&egress.credentials);
         sessions.insert(
             session.clone(),
-            SessionCapability { gateway, nonce, revision, revoked: false, egress },
+            SessionCapability { gateway, nonce, revision, revoked: false, egress, credentials },
         );
         Ok(bytes)
     }
@@ -175,6 +177,46 @@ impl SessionGateway for ProviderSessionGateway {
         }
         record.gateway.revoke();
         record.revoked = true;
+        Ok(())
+    }
+
+    fn switch_policy(
+        &self,
+        session: &MicroVmSessionId,
+        hosts: &[String],
+        credentials_enabled: bool,
+    ) -> Result<()> {
+        let unavailable =
+            || Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable };
+        if let Some(store) = self.profile_store.as_ref()
+            && workspace_runtime::operational_settings::app_settings(store.as_ref())?
+                .sandboxing
+                .network_policy
+                == AgentNetworkPolicy::Off
+            && !hosts.is_empty()
+        {
+            return Err(unavailable());
+        }
+        let allowed = hosts
+            .iter()
+            .map(|host| {
+                AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])
+                    .map_err(|_| unavailable())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut sessions = self.sessions.lock().map_err(|_| unavailable())?;
+        let record = sessions.get_mut(session).ok_or_else(unavailable)?;
+        if record.revoked {
+            return Err(unavailable());
+        }
+        record.egress = Arc::new(SessionEgress {
+            service: EgressService::new(EgressPolicy::new(allowed)),
+            credentials: if credentials_enabled {
+                Arc::clone(&record.credentials)
+            } else {
+                Arc::new(NoCredentials)
+            },
+        });
         Ok(())
     }
 

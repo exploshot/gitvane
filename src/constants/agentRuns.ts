@@ -106,7 +106,7 @@ export const AGENT_WORKBENCH_COPY = {
   runningCount: 'running',
   queuedCount: 'queued',
   attention: 'Attention required',
-  runKinds: { localTask: 'Local task', author: 'Agent as author', reviewer: 'Review', conflict: 'Conflict resolution' },
+  runKinds: { localTask: 'Local task', author: 'Agent as author', reviewer: 'Review', conflict: 'Conflict resolution', userLayerBuild: 'User layer build · unverified' },
   runTitle: (kind: string, shortId: string) => `${kind} · ${shortId}`,
   detailTabs: { overview: 'Overview', timeline: 'Timeline', events: 'All events', messages: 'Messages', tools: 'Tools & audit' },
   consoleTabs: { output: 'Output', commands: 'Commands', raw: 'Raw log' },
@@ -116,6 +116,9 @@ export const AGENT_WORKBENCH_COPY = {
   autopilot: 'Autopilot',
   isolation: 'Isolation',
   osSandboxIsolation: 'OS sandbox · weaker isolation',
+  userLayerDisclaimer: 'User built or modified guest images are unsupported and unverified.',
+  userLayerIncompatible: 'The active user layer was built against another base image revision. Rebuild it before starting an agent run.',
+  userLayerAttached: (name: string, digest: string) => `Attached user layer: ${name} · ${digest}`,
   currentStep: 'Current step',
   currentStepLoaded: 'Latest loaded step',
   unknown: 'Unavailable',
@@ -230,8 +233,19 @@ export const AGENT_RUN_COPY = {
   empty: 'No agent runs for this repository.',
   worktrees: 'Worktree ownership',
   worktreeUnavailable: 'Worktree unavailable',
+  runFailed: 'Agent run failed',
   runSourceUnavailable: 'Repository or worktree unavailable',
   sessionUnavailable: 'CLI session unavailable',
+  environmentConfigurationInvalid: 'Agent environment configuration is invalid.',
+  environmentConfigurationVersion: 'Agent environment configuration version is unsupported.',
+  environmentRepositoryUnavailable: 'Agent environment repository is unavailable.',
+  environmentSetupUnsupported: 'Agent environment setup command is unsupported.',
+  environmentSetupFailed: 'Agent environment setup failed.',
+  environmentSetupTimedOut: 'Agent environment setup timed out.',
+  environmentNetworkUnavailable: 'Agent environment network policy could not be enforced.',
+  environmentLayerUnavailable: 'Agent environment toolchain layer is unavailable.',
+  environmentRestoreUnavailable: 'Agent environment snapshot restore is unavailable.',
+  environmentOverlayUnavailable: 'Agent environment overlay could not be mounted.',
   noOwner: 'Unowned',
   history: 'Run history',
   openRun: 'Open agent run',
@@ -317,10 +331,21 @@ export const AGENT_RUN_COPY = {
 } as const
 
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
+  if (failure === null) return null
   switch (String(failure)) {
+    case 'environmentConfigurationInvalid': return AGENT_RUN_COPY.environmentConfigurationInvalid
+    case 'environmentConfigurationVersion': return AGENT_RUN_COPY.environmentConfigurationVersion
+    case 'environmentRepositoryUnavailable': return AGENT_RUN_COPY.environmentRepositoryUnavailable
+    case 'environmentSetupUnsupported': return AGENT_RUN_COPY.environmentSetupUnsupported
+    case 'environmentSetupFailed': return AGENT_RUN_COPY.environmentSetupFailed
+    case 'environmentSetupTimedOut': return AGENT_RUN_COPY.environmentSetupTimedOut
+    case 'environmentNetworkUnavailable': return AGENT_RUN_COPY.environmentNetworkUnavailable
+    case 'environmentLayerUnavailable': return AGENT_RUN_COPY.environmentLayerUnavailable
+    case 'environmentRestoreUnavailable': return AGENT_RUN_COPY.environmentRestoreUnavailable
+    case 'environmentOverlayUnavailable': return AGENT_RUN_COPY.environmentOverlayUnavailable
     case 'worktreeChanged': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sourceUnavailable': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
-    default: return null
+    default: return AGENT_RUN_COPY.runFailed
   }
 }

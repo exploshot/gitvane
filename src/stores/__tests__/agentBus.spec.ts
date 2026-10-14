@@ -75,6 +75,7 @@ describe('agent bus store', () => {
     await vi.waitFor(() => expect(useMessagesStore().items).toMatchObject([{
       identity: { kind: 'agent-bus-delivery', subject: 'sent-delivery' }, text: 'recipient declined',
     }]))
+    expect(useMessagesStore().items).toHaveLength(1)
   })
   it('keeps a missing GUI principal in a typed unavailable state', async () => {
     const bus = useAgentBusStore()
@@ -90,6 +91,8 @@ describe('agent bus store', () => {
     }))
     await bus.open(principal)
     expect(bus.phase).toBe('unavailable')
+    expect(useMessagesStore().items).toMatchObject([{ text: 'bus unavailable', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it.each(['repository_not_found', 'repository_endpoint_unsupported'] as const)('clears cached messages when %s makes the repository unavailable', async code => {
@@ -289,6 +292,8 @@ describe('agent bus store', () => {
     await bus.setMode('refuse')
     expect(bus.mailboxMode).toBe('accept')
     expect(bus.phase).toBe('error')
+    expect(useMessagesStore().items).toMatchObject([{ text: 'refused', count: 1 }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('releases a held delivery and updates its visible state', async () => {

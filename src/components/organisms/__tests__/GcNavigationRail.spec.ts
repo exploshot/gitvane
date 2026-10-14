@@ -235,6 +235,7 @@ describe('GcNavigationRail', () => {
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
     const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected-repository' } })
+    vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path: string) => {
       repository.$patch({
         repoPath: path,

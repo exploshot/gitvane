@@ -19,13 +19,14 @@ function publishRunFailure(run: AgentRun): void {
   if (message === null) return
   useMessagesStore().add({ key: `agent-run:${run.runId}`,
     identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
-    source: AGENT_RUN_COPY.failed, text: message })
+    failure: { kind: 'agent-run', code: String(run.failure) },
+    source: AGENT_RUN_COPY.runFailed, text: message })
 }
 
 export const useAgentRunsStore = defineStore('agentRuns', () => {
   const repositoryPath = ref<string | null>(null)
   const phase = ref<AgentRunsPhase>('idle')
-  const error = ref<string | null>(null)
+  const message = ref<string | null>(null)
   const runs = ref<Record<string, AgentRun>>({})
   const owners = ref<AgentWorktreeOwnership[]>([])
   const lastSequence = ref(0)
@@ -48,6 +49,11 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     return phase.value
   }
 
+  function reportArtifactDownloadFailure(runId: string, artifactId: string): void {
+    useMessagesStore().add({ key: `${runId}:artifact:${artifactId}`, severity: 'error',
+      source: AGENT_RUN_COPY.history, text: AGENT_RUN_COPY.downloadFailed })
+  }
+
   function current(path: string, epoch: number): boolean {
     return repositoryPath.value === path && generation === epoch
   }
@@ -59,7 +65,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     unsubscribe = null
     repositoryPath.value = null
     phase.value = 'idle'
-    error.value = null
+    message.value = null
     runs.value = {}
     owners.value = []
     lastSequence.value = 0
@@ -67,9 +73,10 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     queue = Promise.resolve()
   }
 
-  function fail(reason: unknown, path: string, epoch: number): void {
+  function publishOperationFailure(reason: unknown, path: string, epoch: number): void {
     if (!current(path, epoch) || phase.value === 'repositoryUnavailable' || phase.value === 'authorization') return
-    error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.failed
+    const detail = reason instanceof Error ? reason.message : AGENT_RUN_COPY.failed
+    message.value = detail
     if (reason instanceof AgentRunApiError && reason.ipcError.code === REPOSITORY_SESSION_ERROR_CODE) {
       phase.value = 'authorization'
     } else if (reason instanceof AgentRunApiError && isRepositoryUnavailableCode(reason.ipcError.code)) {
@@ -79,6 +86,8 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     } else {
       phase.value = 'error'
     }
+    useMessagesStore().add({ key: `agent-runs:${path}:${detail}`, severity: 'error',
+      source: AGENT_RUN_COPY.failed, text: detail })
   }
 
   async function loadRows(path: string, epoch: number): Promise<void> {
@@ -110,6 +119,8 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       owners.value = []
       unsubscribe?.()
       unsubscribe = null
+      useMessagesStore().add({ key: `agent-runs:${path}:ownership`, severity: 'error',
+        source: AGENT_RUN_COPY.title, text: AGENT_RUN_COPY.unavailable })
       return
     }
     owners.value = snapshot.value.rows
@@ -187,7 +198,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
 
   function enqueue(work: () => Promise<void>, path: string, epoch: number): Promise<void> {
     const result = queue.then(work)
-    queue = result.catch(reason => { fail(reason, path, epoch) })
+    queue = result.catch(reason => { publishOperationFailure(reason, path, epoch) })
     return result
   }
 
@@ -210,7 +221,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
         path, lastSequence.value,
         event => { void enqueue(() => applyEvent(event, path, epoch), path, epoch).catch(() => undefined) },
         (_afterSequence, nextSequence) => { void enqueue(() => recoverGap(path, epoch, nextSequence), path, epoch).catch(() => undefined) },
-        reason => { fail(reason, path, epoch) },
+        reason => { publishOperationFailure(reason, path, epoch) },
         async () => {
           await enqueue(() => replay(path, epoch), path, epoch)
           if (current(path, epoch) && currentPhase() !== 'repositoryUnavailable' && currentPhase() !== 'authorization') phase.value = 'ready'
@@ -224,7 +235,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       }
       unsubscribe = stopSubscription
       phase.value = 'ready'
-    } catch (reason) { fail(reason, path, epoch) }
+    } catch (reason) { publishOperationFailure(reason, path, epoch) }
   }
 
   async function act(run: AgentRun, action: AgentRunAction): Promise<void> {
@@ -257,11 +268,12 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
             runs.value[run.runId] = updated
             publishRunFailure(updated)
           }
-        } catch (refreshError) { fail(refreshError, path, epoch) }
-      } else fail(reason, path, epoch)
+        } catch (refreshError) { publishOperationFailure(refreshError, path, epoch) }
+      } else publishOperationFailure(reason, path, epoch)
     }
     finally { if (current(path, epoch)) delete pending.value[run.runId] }
   }
 
-  return { repositoryPath, phase, error, runs, owners, lastSequence, pending, groupedRuns, open, stop, act }
+  return { repositoryPath, phase, error: message, runs, owners, lastSequence, pending, groupedRuns,
+    open, stop, act, reportArtifactDownloadFailure }
 })

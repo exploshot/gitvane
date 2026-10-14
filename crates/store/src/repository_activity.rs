@@ -918,7 +918,7 @@ pub fn replace_repository_activity_prefix(
     }
     for (day, mut cached) in changed {
         let (first, last) = rank_bounds(day);
-        cached.largest.clear();
+        let previous_largest = std::mem::take(&mut cached.largest);
         for record in rank
             .range(
                 (repository_key.as_slice(), first.as_slice())
@@ -927,9 +927,15 @@ pub fn replace_repository_activity_prefix(
             .map_err(failure)?
             .take(LARGEST_PER_DAY)
         {
-            let (_, commit_key) = record.map_err(failure)?;
+            let (_, ranked_key) = record.map_err(failure)?;
+            if let Some(candidate) = previous_largest.iter().find(|candidate| {
+                commit_key(candidate.timestamp, &candidate.sha).as_slice() == ranked_key.value()
+            }) {
+                cached.largest.push(candidate.clone());
+                continue;
+            }
             let candidate = commits
-                .get((repository_key.as_slice(), commit_key.value()))
+                .get((repository_key.as_slice(), ranked_key.value()))
                 .map_err(failure)?
                 .ok_or_else(|| failure("activity ranked commit is missing"))?;
             cached.largest.push(decode(candidate.value(), MAX_COMMIT_BYTES)?);

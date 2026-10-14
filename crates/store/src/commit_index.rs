@@ -1746,8 +1746,8 @@ pub fn finish_commit_index(
         };
         require_snapshot(&current, snapshot)?;
         let rows = write.open_table(ROWS).map_err(failure)?;
-        let orders = write.open_table(ROW_ORDER).map_err(failure)?;
-        let order: RowOrder = decode(
+        let mut orders = write.open_table(ROW_ORDER).map_err(failure)?;
+        let mut order: RowOrder = decode(
             orders
                 .get(key.as_slice())
                 .map_err(failure)?
@@ -1755,8 +1755,30 @@ pub fn finish_commit_index(
                 .value(),
             MAX_ROW_ORDER_BYTES,
         )?;
-        if order.count()? != current.indexed_count {
+        if order.count()? < current.indexed_count {
             return Err(failure("commit row order population differs"));
+        }
+        if order.count()? > current.indexed_count {
+            if current.is_complete {
+                return Err(failure("commit row order population differs"));
+            }
+            let mut remaining = current.indexed_count;
+            let mut retained = Vec::new();
+            for span in order.spans {
+                if remaining == 0 {
+                    break;
+                }
+                let len = span.len.min(remaining);
+                retained.push(RowSpan { first: span.first, len });
+                remaining -= len;
+            }
+            if remaining != 0 {
+                return Err(failure("commit row order population differs"));
+            }
+            order.spans = retained;
+            orders
+                .insert(key.as_slice(), encode(&order, MAX_ROW_ORDER_BYTES)?.as_slice())
+                .map_err(failure)?;
         }
         let active = (0..current.indexed_count)
             .map(|ordinal| order.physical(ordinal))

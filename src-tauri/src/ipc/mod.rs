@@ -477,6 +477,7 @@ pub async fn get_file_blame(
     repo_path: String,
     path: String,
     revision: Option<String>,
+    job: JobId,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -490,7 +491,7 @@ pub async fn get_file_blame(
             graph_cache: Some(Arc::clone(graph_cache.inner())),
             ..ReadServices::default()
         },
-        None,
+        Some(job),
     )
     .await?
     .into_file_blame()

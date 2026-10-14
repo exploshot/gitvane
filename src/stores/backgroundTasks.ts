@@ -219,14 +219,15 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       try {
         result = await commands.getJobProgress(job)
       } catch (reason: unknown) {
-        failJobPoll(id, sequence, reason, ipcErrorCode(reason))
+        failJobPoll(id, sequence, job, reason, ipcErrorCode(reason))
         return
       }
-      const current = currentPoll(id, sequence)
+      const current = currentPoll(id, sequence, job)
       if (current === undefined) return
       if (result.status === 'error') {
-        if ((current.kind === 'diff' || current.kind === 'review-file-diff') && result.error.code === 'job_not_found') return
-        failJobPoll(id, sequence, result.error, result.error.code)
+        if ((current.kind === 'diff' || current.kind === 'review-file-diff'
+          || current.kind === 'component-progress') && result.error.code === 'job_not_found') return
+        failJobPoll(id, sequence, job, result.error, result.error.code)
         return
       }
       if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
@@ -239,15 +240,16 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     jobTimers.set(id, setInterval(() => { void poll() }, BACKGROUND_TASK_JOB_POLL_MS))
   }
 
-  function currentPoll(id: BackgroundTaskId, sequence: number): BackgroundTask | undefined {
+  function currentPoll(id: BackgroundTaskId, sequence: number, job: JobId): BackgroundTask | undefined {
     const task = find(id)
-    if (task === undefined || !jobTimers.has(id) || sequence <= task.appliedPollSequence) return undefined
+    if (task === undefined || !jobTimers.has(id) || sequence <= task.appliedPollSequence
+      || task.job?.queryKey !== job.queryKey || task.job?.sequence !== job.sequence) return undefined
     return task
   }
 
-  function failJobPoll(id: BackgroundTaskId, sequence: number, reason: unknown, code?: string): void {
+  function failJobPoll(id: BackgroundTaskId, sequence: number, job: JobId, reason: unknown, code?: string): void {
     const task = find(id)
-    if (task === undefined || currentPoll(id, sequence) === undefined) return
+    if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
     remove(task.id)
     recordFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
@@ -307,7 +309,15 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function submitted(id: BackgroundTaskId, job: JobId): void {
     const task = find(id)
-    if (task === undefined || jobTimers.has(id)) return
+    if (task === undefined) return
+    const sameJob = task.job?.queryKey === job.queryKey && task.job?.sequence === job.sequence
+    if (jobTimers.has(id) && sameJob) return
+    if (!sameJob) {
+      task.progress = null
+      task.phase = 'queued'
+      task.queuedAt = Date.now()
+      task.queuedWaitMs = null
+    }
     setJob(id, job)
     watchJob(id, job)
   }

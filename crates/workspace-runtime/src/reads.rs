@@ -14,6 +14,7 @@ use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
 };
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -39,6 +40,7 @@ const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
 const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
+const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
 
@@ -502,12 +504,11 @@ impl ReadOperation {
             Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
-            Self::FileHistory { .. } | Self::FileAtRevision { .. } | Self::FileBlame { .. } => {
-                GitOperationKind::HeavyRead
+            Self::FileHistory { .. } | Self::FileAtRevision { .. } => GitOperationKind::HeavyRead,
+            Self::FileBlame { .. } | Self::GraphPage { .. } | Self::LogPage { .. } => {
+                GitOperationKind::BackgroundRead
             }
-            Self::GraphPage { .. } => GitOperationKind::HeavyRead,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
-            Self::LogPage { .. } => GitOperationKind::HeavyRead,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
         }
@@ -906,6 +907,16 @@ fn dispatch_read(
     checkpoint: &impl Fn() -> Result<(), Error>,
     progress: &impl Fn(u32, Option<u32>) -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
+    let completed_units = Cell::new(0_u32);
+    let progress_checkpoint = || {
+        checkpoint()?;
+        let next = completed_units
+            .get()
+            .checked_add(1)
+            .ok_or_else(|| Error::Validation { reason: READ_PROGRESS_TOO_LARGE.to_owned() })?;
+        completed_units.set(next);
+        progress(next, None)
+    };
     match operation {
         ReadOperation::CurrentOwnershipGaps { since, provider_kind } => {
             let result = history_index(services)?.current_ownership_gaps(
@@ -1335,15 +1346,28 @@ fn dispatch_read(
         ReadOperation::FileAtRevision { path: file, revision } => {
             Ok(ReadResult::FileAtRevision(git_engine::file_at_revision(path, &revision, &file)?))
         }
-        ReadOperation::FileBlame { path: file, revision } => Ok(ReadResult::FileBlame(
-            crate::file_inspection::blame(path, &file, revision.as_deref(), checkpoint)?,
-        )),
+        ReadOperation::FileBlame { path: file, revision } => {
+            progress(0, None)?;
+            let blame = crate::file_inspection::blame(
+                path,
+                &file,
+                revision.as_deref(),
+                &progress_checkpoint,
+            )?;
+            let completed = completed_units.get();
+            progress(completed, Some(completed))?;
+            Ok(ReadResult::FileBlame(blame))
+        }
         ReadOperation::GraphPage { request } => {
+            progress(0, None)?;
             let pages = services
                 .graph_pages
                 .as_ref()
                 .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
-            graph_page(path, &request, pages, environment, checkpoint).map(ReadResult::GraphPage)
+            let page = graph_page(path, &request, pages, environment, &progress_checkpoint)?;
+            let completed = completed_units.get();
+            progress(completed, Some(completed))?;
+            Ok(ReadResult::GraphPage(page))
         }
         ReadOperation::GraphRefsPage { request } => {
             let pages = services
@@ -1364,6 +1388,8 @@ fn dispatch_read(
             oneline,
             cursor_budget_bytes,
         } => {
+            progress(0, None)?;
+            progress_checkpoint()?;
             let pages = services
                 .graph_pages
                 .as_ref()
@@ -1405,8 +1431,9 @@ fn dispatch_read(
                 pages,
                 cursor_budget_bytes,
                 environment,
-                checkpoint,
+                &progress_checkpoint,
             )?;
+            progress_checkpoint()?;
             let text = if graph {
                 let hidden = request
                     .seed_filter
@@ -1493,6 +1520,8 @@ fn dispatch_read(
             } else {
                 None
             };
+            let completed = completed_units.get();
+            progress(completed, Some(completed))?;
             Ok(ReadResult::LogPage { page, text })
         }
     }

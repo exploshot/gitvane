@@ -14,6 +14,7 @@ import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { BranchRef, GraphCursor, GraphPage, GraphPageRef, GraphRefsPage, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const token = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= GRAPH_PAGES.tokenLimit
@@ -61,7 +62,7 @@ export function useGraphPages() {
   let generation = 0
   let disposed = false
   const queryKey = `history-pages-${crypto.randomUUID()}`
-  let activeJob: JobId | null = null
+  const activeJob = shallowRef<JobId | null>(null)
   let pendingEdges = new Map<string, number[]>()
   let ownedGraph = repository.commitGraph
   function reportFailure(message: string): void {
@@ -74,14 +75,18 @@ export function useGraphPages() {
     return pinned === null ? null : repository.branches.find(branch => branch.fullName === pinned)?.targetSha ?? null
   }
   const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration, graphSeedFilterFor(repository.repoPath), pinnedSha()])
+  useBackgroundStatusTask({ kind: 'component-progress', active: () => busy.value,
+    repoPath: () => repository.repoPath, subject: () => GRAPH_PAGES.loading,
+    identityKey: scope, job: () => activeJob.value, publishMessage: false,
+    failure: () => error.value })
   let ownedScope = scope()
 
   async function stop(report: boolean): Promise<void> {
-    const job = activeJob
+    const job = activeJob.value
     const cancellation = ++generation
     const context = scope()
     busy.value = false
-    activeJob = null
+    activeJob.value = null
     if (job === null) return
     const current = () => report && !disposed && cancellation === generation && context === scope()
     try {
@@ -133,11 +138,11 @@ export function useGraphPages() {
         }
         const job = await issueJobId(queryKey)
         if (!current()) return false
-        activeJob = job
+        activeJob.value = job
         const requestedCursor = cursor.value
         const result = await readCommands.getCommitGraphPage(path, { cursor: requestedCursor, limit: Math.min(performance.graphPageSize, performance.graphNodeLimit - previous.length), seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job)
         if (!current()) return false
-        activeJob = null
+        activeJob.value = null
         if (isSuperseded(result)) return false
         if (result.status === 'error') { reportFailure(result.error.message); return false }
         const page = result.data
@@ -158,10 +163,10 @@ export function useGraphPages() {
           while (offset !== null && current()) {
             const refsJob = await issueJobId(queryKey)
             if (!current()) return false
-            activeJob = refsJob
+            activeJob.value = refsJob
             const refsResult = await readCommands.getCommitGraphRefsPage(path, { snapshotId: page.snapshotId, offset }, refsJob)
             if (!current()) return false
-            activeJob = null
+            activeJob.value = null
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {
               reportFailure(refsResult.error.message)
@@ -240,7 +245,7 @@ export function useGraphPages() {
       }
       return false
     } finally {
-      if (run === generation) { busy.value = false; activeJob = null }
+      if (run === generation) { busy.value = false; activeJob.value = null }
     }
   }
   watch(() => JSON.stringify([graphSeedFilterFor(repository.repoPath), pinnedSha()]), (selection, previous) => {

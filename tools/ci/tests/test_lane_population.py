@@ -530,6 +530,8 @@ pub(crate) fn conditional() {}
         self.assertIn('model_account_lease_releases_on_completed_and_failed_processes', names)
         self.assertIn('all_cooling_model_accounts_refuse_dispatch_with_typed_state', names)
         self.assertIn('retained_plain_log_cursor_round_trips_through_admitted_reads', names)
+        self.assertIn('saturated_long_reads_do_not_queue_repository_status', names)
+        self.assertIn('long_reads_publish_work_progress_in_scheduler_records', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
         self.assertGreaterEqual(len(feature_names), len(names))
         self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])

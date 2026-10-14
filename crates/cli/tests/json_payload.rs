@@ -26,8 +26,7 @@ fn shared_parser_preserves_json_validation_behavior() {
         parse::<Payload>(r#"{"count":7} true"#, LABEL, None).expect_err("trailing data must fail");
     assert!(matches!(trailing, Error::Validation { reason } if reason.starts_with(LABEL)));
 
-    let oversized =
-        parse::<Payload>(r#"{"count":7}"#, LABEL, Some((TEST_BYTE_BUDGET, OVERSIZED)))
+    let oversized = parse::<Payload>(r#"{"count":7}"#, LABEL, Some((TEST_BYTE_BUDGET, OVERSIZED)))
         .expect_err("oversized payload must fail");
     assert!(matches!(oversized, Error::Validation { reason } if reason == OVERSIZED));
 }

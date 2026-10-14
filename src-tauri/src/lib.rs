@@ -10,6 +10,7 @@ pub mod desktop_workers;
 pub mod error;
 pub mod flow_commands;
 pub mod graph_cache;
+pub mod guest_layer_commands;
 pub mod history_index;
 pub mod ipc;
 pub mod issue_tracker_commands;
@@ -127,6 +128,10 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
 pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            guest_layer_commands::get_guest_layer_status,
+            guest_layer_commands::fetch_guest_layer,
+            guest_layer_commands::remove_guest_layer,
+            guest_layer_commands::prune_guest_layers,
             flow_commands::list_flows,
             flow_commands::list_flow_executions,
             flow_commands::get_flow_execution,

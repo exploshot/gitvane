@@ -313,6 +313,28 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(0)
   })
 
+  it('polls a tracked job during a pending long-running command when requested', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'guest-layer-fetch', sequence: 1 }
+    getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'job_not_found', message: 'Job is not registered',
+    } }).mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
+    } })
+    let resolve!: (value: string) => void
+    const pending = new Promise<string>(done => { resolve = done })
+    const tracked = tasks.track({ kind: 'guest-layer', job }, () => pending, { pollDuringRun: true })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledWith(job)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
+    resolve('done')
+    await tracked
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
   it('surfaces an error result and stops polling the failed job', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'failed-result', sequence: 1 }

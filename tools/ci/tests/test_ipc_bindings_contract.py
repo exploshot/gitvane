@@ -137,12 +137,24 @@ tauri_specta::collect_commands![
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
         self.assertGreaterEqual(len(contract["commands"]), 300)
-        self.assertEqual(contract["commandCount"], len(contract["commands"]))
+        self.assertEqual(contract["commandCount"], len(registered))
         self.assertEqual(contract["commands"], registered)
+        guest_commands = (
+            "get_guest_layer_status", "fetch_guest_layer",
+            "remove_guest_layer", "prune_guest_layers",
+        )
+        self.assertEqual(tuple(contract["commands"][:len(guest_commands)]), guest_commands)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
         ).read_text().splitlines()
+        guest_signatures = (
+            "async getGuestLayerStatus(job: JobId) : Promise<Result<GuestLayerStatus[], IpcError>> {",
+            "async fetchGuestLayer(name: string, job: JobId) : Promise<Result<GuestLayerStatus, IpcError>> {",
+            "async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number, IpcError>> {",
+            "async pruneGuestLayers(job: JobId) : Promise<Result<number, IpcError>> {",
+        )
+        self.assertEqual(tuple(signatures[:len(guest_signatures)]), guest_signatures)
         self.assertIn(
             "async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {",
             signatures,
@@ -161,7 +173,8 @@ tauri_specta::collect_commands![
         self.assertGreaterEqual(len(names), 300)
         self.assertEqual(len(names), len(registered))
         self.assertEqual(len(expected), len(registered))
-        self.assertEqual(names[:len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
+        flow_start = names.index(FLOW_COMMANDS[0])
+        self.assertEqual(names[flow_start:flow_start + len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
         self.assertEqual(
             expected.index("readPreviewConfigurationSource"),
             expected.index("savePreviewProposal") + 1,
@@ -182,7 +195,7 @@ tauri_specta::collect_commands![
             )
         )
         self.assertGreaterEqual(len(required), len(NEW_COMMANDS))
-        self.assertEqual(names[: len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
+        self.assertEqual(names[flow_start:flow_start + len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
         for name in required:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)

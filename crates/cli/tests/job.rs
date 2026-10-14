@@ -1,4 +1,6 @@
 use crate::common::{self, assert_failure, gv_in};
+use clap::CommandFactory;
+use gitvane_cli::Cli;
 use gitvane_cli::reply::Failure;
 use gitvane_cli::target::{Local, Target};
 use serde_json::Value;
@@ -18,6 +20,7 @@ const UNTRUSTED_DIRECTORY_MODE: u32 = 0o755;
 const QUEUED_MUTATION_DEADLINE: Duration = Duration::from_secs(5);
 const HELD_JOB_COUNT: usize = 1;
 const STACK_SUBMISSION_COUNT: usize = 2;
+const MINIMUM_LAYER_SUBCOMMAND_POPULATION: usize = 4;
 
 async fn submit_stack_value(local: Arc<Local>, value: usize, calls: Arc<AtomicUsize>) -> usize {
     local
@@ -101,9 +104,17 @@ fn layer_commands_route_through_requested_daemon() {
     let fixture = common::repository();
     let missing = fixture.temp.path().join("missing-layer-owner");
     let missing = missing.to_str().unwrap();
-    let commands: [&[&str]; 3] =
-        [&["layer", "status"], &["layer", "fetch", "base"], &["layer", "prune"]];
-    assert_eq!(commands.len(), 3);
+    let commands: [&[&str]; 5] = [
+        &["layer", "status"],
+        &["layer", "fetch", "base"],
+        &["layer", "remove", "base"],
+        &["layer", "remove", "--all"],
+        &["layer", "prune"],
+    ];
+    let registered = Cli::command();
+    let layer = registered.find_subcommand("layer").expect("layer command");
+    assert!(layer.get_subcommands().count() >= MINIMUM_LAYER_SUBCOMMAND_POPULATION);
+    assert_eq!(commands.len(), 5);
     for command in commands {
         let output = gv_in(
             &fixture.path,

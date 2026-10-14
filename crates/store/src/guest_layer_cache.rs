@@ -20,9 +20,12 @@ const BASE_DISK_FILE: &str = "rootfs.squashfs";
 const OBJECT_DIRECTORY: &str = "sha256";
 const STAGING_DIRECTORY: &str = ".partial";
 const STAGING_LOCK_DIRECTORY: &str = ".locks";
+const FETCH_LOCK_DIRECTORY: &str = ".fetching";
 const INDEX_FILE: &str = "installed-v2.json";
 const LEGACY_INDEX_FILE: &str = "installed-v1.json";
 const LOCK_FILE: &str = ".guest-layers.lock";
+const OPERATION_LOCK_FILE: &str = ".guest-layer-operation.lock";
+const BASE_VIEW_LOCK_FILE: &str = ".guest-base-view.lock";
 const PRIVATE_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
 const PRIVATE_DIRECTORY_MODE: Mode = Mode::RWXU;
 const CACHE_VERSION: u32 = 2;
@@ -87,7 +90,10 @@ struct ActiveUserLayer {
 pub struct GuestLayerCache {
     root: CacheRoot,
     data: CacheRoot,
+    operation_lock_probe: Option<OperationLockProbe>,
 }
+
+pub type OperationLockProbe = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 struct CacheRoot {
     path: PathBuf,
@@ -357,7 +363,23 @@ pub struct GuestLayerStaging {
     _lock: File,
 }
 
+pub struct GuestLayerOperation {
+    _lock: File,
+}
+
+pub struct GuestLayerFetchMarker {
+    _lock: File,
+}
+
 impl GuestLayerStaging {
+    pub fn worker_copy(&self) -> Result<Self> {
+        Ok(Self {
+            path: self.path.clone(),
+            directory: self.directory.try_clone().map_err(|_| unavailable())?,
+            _lock: self._lock.try_clone().map_err(|_| unavailable())?,
+        })
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -490,7 +512,13 @@ impl GuestLayerCache {
     pub fn new(data_dir: &Path) -> Result<Self> {
         let data = CacheRoot::new(data_dir)?;
         let root = CacheRoot::new(&data.path.join(CACHE_DIRECTORY))?;
-        Ok(Self { root, data })
+        Ok(Self { root, data, operation_lock_probe: None })
+    }
+
+    pub fn with_operation_lock_probe(data_dir: &Path, probe: OperationLockProbe) -> Result<Self> {
+        let mut cache = Self::new(data_dir)?;
+        cache.operation_lock_probe = Some(probe);
+        Ok(cache)
     }
 
     pub fn staging(&self, artifact_digest: &str) -> Result<GuestLayerStaging> {
@@ -506,6 +534,65 @@ impl GuestLayerCache {
         let (directory, path) =
             self.root.directory(&Path::new(STAGING_DIRECTORY).join(artifact_digest), true)?;
         Ok(GuestLayerStaging { path, directory, _lock: lock })
+    }
+
+    pub fn fetch_operation(&self) -> Result<GuestLayerOperation> {
+        self.operation_lock(FlockOperation::LockShared)
+    }
+
+    pub fn mark_fetching(&self, artifact_digest: &str) -> Result<GuestLayerFetchMarker> {
+        let lock = self.fetch_lock(artifact_digest)?;
+        flock(&lock, FlockOperation::LockShared).map_err(|_| unavailable())?;
+        Ok(GuestLayerFetchMarker { _lock: lock })
+    }
+
+    fn fetch_lock(&self, artifact_digest: &str) -> Result<File> {
+        if !valid_digest(artifact_digest) {
+            return Err(invalid());
+        }
+        self.root.open(
+            &Path::new(FETCH_LOCK_DIRECTORY).join(artifact_digest),
+            OFlags::RDWR | OFlags::CREATE,
+            true,
+        )
+    }
+
+    fn operation_lock(&self, mode: FlockOperation) -> Result<GuestLayerOperation> {
+        let lock =
+            self.root.open(Path::new(OPERATION_LOCK_FILE), OFlags::RDWR | OFlags::CREATE, false)?;
+        if let Some(probe) = &self.operation_lock_probe {
+            let attempt = match &mode {
+                FlockOperation::LockShared => FlockOperation::NonBlockingLockShared,
+                FlockOperation::LockExclusive => FlockOperation::NonBlockingLockExclusive,
+                _ => return Err(invalid()),
+            };
+            match flock(&lock, attempt) {
+                Ok(()) => return Ok(GuestLayerOperation { _lock: lock }),
+                Err(rustix::io::Errno::AGAIN) => probe(),
+                Err(_) => return Err(unavailable()),
+            }
+        }
+        flock(&lock, mode).map_err(|_| unavailable())?;
+        Ok(GuestLayerOperation { _lock: lock })
+    }
+
+    pub fn is_fetching(&self, artifact_digest: &str) -> Result<bool> {
+        let marker = self.fetch_lock(artifact_digest)?;
+        match flock(&marker, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(rustix::io::Errno::AGAIN) => return Ok(true),
+            Err(_) => return Err(unavailable()),
+        }
+        let lock = self.root.open(
+            &Path::new(STAGING_LOCK_DIRECTORY).join(artifact_digest),
+            OFlags::RDWR | OFlags::CREATE,
+            true,
+        )?;
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(false),
+            Err(rustix::io::Errno::AGAIN) => Ok(true),
+            Err(_) => Err(unavailable()),
+        }
     }
 
     pub fn clear_staging(&self, artifact_digest: &str) -> Result<()> {
@@ -548,6 +635,7 @@ impl GuestLayerCache {
     }
 
     pub fn install_base_view(&self, install: BaseViewInstall<'_>) -> Result<()> {
+        let _base_view = self.base_view_write_lock()?;
         let BaseViewInstall {
             data_dir,
             staged,
@@ -759,11 +847,36 @@ impl GuestLayerCache {
     pub fn lease_object(&self, digest: &str) -> Result<GuestLayerLease> {
         let relative = Path::new(OBJECT_DIRECTORY).join(digest);
         let file = self.root.open(&relative, OFlags::RDONLY, false)?;
-        flock(&file, FlockOperation::LockShared).map_err(|_| unavailable())?;
+        match flock(&file, FlockOperation::NonBlockingLockShared) {
+            Ok(()) => {}
+            Err(rustix::io::Errno::AGAIN) => return Err(layer_in_use()),
+            Err(_) => return Err(unavailable()),
+        }
         if !self.root.matches_file(&relative, &file)? {
             return Err(unavailable());
         }
         Ok(GuestLayerLease { _file: file })
+    }
+
+    pub fn lease_base_view(&self) -> Result<GuestLayerLease> {
+        let file =
+            self.root.open(Path::new(BASE_VIEW_LOCK_FILE), OFlags::RDWR | OFlags::CREATE, false)?;
+        match flock(&file, FlockOperation::NonBlockingLockShared) {
+            Ok(()) => {}
+            Err(rustix::io::Errno::AGAIN) => return Err(base_view_in_use()),
+            Err(_) => return Err(unavailable()),
+        }
+        Ok(GuestLayerLease { _file: file })
+    }
+
+    fn base_view_write_lock(&self) -> Result<File> {
+        let file =
+            self.root.open(Path::new(BASE_VIEW_LOCK_FILE), OFlags::RDWR | OFlags::CREATE, false)?;
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(file),
+            Err(rustix::io::Errno::AGAIN) => Err(base_view_in_use()),
+            Err(_) => Err(unavailable()),
+        }
     }
 
     pub fn verified_layer(&self, name: &str, digest: &str, bytes: u64) -> Result<Option<PathBuf>> {
@@ -819,6 +932,7 @@ impl GuestLayerCache {
         {
             return Err(invalid());
         }
+        let _operation = self.operation_lock(FlockOperation::LockShared)?;
         let _lock = self.exclusive_lock()?;
         self.install_locked(layer, source, true)
     }
@@ -958,6 +1072,7 @@ impl GuestLayerCache {
         if !shared_types::user_guest_layer::valid_name(name) {
             return Err(invalid());
         }
+        let _operation = self.operation_lock(FlockOperation::LockShared)?;
         let _lock = self.exclusive_lock()?;
         let key = format!("{USER_LAYER_PREFIX}{name}");
         let layer = self
@@ -975,20 +1090,53 @@ impl GuestLayerCache {
         if !shared_types::user_guest_layer::valid_name(name) {
             return Err(invalid());
         }
+        let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
         let _lock = self.exclusive_lock()?;
         let key = format!("{USER_LAYER_PREFIX}{name}");
         let mut installed = self.installed()?;
+        let layer = installed.iter().find(|layer| layer.name == key).ok_or_else(unavailable)?;
+        let mut object_locks = Vec::new();
+        if let Some(lock) = self.object_removal_lock(&layer.sha256)? {
+            object_locks.push((layer.sha256.clone(), lock));
+        }
+        let active = self.read_index()?.active_user;
+        match active.as_ref() {
+            Some(active) if active.name == key && active.sha256 != layer.sha256 => {
+                if let Some(lock) = self.object_removal_lock(&active.sha256)? {
+                    object_locks.push((active.sha256.clone(), lock));
+                }
+            }
+            _ => {}
+        }
         let count = installed.len();
         installed.retain(|layer| layer.name != key);
         if installed.len() == count {
             return Err(unavailable());
         }
-        let active = self.read_index()?.active_user.filter(|layer| layer.name != key);
-        self.write_index_state(&installed, active)
+        let active = active.filter(|layer| layer.name != key);
+        self.write_index_state(&installed, active)?;
+        self.prune_unlocked(&mut |_, _| Ok(()), &object_locks)?;
+        Ok(())
     }
 
     pub fn prune(&self) -> Result<usize> {
+        self.prune_with_progress(|_, _| Ok(()))
+    }
+
+    pub fn prune_with_progress(
+        &self,
+        mut progress: impl FnMut(u32, u32) -> Result<()>,
+    ) -> Result<usize> {
+        let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
         let _lock = self.exclusive_lock()?;
+        self.prune_unlocked(&mut progress, &[])
+    }
+
+    fn prune_unlocked(
+        &self,
+        progress: &mut impl FnMut(u32, u32) -> Result<()>,
+        held_objects: &[(String, File)],
+    ) -> Result<usize> {
         let installed = self.installed()?;
         let active = self.read_index()?.active_user;
         let mut referenced: HashSet<_> =
@@ -1000,35 +1148,189 @@ impl GuestLayerCache {
             Ok(_) => {}
             Err(Error::MicroVmRefused {
                 reason: MicroVmRefusal::GuestLayerUnavailable, ..
-            }) => return Ok(0),
+            }) => {
+                progress(0, 0)?;
+                return Ok(0);
+            }
             Err(error) => return Err(error),
         }
         let entries = self.root.entries(Path::new(OBJECT_DIRECTORY))?;
-        let mut removed = 0;
+        let mut candidates = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|_| unavailable())?;
-            let name = entry.file_name();
-            let name = name.to_str().map_err(|_| invalid())?;
-            if !valid_digest(name) || referenced.contains(name) {
-                continue;
+            let name = entry.file_name().to_str().ok_or_else(invalid)?.to_owned();
+            if valid_digest(&name) && !referenced.contains(name.as_str()) {
+                candidates.push(name);
             }
+        }
+        let total = u32::try_from(candidates.len()).map_err(|_| invalid())?;
+        progress(0, total)?;
+        let mut removed = 0;
+        for (index, name) in candidates.iter().enumerate() {
             if !self.root.file_exists(&Path::new(OBJECT_DIRECTORY).join(name))? {
                 return Err(unavailable());
             }
             let relative = Path::new(OBJECT_DIRECTORY).join(name);
             let file = self.root.open(&relative, OFlags::RDONLY, false)?;
-            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => {}
-                Err(error) if error == rustix::io::Errno::AGAIN => continue,
-                Err(_) => return Err(unavailable()),
+            if let Some((_, held)) = held_objects.iter().find(|(digest, _)| digest == name) {
+                if !self.root.matches_file(&relative, held)? {
+                    return Err(invalid());
+                }
+            } else {
+                match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+                    Ok(()) => {}
+                    Err(error) if error == rustix::io::Errno::AGAIN => {
+                        progress(u32::try_from(index + 1).map_err(|_| invalid())?, total)?;
+                        continue;
+                    }
+                    Err(_) => return Err(unavailable()),
+                }
             }
             if !self.root.matches_file(&relative, &file)? {
                 return Err(invalid());
             }
             self.root.remove_file(&relative)?;
             removed += 1;
+            progress(u32::try_from(index + 1).map_err(|_| invalid())?, total)?;
         }
         Ok(removed)
+    }
+
+    pub fn remove(&self, name: &str) -> Result<usize> {
+        if !LAYER_NAMES.contains(&name) {
+            return Err(invalid());
+        }
+        let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
+        let _lock = self.exclusive_lock()?;
+        let mut object_locks = Vec::new();
+        self.remove_unlocked(name, &mut object_locks)
+    }
+
+    pub fn remove_and_prune(&self, name: &str) -> Result<usize> {
+        if !LAYER_NAMES.contains(&name) {
+            return Err(invalid());
+        }
+        let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
+        let _lock = self.exclusive_lock()?;
+        let mut object_locks = Vec::new();
+        let removed = self.remove_unlocked(name, &mut object_locks)?;
+        self.prune_unlocked(&mut |_, _| Ok(()), &object_locks)?;
+        Ok(removed)
+    }
+
+    fn remove_unlocked(&self, name: &str, object_locks: &mut Vec<(String, File)>) -> Result<usize> {
+        let _base_view = if name == "base" { Some(self.base_view_write_lock()?) } else { None };
+        let mut installed = self.installed()?;
+        let previous = installed.len();
+        for layer in installed.iter().filter(|layer| layer.name == name) {
+            if let Some(lock) = self.object_removal_lock(&layer.sha256)? {
+                object_locks.push((layer.sha256.clone(), lock));
+            }
+        }
+        installed.retain(|layer| layer.name != name);
+        if name == "base" {
+            self.remove_base_view()?;
+        }
+        if installed.len() != previous {
+            self.write_index(&installed)?;
+        }
+        Ok(previous - installed.len())
+    }
+
+    pub fn remove_all(&self) -> Result<usize> {
+        let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
+        let _lock = self.exclusive_lock()?;
+        let base_view_lock = match self.base_view_write_lock() {
+            Ok(lock) => Some(lock),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestBaseViewInUse, .. }) => None,
+            Err(error) => return Err(error),
+        };
+        let installed = self.installed()?;
+        let mut retained = Vec::new();
+        let mut object_locks = Vec::new();
+        let mut removable_digests = HashSet::new();
+        let mut leased_digests = HashSet::new();
+        for layer in &installed {
+            if layer.name.starts_with(USER_LAYER_PREFIX) {
+                retained.push(layer.clone());
+                continue;
+            }
+            if layer.name == "base" && base_view_lock.is_none() {
+                retained.push(layer.clone());
+                continue;
+            }
+            if leased_digests.contains(&layer.sha256) {
+                retained.push(layer.clone());
+                continue;
+            }
+            if removable_digests.contains(&layer.sha256) {
+                continue;
+            }
+            match self.object_removal_lock(&layer.sha256) {
+                Ok(lock) => {
+                    if let Some(lock) = lock {
+                        object_locks.push((layer.sha256.clone(), lock));
+                    }
+                    removable_digests.insert(layer.sha256.clone());
+                }
+                Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerInUse, .. }) => {
+                    leased_digests.insert(layer.sha256.clone());
+                    retained.push(layer.clone());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if base_view_lock.is_some() && !retained.iter().any(|layer| layer.name == "base") {
+            self.remove_base_view()?;
+        }
+        if retained.len() != installed.len() {
+            self.write_index(&retained)?;
+        }
+        self.prune_unlocked(&mut |_, _| Ok(()), &object_locks)?;
+        match self.root.directory(Path::new(STAGING_DIRECTORY), false) {
+            Ok(_) => self.root.remove_tree(Path::new(STAGING_DIRECTORY))?,
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestLayerUnavailable, ..
+            }) => {}
+            Err(error) => return Err(error),
+        }
+        if !leased_digests.is_empty() {
+            return Err(layer_in_use());
+        }
+        if base_view_lock.is_none() {
+            return Err(base_view_in_use());
+        }
+        Ok(installed.len() - retained.len())
+    }
+
+    fn object_removal_lock(&self, digest: &str) -> Result<Option<File>> {
+        let relative = Path::new(OBJECT_DIRECTORY).join(digest);
+        let file = match self.root.open(&relative, OFlags::RDONLY, false) {
+            Ok(file) => file,
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestLayerUnavailable, ..
+            }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(rustix::io::Errno::AGAIN) => return Err(layer_in_use()),
+            Err(_) => return Err(unavailable()),
+        }
+        if !self.root.matches_file(&relative, &file)? {
+            return Err(invalid());
+        }
+        Ok(Some(file))
+    }
+
+    fn remove_base_view(&self) -> Result<()> {
+        match self.data.directory(Path::new(GUEST_DIRECTORY), false) {
+            Ok(_) => self.data.remove_tree(Path::new(GUEST_DIRECTORY)),
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestLayerUnavailable, ..
+            }) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     fn exclusive_lock(&self) -> Result<File> {
@@ -1157,4 +1459,15 @@ fn unavailable() -> Error {
         stage: MicroVmStage::Artifact,
         reason: MicroVmRefusal::GuestLayerUnavailable,
     }
+}
+
+fn base_view_in_use() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestBaseViewInUse,
+    }
+}
+
+fn layer_in_use() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason: MicroVmRefusal::GuestLayerInUse }
 }

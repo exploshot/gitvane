@@ -48,6 +48,7 @@ fn user_layer_management_verbs_parse() {
     assert!(Cli::try_parse_from(["gv", "layer", "user-status"]).is_ok());
     assert!(Cli::try_parse_from(["gv", "layer", "activate", "dev-tools"]).is_ok());
     assert!(Cli::try_parse_from(["gv", "layer", "remove", "dev-tools"]).is_ok());
+    assert!(Cli::try_parse_from(["gv", "layer", "user-remove", "base"]).is_ok());
 }
 
 #[test]

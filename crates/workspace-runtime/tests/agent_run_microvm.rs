@@ -372,6 +372,31 @@ fn fetched_base_passes_bundle_validation() {
     assert!(locate_fixture(&resource, &app_data).is_ok());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn located_bundle_refuses_base_removal_until_released() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let guest = fixture(&resource, &app_data);
+    let bundle = locate_fixture(&resource, &app_data).expect("bundle");
+    let cache = GuestLayerCache::new(&app_data).expect("cache");
+    for removal in [cache.remove("base"), cache.remove_all()] {
+        assert!(matches!(
+            removal,
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestBaseViewInUse,
+            })
+        ));
+        assert_eq!(fs::read(guest.join("kernel")).expect("kernel"), KERNEL_BYTES);
+        assert_eq!(fs::read(guest.join("rootfs.squashfs")).expect("rootfs"), DISK_BYTES);
+    }
+    drop(bundle);
+    assert_eq!(cache.remove_all().expect("remove after release"), 1);
+    assert!(!guest.exists());
+}
+
 #[test]
 fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     let root = tempfile::tempdir().expect("root");

@@ -153,6 +153,11 @@ pub async fn build(
     if !resource_dir.is_absolute() || !data_dir.is_absolute() {
         return Err(unavailable());
     }
+    let lock_root = data_dir.to_path_buf();
+    let _operation =
+        tokio::task::spawn_blocking(move || GuestLayerCache::new(&lock_root)?.fetch_operation())
+            .await
+            .map_err(|_| unavailable())??;
     let manifest = crate::guest_layers::base_manifest(data_dir)?;
     let revision = manifest.nixpkgs_revision().map_err(|_| invalid())?;
     let builder = crate::guest_layers::verified_layer_disk(data_dir, NIX_BUILDER_LAYER_NAME)?;

@@ -32,6 +32,7 @@ pub const MAX_BLOB_ATTEMPTS: usize = 2;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = "GitVane/0.1";
+const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -126,9 +127,17 @@ impl GuestLayerFetcher {
             return Err(unavailable());
         }
         let bytes = read_response_bounded(response, MAX_MANIFEST_BYTES).await?;
-        if bytes.len() as u64 > MAX_MANIFEST_BYTES
-            || format!("{:x}", Sha256::digest(&bytes)) != pin.oci_digest()
-        {
+        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(invalid());
+        }
+        let expected_digest = pin.oci_digest().to_owned();
+        let (bytes, matches_digest) = tokio::task::spawn_blocking(move || {
+            let matches_digest = format!("{:x}", Sha256::digest(&bytes)) == expected_digest;
+            (bytes, matches_digest)
+        })
+        .await
+        .map_err(|_| worker_failed())?;
+        if !matches_digest {
             return Err(invalid());
         }
         let manifest: OciManifest = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
@@ -185,7 +194,7 @@ impl GuestLayerFetcher {
         name: &str,
         staging: &GuestLayerStaging,
     ) -> Result<()> {
-        if staging.completed(name, digest, size)? {
+        if completed_off_runtime(staging, name, digest, size).await? {
             return Ok(());
         }
         for _ in 0..MAX_BLOB_ATTEMPTS {
@@ -208,7 +217,7 @@ impl GuestLayerFetcher {
         let (file, offset) = staging.open_partial(name, size)?;
         if offset == size {
             drop(file);
-            return staging.complete_partial(name, digest, size);
+            return complete_partial_off_runtime(staging, name, digest, size).await;
         }
         let mut file = file;
         let mut request = self
@@ -259,7 +268,7 @@ impl GuestLayerFetcher {
         if received != size {
             return Err(unavailable());
         }
-        staging.complete_partial(name, digest, size)
+        complete_partial_off_runtime(staging, name, digest, size).await
     }
 }
 
@@ -283,6 +292,38 @@ async fn read_response_bounded(mut response: reqwest::Response, limit: u64) -> R
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+async fn completed_off_runtime(
+    staging: &GuestLayerStaging,
+    name: &str,
+    digest: &str,
+    size: u64,
+) -> Result<bool> {
+    let staging = staging.worker_copy()?;
+    let name = name.to_owned();
+    let digest = digest.to_owned();
+    tokio::task::spawn_blocking(move || staging.completed(&name, &digest, size))
+        .await
+        .map_err(|_| worker_failed())?
+}
+
+async fn complete_partial_off_runtime(
+    staging: &GuestLayerStaging,
+    name: &str,
+    digest: &str,
+    size: u64,
+) -> Result<bool> {
+    let staging = staging.worker_copy()?;
+    let name = name.to_owned();
+    let digest = digest.to_owned();
+    tokio::task::spawn_blocking(move || staging.complete_partial(&name, &digest, size))
+        .await
+        .map_err(|_| worker_failed())?
+}
+
+fn worker_failed() -> Error {
+    Error::Validation { reason: BLOCKING_WORKER_FAILED.to_owned() }
 }
 
 fn invalid() -> Error {

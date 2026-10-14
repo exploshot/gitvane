@@ -1588,6 +1588,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "microvm_user_layer_base_incompatible" => {
             Ok(IpcErrorCode::MicroVmUserLayerBaseIncompatible)
         }
+        "microvm_guest_layer_in_use" => Ok(IpcErrorCode::MicroVmGuestLayerInUse),
+        "microvm_guest_base_view_in_use" => Ok(IpcErrorCode::MicroVmGuestBaseViewInUse),
         "agent_environment_configuration_invalid" => {
             Ok(IpcErrorCode::AgentEnvironmentConfigurationInvalid)
         }

@@ -66,6 +66,10 @@ pub enum IpcErrorCode {
     MicroVmGuestLayerUnavailable,
     #[serde(rename = "microvm_user_layer_base_incompatible")]
     MicroVmUserLayerBaseIncompatible,
+    #[serde(rename = "microvm_guest_layer_in_use")]
+    MicroVmGuestLayerInUse,
+    #[serde(rename = "microvm_guest_base_view_in_use")]
+    MicroVmGuestBaseViewInUse,
     #[serde(rename = "microvm_failed")]
     MicroVmFailed,
     #[serde(rename = "microvm_teardown")]
@@ -333,6 +337,14 @@ define_ipc_error_codes! {
         reason: shared_errors::MicroVmRefusal::UserLayerBaseIncompatible,
         ..
     } => MicroVmUserLayerBaseIncompatible,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::GuestLayerInUse,
+        ..
+    } => MicroVmGuestLayerInUse,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::GuestBaseViewInUse,
+        ..
+    } => MicroVmGuestBaseViewInUse,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,

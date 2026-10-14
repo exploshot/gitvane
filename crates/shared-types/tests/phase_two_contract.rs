@@ -156,6 +156,25 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
     );
     check!(GraphCursor, cursor(), ["position", "snapshotId"]);
     check!(
+        GraphRefsPageRequest,
+        GraphRefsPageRequest { snapshot_id: "snapshot-1".into(), offset: 25 },
+        ["offset", "snapshotId"]
+    );
+    check!(
+        GraphRefsPage,
+        GraphRefsPage {
+            snapshot_id: "snapshot-1".into(),
+            refs: vec![GraphPageRef {
+                full_name: "refs/heads/main".into(),
+                target_sha: "a1b2c3".into(),
+                is_head: true,
+            }],
+            total_refs: 1,
+            next_offset: Some(1),
+        },
+        ["nextOffset", "refs", "snapshotId", "totalRefs"]
+    );
+    check!(
         GraphSeedFilter,
         GraphSeedFilter { hidden_refs: vec!["refs/heads/topic".into()], solo_ref: None },
         ["hiddenRefs", "soloRef"]

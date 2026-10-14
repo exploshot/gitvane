@@ -1,6 +1,6 @@
 use diesel::expression::IntoSql;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
+use diesel::sql_types::{BigInt, Bool, Text};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};
@@ -417,9 +417,9 @@ pub(crate) fn sync_session_principal(
         let recipients = bus_principals::table
             .filter(
                 bus_principals::run_id.eq(run_id).and(bus_principals::retired_at_ms.is_null()).and(
-                    bus_principals::kind
-                        .eq(AGENT_SESSION_KIND)
-                        .or(bus_principals::kind.eq(AGENT_RUN_KIND).and(terminal)),
+                    bus_principals::kind.eq(AGENT_SESSION_KIND).or(bus_principals::kind
+                        .eq(AGENT_RUN_KIND)
+                        .and(terminal.into_sql::<Bool>())),
                 ),
             )
             .select(bus_principals::id);

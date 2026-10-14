@@ -1,4 +1,5 @@
 use diesel::dsl::count_star;
+use diesel::expression::AsExpression;
 use diesel::prelude::*;
 use diesel::serialize::{IsNull, Output, ToSql};
 use diesel::sql_types::Integer;

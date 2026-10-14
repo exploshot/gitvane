@@ -1,7 +1,7 @@
 // see NGG-329
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use diesel::dsl::count_distinct;
+use diesel::dsl::count;
 use diesel::prelude::*;
 use diesel::sql_types::{Integer, Nullable, Text};
 use shared_errors::{Error, Result};
@@ -816,19 +816,22 @@ fn count_bucket_identities(
     let count: i64 = pull_request_dsl::pull_request
         .inner_join(repository_dsl::provider_repository)
         .filter(predicate)
-        .select(count_distinct(json_array(
-            account_dsl::provider_account
-                .filter(account_dsl::id.eq(repository_dsl::provider_account_id))
-                .select(account_dsl::provider_kind)
-                .single_value(),
-            account_dsl::provider_account
-                .filter(account_dsl::id.eq(repository_dsl::provider_account_id))
-                .select(account_dsl::host)
-                .single_value(),
-            repository_dsl::remote_repository_id,
-            repository_dsl::full_path,
-            pull_request_dsl::number,
-        )))
+        .select(
+            count(json_array(
+                account_dsl::provider_account
+                    .filter(account_dsl::id.eq(repository_dsl::provider_account_id))
+                    .select(account_dsl::provider_kind)
+                    .single_value(),
+                account_dsl::provider_account
+                    .filter(account_dsl::id.eq(repository_dsl::provider_account_id))
+                    .select(account_dsl::host)
+                    .single_value(),
+                repository_dsl::remote_repository_id,
+                repository_dsl::full_path,
+                pull_request_dsl::number,
+            ))
+            .aggregate_distinct(),
+        )
         .first(conn)
         .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error))?;
     u32::try_from(count)

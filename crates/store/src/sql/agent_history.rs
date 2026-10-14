@@ -1087,10 +1087,12 @@ impl SqlStore {
                         }
                         more
                     };
-                    let retained_samples = model_pool_capacity_samples::table
-                        .order(model_pool_capacity_samples::id.desc())
+                    let retained =
+                        diesel::alias!(crate::sql::schema::model_pool_capacity_samples as retained);
+                    let retained_samples = retained
+                        .order(retained.field(model_pool_capacity_samples::id).desc())
                         .limit(i64::from(settings.capacity_sample_limit))
-                        .select(model_pool_capacity_samples::id);
+                        .select(retained.field(model_pool_capacity_samples::id));
                     let samples: Vec<Option<i64>> = model_pool_capacity_samples::table
                         .filter(model_pool_capacity_samples::id.ne_all(retained_samples))
                         .order(model_pool_capacity_samples::id.asc())

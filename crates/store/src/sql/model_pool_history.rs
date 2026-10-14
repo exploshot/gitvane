@@ -365,34 +365,22 @@ impl SqlStore {
                         .select((
                             model_pool_bindings::account_id,
                             count_star(),
-                            count(
-                                case_when(
-                                    model_pool_bindings::limit_kind.eq(RATE_LIMIT_KIND),
-                                    Some(1_i64),
-                                )
-                                .otherwise(None::<i64>),
-                            ),
-                            count(
-                                case_when(
-                                    model_pool_bindings::limit_kind.eq(SPEND_CAP_LIMIT_KIND),
-                                    Some(1_i64),
-                                )
-                                .otherwise(None::<i64>),
-                            ),
-                            count(
-                                case_when(
-                                    model_pool_bindings::limit_kind.eq(QUOTA_LIMIT_KIND),
-                                    Some(1_i64),
-                                )
-                                .otherwise(None::<i64>),
-                            ),
-                            count(
-                                case_when(
-                                    model_pool_bindings::limit_kind.eq(UNKNOWN_LIMIT_KIND),
-                                    Some(1_i64),
-                                )
-                                .otherwise(None::<i64>),
-                            ),
+                            count(case_when(
+                                model_pool_bindings::limit_kind.eq(RATE_LIMIT_KIND),
+                                1_i64,
+                            )),
+                            count(case_when(
+                                model_pool_bindings::limit_kind.eq(SPEND_CAP_LIMIT_KIND),
+                                1_i64,
+                            )),
+                            count(case_when(
+                                model_pool_bindings::limit_kind.eq(QUOTA_LIMIT_KIND),
+                                1_i64,
+                            )),
+                            count(case_when(
+                                model_pool_bindings::limit_kind.eq(UNKNOWN_LIMIT_KIND),
+                                1_i64,
+                            )),
                             max(model_pool_bindings::reset_at_ms),
                         ))
                         .load(connection)

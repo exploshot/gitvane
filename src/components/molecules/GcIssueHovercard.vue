@@ -7,7 +7,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 import type { IssueSource } from '@/types/generated/bindings'
 import type { IssueHoverTarget } from '@/composables/useIssueHovercard'
 import type { IssueHoverOutcome } from '@/composables/useIssueHovercard'
@@ -15,16 +15,11 @@ import { ISSUE_HOVER, ISSUE_HOVER_COPY as copy } from '@/constants/issueHover'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { ISSUE_RELATION_SOURCE_IDS, REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
 
-import { hovercardPosition } from '@/composables/hovercardPosition'
+import { useHovercardPlacement } from '@/composables/useHovercardPlacement'
 
 const props = defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: IssueHoverOutcome | null }>()
 const emit = defineEmits<{ open: [reference: { connectionId: string; issueId: string }]; dismiss: []; close: []; enter: []; leave: [event: MouseEvent | FocusEvent]; element: [element: HTMLElement | null] }>()
-const panel = ref<HTMLElement | null>(null)
-const left = ref(ISSUE_HOVER.margin as number)
-const top = ref(ISSUE_HOVER.margin as number)
-const ready = ref(false)
-const width = ref(ISSUE_HOVER.width as number)
-const maximumHeight = ref(0)
+const { panel, left, top, width, maximumHeight, ready, update } = useHovercardPlacement(() => props.target.anchor, () => emit('dismiss'))
 const issue = computed(() => props.outcome?.kind === 'found' ? props.outcome.issue : null)
 const issueReference = computed(() => issue.value === null ? props.target.reference : { connectionId: issue.value.connectionId, issueId: issue.value.issueId })
 const providerIssue = computed(() => props.outcome?.kind === 'provider' ? props.outcome.issue : null)
@@ -34,30 +29,11 @@ function age(value: number): string {
 function sourceName(source: IssueSource): string {
   return source === ISSUE_RELATION_SOURCE_IDS.github ? REPOSITORY_ISSUES_COPY.github : source === ISSUE_RELATION_SOURCE_IDS.gitlab ? REPOSITORY_ISSUES_COPY.gitlab : source === ISSUE_RELATION_SOURCE_IDS.jira ? REPOSITORY_ISSUES_COPY.jira : REPOSITORY_ISSUES_COPY.youtrack
 }
-let positioning = 0
-async function position(): Promise<void> {
-  const run = ++positioning
-  width.value = Math.max(0, Math.min(ISSUE_HOVER.width, window.innerWidth - ISSUE_HOVER.margin * 2))
-  maximumHeight.value = Math.max(0, window.innerHeight - ISSUE_HOVER.margin * 2)
-  await nextTick()
-  if (run !== positioning || panel.value === null) return
-  if (!props.target.anchor.isConnected) { emit('dismiss'); return }
-  const anchor = props.target.anchor.getBoundingClientRect()
-  const box = panel.value.getBoundingClientRect()
-  const position = hovercardPosition(anchor, box, window.innerWidth, window.innerHeight)
-  left.value = position.left
-  top.value = position.top
-  ready.value = true
-}
-let resize: ResizeObserver | null = null
 watch(panel, element => {
   emit('element', element)
-  resize?.disconnect()
-  if (element !== null) { resize = new ResizeObserver(() => { void position() }); resize.observe(element); void position() }
 }, { flush: 'post' })
-watch(() => [props.target, props.outcome, props.loading], () => { void position() }, { flush: 'post' })
-window.addEventListener('resize', position)
-onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEventListener('resize', position); emit('element', null) })
+watch(() => [props.target, props.outcome, props.loading], () => { void update() }, { flush: 'post' })
+onBeforeUnmount(() => { emit('element', null) })
 </script>
 
 <template>

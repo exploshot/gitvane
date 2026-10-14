@@ -8,10 +8,10 @@ mod agent_run_commands;
 mod agent_run_retention;
 #[path = "../agent_run_subscription.rs"]
 mod agent_run_subscription;
-#[path = "../agent_tooling_ipc.rs"]
-mod agent_tooling_ipc;
 #[path = "../agent_tooling_error_redaction.rs"]
 mod agent_tooling_error_redaction;
+#[path = "../agent_tooling_ipc.rs"]
+mod agent_tooling_ipc;
 #[path = "../blocking_ipc.rs"]
 mod blocking_ipc;
 #[path = "../branch_upstream_contract.rs"]

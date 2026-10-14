@@ -1,8 +1,23 @@
+use shared_errors::Error;
 use shared_types::{CiCheckAttempt, CiInsights, CiInsightsUnavailableReason};
 use workspace_runtime::ci_insights::{analyze, observe};
 
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const PR_4350_HEAD: &str = "059daf86343d0f1c00f14ea7776cd476959299b8";
+const SBOM_SCAN_STARTED_AT: i64 = 1_791_908_272;
+const SBOM_SCAN_COMPLETED_AT: i64 = 1_791_908_264;
+
+fn skipped_sbom_scan() -> CiCheckAttempt {
+    CiCheckAttempt {
+        id: "115407063631".to_owned(),
+        name: "sbom-scan".to_owned(),
+        head_oid: PR_4350_HEAD.to_owned(),
+        conclusion: Some("skipped".to_owned()),
+        started_at_seconds: Some(SBOM_SCAN_STARTED_AT),
+        completed_at_seconds: Some(SBOM_SCAN_COMPLETED_AT),
+    }
+}
 
 fn run(id: &str, head: &str, result: &str, start: i64, finish: i64) -> CiCheckAttempt {
     CiCheckAttempt {
@@ -53,6 +68,28 @@ fn non_terminal_heads_have_unknown_flake_rate() {
     assert_eq!(report.checks.len(), 1);
     assert_eq!(report.checks[0].observed_heads, 0);
     assert_eq!(report.checks[0].flake_rate_percent, None);
+}
+
+#[test]
+fn github_skipped_check_with_reversed_timestamps_has_no_duration() {
+    let attempts = vec![skipped_sbom_scan()];
+    assert_eq!(attempts.len(), 1);
+    let report = analyze("remote-1", "main", &attempts).expect("analyze skipped check");
+    let CiInsights::Ready(report) = report else { panic!("expected ready report") };
+    assert_eq!(report.observed_attempts, 1);
+    assert_eq!(report.checks.len(), 1);
+    assert_eq!(report.checks[0].observed_heads, 0);
+    assert!(report.checks[0].duration_trend.is_empty());
+    assert!(report.slowest_jobs.is_empty());
+}
+
+#[test]
+fn executed_check_with_reversed_timestamps_is_rejected() {
+    let mut invalid = skipped_sbom_scan();
+    invalid.conclusion = Some("success".to_owned());
+    let attempts = vec![invalid];
+    assert_eq!(attempts.len(), 1);
+    assert!(matches!(analyze("remote-1", "main", &attempts), Err(Error::Validation { .. })));
 }
 
 #[test]

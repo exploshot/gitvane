@@ -1346,17 +1346,21 @@ pub fn replace_commit_index_order(
             row_writes += 1;
             physical
         };
-        let previous_layout =
-            layout_rows.get((repository_key.as_slice(), physical)).map_err(failure)?;
-        let previous_bytes = if let Some(previous_layout) = previous_layout {
-            let stored: GraphLayoutRow = decode(previous_layout.value(), MAX_NODE_BYTES)?;
-            if logical_layout(stored, ordinal as u64)? == *layout {
-                physical_order.push(physical);
-                continue;
-            }
-            previous_layout.value().len() as u64
-        } else {
-            0
+        let replaced_bytes =
+            match layout_rows.get((repository_key.as_slice(), physical)).map_err(failure)? {
+                Some(previous_layout) => {
+                    let stored: GraphLayoutRow = decode(previous_layout.value(), MAX_NODE_BYTES)?;
+                    if logical_layout(stored, ordinal as u64)? == *layout {
+                        None
+                    } else {
+                        Some(previous_layout.value().len() as u64)
+                    }
+                }
+                None => Some(0),
+            };
+        let Some(previous_bytes) = replaced_bytes else {
+            physical_order.push(physical);
+            continue;
         };
         let encoded = encode(layout, MAX_NODE_BYTES)?;
         layout_rows

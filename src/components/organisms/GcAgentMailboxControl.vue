@@ -2,7 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AgentBusApiError, getAgentBusMailboxes, listAgentBusHeldDeliveries,
   releaseAgentBusHeldDelivery, setAgentBusMailboxMode,
@@ -15,14 +15,17 @@ import {
 } from '@/constants/agentBus'
 import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
 import { useMessagesStore } from '@/stores/messages'
+import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { AgentRunId, BusDeliveryId, BusMailbox, BusPage, MailboxMode } from '@/types/generated/bindings'
 
 const props = defineProps<{ runId: AgentRunId; runRevision: number }>()
 const messages = useMessagesStore()
+const backgroundTasks = useBackgroundTasksStore()
 const mailboxes = ref<BusMailbox[]>([])
 const heldPages = ref<Record<string, BusPage>>({})
 const pending = ref<string | null>(null)
-const loading = ref(true)
+const refreshing = computed(() => backgroundTasks.tasks.some(task => task.kind === 'agent-mailbox-refresh'
+  && task.identityKey === props.runId && task.outcome === null))
 const failure = ref<string | null>(null)
 watch(failure, message => {
   if (message) messages.add({ key: `agent-mailbox:${props.runId}:${message}`, severity: 'error', source: AGENT_BUS_COPY.runMailboxes, text: message })
@@ -31,8 +34,7 @@ const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 let generation = 0
 let writeRunId: AgentRunId | null = null
 let refreshAfterWrite = false
-let revisionRefreshInFlight = false
-let revisionRefreshQueued = false
+let revisionRefresh: { runId: AgentRunId; queued: boolean } | null = null
 let disposed = false
 let checking = false
 let pollingFailure = false
@@ -44,7 +46,6 @@ async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void
   const isCurrent = () => generation === current && props.runId === runId && props.runRevision === runRevision
   mailboxes.value = []
   heldPages.value = {}
-  loading.value = true
   failure.value = null
   pollingFailure = false
   try {
@@ -68,33 +69,51 @@ async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void
     }
   } catch (reason) {
     if (isCurrent()) failure.value = failureText(reason)
-  } finally {
-    if (isCurrent()) loading.value = false
   }
 }
 
+async function trackedRefresh(runId: AgentRunId, revision: number, snapshot?: BusMailbox[]): Promise<void> {
+  await backgroundTasks.trackMailboxRefresh(runId, revision, async () => {
+    await refresh(runId, snapshot)
+    return failure.value === null ? TASK_SETTLED : taskFailed(failure.value)
+  }, () => !disposed && props.runId === runId)
+}
+
 async function refreshRevision(): Promise<void> {
-  if (revisionRefreshInFlight) {
-    revisionRefreshQueued = true
+  const runId = props.runId
+  if (revisionRefresh?.runId === runId) {
+    revisionRefresh.queued = true
+    backgroundTasks.updateMailboxRefreshRevision(runId, props.runRevision)
     mailboxes.value = []
     heldPages.value = {}
-    loading.value = true
     return
   }
-  revisionRefreshInFlight = true
+  const activeRefresh = { runId, queued: false }
+  revisionRefresh = activeRefresh
+  const revision = props.runRevision
   try {
-    await refresh(props.runId)
+    await backgroundTasks.trackMailboxRefresh(runId, revision, async () => {
+      let outcome = TASK_SETTLED
+      do {
+        activeRefresh.queued = false
+        if (disposed || props.runId !== runId) return TASK_ABANDONED
+        backgroundTasks.updateMailboxRefreshRevision(runId, props.runRevision)
+        await refresh(runId)
+        outcome = failure.value === null ? TASK_SETTLED : taskFailed(failure.value)
+      } while (activeRefresh.queued && !disposed && props.runId === runId)
+      return outcome
+    }, () => !disposed && props.runId === runId)
   } finally {
-    revisionRefreshInFlight = false
-    if (revisionRefreshQueued && !disposed) {
-      revisionRefreshQueued = false
+    const stillActive = revisionRefresh === activeRefresh
+    if (stillActive) revisionRefresh = null
+    if (stillActive && activeRefresh.queued && !disposed && props.runId === runId) {
       void refreshRevision()
     }
   }
 }
 
 async function pollMailboxRevisions(): Promise<void> {
-  if (checking || loading.value || pending.value !== null) return
+  if (checking || refreshing.value || pending.value !== null) return
   checking = true
   const runId = props.runId
   const current = generation
@@ -106,7 +125,7 @@ async function pollMailboxRevisions(): Promise<void> {
       return displayed === undefined || displayed.principalId !== mailbox.principalId || displayed.mode !== mailbox.mode
         || displayed.revision !== mailbox.revision
     })
-    if (changed) await refresh(runId, loaded)
+    if (changed) await trackedRefresh(runId, props.runRevision, loaded)
     else if (pollingFailure) {
       failure.value = null
       pollingFailure = false
@@ -129,10 +148,15 @@ onMounted(() => { mailboxPoll = setInterval(() => { void pollMailboxRevisions() 
 onBeforeUnmount(() => {
   disposed = true
   generation += 1
+  backgroundTasks.abandonOwner(props.runId, ['agent-mailbox-refresh'])
   if (mailboxPoll !== null) clearInterval(mailboxPoll)
 })
 
-watch(() => [props.runId, props.runRevision] as const, ([runId]) => {
+watch(() => [props.runId, props.runRevision] as const, ([runId], previous) => {
+  const previousRunId = previous?.[0]
+  if (previousRunId !== undefined && previousRunId !== runId) {
+    backgroundTasks.abandonOwner(previousRunId, ['agent-mailbox-refresh'])
+  }
   if (pending.value !== null && writeRunId === runId) {
     refreshAfterWrite = true
     return
@@ -171,7 +195,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
     if (generation === current) {
       pending.value = null
       refreshAfterWrite = false
-      await refresh(runId)
+      await trackedRefresh(runId, props.runRevision)
     }
   } catch (reason) {
     if (generation === current) {
@@ -190,7 +214,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
     }
     const shouldRefresh = refreshAfterWrite && props.runId === runId && mailboxes.value.length > 0
     refreshAfterWrite = false
-    if (shouldRefresh) void refresh(runId)
+    if (shouldRefresh) void trackedRefresh(runId, props.runRevision)
   }
 }
 
@@ -230,7 +254,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
   pollingFailure = false
   try {
     await releaseAgentBusHeldDelivery(runId, mailbox.principalId, deliveryId)
-    if (props.runId === runId) await refresh(runId)
+    if (props.runId === runId) await trackedRefresh(runId, props.runRevision)
   } catch (reason) {
     if (props.runId === runId) {
       if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
@@ -249,12 +273,11 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
 <template>
   <GcSurface variant="island" class="p-gc-14" data-ui="agent-mailboxes.panel">
     <GcSectionHeader variant="panel" :title="AGENT_BUS_COPY.runMailboxes" />
-    <p v-if="loading" role="status">{{ AGENT_BUS_COPY.loading }}</p>
-    <GcEmptyState v-if="mailboxes.length === 0 && failure === null && !loading" role="status" data-ui="agent-mailboxes.unavailable" icon="messageSquare" :line="AGENT_BUS_COPY.noRunMailbox" />
+    <GcEmptyState v-if="mailboxes.length === 0 && failure === null && !refreshing" role="status" data-ui="agent-mailboxes.unavailable" icon="messageSquare" :line="AGENT_BUS_COPY.noRunMailbox" />
     <div v-for="mailbox in mailboxes" :key="mailbox.principalId" class="text-gc-12 text-tx2">
       <GcFormField class="block" :label="mailbox.kind === 'agentRun' ? AGENT_BUS_COPY.runMailbox : AGENT_BUS_COPY.sessionMailbox">
         
-        <GcSelect :value="mailbox.mode" :disabled="pending !== null || loading" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
+        <GcSelect :value="mailbox.mode" :disabled="pending !== null || refreshing" :data-ui="`agent-mailboxes.mode.${mailbox.kind}`"
           @change="changeMode(mailbox, $event)">
           <option v-for="mode in modes" :key="mode" :value="mode">{{ AGENT_BUS_COPY[mode] }}</option>
         </GcSelect>
@@ -264,12 +287,12 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
         <ul>
           <li v-for="row in heldPages[mailbox.principalId]?.rows" :key="row.id">
             <span>{{ row.sender }} · {{ row.messageId }}</span>
-            <GcButton size="row" :disabled="pending !== null || loading" @click="releaseHeld(mailbox, row.id)">
+            <GcButton size="row" :disabled="pending !== null || refreshing" @click="releaseHeld(mailbox, row.id)">
               {{ AGENT_BUS_COPY.releaseHeld }}
             </GcButton>
           </li>
         </ul>
-        <GcButton v-if="heldPages[mailbox.principalId]?.hasMore" size="row" :disabled="pending !== null || loading"
+        <GcButton v-if="heldPages[mailbox.principalId]?.hasMore" size="row" :disabled="pending !== null || refreshing"
           @click="loadMoreHeld(mailbox)">{{ AGENT_BUS_COPY.moreHeld }}</GcButton>
       </div>
     </div>

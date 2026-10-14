@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
-import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { supersededJob } from '@/utils/jobSupersession'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 
 const REPO = '/repo'
+const MAILBOX_RUN = 'mailbox-run'
 const getJobProgress = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/ipcCommands', () => ({ commands: { getJobProgress } }))
@@ -38,6 +39,63 @@ describe('background tasks store', () => {
     busy.value = false
     expect(tasks.tasks).toHaveLength(0)
     scope.stop()
+  })
+
+  it('keeps a queued mailbox revision in one task until its latest request settles', async () => {
+    const tasks = useBackgroundTasksStore()
+    let resolveInitial!: (outcome: typeof TASK_SETTLED) => void
+    const initial = tasks.trackMailboxRefresh(MAILBOX_RUN, 1,
+      () => new Promise<typeof TASK_SETTLED>(resolve => { resolveInitial = resolve }), () => true)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ kind: 'agent-mailbox-refresh', identityKey: MAILBOX_RUN, subject: '1' })
+    tasks.updateMailboxRefreshRevision(MAILBOX_RUN, 3)
+    tasks.updateMailboxRefreshRevision(MAILBOX_RUN, 2)
+    expect(tasks.tasks[0]?.subject).toBe('3')
+    const latest = tasks.trackMailboxRefresh(MAILBOX_RUN, 3, async () => TASK_SETTLED, () => true)
+    await latest
+    expect(tasks.tasks).toHaveLength(1)
+    resolveInitial(TASK_SETTLED)
+    await initial
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('shares one run task when polling and revision refreshes overlap', async () => {
+    const tasks = useBackgroundTasksStore()
+    let resolvePoll!: (outcome: typeof TASK_SETTLED) => void
+    let resolveRevision!: (outcome: typeof TASK_SETTLED) => void
+    const poll = tasks.trackMailboxRefresh(MAILBOX_RUN, 2,
+      () => new Promise<typeof TASK_SETTLED>(resolve => { resolvePoll = resolve }), () => true)
+    const revision = tasks.trackMailboxRefresh(MAILBOX_RUN, 4,
+      () => new Promise<typeof TASK_SETTLED>(resolve => { resolveRevision = resolve }), () => true)
+    await tasks.trackMailboxRefresh(MAILBOX_RUN, 2, async () => TASK_SETTLED, () => true)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ kind: 'agent-mailbox-refresh', identityKey: MAILBOX_RUN, subject: '4' })
+    resolvePoll(TASK_SETTLED)
+    await poll
+    expect(tasks.tasks).toHaveLength(1)
+    resolveRevision(TASK_SETTLED)
+    await revision
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('records mailbox failure without publishing a second message and abandons a switched run', async () => {
+    const tasks = useBackgroundTasksStore()
+    await tasks.trackMailboxRefresh(MAILBOX_RUN, 1, async () => taskFailed('Mailbox unavailable'), () => true)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toMatchObject([{ kind: 'agent-mailbox-refresh', identityKey: MAILBOX_RUN,
+      message: 'Mailbox unavailable' }])
+    expect(useMessagesStore().items).toHaveLength(0)
+    let resolveLate!: (outcome: typeof TASK_SETTLED) => void
+    const late = tasks.trackMailboxRefresh(MAILBOX_RUN, 2,
+      () => new Promise<typeof TASK_SETTLED>(resolve => { resolveLate = resolve }), () => true)
+    expect(tasks.tasks).toHaveLength(1)
+    tasks.abandonOwner(MAILBOX_RUN, ['agent-mailbox-refresh'])
+    expect(tasks.tasks).toHaveLength(0)
+    resolveLate(TASK_SETTLED)
+    await late
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('publishes a vanished-worktree task failure to the message centre', () => {

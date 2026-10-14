@@ -478,11 +478,11 @@ pub async fn get_file_blame(
     path: String,
     revision: Option<String>,
     job: JobId,
-    graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FileBlame, IpcError> {
+    let graph_cache = tauri::Manager::state::<Arc<crate::graph_cache::GraphCacheService>>(&window);
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,

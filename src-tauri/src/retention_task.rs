@@ -33,7 +33,7 @@ impl RetentionTask {
                 self.handle.abort();
                 match self.handle.await {
                     Ok(()) => {}
-                    Err(error) if error.is_cancelled() => {}
+                    Err(tauri::Error::JoinError(error)) if error.is_cancelled() => {}
                     Err(error) => eprintln!("{} task failed: {error}", self.label),
                 }
             }

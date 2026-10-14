@@ -99,7 +99,7 @@ pub fn managed_review_request(
 }
 
 pub enum ReviewFileRepository {
-    Linked { admission: RepositoryAdmission, scope: Arc<RepositoryScope> },
+    Linked { admission: Box<RepositoryAdmission>, scope: Arc<RepositoryScope> },
     Managed { root: git_engine::ManagedReviewRoot, request: git_engine::ManagedReviewRequest },
 }
 
@@ -197,7 +197,7 @@ pub async fn resolve_review_file_repository(
         match present {
             Ok(true) => {
                 return Ok(Some(ReviewFileRepository::Linked {
-                    admission,
+                    admission: Box::new(admission),
                     scope: repository_scope,
                 }));
             }

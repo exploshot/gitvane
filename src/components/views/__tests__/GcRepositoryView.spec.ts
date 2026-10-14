@@ -14,6 +14,7 @@ import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
 import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
+import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
@@ -43,6 +44,7 @@ import { useStashStore } from '@/stores/stash'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
+import { DEPENDENCY_INSIGHTS_SCHEMA_VERSION } from '@/constants/dependencyInsights'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { FILE_INSPECTION_COPY } from '@/constants/fileInspection'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
@@ -56,7 +58,7 @@ import { REPOSITORY_SURFACES, type RepositorySurface } from '@/constants/reposit
 import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
-import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
+import type { DependencyAnalysisScope, DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 import tokensCss from '@/styles/tokens.css?raw'
 
 const commands = vi.hoisted(() => ({
@@ -74,6 +76,7 @@ const commands = vi.hoisted(() => ({
   getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
   getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), listProviderAccounts: vi.fn(),
   getMessageInsights: vi.fn(), getRepositoryCoupling: vi.fn(),
+  analyzeDependencies: vi.fn(),
   listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(),
   listRemotes: vi.fn(), listStashes: vi.fn(), issueJobSequence: vi.fn(),
 }))
@@ -1361,31 +1364,48 @@ describe('GcRepositoryView', () => {
   })
 
   it('uses the inspector owner for file history diffs and permits nested wheel chaining', async () => {
-    const { store, wrapper } = mountView()
+    const { store, wrapper, pinia } = mountView()
+    const historyPath = 'package.json'
+    const historyFile: DiffFile = { ...diffFile, oldPath: historyPath, newPath: historyPath, status: 'modified' }
+    commands.analyzeDependencies.mockImplementation((_target: unknown, scope: DependencyAnalysisScope) => Promise.resolve({
+      status: 'ok', data: { schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [], provenance: [], truncated: false },
+    }))
     store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
-      selectedSha: childCommit.sha, selectedPath: diffFile.newPath,
-      commitDiffFileSummaries: summaries([diffFile]) })
+      selectedSha: childCommit.sha, selectedPath: historyPath,
+      commitDiffFileSummaries: summaries([historyFile]) })
     await nextTick()
     expect(store.commitDiffFileSummaries.length).toBeGreaterThan(0)
     const owner = wrapper.get<HTMLElement>('.repo-inspector .inspector-content').element
     const fileInspection = wrapper.getComponent(GcFileInspection)
     expect(fileInspection.props('scrollContainer')).toBe(owner)
     commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{ sha: childCommit.sha,
-      parentSha: childCommit.parents[0], path: diffFile.newPath, summary: childCommit.summary, timestamp: 0 }] })
-    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+      parentSha: childCommit.parents[0], path: historyPath, summary: childCommit.summary, timestamp: 0 }] })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: historyFile })
     await fileInspection.get('button').trigger('click')
     await flushPromises()
     await fileInspection.get(`[title="${FILE_INSPECTION_COPY.openDiff}"]`).trigger('click')
     await flushPromises()
     const preview = fileInspection.getComponent(GcCommitDiffPreview)
     expect(preview.props('file').hunks.length).toBeGreaterThan(0)
-    await vi.waitFor(() => expect(preview.findAllComponents(GcVirtualDiff).length).toBeGreaterThan(0))
-    const diffs = preview.findAllComponents(GcVirtualDiff)
+    expect(preview.props('repoPath')).toBe('/repo')
+    const renderedPreview = mount(GcCommitDiffPreview, {
+      props: { file: preview.props('file'), path: preview.props('path'), repoPath: preview.props('repoPath'),
+        target: preview.props('target'), scrollContainer: owner },
+      global: { plugins: [pinia] },
+    })
+    await flushPromises()
+    expect(renderedPreview.getComponent(GcDependencyDiffInsights).exists()).toBe(true)
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: '/repo', review: null },
+      expect.objectContaining({ headRevision: childCommit.sha, baseRevision: childCommit.parents[0] }),
+    )
+    const diffs = renderedPreview.findAllComponents(GcVirtualDiff)
     expect(diffs.length).toBeGreaterThan(0)
     expect(diffs).toHaveLength(1)
     expect(preview.props('scrollContainer')).toBe(owner)
     expect(diffs[0]!.props('scrollContainer')).toBe(owner)
     expect(diffs[0]!.props('bounded')).toBe(false)
+    expect(diffs[0]!.get('.diff-viewport').classes()).toContain('external')
     const universalRules = tokensCss.match(/\*\s*\{[^}]*\}/g) ?? []
     expect(universalRules.length).toBeGreaterThan(0)
     expect(universalRules.filter(rule => rule.includes('overscroll-behavior'))).toHaveLength(0)

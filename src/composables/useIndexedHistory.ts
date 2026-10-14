@@ -52,7 +52,7 @@ export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, 
   }
 }
 
-export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>, pinnedSha: Ref<string | null> = ref(null)) {
+export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>, pinnedSha: Ref<string | null> = ref(null), options: { registerInitialProgress?: boolean } = {}) {
   const tasks = useBackgroundTasksStore()
   let progressPath: string | null = null
   let progressFilter: string | null = null
@@ -278,6 +278,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     timer = null; frame = null; busy = false
     nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; refs.value = []; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; rangeIpcError.value = null; layoutPending.value = false; statusFailures = 0
     desired = { first: 0, count: 60 }
+    if (options.registerInitialProgress === true && path.value !== null) {
+      progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: path.value })
+    }
     void status(generation, retryFailed)
   }
   function restart(): void { reset(false) }

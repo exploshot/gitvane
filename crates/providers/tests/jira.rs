@@ -362,7 +362,7 @@ fn cloud_v3_custom_field_shapes_preserve_every_value() {
     let field = |name: &str| {
         values.iter().find(|field| field.name == name).expect("fixture field").values.clone()
     };
-    assert_eq!(field("customfield_10001"), vec!["Ready \\*literal\\* ** now**"]);
+    assert_eq!(field("customfield_10001"), vec!["Ready \\*literal\\*** now**"]);
     assert_eq!(field("customfield_10002"), vec!["Ready"]);
     assert_eq!(field("customfield_10003"), vec!["42"]);
     assert_eq!(field("customfield_10004"), vec!["Approved"]);

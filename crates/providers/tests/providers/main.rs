@@ -34,6 +34,8 @@ mod issue_tracker_https;
 mod issue_tracker_test_support;
 #[path = "../jira.rs"]
 mod jira;
+#[path = "../json_bounds.rs"]
+mod json_bounds;
 #[path = "../model_lanes.rs"]
 mod model_lanes;
 #[path = "../model_provider_status.rs"]

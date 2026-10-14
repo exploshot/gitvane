@@ -1138,7 +1138,6 @@ describe('review analysis store', () => {
     await Promise.all([first, second])
     expect(store.selectedAnchor).toEqual(lastAnchor)
     expect(store.selectedDiff).not.toBeNull()
-    expect(store.diffLoading).toBe(false)
   })
 
   it('reuses a loaded exact file diff when another section in that file is selected', async () => {
@@ -1163,7 +1162,6 @@ describe('review analysis store', () => {
     await store.load(review, headOid)
     await store.selectAnchor(anchor({ baseOid: '9'.repeat(40) }), 'runtime')
     expect(mockCommands.getReviewFileDiff).not.toHaveBeenCalled()
-    expect(store.diffLoading).toBe(false)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorScopeMismatch)
     expect(useToastStore().items).toMatchObject([{
       kind: 'error',
@@ -1179,13 +1177,40 @@ describe('review analysis store', () => {
     await store.load(review, headOid)
     await store.selectAnchor(anchor(), 'runtime')
     expect(store.selectedDiff).toBeNull()
-    expect(store.diffLoading).toBe(false)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
     expect(useToastStore().items).toMatchObject([{
       kind: 'error',
       message: REVIEW_ANALYSIS_COPY.anchorDiffMissing,
     }])
     expect(useToastStore().sequence).toBe(1)
+  })
+
+  it('reports selected file diff failures as scoped background jobs', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    let finishDiff!: (value: unknown) => void
+    mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finishDiff = resolve }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const selected = store.selectAnchor(anchor(), 'runtime')
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    const running = tasks.running.filter(task => task.kind === 'review-file-diff')
+    expect(running.length).toBe(1)
+    expect(running[0]).toMatchObject({ subject: 'runtime', revealed: true })
+    finishDiff(ok(null))
+    await selected
+    const failures = tasks.failures.filter(task => task.kind === 'review-file-diff')
+    expect(failures.length).toBe(1)
+    expect(failures[0]).toMatchObject({
+      kind: 'review-file-diff',
+      subject: 'runtime',
+      identityKey: JSON.stringify([reviewAnalysisScopeKey(analysis().scope), 'runtime']),
+      message: REVIEW_ANALYSIS_COPY.anchorDiffMissing,
+    })
+    const messages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-file-diff')
+    expect(messages.length).toBe(1)
+    expect(messages[0]?.source).toContain('runtime')
+    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
   })
 
   it('states a returned diff that does not match the analyzed revision', async () => {

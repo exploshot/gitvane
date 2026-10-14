@@ -46,6 +46,19 @@ impl GitScheduler {
         self.0.run_read_async(job, operation).await
     }
 
+    pub async fn run_background_async<T, F, Fut>(
+        &self,
+        job: JobId,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Clone + Send + 'static,
+        F: FnOnce(JobContext) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        self.0.run_background_async(job, operation).await
+    }
+
     pub async fn run_read_async_scoped<T, F, Fut>(
         &self,
         job: JobId,

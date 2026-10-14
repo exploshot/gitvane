@@ -4,6 +4,7 @@ import { effectScope, nextTick, watchEffect } from 'vue'
 
 import type { LocalCloneProgressEvent } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({
   startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
@@ -199,6 +200,40 @@ describe('useLocalCloneStore cancelClone', () => {
     expect(accepted).toBe(true)
     expect(store.jobFor(JOB)?.status).toBe('cancelling')
     expect(commands.cancelLocalClone).toHaveBeenCalledWith(JOB)
+  })
+
+  it('returns a late acceptance after the tracked job is replaced', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    let resolveCancel: (value: { status: 'ok'; data: { jobId: string; accepted: boolean } }) => void = () => {}
+    commands.cancelLocalClone.mockImplementation(() => new Promise(resolve => { resolveCancel = resolve }))
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    const pending = store.cancelClone(JOB)
+    const original = store.jobs[JOB]
+    if (original === undefined) throw new Error('local clone fixture is missing')
+    store.jobs[JOB] = { ...original, status: 'running' }
+    resolveCancel({ status: 'ok', data: { jobId: JOB, accepted: true } })
+    expect(await pending).toBe(true)
+    expect(store.jobFor(JOB)?.status).toBe('running')
+  })
+
+  it('publishes a late cancellation error after the tracked job is replaced', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    let resolveCancel: (value: { status: 'error'; error: { code: 'git'; message: string } }) => void = () => {}
+    commands.cancelLocalClone.mockImplementation(() => new Promise(resolve => { resolveCancel = resolve }))
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    const pending = store.cancelClone(JOB)
+    const original = store.jobs[JOB]
+    if (original === undefined) throw new Error('local clone fixture is missing')
+    store.jobs[JOB] = { ...original, status: 'running' }
+    resolveCancel({ status: 'error', error: { code: 'git', message: 'Local cancellation timed out' } })
+    expect(await pending).toBe(false)
+    expect(store.jobFor(JOB)?.status).toBe('running')
+    expect(store.cancelErrorFor(JOB)?.message).toBe('Local cancellation timed out')
+    const messages = useMessagesStore().items
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.filter(item => item.text === 'Local cancellation timed out')).toHaveLength(1)
   })
 
   it('preserves a terminal completion received while cancellation is pending', async () => {

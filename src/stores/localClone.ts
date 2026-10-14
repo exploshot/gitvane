@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { toIpcError } from '@/utils/ipcError'
-import { applyCloneUpdate, buildCloneRequest, publishCloneCancellationError, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
+import { applyCloneUpdate, buildCloneRequest, cancelCloneJob, registerCloneBackgroundTask, TERMINAL_STATUSES, updateCloneBackgroundTask } from '@/stores/cloneShared'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY, LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { commands } from '@/api/ipcCommands'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
@@ -99,31 +99,12 @@ export const useLocalCloneStore = defineStore('localClone', {
     },
     async cancelClone(jobId: string): Promise<boolean> {
       const job = this.jobs[jobId]
-      if (job === undefined || TERMINAL_STATUSES.includes(job.status) || this.cancelling[jobId] === true) return false
-      delete this.cancelErrors[jobId]
-      this.cancelling[jobId] = true
-      try {
-        const result = await commands.cancelLocalClone(jobId)
-        if (result.status === 'error') {
-          this.cancelErrors[jobId] = result.error
-          publishCloneCancellationError('local', jobId, result.error.message)
-          return false
-        }
-        if (!result.data.accepted) {
-          this.cancelErrors[jobId] = { code: 'ipc', message: LOCAL_CLONE_COPY.cancelRefused }
-          publishCloneCancellationError('local', jobId, LOCAL_CLONE_COPY.cancelRefused)
-          return false
-        }
-        if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
-        return true
-      } catch (reason: unknown) {
-        const error = toIpcError(reason, LOCAL_CLONE_COPY.cancelRefused)
-        this.cancelErrors[jobId] = error
-        publishCloneCancellationError('local', jobId, error.message)
-        return false
-      } finally {
-        delete this.cancelling[jobId]
-      }
+      return cancelCloneJob({
+        jobId, job, cancelling: this.cancelling, cancelErrors: this.cancelErrors,
+        scope: 'local', failureLabel: LOCAL_CLONE_COPY.cancelRefused,
+        call: () => commands.cancelLocalClone(jobId),
+        isCurrent: () => true,
+      })
     },
     applyProgressEvent(event: LocalCloneProgressEvent): void {
       const job = this.jobs[event.jobId]

@@ -1585,6 +1585,9 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "flow_execution_unavailable" => Ok(IpcErrorCode::FlowExecutionUnavailable),
         "microvm_refused" => Ok(IpcErrorCode::MicroVmRefused),
         "microvm_guest_layer_unavailable" => Ok(IpcErrorCode::MicroVmGuestLayerUnavailable),
+        "microvm_user_layer_base_incompatible" => {
+            Ok(IpcErrorCode::MicroVmUserLayerBaseIncompatible)
+        }
         "agent_environment_configuration_invalid" => {
             Ok(IpcErrorCode::AgentEnvironmentConfigurationInvalid)
         }

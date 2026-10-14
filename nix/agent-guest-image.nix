@@ -12,6 +12,16 @@ let
   git = pkgs.gitMinimal;
   nodejs = pkgs.nodejs-slim_22;
   python3 = pkgs.python3;
+  nix = pkgs.nix;
+  squashfsTools = pkgs.squashfsTools;
+  guestLayerBuild = pkgs.writeShellScriptBin "gitvane-layer-build" ''
+    export GITVANE_NIXPKGS_SOURCE=${pkgs.path}
+    export GITVANE_NIXPKGS_REVISION=${nixpkgsRevision}
+    export NIX_CONFIG="experimental-features = nix-command flakes
+    sandbox = false
+    substituters = http://127.0.0.1:43175/package/cache.nixos.org"
+    exec ${python3}/bin/python3 ${./guest-layer-build.py} "$@"
+  '';
   previewUid = 1000;
   previewGid = 1000;
   previewScratchMode = "0700";
@@ -28,6 +38,9 @@ let
     gitvane-task-service = taskService;
     nodejs = nodejs;
     npm = nodejs.npm;
+    nix = nix;
+    mksquashfs = squashfsTools;
+    gitvane-layer-build = guestLayerBuild;
     python3 = python3;
     rust-toolchain = rustToolchain;
   };
@@ -207,6 +220,7 @@ let
     { name = "codex"; package = codex; device = "/dev/vdc"; }
     { name = "claude-code"; package = claudeCode; device = "/dev/vdd"; }
     { name = "rust-toolchain"; package = rustToolchain; extraPackages = [ cc ]; device = "/dev/vde"; }
+    { name = "nix-builder"; package = nix; extraPackages = [ squashfsTools guestLayerBuild pkgs.path ]; device = "/dev/vdf"; }
   ];
   baseManifest = pkgs.writeText "guest-base-manifest.json" (builtins.toJSON {
     arch = system;
@@ -225,6 +239,11 @@ let
       inherit (runtime) name device;
       mountPoint = "/run/gitvane/layers/${runtime.name}";
     }) layerRuntimes;
+    userLayerDevice = {
+      name = "user";
+      device = "/dev/vdg";
+      mountPoint = "/run/gitvane/layers/user";
+    };
   });
   baseClosure = pkgs.buildPackages.closureInfo {
     rootPaths = map (runtime: runtime.package) baseRuntimes;
@@ -274,7 +293,8 @@ let
     step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
     step store-overlay
-    ${busybox}/bin/mkdir -p /run/gitvane/base-store /scratch/store-upper /scratch/store-work
+    ${busybox}/bin/mkdir -p /run/gitvane/base-store /scratch/store-upper /scratch/store-work /scratch/nix-var
+    ${busybox}/bin/mount --bind /scratch/nix-var /nix/var
     ${busybox}/bin/mount --bind /nix/store /run/gitvane/base-store
     ${busybox}/bin/mount -t overlay overlay -o lowerdir=/run/gitvane/base-store,upperdir=/scratch/store-upper,workdir=/scratch/store-work /nix/store
     step optional-layers
@@ -294,10 +314,35 @@ let
         done
       fi
     '') layerRuntimes}
+    step user-layer
+    if [ -b /dev/vdg ]; then
+      userMount=/run/gitvane/layers/user
+      ${busybox}/bin/mkdir -p "$userMount"
+      ${busybox}/bin/mount -t squashfs -o ro,nosuid,nodev /dev/vdg "$userMount"
+      for storePath in "$userMount"/nix/store/*; do
+        [ -d "$storePath" ] || continue
+        [ ! -L "$storePath" ] || continue
+        target=/nix/store/''${storePath##*/}
+        if [ ! -e "$target" ]; then
+          ${busybox}/bin/mkdir -p "$target"
+          ${busybox}/bin/mount --bind "$storePath" "$target"
+          ${busybox}/bin/mount -o remount,bind,ro,nosuid,nodev "$target"
+        fi
+      done
+    fi
+    if [ -x /bin/nix-store ]; then
+      ${busybox}/bin/mkdir -p /nix/var/nix
+      /bin/nix-store --load-db < /etc/gitvane/store-registration
+      ${lib.concatMapStringsSep "\n      " (runtime: ''
+        if [ -f /run/gitvane/layers/${runtime.name}/etc/gitvane/store-registration ]; then
+          /bin/nix-store --load-db < /run/gitvane/layers/${runtime.name}/etc/gitvane/store-registration
+        fi
+      '') layerRuntimes}
+    fi
     step worktree-virtiofs
     ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
-    export PATH=/bin
+    export PATH=/bin:/run/gitvane/layers/user/bin
     step services
     exec ${busybox}/sbin/init
   '';
@@ -330,7 +375,7 @@ pkgs.stdenvNoCC.mkDerivation {
     grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
     ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_HYPERVISOR_GUEST=y" ${kernel.configfile}''}
     ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
-    mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree root/scratch layers
+    mkdir -p root/nix/store root/nix/var root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree root/scratch layers
     LC_ALL=C sort ${baseClosure}/store-paths | while IFS= read -r storePath; do
       cp -a --no-preserve=ownership "$storePath" root/nix/store/
     done
@@ -338,7 +383,10 @@ pkgs.stdenvNoCC.mkDerivation {
     test ! -e root${claudeCode}
     test ! -e root${rustToolchain}
     test ! -e root${cc}
+    test ! -e root${nix}
+    test ! -e root${squashfsTools}
     cp ${./guest-egress.py} root/etc/gitvane/egress.py
+    cp ${baseClosure}/registration root/etc/gitvane/store-registration
     cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
     cp ${init} root/init
     chmod 0555 root/init
@@ -364,7 +412,8 @@ INITTAB
     ${lib.concatMapStringsSep "\n    " (runtime:
       let selected = builtins.head (builtins.filter (entry: entry.name == runtime.name) layerClosures);
       in ''
-        mkdir -p layers/${runtime.name}/root/nix/store layers/${runtime.name}/root/bin
+        mkdir -p layers/${runtime.name}/root/nix/store layers/${runtime.name}/root/bin layers/${runtime.name}/root/etc/gitvane
+        cp ${selected.closure}/registration layers/${runtime.name}/root/etc/gitvane/store-registration
         LC_ALL=C sort ${selected.closure}/store-paths | while IFS= read -r storePath; do
           if [ ! -e "root/nix/store/''${storePath##*/}" ]; then
             cp -a --no-preserve=ownership "$storePath" layers/${runtime.name}/root/nix/store/
@@ -375,23 +424,26 @@ INITTAB
         ) (builtins.filter (command: command.layer == runtime.name) guestCommands)}
         find layers/${runtime.name}/root -exec touch -h -d @${sourceDateEpoch} {} +
         env -u SOURCE_DATE_EPOCH mksquashfs layers/${runtime.name}/root layers/${runtime.name}/layer.squashfs -noappend -comp xz -all-root -no-xattrs -all-time ${sourceDateEpoch} -mkfs-time ${sourceDateEpoch} -quiet
-        python3 - '${runtime.name}' '${runtime.version or runtime.package.version}' '${runtime.device}' layers/${runtime.name} '${toString runtime.package}' ${lib.concatMapStringsSep " " (package: "'${toString package}'") (runtime.extraPackages or [ ])} <<'PY' > layers/${runtime.name}/manifest.json
+        python3 - '${runtime.name}' '${runtime.version or runtime.package.version}' '${runtime.device}' layers/${runtime.name} '${nixpkgsRevision}' '${toString runtime.package}' ${lib.concatMapStringsSep " " (package: "'${toString package}'") (runtime.extraPackages or [ ])} <<'PY' > layers/${runtime.name}/manifest.json
 import hashlib
 import json
 import pathlib
 import subprocess
 import sys
 
-name, version, device, directory = sys.argv[1:5]
+name, version, device, directory, revision = sys.argv[1:6]
 path = pathlib.Path(directory)
 image = path / 'layer.squashfs'
 with image.open('rb') as artifact:
     digest = hashlib.file_digest(artifact, 'sha256').hexdigest()
 uncompressed = int(subprocess.check_output(['du', '-sb', str(path / 'root')]).split()[0])
-print(json.dumps({'name': name, 'version': version, 'sha256': digest,
-                  'uncompressedBytes': uncompressed, 'shippedBytes': image.stat().st_size,
-                  'mountPoint': f'/run/gitvane/layers/{name}', 'device': device,
-                  'format': 'squashfs', 'packages': sys.argv[5:]}, sort_keys=True, separators=(',', ':')))
+manifest = {'name': name, 'version': version, 'sha256': digest,
+            'uncompressedBytes': uncompressed, 'shippedBytes': image.stat().st_size,
+            'mountPoint': f'/run/gitvane/layers/{name}', 'device': device,
+            'format': 'squashfs', 'packages': sys.argv[6:]}
+if name == 'nix-builder':
+    manifest['nixpkgsRevision'] = revision
+print(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
 PY
       '') layerRuntimes}
     python3 - ${baseManifest} ${kernelImage} layers <<'PY' > guest-manifest.json
@@ -421,7 +473,7 @@ PY
     ${lib.optionalString ptraceSmoke ''
     mkdir -p smoke-root
     cp -a root/. smoke-root/
-    mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain
+    mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain smoke-root/run/gitvane/layers/nix-builder
     for layer in layers/*/root/nix/store/*; do
       if [ -e "$layer" ] && [ ! -e "smoke-root/nix/store/''${layer##*/}" ]; then
         cp -a "$layer" smoke-root/nix/store/

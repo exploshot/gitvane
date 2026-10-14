@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, GuestLayerStaging};
 use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
@@ -23,8 +24,6 @@ use shared_types::microvm::GuestExit;
 #[cfg(target_os = "linux")]
 use std::io::{Cursor, Read, Write};
 #[cfg(target_os = "linux")]
-use std::sync::Arc;
-#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
 use std::time::Instant;
@@ -32,6 +31,13 @@ use std::time::Instant;
 use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
+
+#[test]
+fn builder_tempdir_clone_coerces_to_session_artifact_lease() {
+    let root = Arc::new(tempfile::tempdir().expect("builder root"));
+    let lease: Arc<dyn std::any::Any + Send + Sync> = root.clone();
+    assert!(lease.downcast_ref::<tempfile::TempDir>().is_some());
+}
 const DISK_BYTES: &[u8] = b"fixture-rootfs";
 const SUBSTITUTED_KERNEL_BYTES: &[u8] = b"substituted-kernel";
 const SUBSTITUTED_DISK_BYTES: &[u8] = b"substituted-rootfs";

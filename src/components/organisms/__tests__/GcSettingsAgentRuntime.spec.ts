@@ -8,10 +8,13 @@ import { useSettingsStore } from '@/stores/settings'
 const commands = vi.hoisted(() => ({
   getAgentSettingsStatus: vi.fn(), saveAppSettings: vi.fn(),
 }))
+const userLayers = vi.hoisted(() => ({ status: vi.fn(), build: vi.fn(), activate: vi.fn(), remove: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/api/userLayers', () => ({ userLayerApi: userLayers }))
 
 beforeEach(() => {
   vi.resetAllMocks()
+  userLayers.status.mockResolvedValue([])
   commands.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
     codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'microVm',
     fallbackReason: null, mcpEndpointEnabled: false, mcpEndpointAddress: null,

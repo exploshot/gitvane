@@ -170,6 +170,7 @@ fn prune_removes_only_unreferenced_objects() {
                 name: "codex".to_owned(),
                 sha256: digest.clone(),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -201,6 +202,7 @@ fn prune_preserves_leased_orphan_until_release() {
                 name: "codex".to_owned(),
                 sha256: digest.clone(),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -214,6 +216,7 @@ fn prune_preserves_leased_orphan_until_release() {
                 name: "codex".to_owned(),
                 sha256: format!("{:x}", Sha256::digest(replacement)),
                 bytes: replacement.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -459,6 +462,7 @@ fn corrupt_indexed_object_is_replaced() {
         name: "codex".to_owned(),
         sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
         bytes: LAYER_BYTES.len() as u64,
+        nixpkgs_revision: None,
     };
     let object = cache.install(layer.clone(), &source).expect("install");
     fs::write(&object, vec![b'x'; LAYER_BYTES.len()]).expect("corrupt object");
@@ -498,6 +502,7 @@ fn fixture_layer(cache: &GuestLayerCache, root: &Path) {
                 name: "codex".to_owned(),
                 sha256: digest.clone(),
                 bytes: LAYER_BYTES.len() as u64,
+                nixpkgs_revision: None,
             },
             &source,
         )
@@ -560,7 +565,7 @@ fn install_rejects_symlinks_at_every_level() {
             "cache" => base,
             "objects" => base.join("sha256"),
             "object" => base.join("sha256").join(&digest),
-            "index" => base.join("installed-v1.json"),
+            "index" => base.join("installed-v2.json"),
             "lock" => base.join(".guest-layers.lock"),
             _ => unreachable!(),
         };
@@ -581,6 +586,7 @@ fn install_rejects_symlinks_at_every_level() {
                         name: "codex".to_owned(),
                         sha256: digest,
                         bytes: LAYER_BYTES.len() as u64,
+                        nixpkgs_revision: None,
                     },
                     &source
                 )
@@ -669,7 +675,7 @@ fn prune_rejects_symlinks_at_every_level() {
             "cache" => base,
             "objects" => base.join("sha256"),
             "object" => base.join("sha256").join(orphan_digest),
-            "index" => base.join("installed-v1.json"),
+            "index" => base.join("installed-v2.json"),
             "lock" => base.join(".guest-layers.lock"),
             _ => unreachable!(),
         };
@@ -730,7 +736,7 @@ fn installed_status_rejects_symlinked_index() {
     fs::write(outside.path().join("sentinel"), LAYER_BYTES).expect("sentinel");
     let cache = GuestLayerCache::new(root.path()).expect("cache");
     let digest = format!("{:x}", Sha256::digest(LAYER_BYTES));
-    let index = cache_root(&cache, &digest).join("installed-v1.json");
+    let index = cache_root(&cache, &digest).join("installed-v2.json");
     symlink(outside.path().join("sentinel"), index).expect("index symlink");
     assert!(cache.installed().is_err());
     assert_outside_unchanged(outside.path());

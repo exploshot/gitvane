@@ -14,7 +14,9 @@ use store::guest_layer_cache::{
 
 const PINS: &str = include_str!("guest_image_pins.txt");
 const ARCHITECTURES: [&str; 2] = ["x86_64-linux", "aarch64-linux"];
-const ARTIFACTS: [&str; 4] = ["base", "codex", "claude-code", "rust-toolchain"];
+const ARTIFACTS: [&str; 5] = ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
+const REQUIRED_ARTIFACTS: usize = ARTIFACTS.len() - 1;
+pub const NIX_BUILDER_LAYER_NAME: &str = "nix-builder";
 const MANIFEST_FILE: &str = "manifest.json";
 const LAYER_DISK_FILE: &str = "layer.squashfs";
 const MAX_KERNEL_BYTES: u64 = 1024 * 1024 * 1024;
@@ -67,11 +69,20 @@ pub fn pinned_artifact(
             GuestArtifactPin::new(reference, manifest_digest, manifest_bytes)?,
         );
     }
-    if seen.len() != ARCHITECTURES.len() * ARTIFACTS.len() {
+    let required = ARCHITECTURES.len() * REQUIRED_ARTIFACTS;
+    if seen.len() != required && seen.len() != ARCHITECTURES.len() * ARTIFACTS.len() {
         return Err(invalid());
     }
+    for arch in ARCHITECTURES {
+        for name in ARTIFACTS.into_iter().take(REQUIRED_ARTIFACTS) {
+            if !seen.contains(format!("{arch}/{name}").as_str()) {
+                return Err(invalid());
+            }
+        }
+    }
     let key = format!("{}/{}", architecture_name(architecture), artifact);
-    pins.remove(&key).ok_or_else(invalid)
+    pins.remove(&key)
+        .ok_or_else(|| if artifact == NIX_BUILDER_LAYER_NAME { unavailable() } else { invalid() })
 }
 
 pub fn status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
@@ -185,7 +196,8 @@ pub async fn fetch(
         fetch_base(data_dir, architecture, &cache, fetcher).await?
     } else {
         let base = fetch_base(data_dir, architecture, &cache, fetcher).await?;
-        let layer = base.layers().iter().find(|layer| layer.name() == name).ok_or_else(invalid)?;
+        let layer =
+            base.layers().iter().find(|layer| layer.name() == name).ok_or_else(unavailable)?;
         if cache.verified_layer(name, layer.sha256(), layer.shipped_bytes())?.is_none() {
             let pin = pinned_artifact(architecture, name)?;
             let staging = cache.staging(pin.oci_digest())?;
@@ -203,6 +215,7 @@ pub async fn fetch(
                     name: name.to_owned(),
                     sha256: layer.sha256().to_owned(),
                     bytes: layer.shipped_bytes(),
+                    nixpkgs_revision: None,
                 },
                 &staging.path().join(LAYER_DISK_FILE),
             )?;
@@ -213,11 +226,13 @@ pub async fn fetch(
     let record = if name == "base" {
         cache.installed()?.into_iter().find(|entry| entry.name == "base").ok_or_else(unavailable)?
     } else {
-        let layer = base.layers().iter().find(|layer| layer.name() == name).ok_or_else(invalid)?;
+        let layer =
+            base.layers().iter().find(|layer| layer.name() == name).ok_or_else(unavailable)?;
         InstalledGuestLayer {
             name: name.to_owned(),
             sha256: layer.sha256().to_owned(),
             bytes: layer.shipped_bytes(),
+            nixpkgs_revision: None,
         }
     };
     Ok(GuestLayerStatus {
@@ -234,7 +249,7 @@ pub async fn fetch_all(
     fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
 ) -> Result<Vec<GuestLayerStatus>> {
     let mut result = Vec::new();
-    for name in ARTIFACTS {
+    for name in ARTIFACTS.into_iter().take(REQUIRED_ARTIFACTS) {
         result.push(fetch(data_dir, name, fetcher).await?);
     }
     Ok(result)
@@ -245,7 +260,8 @@ pub fn verified_layer_disk(
     name: &str,
 ) -> Result<agents::microvm::backend::GuestLayerDisk> {
     let manifest = load_base(data_dir, host_architecture()?)?;
-    let layer = manifest.layers().iter().find(|entry| entry.name() == name).ok_or_else(invalid)?;
+    let layer =
+        manifest.layers().iter().find(|entry| entry.name() == name).ok_or_else(unavailable)?;
     let cache = GuestLayerCache::new(data_dir)?;
     let lease = cache.lease_object(layer.sha256())?;
     let path = cache
@@ -268,6 +284,10 @@ fn load_base(data_dir: &Path, architecture: GuestArchitecture) -> Result<GuestMa
     let pin = pinned_artifact(architecture, "base")?;
     let cache = GuestLayerCache::new(data_dir)?;
     current_base_view(&cache, architecture, &pin)?.0.ok_or_else(unavailable)
+}
+
+pub fn base_manifest(data_dir: &Path) -> Result<GuestManifest> {
+    load_base(data_dir, host_architecture()?)
 }
 
 async fn fetch_base(

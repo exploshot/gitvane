@@ -38,7 +38,7 @@ pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
         RunKind::Author => Ok(settings.agents.feature_cli),
         RunKind::Reviewer => Ok(settings.agents.reviewer_cli),
         RunKind::Conflict => Ok(settings.agents.conflict_cli),
-        RunKind::LocalTask => {
+        RunKind::LocalTask | RunKind::UserLayerBuild => {
             Err(Error::Validation { reason: "local tasks have no default agent CLI".to_owned() })
         }
     }

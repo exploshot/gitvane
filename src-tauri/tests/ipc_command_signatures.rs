@@ -22,6 +22,12 @@ const FLOW_EXECUTION_SIGNATURES: [&str; 7] = [
     "async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
 ];
 const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
+const USER_LAYER_SIGNATURES: [&str; 4] = [
+    "async getUserLayerStatus() : Promise<Result<UserLayerStatus[], IpcError>> {",
+    "async buildUserLayer(request: UserLayerBuildRequest) : Promise<Result<UserLayerStatus, IpcError>> {",
+    "async activateUserLayer(name: string) : Promise<Result<UserLayerStatus, IpcError>> {",
+    "async removeUserLayer(name: string) : Promise<Result<null, IpcError>> {",
+];
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
@@ -155,6 +161,19 @@ fn registered_command_signatures_match_the_specta_export() {
     for (index, (expected, actual)) in expected.iter().zip(&actual).enumerate() {
         assert_eq!(actual, expected, "registered command signature {index}");
     }
+}
+
+#[test]
+fn user_layer_signatures_match_the_registered_order() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(signatures.len(), registered.len());
+    let user_layers: Vec<&str> =
+        signatures.into_iter().filter(|line| USER_LAYER_SIGNATURES.contains(line)).collect();
+    assert_eq!(user_layers.len(), USER_LAYER_SIGNATURES.len());
+    assert_eq!(user_layers, USER_LAYER_SIGNATURES);
 }
 #[test]
 fn graph_insight_signatures_are_pinned_in_the_registered_order() {

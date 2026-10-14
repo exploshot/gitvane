@@ -47,6 +47,7 @@ const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
+const PACKAGE_NIX_CACHE_HOST: &str = "cache.nixos.org";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const MAX_GUEST_HEADERS: usize = 8;
 const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
@@ -54,6 +55,7 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const BEARER_PREFIX: &[u8] = b"Bearer ";
 const PACKAGE_HOSTS: &[&str] = &[
+    PACKAGE_NIX_CACHE_HOST,
     "index.crates.io",
     "static.crates.io",
     "registry.npmjs.org",
@@ -693,10 +695,17 @@ impl EgressService {
                     || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
                     || HeaderValue::try_from(value.as_str()).is_err()
             })
+            || (header_host.as_deref() == Some(PACKAGE_NIX_CACHE_HOST)
+                && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
             || (!request.headers.is_empty()
                 && !matches!(
                     header_host.as_deref(),
-                    Some(MODEL_OPENAI_HOST | MODEL_ANTHROPIC_HOST | MODEL_CHATGPT_HOST)
+                    Some(
+                        MODEL_OPENAI_HOST
+                            | MODEL_ANTHROPIC_HOST
+                            | MODEL_CHATGPT_HOST
+                            | PACKAGE_NIX_CACHE_HOST
+                    )
                 ))
         {
             proxy.record(

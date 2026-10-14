@@ -174,6 +174,7 @@ define_error_codes! {
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
     Error::FileInspectionRefused { .. } => "file_inspection_refused", Refused,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerUnavailable, .. } => "microvm_guest_layer_unavailable", Unavailable,
+    Error::MicroVmRefused { reason: crate::MicroVmRefusal::UserLayerBaseIncompatible, .. } => "microvm_user_layer_base_incompatible", Conflict,
     Error::MicroVmRefused { .. } => "microvm_refused", Refused,
     Error::MicroVmFailed { .. } => "microvm_failed", Internal,
     Error::MicroVmTeardown { .. } => "microvm_teardown", Internal,

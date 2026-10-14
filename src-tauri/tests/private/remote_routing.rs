@@ -1982,6 +1982,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
         ("microvm_refused", IpcErrorCode::MicroVmRefused),
         ("microvm_guest_layer_unavailable", IpcErrorCode::MicroVmGuestLayerUnavailable),
+        ("microvm_user_layer_base_incompatible", IpcErrorCode::MicroVmUserLayerBaseIncompatible),
         (
             "agent_environment_configuration_invalid",
             IpcErrorCode::AgentEnvironmentConfigurationInvalid,

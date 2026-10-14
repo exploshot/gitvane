@@ -744,3 +744,16 @@ fn invalid_repo_path_and_admin_identity_are_refused() {
         Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     ));
 }
+#[test]
+fn private_builder_worktree_stays_within_temporary_repository() {
+    let root = tempfile::tempdir().expect("private root");
+    let (checkout, identity) =
+        git_engine::create_private_builder_worktree(root.path(), run_id(), first_worktree_id())
+            .expect("builder worktree");
+    assert!(checkout.starts_with(root.path()));
+    assert!(identity.canonical_path.starts_with(root.path()));
+    let checkout_text = checkout.to_str().expect("checkout path");
+    let inspected =
+        git_engine::inspect_agent_worktree(checkout_text, &identity).expect("worktree identity");
+    assert!(inspected.identity_matches);
+}

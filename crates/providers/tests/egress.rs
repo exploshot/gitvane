@@ -41,6 +41,7 @@ const CHATGPT_MODEL_HOST: &str = "chatgpt.com";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const CHATGPT_SUBSCRIPTION_ID: &str = "acct-subscription";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
+const NIX_CACHE_HOST: &str = "cache.nixos.org";
 const LARGE_POST_BYTES: usize = 32 * 1024;
 const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
 const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
@@ -213,6 +214,9 @@ fn configured_model_and_package_policy_is_exact_and_account_bound() {
     let package =
         policy.hosts().iter().find(|entry| entry.host() == PACKAGE_HOST).expect("package");
     assert_eq!(package.methods(), &[EgressMethod::Get]);
+    let cache =
+        policy.hosts().iter().find(|entry| entry.host() == NIX_CACHE_HOST).expect("nix cache");
+    assert_eq!(cache.methods(), &[EgressMethod::Get]);
     let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("url");
     assert!(
         credentials
@@ -222,6 +226,7 @@ fn configured_model_and_package_policy_is_exact_and_account_bound() {
     );
     assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
     assert!(credentials.authorization(PACKAGE_HOST, "", &url).expect("package").is_none());
+    assert!(credentials.authorization(NIX_CACHE_HOST, "", &url).expect("nix cache").is_none());
     assert!(
         credentials
             .authorization(PACKAGE_HOST, MODEL_ACCOUNT_ID, &url)
@@ -400,6 +405,34 @@ async fn guest_auth_headers_cannot_leave_selected_model_host() {
         EgressDecision::Refused(EgressRefusal::InvalidRequest)
     );
     assert_eq!(transport.calls.lock().expect("calls").len(), 0);
+}
+
+#[tokio::test]
+async fn nix_cache_accept_header_reaches_upstream_without_model_credentials() {
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(NIX_CACHE_HOST, vec![EgressMethod::Get]).expect("cache host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 1);
+    let exchange = EgressService::new(policy)
+        .execute(
+            session('c'),
+            EgressRequest {
+                url: format!("https://{NIX_CACHE_HOST}/nar/abc.nar.xz"),
+                method: EgressMethod::Get,
+                account_id: String::new(),
+                headers: vec![("accept".to_owned(), "application/x-nix-nar".to_owned())],
+            },
+            &[],
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("cache exchange");
+    assert_eq!(exchange.response.expect("response").status, 200);
+    assert_eq!(transport.calls.lock().expect("calls").len(), 1);
 }
 
 #[tokio::test]

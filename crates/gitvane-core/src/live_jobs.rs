@@ -3,7 +3,7 @@ use crate::remote_connections::{
 };
 use crate::remote_consent::DeploymentConsentService;
 use providers_remote::{SshConnectConfig, TransportLimits};
-use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
@@ -155,6 +155,29 @@ impl LiveJobController {
             LiveOperation::LayerPrune => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
                 workspace_runtime::guest_layers::prune(data).map(LiveResult::LayerPruned)
+            }
+            LiveOperation::UserLayerStatus => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::user_layers::status(data).map(LiveResult::UserLayerStatus)
+            }
+            LiveOperation::UserLayerBuild { request } => {
+                request.validate()?;
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                let resource = crate::agent_run_setup::discover_daemon_resource_directory()?
+                    .ok_or_else(user_layer_unavailable)?;
+                crate::user_layers::build(&resource, data, request)
+                    .await
+                    .map(LiveResult::UserLayerBuilt)
+            }
+            LiveOperation::UserLayerActivate { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::user_layers::activate(data, &name)
+                    .map(LiveResult::UserLayerActivated)
+            }
+            LiveOperation::UserLayerRemove { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::user_layers::remove(data, &name)?;
+                Ok(LiveResult::UserLayerRemoved)
             }
         }
     }
@@ -588,4 +611,11 @@ fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
 
 fn unavailable(reason: &'static str) -> Error {
     Error::ProcessStateUnavailable { state: reason, owner: CONTROLLER_OWNER }
+}
+
+fn user_layer_unavailable() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestLayerUnavailable,
+    }
 }

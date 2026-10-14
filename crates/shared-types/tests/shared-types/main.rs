@@ -124,6 +124,8 @@ mod stack_submission_contract;
 mod team_membership;
 #[path = "../unused_validation_helpers.rs"]
 mod unused_validation_helpers;
+#[path = "../user_guest_layer.rs"]
+mod user_guest_layer;
 
 #[path = "../feedback.rs"]
 mod feedback;

@@ -8,8 +8,12 @@ const SHA256_HEX_BYTES: usize = 64;
 const SHA256_BYTES: usize = 32;
 const HEX_PAIR: usize = 2;
 const HEX_RADIX: u32 = 16;
+const NIXPKGS_REVISION_BYTES: usize = 40;
 const LAYER_CONTRACT: [(&str, &str); 3] =
     [("codex", "/dev/vdc"), ("claude-code", "/dev/vdd"), ("rust-toolchain", "/dev/vde")];
+const BUILDER_LAYER: (&str, &str) = ("nix-builder", "/dev/vdf");
+const REQUIRED_LAYER_COUNT: usize = LAYER_CONTRACT.len();
+const MAX_LAYER_COUNT: usize = REQUIRED_LAYER_COUNT + 1;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +33,7 @@ pub struct GuestLayer {
 struct RawGuestManifest {
     arch: String,
     format: String,
+    nixpkgs_revision: Option<String>,
     kernel_sha256: String,
     kernel_bytes: u64,
     rootfs_sha256: String,
@@ -74,6 +79,17 @@ impl GuestLayer {
 }
 
 impl GuestManifest {
+    pub fn nixpkgs_revision(&self) -> Result<&str, MicroVmRefusal> {
+        let revision =
+            self.raw.nixpkgs_revision.as_deref().ok_or(MicroVmRefusal::InvalidGuestDigest)?;
+        if revision.len() != NIXPKGS_REVISION_BYTES
+            || !revision.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(MicroVmRefusal::InvalidGuestDigest);
+        }
+        Ok(revision)
+    }
+
     pub fn layers(&self) -> &[GuestLayer] {
         &self.raw.layers
     }
@@ -119,14 +135,18 @@ pub fn decode_guest_manifest(bytes: &[u8]) -> Result<GuestManifest, MicroVmRefus
         || raw.rootfs_uncompressed_bytes > MAX_UNCOMPRESSED_GUEST_BYTES
         || raw.rootfs_shipped_bytes == 0
         || raw.rootfs_shipped_bytes > raw.rootfs_uncompressed_bytes
-        || raw.layers.len() != LAYER_CONTRACT.len()
+        || ![REQUIRED_LAYER_COUNT, MAX_LAYER_COUNT].contains(&raw.layers.len())
     {
         return Err(MicroVmRefusal::InvalidGuestDigest);
     }
-    for (name, device) in LAYER_CONTRACT {
+    for (name, device) in LAYER_CONTRACT.into_iter().chain([BUILDER_LAYER]) {
         let matching: Vec<_> = raw.layers.iter().filter(|layer| layer.name == name).collect();
-        if matching.len() != 1 {
+        let required = name != BUILDER_LAYER.0 || raw.layers.len() == MAX_LAYER_COUNT;
+        if matching.len() != usize::from(required) {
             return Err(MicroVmRefusal::InvalidGuestDigest);
+        }
+        if matching.is_empty() {
+            continue;
         }
         let layer = matching[0];
         if layer.device != device

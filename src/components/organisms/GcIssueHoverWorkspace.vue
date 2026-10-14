@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, provide, ref, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, provide, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { useIssueTrackerAssets } from '@/composables/useIssueTrackerAssets'
@@ -12,7 +12,7 @@ import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProv
 import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY, trackerIssueToastKey } from '@/constants/repositoryIssues'
-import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { trackerFailureDetail } from '@/composables/issueErrors'
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
@@ -21,6 +21,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/api/ipcCommands'
+import { cancelIssueTrackerPreview, getIssueTrackerPreview, warmIssueTrackerPreviews } from '@/api/issuePreview'
 import type { ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview } from '@/types/generated/bindings'
 
 const props = defineProps<{ view: string }>()
@@ -182,10 +183,10 @@ watch([providerPath, providerReview, reviewIdentity], async ([value, review]) =>
   }
 }, { immediate: true })
 const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, provider.value]))
-const hover = useIssueHovercard(context, async reference => {
+const hover = useIssueHovercard(context, async (reference, signal) => {
   const owner = context.value
   const reportFailure = (source: 'provider' | 'tracker', connectionId: string, detail: string): void => {
-    if (owner === context.value) sourceFailure(source, connectionId, detail)
+    if (!signal.aborted && owner === context.value) sourceFailure(source, connectionId, detail)
   }
   if (reference.issueId.startsWith('#')) {
     const target = provider.value?.connectionId === reference.connectionId ? providerRepository.value : null
@@ -208,19 +209,21 @@ const hover = useIssueHovercard(context, async reference => {
   const repoPath = path.value
   if (repoPath === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
   const connectionIds = reference.connectionIds ?? [reference.connectionId]
-  const results: PromiseSettledResult<Awaited<ReturnType<typeof commands.getIssueTrackerPreview>>>[] = []
+  const results: PromiseSettledResult<Awaited<ReturnType<typeof getIssueTrackerPreview>>>[] = []
   for (let offset = 0; offset < connectionIds.length; offset += TRACKER_HOVER_LOOKUP_CONCURRENCY) {
+    if (signal.aborted) break
     const batch = connectionIds.slice(offset, offset + TRACKER_HOVER_LOOKUP_CONCURRENCY)
     results.push(...await Promise.allSettled(batch.map(connectionId =>
-      commands.getIssueTrackerPreview(repoPath, connectionId, reference.issueId))))
+      getIssueTrackerPreview(repoPath, connectionId, reference.issueId, signal))))
   }
   const hits: TrackerIssuePreview[] = []
   let failed = false
   for (const [index, result] of results.entries()) {
     const connectionId = connectionIds[index]
     if (connectionId === undefined) continue
-    if (result.status === 'rejected' || result.value.status === 'error') {
+    if (result.status === 'rejected') {
       failed = true
+      reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
       continue
     }
     const outcome = result.value.data
@@ -231,6 +234,7 @@ const hover = useIssueHovercard(context, async reference => {
     } else if (outcome.kind === 'found') hits.push(outcome.issue)
     else if (outcome.kind === 'unavailable' || outcome.kind === 'signInRequired') {
       failed = true
+      reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
     }
   }
   const [hit] = hits
@@ -240,10 +244,141 @@ const hover = useIssueHovercard(context, async reference => {
   return failed ? { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' } : { kind: 'notFound', ...reference }
 }, reference => sourceFailure(reference.issueId.startsWith('#') ? 'provider' : 'tracker', reference.connectionId,
   reference.issueId.startsWith('#') ? REPOSITORY_ISSUES_COPY.providerUnavailable : REPOSITORY_ISSUES_COPY.connectionUnavailable))
+const content = ref<HTMLElement | null>(null)
+const registeredReferences = new Map<symbol, readonly HTMLElement[]>()
+const elementReferences = new Map<HTMLElement, IssueHoverReference>()
+const visibleElements = new Set<HTMLElement>()
+const prefetchedKeys = new Set<string>()
+let visibilityObserver: IntersectionObserver | null = null
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null
+let prefetchTask: number | null = null
+let activeWarmRequest: string | null = null
+let prefetchAbort: AbortController | null = null
+let prefetchGeneration = 0
+function referenceKey(reference: IssueHoverReference): string {
+  return JSON.stringify([reference.connectionId, reference.issueId, reference.connectionIds])
+}
+function cancelPrefetch(): void {
+  prefetchGeneration += 1
+  prefetchAbort?.abort()
+  prefetchAbort = null
+  if (prefetchTimer !== null) clearTimeout(prefetchTimer)
+  prefetchTimer = null
+  if (activeWarmRequest !== null) {
+    void cancelIssueTrackerPreview(activeWarmRequest).catch(() => undefined)
+    activeWarmRequest = null
+  }
+  if (prefetchTask !== null) backgroundTasks.abandon(prefetchTask)
+  prefetchTask = null
+}
+function schedulePrefetch(): void {
+  cancelPrefetch()
+  const generation = prefetchGeneration
+  prefetchTimer = setTimeout(async () => {
+    prefetchTimer = null
+    const unique = new Map<string, IssueHoverReference>()
+    for (const element of visibleElements) {
+      const reference = elementReferences.get(element)
+      if (reference === undefined) continue
+      const key = referenceKey(reference)
+      if (!prefetchedKeys.has(key)) unique.set(key, reference)
+    }
+    const references = [...unique.values()].slice(0, ISSUE_HOVER.prefetchCapacity)
+    if (references.length === 0) return
+    const repoPath = path.value
+    const batches: { connectionId: string; issueIds: string[] }[] = []
+    if (repoPath !== null) {
+      const byConnection = new Map<string, Set<string>>()
+      for (const reference of references) {
+        if (reference.issueId.startsWith('#')) continue
+        for (const connectionId of reference.connectionIds ?? [reference.connectionId]) {
+          const issues = byConnection.get(connectionId) ?? new Set<string>()
+          issues.add(reference.issueId)
+          byConnection.set(connectionId, issues)
+        }
+      }
+      for (const [connectionId, issueIds] of byConnection) {
+        const values = [...issueIds]
+        for (let offset = 0; offset < values.length; offset += ISSUE_HOVER.batchCapacity) {
+          batches.push({ connectionId, issueIds: values.slice(offset, offset + ISSUE_HOVER.batchCapacity) })
+        }
+      }
+    }
+    const task = backgroundTasks.begin({ kind: 'component-progress', repoPath,
+      subject: ISSUE_HOVER_COPY.prefetch, identityKey: context.value, cancel: cancelPrefetch })
+    prefetchTask = task
+    backgroundTasks.setPhase(task, 'running')
+    backgroundTasks.report(task, 0, batches.length + 1)
+    let completed = 0
+    for (const batch of batches) {
+      if (generation !== prefetchGeneration || repoPath === null) return
+      const requestId = crypto.randomUUID()
+      activeWarmRequest = requestId
+      try {
+        await warmIssueTrackerPreviews(repoPath, batch.connectionId, batch.issueIds, requestId)
+      } catch {
+        if (generation === prefetchGeneration) sourceFailure('tracker', batch.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
+      } finally {
+        if (activeWarmRequest === requestId) activeWarmRequest = null
+      }
+      if (generation !== prefetchGeneration) return
+      completed += 1
+      backgroundTasks.report(task, completed, batches.length + 1)
+    }
+    if (generation !== prefetchGeneration) return
+    const controller = new AbortController()
+    prefetchAbort = controller
+    await hover.prefetch(references, controller.signal)
+    if (prefetchAbort === controller) prefetchAbort = null
+    if (generation !== prefetchGeneration) return
+    for (const reference of references) prefetchedKeys.add(referenceKey(reference))
+    backgroundTasks.report(task, batches.length + 1, batches.length + 1)
+    backgroundTasks.settle(task)
+    prefetchTask = null
+  }, ISSUE_HOVER.delayMs)
+}
+function register(owner: symbol, references: readonly IssueHoverReference[] | null, elements: readonly HTMLElement[] = []): void {
+  for (const element of registeredReferences.get(owner) ?? []) {
+    visibilityObserver?.unobserve(element)
+    visibleElements.delete(element)
+    elementReferences.delete(element)
+  }
+  registeredReferences.delete(owner)
+  if (references !== null) {
+    if (references.length !== elements.length) throw new Error('Issue preview elements do not match references')
+    registeredReferences.set(owner, elements)
+    for (const [index, element] of elements.entries()) {
+      const reference = references[index]
+      if (reference === undefined) continue
+      elementReferences.set(element, reference)
+      visibilityObserver?.observe(element)
+    }
+  }
+  schedulePrefetch()
+}
+onMounted(() => {
+  if (content.value === null) return
+  visibilityObserver = new IntersectionObserver(entries => {
+    let changed = false
+    for (const entry of entries) {
+      if (!(entry.target instanceof HTMLElement) || !elementReferences.has(entry.target)) continue
+      const visible = entry.isIntersecting && entry.intersectionRatio > 0
+      if (visible === visibleElements.has(entry.target)) continue
+      if (visible) visibleElements.add(entry.target)
+      else visibleElements.delete(entry.target)
+      changed = true
+    }
+    if (changed) schedulePrefetch()
+  }, { root: content.value })
+  for (const element of elementReferences.keys()) visibilityObserver.observe(element)
+})
+watch(context, () => { cancelPrefetch(); prefetchedKeys.clear(); schedulePrefetch() }, { flush: 'sync' })
+onScopeDispose(() => { cancelPrefetch(); visibilityObserver?.disconnect() })
 const assetContext = computed(() => JSON.stringify([context.value, hover.target.value?.reference]))
 const loadAsset = useIssueTrackerAssets(assetContext, path)
 provide(ISSUE_HOVER_CONTEXT, {
   loadAsset,
+  register,
   bindings: hoverBindings, provider, id: hover.id,
   active: reference => {
     const target = hover.target.value
@@ -283,7 +418,7 @@ async function open(reference: IssueHoverReference): Promise<void> {
 </script>
 <template>
   <div class="issue-workspace">
-    <div class="issue-workspace-content"><slot /></div>
+    <div ref="content" class="issue-workspace-content"><slot /></div>
     <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
       :loading="hover.loading.value" :outcome="hover.outcome.value" @element="hover.card.value = $event"
       @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />

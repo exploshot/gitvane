@@ -1,7 +1,7 @@
 use super::{TrackerClient, ValidatedTrackerConnection, validate_issue_id};
 use shared_errors::{Error, Result};
-use shared_types::{TrackerIssueOutcome, TrackerUnavailableReason};
-use std::collections::HashMap;
+use shared_types::{TrackerIssueOutcome, TrackerIssuePreview, TrackerUnavailableReason};
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,15 +12,19 @@ pub const PREVIEW_CACHE_CAPACITY: usize = 500;
 pub const PREVIEW_PENDING_CAPACITY: usize = 32;
 pub const PREVIEW_CONNECTION_CAPACITY: usize = 64;
 pub const PREVIEW_CACHE_TTL: Duration = Duration::from_secs(300);
+pub const PREVIEW_BATCH_CAPACITY: usize = 16;
 const MAX_CONNECTION_ID_BYTES: usize = 64;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub type PreviewResult = std::result::Result<TrackerIssueOutcome, Arc<Error>>;
 pub type PreviewFetch<'a> = Pin<Box<dyn Future<Output = Result<TrackerIssueOutcome>> + Send + 'a>>;
+pub type PreviewBatchFetch<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<TrackerIssuePreview>>> + Send + 'a>>;
 
 pub trait PreviewFetcher: Send + Sync {
     fn connection(&self) -> &ValidatedTrackerConnection;
     fn fetch<'a>(&'a self, issue_id: &'a str) -> PreviewFetch<'a>;
+    fn fetch_batch<'a>(&'a self, issue_ids: &'a [String]) -> PreviewBatchFetch<'a>;
 }
 
 impl PreviewFetcher for TrackerClient {
@@ -29,6 +33,9 @@ impl PreviewFetcher for TrackerClient {
     }
     fn fetch<'a>(&'a self, issue_id: &'a str) -> PreviewFetch<'a> {
         Box::pin(self.issue_preview(issue_id))
+    }
+    fn fetch_batch<'a>(&'a self, issue_ids: &'a [String]) -> PreviewBatchFetch<'a> {
+        Box::pin(self.issue_previews(issue_ids))
     }
 }
 
@@ -49,6 +56,12 @@ pub struct PreviewGeneration {
     number: u64,
 }
 
+impl PreviewGeneration {
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+}
+
 #[derive(Clone)]
 pub struct PreviewCache {
     inner: Arc<Inner>,
@@ -64,7 +77,7 @@ struct State {
     generations: HashMap<String, u64>,
     next_generation: u64,
     entries: HashMap<Key, Entry>,
-    pending: HashMap<Key, watch::Sender<Option<PreviewResult>>>,
+    pending: HashMap<Key, Pending>,
     sequence: u64,
     last_time: Duration,
 }
@@ -78,8 +91,76 @@ struct Key {
 }
 struct Entry {
     outcome: TrackerIssueOutcome,
+    complete: bool,
     expires: Duration,
     sequence: u64,
+}
+
+#[derive(Clone)]
+enum Completion {
+    Full(PreviewResult),
+    Warmed,
+}
+
+struct Pending {
+    id: u64,
+    sender: watch::Sender<Option<Completion>>,
+    worker: Option<tokio::task::AbortHandle>,
+    waiters: usize,
+    background: bool,
+    keep_alive: bool,
+    refresh_requests: HashSet<String>,
+}
+
+struct LookupReservation {
+    inner: Arc<Inner>,
+    key: Key,
+    id: u64,
+}
+
+impl Drop for LookupReservation {
+    fn drop(&mut self) {
+        let mut state = match self.inner.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let Some(pending) = state.pending.get_mut(&self.key) else { return };
+        if pending.id != self.id {
+            return;
+        }
+        if pending.waiters > 0 {
+            pending.waiters -= 1;
+        }
+        if pending.waiters == 0 && !pending.keep_alive {
+            if let Some(pending) = state.pending.remove(&self.key) {
+                if let Some(worker) = pending.worker {
+                    worker.abort();
+                }
+                pending.sender.send_replace(Some(Completion::Full(Err(Arc::new(failure(
+                    "issue preview lookup was cancelled",
+                ))))));
+            }
+        }
+    }
+}
+
+struct WarmReservation {
+    inner: Arc<Inner>,
+    keys: Vec<(Key, u64)>,
+}
+
+impl Drop for WarmReservation {
+    fn drop(&mut self) {
+        for (key, id) in &self.keys {
+            complete(
+                &self.inner,
+                key,
+                *id,
+                Err(Arc::new(failure("issue preview batch was cancelled"))),
+                false,
+            );
+        }
+    }
 }
 
 impl Default for PreviewCache {
@@ -127,13 +208,146 @@ impl PreviewCache {
         Ok(())
     }
 
+    pub async fn warm(
+        &self,
+        client: Arc<dyn PreviewFetcher>,
+        issue_ids: &[String],
+        generation: PreviewGeneration,
+    ) -> Result<usize> {
+        if issue_ids.is_empty() || issue_ids.len() > PREVIEW_BATCH_CAPACITY {
+            return Err(failure("invalid issue preview batch size"));
+        }
+        let connection = client.connection().connection();
+        if connection.connection_id != generation.connection_id {
+            return Err(failure("issue preview batch generation belongs to another connection"));
+        }
+        let mut requested = std::collections::HashSet::new();
+        for issue_id in issue_ids {
+            validate_issue_id(issue_id)?;
+            if !requested.insert(issue_id.as_str()) {
+                return Err(failure("duplicate issue preview batch key"));
+            }
+        }
+        let (missing, keys) = {
+            let mut state = lock(&self.inner)?;
+            if state.generations.get(&generation.connection_id) != Some(&generation.number) {
+                return Ok(0);
+            }
+            let now = checked_time(&self.inner, &mut state)?;
+            let mut missing = Vec::new();
+            let mut keys = Vec::new();
+            for issue_id in issue_ids {
+                let key = Key {
+                    connection_id: connection.connection_id.clone(),
+                    base_url: connection.base_url.clone(),
+                    issue_id: issue_id.clone(),
+                    generation: generation.number,
+                };
+                if state.entries.get(&key).is_some_and(|entry| entry.expires > now)
+                    || state.pending.contains_key(&key)
+                {
+                    continue;
+                }
+                if state.pending.values().filter(|pending| pending.background).count()
+                    >= PREVIEW_PENDING_CAPACITY
+                {
+                    break;
+                }
+                let id = next_sequence(&mut state)?;
+                let (sender, _) = watch::channel(None);
+                state.pending.insert(
+                    key.clone(),
+                    Pending {
+                        id,
+                        sender,
+                        worker: None,
+                        waiters: 0,
+                        background: true,
+                        keep_alive: true,
+                        refresh_requests: HashSet::new(),
+                    },
+                );
+                missing.push(issue_id.clone());
+                keys.push((key, id));
+            }
+            (missing, keys)
+        };
+        if missing.is_empty() {
+            return Ok(0);
+        }
+        let reservation = WarmReservation { inner: Arc::clone(&self.inner), keys };
+        let requested: std::collections::HashSet<&str> =
+            missing.iter().map(String::as_str).collect();
+        let issues = client.fetch_batch(&missing).await?;
+        if issues.len() > missing.len() {
+            return Err(failure("issue preview batch exceeded request"));
+        }
+        let mut returned = std::collections::HashSet::new();
+        for issue in &issues {
+            if issue.connection_id != connection.connection_id
+                || !requested.contains(issue.issue_id.as_str())
+                || !returned.insert(issue.issue_id.as_str())
+            {
+                return Err(failure("issue preview batch response identity mismatch"));
+            }
+        }
+        let count = returned.len();
+        drop(returned);
+        for issue in issues {
+            let key = Key {
+                connection_id: connection.connection_id.clone(),
+                base_url: connection.base_url.clone(),
+                issue_id: issue.issue_id.clone(),
+                generation: generation.number,
+            };
+            let id = reservation
+                .keys
+                .iter()
+                .find(|(reserved, _)| reserved == &key)
+                .map(|(_, id)| *id)
+                .ok_or_else(|| failure("issue preview batch reservation missing"))?;
+            complete(
+                &self.inner,
+                &key,
+                id,
+                Ok(TrackerIssueOutcome::Found { issue: Box::new(issue) }),
+                true,
+            );
+        }
+        for (key, id) in &reservation.keys {
+            complete(
+                &self.inner,
+                key,
+                *id,
+                Ok(TrackerIssueOutcome::NotFound {
+                    connection_id: key.connection_id.clone(),
+                    issue_id: key.issue_id.clone(),
+                }),
+                true,
+            );
+        }
+        drop(reservation);
+        Ok(count)
+    }
+
     pub async fn lookup(
         &self,
         client: Arc<dyn PreviewFetcher>,
         issue_id: &str,
         generation: PreviewGeneration,
     ) -> PreviewResult {
+        self.lookup_with_request(client, issue_id, generation, None).await
+    }
+
+    pub async fn lookup_with_request(
+        &self,
+        client: Arc<dyn PreviewFetcher>,
+        issue_id: &str,
+        generation: PreviewGeneration,
+        request_id: Option<&str>,
+    ) -> PreviewResult {
         validate_issue_id(issue_id).map_err(Arc::new)?;
+        let client_for_retry = Arc::clone(&client);
         let connection = client.connection().connection();
         if generation.connection_id != connection.connection_id {
             return Err(Arc::new(failure(
@@ -148,36 +362,73 @@ impl PreviewCache {
         };
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| Arc::new(failure("issue preview runtime unavailable")))?;
-        let mut receiver = {
+        let (mut receiver, stale, id) = {
             let mut state = lock(&self.inner).map_err(Arc::new)?;
             if !current(&state, &key) {
                 return Ok(unavailable(&key, TrackerUnavailableReason::ConnectionUnavailable));
             }
             let now = checked_time(&self.inner, &mut state).map_err(Arc::new)?;
-            state.entries.retain(|_, entry| entry.expires > now);
             let sequence = next_sequence(&mut state).map_err(Arc::new)?;
-            if let Some(entry) = state.entries.get_mut(&key) {
+            let stale = if let Some(entry) = state.entries.get_mut(&key) {
                 entry.sequence = sequence;
-                return Ok(entry.outcome.clone());
-            }
-            if let Some(pending) = state.pending.get(&key) {
-                pending.subscribe()
-            } else {
-                if state.pending.len() >= PREVIEW_PENDING_CAPACITY {
-                    return Ok(unavailable(
-                        &key,
-                        TrackerUnavailableReason::RateLimited {
-                            retry_after_seconds: super::super::issue_retry_after::MIN_RETRY_SECONDS,
-                        },
-                    ));
+                if entry.expires > now && entry.complete {
+                    return Ok(entry.outcome.clone());
                 }
+                entry.complete.then(|| entry.outcome.clone())
+            } else {
+                None
+            };
+            let (receiver, id) = if let Some(pending) = state.pending.get_mut(&key) {
+                if stale.is_none() {
+                    pending.waiters += 1;
+                } else if let Some(request_id) = request_id {
+                    pending.refresh_requests.insert(request_id.to_owned());
+                } else {
+                    pending.keep_alive = true;
+                }
+                (pending.sender.subscribe(), pending.id)
+            } else {
+                let background = stale.is_some();
+                if state.pending.values().filter(|pending| pending.background == background).count()
+                    >= PREVIEW_PENDING_CAPACITY
+                {
+                    return match stale {
+                        Some(outcome) => Ok(outcome),
+                        None => Ok(unavailable(
+                            &key,
+                            TrackerUnavailableReason::RateLimited {
+                                retry_after_seconds:
+                                    super::super::issue_retry_after::MIN_RETRY_SECONDS,
+                            },
+                        )),
+                    };
+                }
+                let id = next_sequence(&mut state).map_err(Arc::new)?;
                 let (sender, receiver) = watch::channel(None);
-                state.pending.insert(key.clone(), sender);
+                let requested = key.issue_id.clone();
+                let mut worker = runtime.spawn(async move { client.fetch(&requested).await });
+                let abort = worker.abort_handle();
+                let mut refresh_requests = HashSet::new();
+                if stale.is_some() {
+                    if let Some(request_id) = request_id {
+                        refresh_requests.insert(request_id.to_owned());
+                    }
+                }
+                state.pending.insert(
+                    key.clone(),
+                    Pending {
+                        id,
+                        sender,
+                        worker: Some(abort),
+                        waiters: usize::from(stale.is_none()),
+                        background,
+                        keep_alive: stale.is_some() && request_id.is_none(),
+                        refresh_requests,
+                    },
+                );
                 let inner = Arc::clone(&self.inner);
                 let job_key = key.clone();
                 runtime.spawn(async move {
-                    let requested = job_key.issue_id.clone();
-                    let mut worker = tokio::spawn(async move { client.fetch(&requested).await });
                     let outcome = match tokio::time::timeout(FETCH_TIMEOUT, &mut worker).await {
                         Ok(Ok(result)) => result.map_err(Arc::new),
                         Ok(Err(error)) if error.is_panic() => {
@@ -202,14 +453,30 @@ impl PreviewCache {
                             }
                         }
                     };
-                    complete(&inner, &job_key, outcome);
+                    complete(&inner, &job_key, id, outcome, false);
                 });
-                receiver
-            }
+                (receiver, id)
+            };
+            (receiver, stale, id)
         };
+        if let Some(outcome) = stale {
+            return Ok(outcome);
+        }
+        let _reservation = LookupReservation { inner: Arc::clone(&self.inner), key, id };
         loop {
-            if let Some(outcome) = receiver.borrow().clone() {
-                return outcome;
+            if let Some(completion) = receiver.borrow().clone() {
+                return match completion {
+                    Completion::Full(outcome) => outcome,
+                    Completion::Warmed => {
+                        Box::pin(self.lookup_with_request(
+                            client_for_retry,
+                            issue_id,
+                            generation,
+                            request_id,
+                        ))
+                        .await
+                    }
+                };
             }
             receiver
                 .changed()
@@ -217,28 +484,59 @@ impl PreviewCache {
                 .map_err(|_| Arc::new(failure("issue preview completion channel closed")))?;
         }
     }
+
+    pub fn cancel_refresh_request(&self, request_id: &str) -> Result<()> {
+        let mut state = lock(&self.inner)?;
+        let keys: Vec<Key> = state
+            .pending
+            .iter_mut()
+            .filter_map(|(key, pending)| {
+                if !pending.refresh_requests.remove(request_id)
+                    || pending.keep_alive
+                    || pending.waiters > 0
+                    || !pending.refresh_requests.is_empty()
+                {
+                    return None;
+                }
+                Some(key.clone())
+            })
+            .collect();
+        for key in keys {
+            if let Some(pending) = state.pending.remove(&key) {
+                if let Some(worker) = pending.worker {
+                    worker.abort();
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
-fn complete(inner: &Inner, key: &Key, outcome: PreviewResult) {
+fn complete(inner: &Inner, key: &Key, id: u64, outcome: PreviewResult, warmed: bool) {
     let mut state = match inner.state.lock() {
         Ok(state) => state,
         Err(poisoned) => {
             let mut state = poisoned.into_inner();
-            if let Some(pending) = state.pending.remove(key) {
-                pending.send_replace(Some(Err(Arc::new(failure(
-                    "issue preview cache state unavailable",
-                )))));
+            if state.pending.get(key).is_some_and(|pending| pending.id == id) {
+                if let Some(pending) = state.pending.remove(key) {
+                    pending.sender.send_replace(Some(Completion::Full(Err(Arc::new(failure(
+                        "issue preview cache state unavailable",
+                    ))))));
+                }
             }
             return;
         }
     };
+    if state.pending.get(key).is_none_or(|pending| pending.id != id) {
+        return;
+    }
     let Some(pending) = state.pending.remove(key) else { return };
     let outcome = if !current(&state, key) {
         Ok(unavailable(key, TrackerUnavailableReason::ConnectionUnavailable))
     } else {
         match outcome {
             Ok(outcome) if matches_identity(&outcome, key) => {
-                match cache_success(inner, &mut state, key, &outcome) {
+                match cache_success(inner, &mut state, key, &outcome, !warmed) {
                     Ok(()) => Ok(outcome),
                     Err(error) => Err(Arc::new(error)),
                 }
@@ -247,7 +545,13 @@ fn complete(inner: &Inner, key: &Key, outcome: PreviewResult) {
             Err(error) => Err(error),
         }
     };
-    pending.send_replace(Some(outcome));
+    pending.sender.send_replace(Some(
+        if warmed && matches!(&outcome, Ok(TrackerIssueOutcome::Found { .. })) {
+            Completion::Warmed
+        } else {
+            Completion::Full(outcome)
+        },
+    ));
 }
 
 fn cache_success(
@@ -255,8 +559,15 @@ fn cache_success(
     state: &mut State,
     key: &Key,
     outcome: &TrackerIssueOutcome,
+    complete: bool,
 ) -> Result<()> {
     if !matches!(outcome, TrackerIssueOutcome::Found { .. }) {
+        if matches!(outcome, TrackerIssueOutcome::NotFound { .. }) {
+            state.entries.remove(key);
+        }
+        return Ok(());
+    }
+    if !complete && state.entries.get(key).is_some_and(|entry| entry.complete) {
         return Ok(());
     }
     let now = checked_time(inner, state)?;
@@ -274,7 +585,9 @@ fn cache_success(
         state.entries.remove(&oldest);
     }
     let sequence = next_sequence(state)?;
-    state.entries.insert(key.clone(), Entry { outcome: outcome.clone(), expires, sequence });
+    state
+        .entries
+        .insert(key.clone(), Entry { outcome: outcome.clone(), complete, expires, sequence });
     Ok(())
 }
 
@@ -283,10 +596,10 @@ fn invalidate(state: &mut State, connection_id: &str) {
     state.entries.retain(|key, _| key.connection_id != connection_id);
     for (key, pending) in &state.pending {
         if key.connection_id == connection_id {
-            pending.send_replace(Some(Ok(unavailable(
+            pending.sender.send_replace(Some(Completion::Full(Ok(unavailable(
                 key,
                 TrackerUnavailableReason::ConnectionUnavailable,
-            ))));
+            )))));
         }
     }
 }

@@ -220,7 +220,7 @@ pub async fn get_issue_tracker_bindings(
 ) -> Result<RepositoryTrackerBindingsOutcome, IpcError> {
     let candidates = admitted_bindings(service.store(), repo_path.clone()).await?;
     if refresh {
-        service.refresh_project_lists(&candidates).await;
+        service.refresh_project_lists(&candidates).await.map_err(IpcError::from)?;
     }
     let verified = service
         .verify_detected_bindings(&repo_path, candidates, !refresh)
@@ -290,6 +290,55 @@ pub async fn get_issue_tracker_preview(
         admitted_bindings,
     )
     .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_cancellable_issue_tracker_preview(
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    request_id: String,
+    service: State<'_, Arc<TrackerService>>,
+) -> Result<TrackerIssueOutcome, IpcError> {
+    gitvane_core::issue_trackers::preview_request_admitted(
+        &service,
+        repo_path,
+        connection_id,
+        issue_id,
+        request_id,
+        admitted_bindings,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn warm_issue_tracker_previews(
+    repo_path: String,
+    connection_id: String,
+    issue_ids: Vec<String>,
+    request_id: String,
+    service: State<'_, Arc<TrackerService>>,
+) -> Result<usize, IpcError> {
+    gitvane_core::issue_trackers::warm_previews_admitted(
+        &service,
+        repo_path,
+        connection_id,
+        issue_ids,
+        request_id,
+        admitted_bindings,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_issue_tracker_preview(
+    request_id: String,
+    service: State<'_, Arc<TrackerService>>,
+) -> Result<(), IpcError> {
+    service.cancel_preview_request(&request_id).map_err(IpcError::from)
 }
 
 #[tauri::command]

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { computed, inject, ref } from 'vue'
+import { computed, inject, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { issueReferences } from '@/composables/issueReferences'
 import type { IssueReference } from '@/composables/issueReferences'
@@ -13,6 +13,13 @@ const hover = inject(ISSUE_HOVER_CONTEXT, null)
 const references = computed(() => hover === null ? [] : props.reference === undefined
   ? issueReferences(props.text, hover.bindings.value, hover.provider.value)
   : [{ ...props.reference, start: 0, end: props.text.length }])
+const owner = Symbol('issue-text')
+watch([references, root], async ([value, element]) => {
+  await nextTick()
+  if (value !== references.value || element !== root.value || element === null) return
+  hover?.register?.(owner, value, [...element.querySelectorAll<HTMLElement>('.issue-pill')])
+}, { immediate: true, flush: 'post' })
+onScopeDispose(() => hover?.register?.(owner, null))
 const parts = computed(() => {
   const result: { text: string; reference?: IssueReference }[] = []
   let offset = 0

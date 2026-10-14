@@ -1,8 +1,6 @@
 export const DEFAULT_STALE_AFTER_DAYS = 30
 export const MIN_STALE_AFTER_DAYS = 1
 export const MAX_STALE_AFTER_DAYS = 3650
-export const BRANCH_HEALTH_SKELETON_ROWS = 6
-
 export const BRANCH_HEALTH_COPY = {
   heading: 'Branch health',
   hint: 'Find branches that are safe to remove and keep active work in view.',
@@ -27,7 +25,6 @@ export const BRANCH_HEALTH_COPY = {
   protected: 'Protected from cleanup',
   worktreeProtected: 'Checked out in a worktree',
   unavailable: 'Branch health is unavailable for this repository.',
-  loading: 'Loading branch health…',
   openGraph: (name: string) => `Open ${name} in graph`,
   select: (name: string) => `Select ${name} for deletion`,
   deleteSelected: (count: number) => `Delete ${count} ${count === 1 ? 'branch' : 'branches'}`,

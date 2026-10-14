@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import { BRANCH_HEALTH_COPY, BRANCH_HEALTH_SKELETON_ROWS, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { BRANCH_HEALTH_COPY, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import type { BranchHygieneVerdict } from '@/types/generated/bindings'
@@ -99,16 +100,52 @@ it('lists ranked health and opens a branch in the graph while protecting worktre
   expect(wrapper.emitted('openGraph')).toEqual([[tip], [baseTip]])
 })
 
-it('shows skeleton rows while the heavy branch read is pending', async () => {
+it('tracks branch classification in background jobs while the request is pending', async () => {
   let finish: ((value: unknown) => void) | undefined
   commands.classifyBranchHygiene.mockImplementation(() => new Promise(resolve => { finish = resolve }))
   const wrapper = mountPanel()
-  expect(wrapper.get('[aria-label="Loading branch health…"]')).toBeTruthy()
-  expect(wrapper.findAll('.branch-health-skeleton-row')).toHaveLength(BRANCH_HEALTH_SKELETON_ROWS)
+  const tasks = useBackgroundTasksStore()
+  expect(tasks.tasks).toHaveLength(1)
+  expect(tasks.tasks[0]).toMatchObject({ kind: 'component-progress', repoPath: '/repo',
+    subject: BRANCH_HEALTH_COPY.heading, identityKey: JSON.stringify(['refs/heads/main', DEFAULT_STALE_AFTER_DAYS]) })
+  expect(wrapper.find('.branch-health-skeleton').exists()).toBe(false)
+  expect(wrapper.find('[data-ui="branch-health.queue"]').exists()).toBe(false)
   finish?.({ status: 'ok', data: report() })
   await flushPromises()
-  expect(wrapper.find('.branch-health-skeleton').exists()).toBe(false)
+  expect(tasks.tasks).toHaveLength(0)
   expect(wrapper.findAll('.branch-health-row[role="row"]')).toHaveLength(report().health.rows.length + 1)
+})
+
+it('abandons stale classification and keeps its successor active', async () => {
+  const finishes: Array<(value: unknown) => void> = []
+  commands.classifyBranchHygiene.mockImplementation(() => new Promise(resolve => { finishes.push(resolve) }))
+  const wrapper = mountPanel()
+  const tasks = useBackgroundTasksStore()
+  expect(tasks.tasks).toHaveLength(1)
+  const firstId = tasks.tasks[0]?.id
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).setValue('7')
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).trigger('blur')
+  expect(commands.classifyBranchHygiene).toHaveBeenCalledTimes(2)
+  expect(tasks.tasks).toHaveLength(1)
+  expect(tasks.tasks[0]?.id).not.toBe(firstId)
+  expect(tasks.tasks[0]?.identityKey).toBe(JSON.stringify(['refs/heads/main', 7]))
+  finishes[0]?.({ status: 'ok', data: report() })
+  await flushPromises()
+  expect(tasks.tasks).toHaveLength(1)
+  expect(wrapper.find('[data-ui="branch-health.queue"]').exists()).toBe(false)
+  finishes[1]?.({ status: 'ok', data: report() })
+  await flushPromises()
+  expect(tasks.tasks).toHaveLength(0)
+  expect(wrapper.find('[data-ui="branch-health.queue"]').exists()).toBe(true)
+})
+
+it('abandons a running classification when the panel unmounts', () => {
+  commands.classifyBranchHygiene.mockImplementation(() => new Promise(() => {}))
+  const wrapper = mountPanel()
+  const tasks = useBackgroundTasksStore()
+  expect(tasks.tasks).toHaveLength(1)
+  wrapper.unmount()
+  expect(tasks.tasks).toHaveLength(0)
 })
 
 it('reloads against a selected base and configurable stale threshold', async () => {
@@ -132,7 +169,9 @@ it('sends invalid stale thresholds to the message centre without inline errors',
   await flushPromises()
   await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).setValue('invalid')
   await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).trigger('blur')
-  expect(useMessagesStore().items.some(item => item.text === BRANCH_HEALTH_COPY.invalidDays)).toBe(true)
+  const messages = useMessagesStore().items
+  expect(messages.length).toBeGreaterThan(0)
+  expect(messages.some(item => item.text === BRANCH_HEALTH_COPY.invalidDays)).toBe(true)
   expect(wrapper.text()).not.toContain(BRANCH_HEALTH_COPY.invalidDays)
   expect(commands.classifyBranchHygiene).toHaveBeenCalledTimes(1)
   expect((wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).element as HTMLInputElement).value).toBe(String(DEFAULT_STALE_AFTER_DAYS))
@@ -225,6 +264,11 @@ it('renders an unavailable state for missing and failed repositories', async () 
   const failed = mountPanel()
   await flushPromises()
   expect(failed.text()).not.toContain('Session unavailable')
-  expect(useMessagesStore().items.some(item => item.text === 'Session unavailable')).toBe(true)
+  const messages = useMessagesStore().items
+  const tasks = useBackgroundTasksStore()
+  expect(messages.length).toBeGreaterThan(0)
+  expect(messages.some(item => item.text === 'Session unavailable')).toBe(true)
+  expect(tasks.failures).toHaveLength(1)
+  expect(tasks.failures[0]?.message).toBe('Session unavailable')
   expect(commands.classifyBranchHygiene).toHaveBeenCalledTimes(1)
 })

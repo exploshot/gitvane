@@ -540,7 +540,9 @@ fn dispatch_has_no_inline_tests_and_registers_the_moved_integration_modules() {
         let registered = target
             .items
             .iter()
-            .filter(|item| matches!(item, syn::Item::Mod(module) if module.ident.to_string() == name))
+            .filter(
+                |item| matches!(item, syn::Item::Mod(module) if module.ident.to_string() == name),
+            )
             .count();
         assert_eq!(registered, 1, "{name} must be registered exactly once");
     }

@@ -6,6 +6,7 @@ import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, BranchRef, RebasePause } from '@/types/generated/bindings'
 
@@ -37,6 +38,17 @@ interface BranchIntegrationState {
   movedCommitIds: string[]
   movedCommitCount: number
   loadingCommits: boolean
+  loadingCommitsSequence: number
+  movedTaskIdentityKeys: string[]
+}
+
+export function branchIntegrationMovedCommitTaskKey(repoPath: string, request: BranchIntegrationRequest, offset: number): string {
+  return JSON.stringify([repoPath, request, offset])
+}
+
+function clearMovedCommitTasks(identityKeys: string[]): void {
+  const tasks = useBackgroundTasksStore()
+  for (const identityKey of identityKeys) tasks.abandonOwner(identityKey, ['branch-integration-page'])
 }
 
 function defaultOperation(choice: Choice, setting: BranchIntegrationDefault): BranchIntegrationOperation {
@@ -59,6 +71,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
     mergeRequest: null, mergeWorktreePath: null,
     rebaseRequest: null, rebaseSourceWorktreePath: null, rebasePause: null,
     movedRequest: null, movedCommitIds: [], movedCommitCount: 0, loadingCommits: false,
+    loadingCommitsSequence: 0, movedTaskIdentityKeys: [],
   }),
   getters: {
     selectedOperation(state): BranchIntegrationOperation | null {
@@ -81,6 +94,9 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       const generation = ++this.recoveryGeneration
       this.recoveryUnavailable = null
       if (this.repositoryPath !== repoPath) {
+        clearMovedCommitTasks(this.movedTaskIdentityKeys)
+        this.movedTaskIdentityKeys = []
+        this.loadingCommits = false
         this.choice = null
         this.showMenu = false
         this.outcome = null
@@ -181,6 +197,9 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         return
       }
       this.choice = { candidate, preview }
+      clearMovedCommitTasks(this.movedTaskIdentityKeys)
+      this.movedTaskIdentityKeys = []
+      this.loadingCommits = false
       this.movedRequest = {
         sourceRef: preview.sourceRef,
         targetRef: candidate.targetRef,
@@ -215,6 +234,9 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         return
       }
       this.choice = { candidate, preview, requestedOperation: operation }
+      clearMovedCommitTasks(this.movedTaskIdentityKeys)
+      this.movedTaskIdentityKeys = []
+      this.loadingCommits = false
       this.movedRequest = {
         sourceRef: preview.sourceRef, targetRef: candidate.targetRef,
         expectedSourceOid: preview.sourceOid, expectedTargetOid: candidate.targetOid,
@@ -225,7 +247,14 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       this.end()
       this.showMenu = true
     },
-    cancel(): void { this.choice = null; this.showMenu = false; this.movedRequest = null },
+    cancel(): void {
+      clearMovedCommitTasks(this.movedTaskIdentityKeys)
+      this.movedTaskIdentityKeys = []
+      this.loadingCommits = false
+      this.choice = null
+      this.showMenu = false
+      this.movedRequest = null
+    },
     dismiss(): void { this.outcome = null; this.error = null },
     async run(operation: BranchIntegrationOperation): Promise<void> {
       const choice = this.choice
@@ -260,6 +289,9 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
           this.outcome = result.data
           this.choice = null
           if (result.data.kind === 'applied') {
+            clearMovedCommitTasks(this.movedTaskIdentityKeys)
+            this.movedTaskIdentityKeys = []
+            this.loadingCommits = false
             this.movedRequest = request
             this.movedCommitIds = result.data.movedCommitIds
             this.movedCommitCount = result.data.movedCommits
@@ -283,22 +315,48 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       const repoPath = this.repositoryPath
       if (request === null || repoPath === null || this.loadingCommits || this.movedCommitIds.length >= this.movedCommitCount
         || useRepositoryStore().repoPath !== repoPath) return
+      const offset = this.movedCommitIds.length
+      const identityKey = branchIntegrationMovedCommitTaskKey(repoPath, request, offset)
+      const subject = `${request.sourceRef} → ${request.targetRef}`
+      const sequence = ++this.loadingCommitsSequence
       this.loadingCommits = true
+      this.movedTaskIdentityKeys = [...this.movedTaskIdentityKeys, identityKey]
       this.error = null
       try {
-        const result = await commands.listBranchIntegrationMovedCommits(repoPath, request.expectedSourceOid,
-          request.expectedTargetOid, this.movedCommitIds.length, BRANCH_INTEGRATION_COMMIT_PAGE_SIZE)
-        if (this.repositoryPath !== repoPath || this.movedRequest !== request || useRepositoryStore().repoPath !== repoPath) return
-        if (result.status === 'error') this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${result.error.message}`
-        else if (result.data.length === 0) this.error = BRANCH_INTEGRATION_COPY.commitListFailed
-        else this.movedCommitIds = [...this.movedCommitIds, ...result.data]
-      } catch (reason: unknown) {
-        if (this.repositoryPath === repoPath && this.movedRequest === request && useRepositoryStore().repoPath === repoPath) {
-          this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${errorMessage(reason, String(reason))}`
-        }
+        const page = await useBackgroundTasksStore().track({
+          phase: 'running', kind: 'branch-integration-page', repoPath, subject, identityKey,
+        }, async () => {
+          try {
+            const result = await commands.listBranchIntegrationMovedCommits(repoPath, request.expectedSourceOid,
+              request.expectedTargetOid, offset, BRANCH_INTEGRATION_COMMIT_PAGE_SIZE)
+            if (result.status === 'error') return { ids: null, message: `${BRANCH_INTEGRATION_COPY.commitListFailed} ${result.error.message}` }
+            if (result.data.length === 0) return { ids: null, message: BRANCH_INTEGRATION_COPY.commitListFailed }
+            return { ids: result.data, message: null }
+          } catch (reason: unknown) {
+            return { ids: null, message: `${BRANCH_INTEGRATION_COPY.commitListFailed} ${errorMessage(reason, String(reason))}` }
+          }
+        }, {
+          outcome: result => {
+            if (!this.isCurrentMovedCommitPage(repoPath, request, offset)) return { kind: 'abandoned' }
+            return result.message === null ? { kind: 'settled' } : { kind: 'failed', message: result.message }
+          },
+          retry: {
+            available: () => this.isCurrentMovedCommitPage(repoPath, request, offset) && !this.loadingCommits,
+            run: () => { void this.loadMoreCommits() },
+          },
+        })
+        if (!this.isCurrentMovedCommitPage(repoPath, request, offset)) return
+        if (page.message !== null) this.error = page.message
+        else if (page.ids !== null) this.movedCommitIds = [...this.movedCommitIds, ...page.ids]
       } finally {
-        this.loadingCommits = false
+        if (this.loadingCommitsSequence === sequence) {
+          this.loadingCommits = false
+        }
       }
+    },
+    isCurrentMovedCommitPage(repoPath: string, request: BranchIntegrationRequest, offset: number): boolean {
+      return this.repositoryPath === repoPath && this.movedRequest === request
+        && this.movedCommitIds.length === offset && useRepositoryStore().repoPath === repoPath
     },
     async continueMerge(): Promise<boolean> {
       const repoPath = this.repositoryPath
@@ -438,6 +496,9 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         if (result.status === 'error') this.error = `${BRANCH_INTEGRATION_COPY.undoFailed} ${result.error.message}`
         else {
           this.outcome = result.data
+          clearMovedCommitTasks(this.movedTaskIdentityKeys)
+          this.movedTaskIdentityKeys = []
+          this.loadingCommits = false
           this.movedRequest = null
           refreshAfterOperation()
         }

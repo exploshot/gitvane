@@ -73,7 +73,7 @@ function close(): void {
       </ul>
       <GcButton size="compact" v-if="integration.movedCommitIds.length < integration.movedCommitCount" class="mt-gc-8"
         data-integration-more-commits :disabled="integration.loadingCommits" @click="integration.loadMoreCommits()">
-        {{ integration.loadingCommits ? copy.loadingCommits : copy.loadMoreCommits }}
+        {{ copy.loadMoreCommits }}
         {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
       </GcButton>
       <GcSegmentedControl class="mt-gc-8" :label="copy.title(selected, integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)"
@@ -89,7 +89,7 @@ function close(): void {
       </ul>
       <GcButton size="compact" v-if="integration.movedCommitIds.length < integration.movedCommitCount" class="mt-gc-8"
         data-integration-more-commits :disabled="integration.loadingCommits" @click="integration.loadMoreCommits()">
-        {{ integration.loadingCommits ? copy.loadingCommits : copy.loadMoreCommits }}
+        {{ copy.loadMoreCommits }}
         {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
       </GcButton>
       <p class="mt-gc-8 font-mono text-gc-11" data-integration-undo>{{ copy.undoReference(integration.outcome.undoRef) }}</p>

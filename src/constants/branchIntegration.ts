@@ -62,7 +62,6 @@ export const BRANCH_INTEGRATION_COPY = {
   moved: (count: number) => `${commits(count)} will be integrated`,
   moreCommits: (count: number) => `${commits(count)} more`,
   loadMoreCommits: 'Show more commits',
-  loadingCommits: 'Loading commits…',
   commitListFailed: 'Could not load the remaining commits.',
   applied: (operation: BranchIntegrationOperation, count: number, branch: string) => {
     const name = integrationBranchName(branch)

@@ -1,0 +1,93 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const commands = vi.hoisted(() => ({ listBranchIntegrationMovedCommits: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useBranchIntegrationStore, branchIntegrationMovedCommitTaskKey } from '@/stores/branchIntegration'
+import { useMessagesStore } from '@/stores/messages'
+import { useRepositoryStore } from '@/stores/repository'
+import type { BranchIntegrationRequest, IpcError } from '@/types/generated/bindings'
+
+const request: BranchIntegrationRequest = {
+  sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+  expectedSourceOid: 'b'.repeat(40), expectedTargetOid: 'a'.repeat(40), operation: 'merge',
+}
+
+describe('branch integration moved commit task keys', () => {
+  it('keys each page by repository, integration request, and offset', () => {
+    const key = branchIntegrationMovedCommitTaskKey('/repo', request, 256)
+
+    expect(key).toBe(JSON.stringify(['/repo', request, 256]))
+    expect(branchIntegrationMovedCommitTaskKey('/repo-two', request, 256)).not.toBe(key)
+    expect(branchIntegrationMovedCommitTaskKey('/repo', request, 512)).not.toBe(key)
+    expect(branchIntegrationMovedCommitTaskKey('/repo', { ...request, operation: 'rebase' }, 256)).not.toBe(key)
+  })
+})
+
+describe('branch integration moved commit pages', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.resetAllMocks()
+    useRepositoryStore().$patch({ repoPath: '/repo' })
+    useBranchIntegrationStore().$patch({
+      repositoryPath: '/repo', movedRequest: request,
+      movedCommitIds: ['a'.repeat(40)], movedCommitCount: 3,
+    })
+  })
+
+  it('tracks a running page and settles it after appending results', async () => {
+    let finish!: (result: { status: 'ok'; data: string[] }) => void
+    commands.listBranchIntegrationMovedCommits.mockReturnValue(new Promise(done => { finish = done }))
+    const store = useBranchIntegrationStore()
+    const loading = store.loadMoreCommits()
+
+    expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+    expect(useBackgroundTasksStore().tasks[0]?.phase).toBe('running')
+    finish({ status: 'ok', data: ['b'.repeat(40), 'c'.repeat(40)] })
+    await loading
+
+    expect(store.movedCommitIds).toEqual(['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)])
+    expect(useBackgroundTasksStore().tasks[0]?.outcome).toBe('finished')
+    expect(store.loadingCommits).toBe(false)
+  })
+
+  it('publishes a failed page to Messages and keeps retry available', async () => {
+    const failure: IpcError = { code: 'git', message: 'Page failed.' }
+    commands.listBranchIntegrationMovedCommits.mockResolvedValue({ status: 'error', error: failure })
+    const store = useBranchIntegrationStore()
+
+    await store.loadMoreCommits()
+
+    const message = useMessagesStore().items.find(item => item.text === `${BRANCH_INTEGRATION_COPY.commitListFailed} ${failure.message}`)
+    expect(store.error).toBe(`${BRANCH_INTEGRATION_COPY.commitListFailed} ${failure.message}`)
+    expect(message?.severity).toBe('error')
+    expect(useBackgroundTasksStore().failures[0]?.retry?.available()).toBe(true)
+  })
+
+  it('keeps the newer busy gate when an older identical request settles', async () => {
+    const pending: Array<(result: { status: 'ok'; data: string[] }) => void> = []
+    commands.listBranchIntegrationMovedCommits.mockImplementation(() => new Promise(done => { pending.push(done) }))
+    const store = useBranchIntegrationStore()
+    const first = store.loadMoreCommits()
+    store.movedRequest = { ...request }
+    store.loadingCommits = false
+    const second = store.loadMoreCommits()
+
+    pending[0]?.({ status: 'ok', data: ['d'.repeat(40)] })
+    await first
+
+    expect(store.loadingCommits).toBe(true)
+    expect(commands.listBranchIntegrationMovedCommits).toHaveBeenCalledTimes(2)
+    const duplicate = store.loadMoreCommits()
+    await duplicate
+    expect(commands.listBranchIntegrationMovedCommits).toHaveBeenCalledTimes(2)
+
+    pending[1]?.({ status: 'ok', data: ['b'.repeat(40), 'c'.repeat(40)] })
+    await second
+    expect(store.movedCommitIds).toEqual(['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)])
+    expect(store.loadingCommits).toBe(false)
+  })
+})

@@ -1161,7 +1161,7 @@ async fn unrelated_forbidden_with_retry_after_does_not_start_a_cooloff() {
         ok_list(&[]),
     ]);
     let api = client(&scope, transport.clone());
-    assert!(matches!(fetch(&api).await, Err(Error::ProviderResponse { status_code: 403, .. })));
+    assert!(matches!(fetch(&api).await, Ok(ConditionalOutcome::Unavailable)));
     assert!(fetch(&api).await.is_ok());
     transport.assert_exhausted(2);
 }

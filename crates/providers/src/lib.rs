@@ -19,6 +19,7 @@ mod issue_retry_after;
 pub mod issue_sources;
 pub mod issue_tracker;
 pub mod jira;
+mod json_bounds;
 pub mod model_lanes;
 pub mod model_provider_status;
 pub mod model_tooling;

@@ -8,12 +8,19 @@ use shared_types::dependency_insights::{
 };
 
 use super::{ReleaseRequest, rejected};
+use crate::json_bounds::{Budgets, Violation, check_depth, check_value};
 
 pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
 pub const MAX_RELEASE_RECORDS: usize = 20_000;
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
 const MAX_RELEASE_STRING_BYTES: usize = 1024 * 1024;
+const RELEASE_JSON_BUDGETS: Budgets = Budgets {
+    depth: MAX_RELEASE_JSON_DEPTH,
+    nodes: MAX_RELEASE_JSON_NODES,
+    collection: MAX_RELEASE_RECORDS,
+    string: MAX_RELEASE_STRING_BYTES,
+};
 
 #[derive(Deserialize)]
 struct CratePayload {
@@ -78,10 +85,12 @@ impl<'de> Deserialize<'de> for UniqueVersions {
 
 pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAvailability> {
     let ecosystem = request.ecosystem();
-    check_depth(ecosystem, bytes)?;
+    check_depth(bytes, RELEASE_JSON_BUDGETS.depth)
+        .map_err(|violation| bounds_error(ecosystem, violation))?;
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| invalid(ecosystem, "invalid JSON"))?;
-    check_value(ecosystem, &value, &mut 0)?;
+    check_value(&value, RELEASE_JSON_BUDGETS)
+        .map_err(|violation| bounds_error(ecosystem, violation))?;
     let mut versions = Vec::new();
     match ecosystem {
         Ecosystem::CratesIo => {
@@ -155,71 +164,16 @@ pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver:
     semver::Version::parse(value).map_err(|_| invalid(ecosystem, "invalid release version"))
 }
 
-fn check_depth(ecosystem: Ecosystem, bytes: &[u8]) -> Result<()> {
-    let mut depth = 0_usize;
-    let mut string = false;
-    let mut escaped = false;
-    for byte in bytes {
-        if string {
-            if escaped {
-                escaped = false;
-            } else if *byte == b'\\' {
-                escaped = true;
-            } else if *byte == b'"' {
-                string = false;
-            }
-        } else {
-            match byte {
-                b'"' => string = true,
-                b'[' | b'{' => {
-                    depth += 1;
-                    if depth > MAX_RELEASE_JSON_DEPTH {
-                        return Err(invalid(ecosystem, "JSON depth exceeds bound"));
-                    }
-                }
-                b']' | b'}' => {
-                    depth = depth
-                        .checked_sub(1)
-                        .ok_or_else(|| invalid(ecosystem, "invalid JSON depth"))?
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
-}
-
-fn check_value(ecosystem: Ecosystem, value: &serde_json::Value, nodes: &mut usize) -> Result<()> {
-    *nodes += 1;
-    if *nodes > MAX_RELEASE_JSON_NODES {
-        return Err(invalid(ecosystem, "JSON nodes exceed bound"));
-    }
-    match value {
-        serde_json::Value::Array(values) => {
-            if values.len() > MAX_RELEASE_RECORDS {
-                return Err(invalid(ecosystem, "JSON records exceed bound"));
-            }
-            for value in values {
-                check_value(ecosystem, value, nodes)?;
-            }
-        }
-        serde_json::Value::Object(values) => {
-            if values.len() > MAX_RELEASE_RECORDS {
-                return Err(invalid(ecosystem, "JSON records exceed bound"));
-            }
-            for (key, value) in values {
-                if key.len() > MAX_RELEASE_STRING_BYTES {
-                    return Err(invalid(ecosystem, "JSON key exceeds bound"));
-                }
-                check_value(ecosystem, value, nodes)?;
-            }
-        }
-        serde_json::Value::String(value) if value.len() > MAX_RELEASE_STRING_BYTES => {
-            return Err(invalid(ecosystem, "JSON string exceeds bound"));
-        }
-        _ => {}
-    }
-    Ok(())
+fn bounds_error(ecosystem: Ecosystem, violation: Violation) -> Error {
+    let detail = match violation {
+        Violation::Depth => "JSON depth exceeds bound",
+        Violation::Nesting => "invalid JSON depth",
+        Violation::Nodes => "JSON nodes exceed bound",
+        Violation::Collection => "JSON records exceed bound",
+        Violation::Key => "JSON key exceeds bound",
+        Violation::String => "JSON string exceeds bound",
+    };
+    invalid(ecosystem, detail)
 }
 
 pub(super) fn invalid(ecosystem: Ecosystem, detail: &str) -> Error {

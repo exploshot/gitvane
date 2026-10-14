@@ -7,11 +7,18 @@ use shared_types::dependency_insights::{
 };
 
 use super::invalid;
+use crate::json_bounds::{Budgets, Violation, check_depth, check_value};
 
 pub const MAX_ADVISORY_JSON_DEPTH: usize = 32;
 pub const MAX_ADVISORY_JSON_NODES: usize = 50_000;
 const MAX_RECORD_COLLECTION_ITEMS: usize = 4_096;
 const MAX_RECORD_STRING_BYTES: usize = 1024 * 1024;
+const ADVISORY_JSON_BUDGETS: Budgets = Budgets {
+    depth: MAX_ADVISORY_JSON_DEPTH,
+    nodes: MAX_ADVISORY_JSON_NODES,
+    collection: MAX_RECORD_COLLECTION_ITEMS,
+    string: MAX_RECORD_STRING_BYTES,
+};
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const UNKNOWN_ADVISORY_IDENTIFIER: &str = "rejected-advisory-record";
 const MAX_TIMESTAMP_BYTES: usize = 64;
@@ -85,11 +92,12 @@ enum SeverityKind {
 }
 
 pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) -> Result<()> {
-    check_depth(name, bytes)?;
+    check_depth(bytes, ADVISORY_JSON_BUDGETS.depth)
+        .map_err(|violation| bounds_error(name, violation))?;
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| invalid(name, error))?;
-    let mut nodes = 0;
-    check_value(name, &value, &mut nodes)?;
+    check_value(&value, ADVISORY_JSON_BUDGETS)
+        .map_err(|violation| bounds_error(name, violation))?;
     let record: Record = serde_json::from_slice(bytes).map_err(|error| invalid(name, error))?;
     validate_licence(name, &record)?;
     identifier(name, &record.id)?;
@@ -215,59 +223,16 @@ fn count(name: &str, value: usize, limit: usize) -> Result<()> {
     Ok(())
 }
 
-fn check_value(name: &str, value: &serde_json::Value, nodes: &mut usize) -> Result<()> {
-    *nodes += 1;
-    count(name, *nodes, MAX_ADVISORY_JSON_NODES)?;
-    match value {
-        serde_json::Value::Array(values) => {
-            count(name, values.len(), MAX_RECORD_COLLECTION_ITEMS)?;
-            for value in values {
-                check_value(name, value, nodes)?;
-            }
-        }
-        serde_json::Value::Object(values) => {
-            count(name, values.len(), MAX_RECORD_COLLECTION_ITEMS)?;
-            for (key, value) in values {
-                count(name, key.len(), MAX_RECORD_STRING_BYTES)?;
-                check_value(name, value, nodes)?;
-            }
-        }
-        serde_json::Value::String(value) => count(name, value.len(), MAX_RECORD_STRING_BYTES)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-fn check_depth(name: &str, bytes: &[u8]) -> Result<()> {
-    let mut depth = 0_usize;
-    let mut string = false;
-    let mut escaped = false;
-    for byte in bytes {
-        if string {
-            if escaped {
-                escaped = false;
-            } else if *byte == b'\\' {
-                escaped = true;
-            } else if *byte == b'"' {
-                string = false;
-            }
-        } else {
-            match byte {
-                b'"' => string = true,
-                b'[' | b'{' => {
-                    depth += 1;
-                    count(name, depth, MAX_ADVISORY_JSON_DEPTH)?;
-                }
-                b']' | b'}' => {
-                    depth = depth
-                        .checked_sub(1)
-                        .ok_or_else(|| invalid(name, "invalid JSON nesting"))?;
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
+fn bounds_error(name: &str, violation: Violation) -> shared_errors::Error {
+    let detail = match violation {
+        Violation::Nesting => "invalid JSON nesting",
+        Violation::Depth
+        | Violation::Nodes
+        | Violation::Collection
+        | Violation::Key
+        | Violation::String => "record collection outside bounds",
+    };
+    invalid(name, detail)
 }
 
 const MAX_NORMALIZED_RANGES: usize = 256;

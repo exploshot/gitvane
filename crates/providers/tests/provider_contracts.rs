@@ -123,6 +123,7 @@ fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult 
 const RETRY_NOW_SECONDS: i64 = 1_700_000_000;
 const RETRY_AFTER_DATE: &str = "Tue, 14 Nov 2023 22:15:20 GMT";
 const RETRY_AFTER_DATE_WAIT_SECONDS: u64 = 120;
+const PRE_SEND_CLOCK_READS: usize = 3;
 fn retry_now() -> Timestamp {
     Timestamp::from_epoch_seconds(RETRY_NOW_SECONDS).unwrap()
 }
@@ -1805,7 +1806,7 @@ async fn malformed_successful_write_response_is_uncertain() {
 #[tokio::test]
 async fn a_successful_write_surfaces_a_post_commit_ledger_fault_without_becoming_uncertain() {
     let transport = ScriptedTransport::new(vec![response_with(StatusCode::CREATED, &[])]);
-    let clock = SteppingClock::new(vec![RETRY_NOW_SECONDS, RETRY_NOW_SECONDS]);
+    let clock = SteppingClock::new(vec![RETRY_NOW_SECONDS; PRE_SEND_CLOCK_READS]);
     let client =
         client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
             .with_retry_environment(
@@ -1820,9 +1821,9 @@ async fn a_successful_write_surfaces_a_post_commit_ledger_fault_without_becoming
         .unwrap();
     match outcome {
         WriteOutcome::ConfirmedWithFault { fault, .. } => {
-            assert!(
-                fault.contains(STEPPING_CLOCK_EXHAUSTED),
-                "the fault must name the failed lookup, got {fault}"
+            assert_eq!(
+                fault,
+                Error::Validation { reason: STEPPING_CLOCK_EXHAUSTED.to_owned() }.to_string()
             );
         }
         other => panic!("a delivered write must still surface as successful, got {other:?}"),
@@ -1833,7 +1834,7 @@ async fn a_successful_write_surfaces_a_post_commit_ledger_fault_without_becoming
 #[tokio::test]
 async fn a_successful_read_surfaces_a_post_commit_ledger_fault_as_an_error() {
     let transport = ScriptedTransport::new(vec![response_with(StatusCode::OK, &[])]);
-    let clock = SteppingClock::new(vec![RETRY_NOW_SECONDS, RETRY_NOW_SECONDS]);
+    let clock = SteppingClock::new(vec![RETRY_NOW_SECONDS; PRE_SEND_CLOCK_READS]);
     let client =
         client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
             .with_retry_environment(
@@ -1847,7 +1848,9 @@ async fn a_successful_read_surfaces_a_post_commit_ledger_fault_as_an_error() {
         Err(Error::Provider { provider, detail }) => {
             assert_eq!(provider, ProviderKind::GitLab.label());
             assert!(
-                detail.contains(STEPPING_CLOCK_EXHAUSTED),
+                detail.contains(
+                    &Error::Validation { reason: STEPPING_CLOCK_EXHAUSTED.to_owned() }.to_string()
+                ),
                 "the read error must carry the ledger fault, got {detail}"
             );
         }
@@ -3301,13 +3304,20 @@ async fn a_rate_limit_cooloff_reports_which_header_was_malformed() {
 
 #[tokio::test]
 async fn a_backward_clock_step_never_extends_the_retry_budget() {
+    const RETRY_WAIT_SECONDS: u64 = 10;
+    const FORWARD_SECONDS: i64 = MAX_CALL_DEADLINE_SECONDS as i64 - RETRY_WAIT_SECONDS as i64;
+    const BACKWARD_SECONDS: i64 = 20;
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "clock-step");
     let transport = ScriptedTransport::new(vec![
         response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "250")]),
         response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "250")]),
         response(json!({"id": 1})),
     ]);
-    let clock = SteppingClock::new(vec![0, 170, 170, 20, 20, 20, 20]);
+    let first_attempt = [0, FORWARD_SECONDS, FORWARD_SECONDS, BACKWARD_SECONDS];
+    let retry_attempt = [BACKWARD_SECONDS; PRE_SEND_CLOCK_READS];
+    let readings =
+        [first_attempt.as_slice(), retry_attempt.as_slice(), retry_attempt.as_slice()].concat();
+    let clock = SteppingClock::new(readings);
     let sleeper = RecordingSleeper::new();
     let api = client(scope, transport.clone()).with_retry_environment(
         Arc::new(RateLimitLedger::new().unwrap()),
@@ -3318,10 +3328,10 @@ async fn a_backward_clock_step_never_extends_the_retry_budget() {
     assert!(api.get(&["user"]).await.is_ok());
     let waits = sleeper.waits();
     assert_eq!(waits.len(), 2, "expected exactly two retry waits, got {waits:?}");
-    assert_eq!(waits[0], Duration::from_secs(10));
+    assert_eq!(waits[0], Duration::from_secs(RETRY_WAIT_SECONDS));
     assert_eq!(
         waits[1],
-        Duration::from_secs(10),
+        Duration::from_secs(RETRY_WAIT_SECONDS),
         "a backward clock step must not restore retry budget the elapsed watermark already spent"
     );
     transport.assert_exhausted(3);

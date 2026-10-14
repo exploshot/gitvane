@@ -8,6 +8,7 @@ import { defineComponent, h, ref } from 'vue'
 import type { Component } from 'vue'
 
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
+import GcIconAction from '@/components/atoms/GcIconAction.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
@@ -38,8 +39,8 @@ const components = import.meta.glob('../**/*.vue', { import: 'default' }) as Rec
 
 const oid = 'a'.repeat(40)
 const title = 'native title must not render'
-const expectedConsumers = 17
-const expectedDeclarations = 30
+const expectedConsumers = 16
+const expectedDeclarations = 29
 const switcherRepoPath = '/repo'
 const switcherBranch = makeBranch('main', childCommit.sha)
 
@@ -66,7 +67,7 @@ const contextFile = {
 const gap = { id: 0, oldStart: 1, newStart: 1, count: mixedHunk.oldStart - 1, head: [], tail: [], loading: false, error: null,
   allowUp: true, allowDown: true }
 const fixtures: Record<string, Fixture> = {
-  GcExplorerAction: { props: { label: 'Explorer action', icon: 'branch', title }, trigger: 'button[aria-label="Explorer action"]' },
+  GcIconAction: { props: { label: 'Icon action', icon: 'copy', variant: 'icon', title }, trigger: 'button[aria-label="Icon action"]' },
   GcRepositoryDiffPanel: {
     props: { file: contextFile, path: 'after.ts', repoPath: '/repo', comparison: 'Working tree to index', focused: false },
     trigger: '[data-ui="repo.diff.less-context"]',
@@ -96,7 +97,6 @@ const fixtures: Record<string, Fixture> = {
       { declaration: 2, trigger: '[data-ui="submodule-inspector.detached-help"]',
         props: { inspection: inspection({ checkout: available({ head: { kind: 'detached', oid } }) }) } },
     ] },
-  GcIconButton: { props: { label: 'Icon action', icon: 'copy', title }, trigger: 'button[aria-label="Icon action"]' },
   GcPrDiffViewer: { props: { files: [] }, cases: [
     { declaration: 0, trigger: `button[aria-label="${REVIEW_DIFF_COPY.previousFile}"]` },
     { declaration: 1, trigger: `button[aria-label="${REVIEW_DIFF_COPY.nextFile}"]` },
@@ -199,7 +199,7 @@ describe('tooltip title contract', () => {
         await state.exercise?.(wrapper)
         const tooltips = wrapper.findAllComponents(GcTooltip)
         const matches = tooltips.filter(tooltip => tooltip.find(state.trigger).exists())
-        expect(matches.length, `${path} declaration ${state.declaration}`).toBeGreaterThan(0)
+        expect(matches, `${path} declaration ${state.declaration}`).toHaveLength(1)
         for (const tooltip of matches) {
           const trigger = tooltip.get('span')
           expect(trigger.findAll('[title]'), path).toHaveLength(0)
@@ -270,6 +270,21 @@ describe('tooltip title contract', () => {
     expect(button.attributes('title')).toBeUndefined()
   })
 
+  it('uses one outer tooltip and forwards button events when the icon action has no tooltip text', async () => {
+    const pressed = ref(false)
+    const host = defineComponent({ setup: () => () => h(GcTooltip, { text: 'Navigate' }, {
+      default: () => h(GcIconButton, { label: 'Navigate', icon: 'close', tooltip: true, title,
+        'aria-pressed': pressed.value, onClick: () => { pressed.value = !pressed.value } }),
+    }) })
+    const wrapper = mount(host)
+    expect(wrapper.findAllComponents(GcTooltip)).toHaveLength(1)
+    const button = wrapper.get('button')
+    expect(button.attributes('title')).toBeUndefined()
+    expect(button.attributes('aria-pressed')).toBe('false')
+    await button.trigger('click')
+    expect(button.attributes('aria-pressed')).toBe('true')
+  })
+
   it('uses the GcExplorerAction custom tooltip on icon-only rail controls', async () => {
     const wrapper = mount(GcExplorerAction, {
       props: { label: 'Worktrees', icon: 'worktree', iconOnly: true },
@@ -280,6 +295,14 @@ describe('tooltip title contract', () => {
     await wrapper.get('span').trigger('mouseenter')
     await flushPromises()
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Worktrees')
+  })
+
+  it('omits the trailing slot span for a labelled action without slot content', () => {
+    const wrapper = mount(GcExplorerAction, {
+      props: { label: 'Refresh', icon: 'refresh' },
+    })
+    expect(wrapper.get('button').text()).toContain('Refresh')
+    expect(wrapper.find('button > span.ml-auto').exists()).toBe(false)
   })
 
   it('updates the explorer collapse button aria state and rotation class', async () => {

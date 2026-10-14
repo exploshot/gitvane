@@ -88,6 +88,47 @@ export function taskFailed(message: string, code?: string): BackgroundTaskOutcom
   return { kind: 'failed', message, code }
 }
 
+type FeedbackTaskResult<T> =
+  | { kind: 'completed'; value: T }
+  | { kind: 'failed' }
+  | { kind: 'superseded' }
+
+interface FeedbackTaskOptions {
+  isCurrent: () => boolean
+  caught: () => string
+  onFailure: (message: string) => void
+}
+
+type FeedbackIpcResult<T> = { status: 'ok'; data: T } | { status: 'error'; error: { message: string } }
+
+export async function trackFeedbackTask<T>(tasks: ReturnType<typeof useBackgroundTasksStore>, start: BackgroundTaskStart,
+  run: () => Promise<FeedbackIpcResult<T>>, options: FeedbackTaskOptions): Promise<FeedbackTaskResult<T>> {
+  const id = tasks.begin(start)
+  try {
+    const result = await run()
+    if (!options.isCurrent()) {
+      tasks.abandon(id)
+      return { kind: 'superseded' }
+    }
+    if (result.status === 'error') {
+      tasks.fail(id, result.error.message, null, false)
+      options.onFailure(result.error.message)
+      return { kind: 'failed' }
+    }
+    tasks.settle(id)
+    return { kind: 'completed', value: result.data }
+  } catch {
+    if (!options.isCurrent()) {
+      tasks.abandon(id)
+      return { kind: 'superseded' }
+    }
+    const message = options.caught()
+    tasks.fail(id, message, null, false)
+    options.onFailure(message)
+    return { kind: 'failed' }
+  }
+}
+
 export function providerReviewTaskKey(review: WorkspaceReview, account: ProviderAccountView | null): string {
   return JSON.stringify([
     account?.kind ?? null,

@@ -64,19 +64,6 @@ watch(() => [repoPath.value, repository.refreshError?.code, repository.refreshEr
   messageStore.add({ key: `${path}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure,
     action: { label: REFRESH_COPY.retry, run: refresh } })
 }, { immediate: true })
-watch(() => [repoPath.value, repository.error?.code, repository.error?.message, repository.graphLoadError?.code, repository.graphLoadError?.message] as const,
-  ([path, code, loadFailure, graphCode, graphFailure]) => {
-    if (path === null) return
-    for (const failure of new Set([(code !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(code))
-      || (repository.branchLoadError !== null && loadFailure === repository.branchLoadError.message) ? undefined : loadFailure,
-      graphCode !== undefined && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(graphCode) ? undefined : graphFailure])) {
-      if (failure) messageStore.add({ key: `${path}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
-    }
-  }, { immediate: true })
-watch(() => stagingError.value?.message, failure => {
-  if (failure && (repository.stagingError === null || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.stagingError.code))
-    && !repository.stagingBatch.pending) messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
-})
 watch(() => branchIntegration.error, failure => {
   if (failure && (branchIntegration.mergeRequest !== null || branchIntegration.rebaseRequest !== null)) {
     messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
@@ -145,9 +132,6 @@ const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>
 const workspaceSidebar = ref<InstanceType<typeof GcWorkspaceSidebar> | null>(null)
 const worktreeInitialBranch = ref('')
 const inspectedWorktreeOpenError = ref<string | null>(null)
-watch(inspectedWorktreeOpenError, failure => {
-  if (failure) messageStore.add({ key: `${repoPath.value}:${failure}`, severity: 'error', source: SHELL_COPY.repository, text: failure })
-})
 const now = useClock()
 const leftWidth = ref<number>(REPO_LAYOUT.explorer)
 const rightWidth = ref<number>(REPO_LAYOUT.inspector)
@@ -508,7 +492,9 @@ async function openInspectedWorktree(): Promise<void> {
   const worktreePath = inspectionPath.value
   if (worktreePath === null || repoPath.value === null) return
   inspectedWorktreeOpenError.value = null
-  const failure = await navigation.openWorktree(repoPath.value, worktreePath)
+  const repositoryPath = repoPath.value
+  const failure = await repository.openWorktreeWithNavigation(repositoryPath, worktreePath,
+    () => navigation.openWorktree(repositoryPath, worktreePath))
   if (failure !== null) inspectedWorktreeOpenError.value = failure.message
 }
 function initSubmodule(): void {

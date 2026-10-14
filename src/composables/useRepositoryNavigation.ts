@@ -96,7 +96,8 @@ export function useRepositoryNavigation() {
     return null
   }
 
-  async function openPath(path: string, parent: TabId | null = null, options: { deferNavigation?: boolean; reloadGranted?: boolean } = {}): Promise<OpenRepositoryPathResult> {
+  async function openPath(path: string, parent: TabId | null = null,
+    options: { deferNavigation?: boolean; reloadGranted?: boolean; grantConfirmed?: boolean } = {}): Promise<OpenRepositoryPathResult> {
     const repoPath = canonicalRepositoryPath(path)
     const origin = parent !== null && workspace.activeTabId === parent ? parent : null
     const tabId = workspace.openRepositoryTab(repoPath)
@@ -105,8 +106,9 @@ export function useRepositoryNavigation() {
     if (target === null) return { status: 'unavailable', error: null }
     const pendingLoad = repository.pendingRepositoryLoad(tabId)
     const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready' && pendingLoad === null
-    const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending || pendingLoad !== null
     const renewing = options.reloadGranted === true && target.state.repoPath === repoPath && target.state.loadState === 'error'
+    const busy = target.state.branchCheckoutPending
+      || (!options.grantConfirmed && (target.state.loadState === 'loading' || pendingLoad !== null && !renewing))
     const saved = selectionsFor(repository)
     const retained = saved.get(tabId)
     if (retained !== undefined && retained.repoPath !== repoPath) forgetSelection(repository, tabId)

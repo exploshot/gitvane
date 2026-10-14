@@ -16,6 +16,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
@@ -137,7 +138,28 @@ describe('repository refresh reconciliation', () => {
     await Promise.resolve()
     const failures = useBackgroundTasksStore().failures
     expect(commands[command]).toHaveBeenCalled()
-    expect(failures).toHaveLength(0)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ kind: 'refresh', message: failure.message })
+    expect(useMessagesStore().items.filter(item => item.failure?.code === failure.code)).toHaveLength(1)
+  })
+
+  it('keeps a missing-path refresh failure when a concurrent status update changes its generation', async () => {
+    const store = ready()
+    const pending = deferred<Result<RepositoryStatus, IpcError>>()
+    const failure: IpcError = { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' }
+    commands.getRepositoryStatus.mockReturnValueOnce(pending.promise)
+    const refresh = store.refreshRepository()
+    await vi.waitFor(() => expect(commands.getRepositoryStatus).toHaveBeenCalledOnce())
+    store.statusGeneration += 1
+    pending.resolve({ status: 'error', error: failure })
+
+    expect(await refresh).toBe(false)
+    expect(store.refreshError).toEqual(failure)
+    expect(store.error).toEqual(failure)
+    expect(store.loadState).toBe('error')
+    await flushPromises()
+    expect(useBackgroundTasksStore().failures.filter(entry => entry.kind === 'refresh')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === failure.code)).toHaveLength(1)
   })
 
   it('keeps refresh ready when a linked worktree grant fails after the repository status succeeds', async () => {
@@ -644,14 +666,16 @@ describe('diff reload background task', () => {
     const pending = store.loadDiff(true)
     await vi.waitFor(() => { expect(tasks.tasks).toHaveLength(1) })
     expect(tasks.tasks[0]).toMatchObject({ kind: 'diff', repoPath, detail: 'after.ts' })
+    const diffTaskId = tasks.tasks[0]!.id
     expect(store.diffFiles).toBe(previous)
     await store.mutateHunk('opaque-selection', 'stage')
     expect(store.stagingError?.code).toBe('validation')
     response.resolve({ status: 'ok', data: [diffFile] })
     await pending
     expect(store.diffLoadState).toBe('ready')
-    expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(0)
+    expect(tasks.tasks.filter(task => task.id === diffTaskId || task.kind === 'diff')).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === 'diff')).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === 'component-progress' && failure.message === store.stagingError?.message)).toHaveLength(1)
   })
 
   it('reports a failed diff reload in the background tasks with a retry', async () => {

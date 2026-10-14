@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyFileStagingBatch } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const FIRST_REPO = '/repos/staging-owner'
@@ -48,7 +49,7 @@ describe('repository staging batches', () => {
     pending.complete(true)
     await batch
 
-    expect(mutate.mock.calls).toEqual(PATHS.map(path => [path, verb, first]))
+    expect(mutate.mock.calls).toEqual(PATHS.map(path => [path, verb, first, false]))
     expect(workspace.activeTabId).toBe(second)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
     expect(store.resolveTab(first)?.state.stagingBatch).toEqual(emptyFileStagingBatch())
@@ -67,7 +68,7 @@ describe('repository staging batches', () => {
     await batch
 
     expect(mutate).toHaveBeenCalledTimes(1)
-    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first)
+    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first, false)
     expect(workspace.activeTabId).toBe(second)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
     expect(tasks.tasks).toHaveLength(0)
@@ -84,7 +85,7 @@ describe('repository staging batches', () => {
     await batch
 
     expect(mutate).toHaveBeenCalledTimes(1)
-    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first)
+    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first, false)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
   })
 
@@ -125,5 +126,31 @@ describe('repository staging batches', () => {
     await store.mutateFiles(PATHS, 'unstage')
     expect(mutate).toHaveBeenCalledTimes(1)
     expect(store.stagingBatch).toEqual({ pending: false, progress: null, failures: [{ path: PATHS[0], message: 'Transport unavailable' }] })
+  })
+
+  it('publishes a missing worktree failure once and fails the batch task', async () => {
+    const { store, first } = tabs()
+    const error = { code: 'worktree_not_a_working_tree' as const, message: 'Worktree is unavailable' }
+    const mutate = vi.spyOn(store, 'mutateFile').mockImplementation(async () => {
+      const owner = store.resolveTab(first)
+      if (owner === null) throw new Error('Owner missing')
+      owner.state.stagingError = error
+      return false
+    })
+    const reload = vi.spyOn(store, 'loadWorktrees').mockResolvedValue(undefined)
+
+    await store.mutateFiles(PATHS, 'stage')
+
+    const tasks = useBackgroundTasksStore()
+    const messages = useMessagesStore()
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(reload).toHaveBeenCalledWith(first)
+    expect(store.resolveTab(first)?.state.stagingBatch).toEqual({ pending: false, progress: null,
+      failures: [{ path: PATHS[0], message: error.message }] })
+    expect(tasks.tasks.filter(task => task.kind === 'component-progress')).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === 'component-progress' && failure.message === error.message)).toHaveLength(1)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(messages.items[0]?.failure?.code).toBe(error.code)
   })
 })

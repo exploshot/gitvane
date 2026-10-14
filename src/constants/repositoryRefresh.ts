@@ -52,14 +52,15 @@ export const REFRESH_COPY = {
 } as const
 
 export const REPOSITORY_SESSION_ERROR_CODE = 'repository_not_in_session'
+export const REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE = 'repository_path_unavailable'
 export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODE = 'remote_connect'
 
 export const REPOSITORY_LOSS_ERROR_CODES: ReadonlySet<string> = new Set([
-  'repository_not_found', 'repository_path_unavailable',
+  'repository_not_found', REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE,
 ])
 
 export const REPOSITORY_GONE_ERROR_CODES: ReadonlySet<string> = new Set([
-  'repository_not_found', 'repository_path_unavailable',
+  'repository_not_found', REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE,
 ])
 
 export const REMOTE_SESSION_ERROR_CODES: ReadonlySet<string> = new Set([
@@ -67,7 +68,7 @@ export const REMOTE_SESSION_ERROR_CODES: ReadonlySet<string> = new Set([
 ])
 
 export const WORKTREE_MISSING_ERROR_CODES: ReadonlySet<string> = new Set([
-  'worktree_not_a_working_tree', 'repository_path_unavailable', 'repository_not_found',
+  'worktree_not_a_working_tree', REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE, 'repository_not_found',
 ])
 
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = new Set([

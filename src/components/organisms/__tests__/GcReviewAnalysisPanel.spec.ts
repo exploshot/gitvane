@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
-import { getOwnershipGaps } from '@/api/ownershipGaps'
+import { getOwnershipGaps, type OwnershipGaps } from '@/api/ownershipGaps'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { commands, type ReviewAnalysis, type ReviewAnalysisManifest, type ReviewDensity, type ReviewNodeId, type SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
@@ -135,13 +135,43 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.emitted('selectStack')?.[0]).toEqual([null])
   })
 
-  it('renders unavailable ownership as an inline status hint', () => {
-    const wrapper = panel()
-    const hints = wrapper.findAll('.review-analysis-owners-unavailable')
+  it('renders one absent CODEOWNERS hint without messages after repeated refreshes', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('ownership-review')
+    repository.$patch({ repoPath: '/repository', loadState: 'ready' })
+    vi.mocked(getOwnershipGaps).mockResolvedValue({ state: 'absent' })
+    vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
+      status: 'ok', data: { state: 'available', since: 0, files: [] },
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    const refreshCount = 3
+    const hintElement = wrapper.get('.review-analysis-inline-hint').element
+    let resolveRefresh: ((value: OwnershipGaps) => void) | undefined
+    vi.mocked(getOwnershipGaps).mockImplementationOnce(() => new Promise<OwnershipGaps>(resolve => {
+      resolveRefresh = resolve
+    }))
+    repository.refreshRevision += 1
+    await nextTick()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.review-analysis-inline-hint').element).toBe(hintElement)
+    if (resolveRefresh === undefined) throw new Error('Expected ownership refresh to start')
+    resolveRefresh({ state: 'absent' })
+    await flushPromises()
+    for (let refresh = 1; refresh < refreshCount; refresh += 1) {
+      repository.refreshRevision += 1
+      await flushPromises()
+      expect(wrapper.get('.review-analysis-inline-hint').element).toBe(hintElement)
+    }
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(refreshCount + 1)
+    const hints = wrapper.findAll('.review-analysis-inline-hint')
     expect(hints.length).toBeGreaterThan(0)
     expect(hints).toHaveLength(1)
-    expect(hints[0]!.classes()).toContain('review-analysis-inline-hint')
     expect(hints[0]!.attributes('role')).toBe('status')
+    expect(hints[0]!.text()).toBe(REVIEW_ANALYSIS_COPY.ownersAbsent)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('shows repository owner coverage gaps and clears them when the repository disappears', async () => {
@@ -149,6 +179,9 @@ describe('GcReviewAnalysisPanel', () => {
       state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
       files: [{ path: 'src/request.ts', commitCount: 3, insertions: 19, deletions: 7 }],
       directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+    })
+    vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
+      status: 'ok', data: { state: 'available', since: 0, files: [] },
     })
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
       analysis: analysis(), density: '10x', repositoryPath: '/repository',
@@ -160,7 +193,8 @@ describe('GcReviewAnalysisPanel', () => {
     await wrapper.setProps({ repositoryPath: null })
     await nextTick()
     expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-inline-hint').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('shows ownership as unavailable when the watched repository disappears without changing its path', async () => {
@@ -221,14 +255,20 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.find('.review-analysis-owners').text()).not.toContain('src/request.ts')
   })
 
-  it('shows typed unavailable when the ownership read rejects', async () => {
+  it('reports one ownership read failure outside the panel', async () => {
     vi.mocked(getOwnershipGaps).mockRejectedValueOnce(new Error('session closed'))
+    vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
+      status: 'ok', data: { state: 'available', since: 0, files: [] },
+    })
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
       analysis: analysis(), density: '10x', repositoryPath: '/repository',
     } })
     await flushPromises()
     expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-inline-hint').exists()).toBe(false)
+    expect(getOwnershipGaps).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.key).toBe('review-ownership:/repository')
   })
 
   it('keeps a typed unavailable hotspot visible while a changed analysis loads', async () => {
@@ -319,6 +359,7 @@ describe('GcReviewAnalysisPanel', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
     expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('clears hotspot data when its repository becomes unavailable at the same path', async () => {
@@ -396,14 +437,17 @@ describe('GcReviewAnalysisPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
-    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-inline-hint').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.key).toBe('review-ownership:/repo')
     expect(request).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     await flushPromises()
     expect(getOwnershipGaps).toHaveBeenCalledTimes(3)
     expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
-    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-inline-hint').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
     expect(request).toHaveBeenCalledTimes(1)
   })
 

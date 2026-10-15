@@ -119,7 +119,9 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       && result.value.state !== 'readError'
     const preserveTypedFailure = unavailable && path === previous?.[0]
       && (result.value?.state === 'repositoryUnavailable' || result.value?.state === 'readError')
-    if (!preserveTypedFailure && !recoveredPath) result.value = path === null || path === undefined || unavailable
+    const preserveAbsent = !unavailable && path === previous?.[0] && loadState === previous?.[1]
+      && result.value?.state === 'absent'
+    if (!preserveTypedFailure && !recoveredPath && !preserveAbsent) result.value = path === null || path === undefined || unavailable
       ? { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
       : null
     if (path === null || path === undefined || tabUnavailable || (loadState !== undefined && loadState !== 'ready')) return

@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { parse as parseCss } from 'postcss'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import { getOwnershipGaps } from '@/api/ownershipGaps'
+import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 
 vi.mock('@/api/ownershipGaps', () => ({
@@ -73,13 +75,20 @@ describe('review plan side panel layout', () => {
     expect(declarations(rail, '.review-stack-list--virtual')['overflow-y']).toBe('auto')
   })
 
-  it('pads the unavailable hint with section spacing and muted body text', () => {
-    const wrapper = panel()
-    expect(wrapper.get('.review-analysis-panel').get('.review-analysis-inline-hint').attributes('role')).toBe('status')
+  it('pads the absent CODEOWNERS hint with section spacing and muted body text', async () => {
+    vi.mocked(getOwnershipGaps).mockResolvedValueOnce({ state: 'absent' })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: plan, density: '1x', selectedStackId: 'stack', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    const status = wrapper.get('.review-analysis-panel').get('.review-analysis-inline-hint')
+    expect(status.attributes('role')).toBe('status')
+    expect(status.text()).toBe(REVIEW_ANALYSIS_COPY.ownersAbsent)
     const hint = declarations('src/components/molecules/GcOwnershipGaps.vue', '.review-analysis-inline-hint')
     expect(hint.padding).toBe('var(--gc-size-10) var(--gc-size-12)')
     expect(hint.color).toBe('var(--gc-tx3)')
     expect(hint['font-size']).toBe('var(--gc-size-11)')
+    wrapper.unmount()
   })
 
   it('wraps the plan heading and uses two lines for each shared file row', () => {

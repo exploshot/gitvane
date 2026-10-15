@@ -573,7 +573,7 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (this.overlapGenerations[repoPath] !== generation) return
         if (isJobSuperseded(reason)) return
-        publishStackFailure(repoPath, 'overlap', STACK_VIEW_COPY.stacks, toIpcError(reason, STACK_COPY.ipcFailed))
+        publishStackFailure(repoPath, 'overlap', STACK_VIEW_COPY.stacks, stackIpcError(reason))
       }
     },
     async getStackProviderProjection(repoPath: string, stack: Stack) {

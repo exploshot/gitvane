@@ -49,7 +49,8 @@ function render(path = ref<string | null>(REPO)) {
         'data-repository-available': String(ownership.repositoryAvailable.value),
         'data-freshness': ownership.freshness.value.kind === 'live' ? 'live' : ownership.freshness.value.reason,
       },
-        h(GcOwnershipGaps, { result: ownership.result.value, freshness: ownership.freshness.value }))
+        h(GcOwnershipGaps, { result: ownership.result.value, freshness: ownership.freshness.value,
+          repositoryAvailable: ownership.repositoryAvailable.value }))
     },
   }))
   wrappers.push(wrapper)

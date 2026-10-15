@@ -131,7 +131,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
     @keydown="onSelectedFileShortcut"
   >
     <template v-if="loadState === 'ready' && valid">
-      <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
+      <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" :repository-available="ownership.repositoryAvailable.value" />
       <GcFileSearch v-if="!knownClean" v-model="fileQuery" :matched="filtered.length" :total="rows.length" />
       <GcEmptyState v-if="!clean && fileQuery.trim() && !filtered.length" icon="search" :line="FILE_SEARCH_COPY.empty" />
       <GcWorkingTreeHeader v-if="!knownClean" :style="{ marginRight: `${scrollbarWidth}px` }" />

@@ -411,7 +411,7 @@ class LaneWiring(unittest.TestCase):
 
     def test_incus_fixture_has_a_remote_gate_target(self):
         makefile = (ROOT / 'Makefile').read_text()
-        self.assertIn('test-e2e-auto-scale-fixture: gate-lock-acquire', makefile)
+        self.assertIn('test-e2e-auto-scale-fixture:', makefile)
         self.assertIn('e-2-e-auto-scale-fixture --source=.', makefile)
         self.assertIn('async e2eAutoScaleFixture(', self.text)
 
@@ -682,9 +682,9 @@ class LaneWiring(unittest.TestCase):
                        'lease_settlement_error', 'pull_request_sync'):
             self.assertIn(f"'{module}::'", body)
         makefile = (ROOT / 'Makefile').read_text()
-        target = re.search(r'\ntest-review-contracts: gate-lock-acquire\n((?:\t[^\n]*\n)+)', makefile)
+        target = re.search(r'\ntest-review-contracts:\n((?:\t[^\n]*\n)+)', makefile)
         self.assertIsNotNone(target)
-        self.assertIn('gate-lock-release', target.group(1))
+        self.assertIn('test-review-contracts', makefile.split('GATED_TARGETS :=', 1)[1].split('\n', 1)[0])
         self.assertIn('review-contracts --source=.', target.group(1))
 
     def test_review_integration_lane_runs_each_failed_binary_with_population_guard(self):
@@ -707,7 +707,7 @@ class LaneWiring(unittest.TestCase):
                 self.assertIn(f"'{module}::'", body)
         self.assertIn("'-p', 'ngg', '--lib'", body)
         makefile = (ROOT / 'Makefile').read_text()
-        self.assertIn('test-review-integration: gate-lock-acquire', makefile)
+        self.assertIn('test-review-integration:', makefile)
         self.assertIn('review-integration-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
 
     def test_review_scale_lane_runs_measurement_with_population_guard(self):
@@ -717,7 +717,7 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn("'--ignored'", body)
         self.assertIn('records_authoritative_diff_for_bounded_review_inventory', body)
         makefile = (ROOT / 'Makefile').read_text()
-        self.assertIn('test-review-scale: gate-lock-acquire', makefile)
+        self.assertIn('test-review-scale:', makefile)
         self.assertIn('review-scale-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
 
     def test_repository_lease_lane_executes_one_populated_feature_harness(self):

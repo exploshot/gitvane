@@ -1,9 +1,10 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
-import { defineComponent, nextTick, ref } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 
-import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useBackgroundStatusRequest, useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 enableAutoUnmount(afterEach)
@@ -86,4 +87,25 @@ it('abandons a superseded task and its successor on unmount', async () => {
   flow.wrapper.unmount()
   expect(flow.abandon).toHaveBeenCalledTimes(2)
   expect(flow.store.tasks).toHaveLength(0)
+})
+
+it('leaves a superseded status request loading and abandons its task', async () => {
+  const pinia = createPinia()
+  const store = useBackgroundTasksStore(pinia)
+  const abandon = vi.spyOn(store, 'abandon')
+  const request = vi.fn().mockRejectedValue({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older request was superseded' })
+  const wrapper = mount(defineComponent({
+    setup() {
+      const status = useBackgroundStatusRequest({ kind: 'component-progress', subject: () => 'Loading fixture',
+        identityKey: () => '/first', request, unavailable: null, failureMessage: 'Unavailable' })
+      status.reload()
+      return () => h('div', { 'data-phase': status.phase.value })
+    },
+  }), { global: { plugins: [pinia] } })
+  await flushPromises()
+  expect(request).toHaveBeenCalledOnce()
+  expect(wrapper.attributes('data-phase')).toBe('loading')
+  expect(abandon).toHaveBeenCalledOnce()
+  expect(store.tasks).toHaveLength(0)
+  expect(store.failures).toHaveLength(0)
 })

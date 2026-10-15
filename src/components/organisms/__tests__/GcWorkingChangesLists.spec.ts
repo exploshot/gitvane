@@ -97,7 +97,7 @@ describe('working changes groups', () => {
 
   it.each(['returned', 'rejected'] as const)('leaves an unfilled peer list unsettled after a superseded %s result', async outcome => {
     const wrapper = create()
-    const reason = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older file list was superseded' }
+    const reason: IpcError = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older file list was superseded' }
     expect(pending).toHaveLength(1)
     if (outcome === 'returned') pending[0].resolve({ status: 'error', error: reason })
     else pending[0].reject(reason)

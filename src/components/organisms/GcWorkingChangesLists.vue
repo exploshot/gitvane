@@ -64,10 +64,12 @@ const peerComparison = computed<WorkingComparison>(() => props.activeComparison 
 const peerEntries = shallowRef<DiffFileSummary[]>([])
 const peerLoading = ref(false)
 const peerSettled = ref(false)
+const peerCancelled = ref(false)
 const peerError = ref<string | null>(null)
 const peerErrorCode = ref<string | null>(null)
 useStoreStatusTask({ kind: 'component-progress', active: () => peerLoading.value,
   repoPath: () => props.repoPath, subject: () => copy.loading,
+  cancelled: () => peerCancelled.value,
   identityKey: () => peerComparison.value, failure: () => peerError.value, failureCode: () => peerErrorCode.value })
 const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
 const { open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener(copy.changes)
@@ -190,7 +192,8 @@ async function loadPeer(): Promise<void> {
   if (sameScope) peerCounts.invalidate()
   else { peerCounts.stop(); peerEntries.value = [] }
   scope = { path, comparison }
-  peerSettled.value = false
+  peerSettled.value = sameScope && peerSettled.value
+  peerCancelled.value = false
   peerLoading.value = true
   peerError.value = null
   peerErrorCode.value = null
@@ -221,7 +224,7 @@ async function loadPeer(): Promise<void> {
       if (peerErrorCode.value !== null && WORKTREE_MISSING_ERROR_CODES.has(peerErrorCode.value)) void repository.loadWorktrees()
     }
   } finally {
-    if (current()) { peerLoading.value = false; if (!superseded) peerSettled.value = true }
+    if (current()) { peerCancelled.value = superseded; peerLoading.value = false; peerSettled.value = !superseded }
   }
 }
 watch(() => [props.repoPath, props.activeComparison, props.revision, props.collectionRevision] as const, () => { void loadPeer() }, { immediate: true, flush: 'sync' })

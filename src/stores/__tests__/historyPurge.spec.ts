@@ -7,7 +7,7 @@ import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/c
 
 const commands = vi.hoisted(() => ({
   purgeHistory: vi.fn(), undoHistoryPurge: vi.fn(), finalizeHistoryPurge: vi.fn(), listHistoryPurges: vi.fn(),
-  getJobProgress: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn(),
+  getJobProgress: vi.fn(), cancelJob: vi.fn(), issueJobSequence: vi.fn(), pushRefspec: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -159,6 +159,23 @@ describe('history purge wizard state', () => {
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', outcome: 'cancelled' }))
+  })
+
+  it.each(['returned', 'rejected'] as const)('keeps a %s superseded push silent', async outcome => {
+    const remote = { remote: 'origin', branch: 'main', refName: 'refs/remotes/origin/main', oldRemoteOid: 'a'.repeat(40) }
+    const store = useHistoryPurgeStore()
+    store.open(REPO)
+    store.report = { ...PREVIEW, remotesContaining: [remote] }
+    useMessagesStore().clear()
+    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older push was superseded' }
+    if (outcome === 'returned') commands.pushRefspec.mockResolvedValueOnce({ status: 'error', error: failure })
+    else commands.pushRefspec.mockRejectedValueOnce(failure)
+
+    expect(await store.pushRemote(remote)).toBe(false)
+    expect(commands.pushRefspec).toHaveBeenCalledOnce()
+    expect(store.pushedRefs).toHaveLength(0)
+    expect(store.pushPending).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('refuses a stale preview after paths change', async () => {

@@ -9,6 +9,7 @@ import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 import { REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { REPOSITORY_REFRESH, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -331,6 +332,27 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('src/newer.ts')
     expect(wrapper.text()).not.toContain('src/older.ts')
+  })
+
+  it('retries a superseded ownership read under the current revision without a message', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = useRepositoryStore()
+    store.registerTab('linked-tab')
+    store.$patch({ repoPath: REPO, loadState: 'ready' })
+    vi.mocked(getOwnershipGaps)
+      .mockRejectedValueOnce({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older ownership read was superseded' })
+      .mockResolvedValueOnce(available('src/recovered.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    expect(wrapper.attributes('data-state')).toBe('loading')
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs - 1)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.text()).toContain('src/recovered.ts')
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('ignores a retired watcher callback after the replacement watch completes', async () => {

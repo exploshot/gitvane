@@ -166,6 +166,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       })
       if (session !== activeSession || repoPath.value !== path) return false
       if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) return false
         useMessagesStore().add({ key: `history-purge:push:${path}:${remote.refName}`, severity: 'error',
           source: HISTORY_PURGE_COPY.title, text: result.error.message })
         return false
@@ -173,7 +174,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       pushedRefs.value = [...pushedRefs.value, remote.refName]
       return true
     } catch (reason: unknown) {
-      if (session === activeSession && repoPath.value === path) {
+      if (session === activeSession && repoPath.value === path && !isJobSuperseded(reason)) {
         useMessagesStore().add({ key: `history-purge:push:${path}:${remote.refName}`, severity: 'error',
           source: HISTORY_PURGE_COPY.title, text: toIpcError(reason, HISTORY_PURGE_COPY.failed).message })
       }

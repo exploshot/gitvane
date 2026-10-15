@@ -144,7 +144,10 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
             ? REPOSITORY_REFRESH.intervalMs : null
         if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
       } catch (reason) {
-        if (isJobSuperseded(reason)) return
+        if (isJobSuperseded(reason)) {
+          if (currentRequest === request) timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
+          return
+        }
         if (currentRequest === request) {
           result.value = { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
           timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)

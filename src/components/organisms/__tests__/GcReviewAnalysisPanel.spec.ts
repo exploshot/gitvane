@@ -7,7 +7,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import { getOwnershipGaps, type OwnershipGaps } from '@/api/ownershipGaps'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
-import { commands, type ReviewAnalysis, type ReviewAnalysisManifest, type ReviewDensity, type ReviewNodeId, type SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
+import { commands, type IpcError, type ReviewAnalysis, type ReviewAnalysisManifest, type ReviewDensity, type ReviewNodeId, type SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
   OWNERSHIP_SYNTAX_UNKNOWN_REASON,
@@ -22,6 +22,7 @@ import {
   REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT,
 } from '@/constants/reviewAnalysis'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 
 const baseOid = '1'.repeat(40)
@@ -299,6 +300,23 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
     expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text.includes('not open in this session'))).toBe(true)
+  })
+
+  it.each(['returned', 'rejected'] as const)('keeps a %s superseded hotspot silent', async outcome => {
+    const repository = useRepositoryStore()
+    repository.registerTab('hotspot-superseded')
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const failure: IpcError = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older hotspot read was superseded' }
+    const request = vi.spyOn(commands, 'getFileHotspots')
+    if (outcome === 'returned') request.mockResolvedValueOnce({ status: 'error', error: failure })
+    else request.mockRejectedValueOnce(failure)
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(request).toHaveBeenCalledOnce()
+    expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('shows rejected hotspot reads as errors', async () => {

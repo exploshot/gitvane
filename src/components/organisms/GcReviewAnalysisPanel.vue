@@ -6,7 +6,7 @@ import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { unwrapIpc } from '@/api/ipcResult'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewAnalysisFileTree from '@/components/organisms/GcReviewAnalysisFileTree.vue'
@@ -104,8 +104,10 @@ const hotspotResult = ref<FileHotspots | null>(null)
 const ownership = useOwnershipGaps(() => props.repositoryPath)
 const hotspotError = ref<string | null>(null)
 const hotspotLoading = ref(false)
+const hotspotCancelled = ref(false)
 useStoreStatusTask({ kind: 'component-progress', active: () => hotspotLoading.value,
   repoPath: () => props.repositoryPath ?? null, subject: () => copy.hotspotsUnavailable,
+  cancelled: () => hotspotCancelled.value,
   failure: () => hotspotError.value ?? (hotspotResult.value?.state === 'unavailable'
     && ownership.repositoryAvailable.value ? copy.hotspotsUnavailable : null) })
 let hotspotRequest = 0
@@ -127,6 +129,8 @@ async ([path, , repositoryAvailable], previous, onCleanup) => {
   const current = (): boolean => request === hotspotRequest
   const since = Math.floor(Date.now() / MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
   async function readHotspots(): Promise<void> {
+    hotspotCancelled.value = false
+    hotspotError.value = null
     hotspotLoading.value = true
     try {
       const result = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
@@ -138,8 +142,11 @@ async ([path, , repositoryAvailable], previous, onCleanup) => {
       }
     } catch (reason: unknown) {
       if (current()) {
-        hotspotResult.value = null
-        hotspotError.value = errorMessage(reason, copy.hotspotsUnavailable)
+        if (isJobSuperseded(reason)) hotspotCancelled.value = true
+        else {
+          hotspotResult.value = null
+          hotspotError.value = errorMessage(reason, copy.hotspotsUnavailable)
+        }
       }
     } finally {
       if (current()) hotspotLoading.value = false

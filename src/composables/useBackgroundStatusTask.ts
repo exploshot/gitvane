@@ -62,6 +62,7 @@ export function useBackgroundStatusRequest<T>(source: StatusRequestSource<T>) {
     pending = true
     failure.value = null
     failureCode.value = null
+    cancelled.value = false
     if (reset) {
       value.value = null
       phase.value = 'loading'
@@ -74,7 +75,7 @@ export function useBackgroundStatusRequest<T>(source: StatusRequestSource<T>) {
       phase.value = result === source.unavailable ? 'unavailable' : 'ready'
     } catch (reason) {
       if (disposed || sequence !== requestSequence || queued || identityKey !== source.identityKey()) return
-      if (isJobSuperseded(reason)) return
+      if (isJobSuperseded(reason)) { cancelled.value = true; return }
       value.value = null
       failure.value = errorMessage(reason, source.failureMessage)
       failureCode.value = ipcErrorCode(reason) ?? null

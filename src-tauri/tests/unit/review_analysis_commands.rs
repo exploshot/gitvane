@@ -2052,6 +2052,9 @@ const EXPECTED_MANAGED_WANTS: usize = 2;
 const EXPECTED_MANAGED_FETCHES: usize = 1;
 const EXPECTED_MANAGED_CHANGED_FILES: u64 = 1;
 const EXPECTED_CAPTURE_REQUESTS: usize = 5;
+const EXPECTED_FAST_CAPTURE_REQUESTS: usize = 4;
+const EXPECTED_RETRY_CAPTURE_REQUESTS: usize =
+    EXPECTED_FAST_CAPTURE_REQUESTS + EXPECTED_CAPTURE_REQUESTS;
 const FIXTURE_TRANSFER_BYTES: usize = 128;
 const MANAGED_FIXTURE_PATH: &str = "review-sandboxes-v1/github.com/42";
 const SHARED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -2123,6 +2126,72 @@ async fn shared_start_uses_complete_provider_inventory_when_linked_head_cannot_b
     assert_eq!(manifest.scope.base_oid, fixture.base);
     assert!(manifest.file_ids.len() >= MINIMUM_MANAGED_FILE_POPULATION);
     fixture.assert_captured_requests();
+}
+
+#[tokio::test]
+async fn shared_start_retries_complete_provider_inventory_when_linked_base_cannot_be_read() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    let _grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let (prefix, suffix) = fixture.base.split_at(2);
+    let object = fixture.worktree.join(".git/objects").join(prefix).join(suffix);
+    assert!(object.is_file());
+    std::fs::write(&object, b"invalid commit object").expect("corrupt linked base");
+    let linked_path = fixture.worktree.to_str().expect("linked path");
+    assert!(
+        git_engine::review_head_commit_present(linked_path, &fixture.head)
+            .expect("linked head remains readable")
+    );
+    assert!(
+        git_engine::review_commit_pair_present(linked_path, &fixture.base, &fixture.head).is_err()
+    );
+    *fixture.transport.replies.lock().unwrap() = vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&fixture.head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(json!({"merge_base_commit":{"sha":fixture.base}})),
+        response(github_pull_for_capture(&fixture.head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&fixture.head, EXPECTED_MANAGED_CHANGED_FILES)),
+        response(json!({"merge_base_commit":{"sha":fixture.base}})),
+        response(json!([github_changed_file()])),
+        response(github_pull_for_capture(&fixture.head, EXPECTED_MANAGED_CHANGED_FILES)),
+    ]
+    .into();
+
+    let manifest = gitvane_core::review_analysis_start::start_review_analysis(
+        workspace_review(),
+        fixture.directory.path().join("app"),
+        &fixture.store,
+        &fixture.provider,
+        crate::ipc::dispatch::repository_scope_handle(),
+        Arc::new(|_| Ok(())),
+        None,
+    )
+    .await
+    .expect("complete provider inventory remains usable");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope.head_oid, fixture.head);
+    assert_eq!(manifest.scope.base_oid, fixture.base);
+    assert!(manifest.file_ids.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    let expected = [
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, fixture.head),
+        "/repositories/42/pulls/7".to_owned(),
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, fixture.head),
+        "/repositories/42/pulls/7/files".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+    ];
+    let requests = fixture.transport.paths();
+    assert_eq!(requests.len(), EXPECTED_RETRY_CAPTURE_REQUESTS);
+    fixture.transport.assert_paths(&expected);
 }
 
 #[tokio::test]

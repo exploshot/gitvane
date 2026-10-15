@@ -28,7 +28,7 @@ const isFetchOutcome = (value: unknown, remoteName: string): value is FetchOutco
   && value.remoteName === remoteName && Array.isArray(value.updates) && value.updates.every(isRefUpdate)
 const isPushOutcome = (value: unknown, remoteName: string, branchName: string): value is PushOutcome => record(value)
   && value.remoteName === remoteName && value.branchName === branchName && validOid(value.localOid)
-  && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
+  && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid)) && validOid(value.remoteOid)
 
 export function useRepositoryCommands() {
   const messages = useMessagesStore()

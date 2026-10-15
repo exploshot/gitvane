@@ -3,11 +3,11 @@ use std::{
     process,
 };
 
-use git2::{Repository, Signature, WorktreeAddOptions};
+use git2::{Repository, Signature, StatusOptions, WorktreeAddOptions};
 use shared_errors::Error;
-use shared_types::WorktreeLockRequest;
 #[cfg(unix)]
 use shared_types::WorktreeUnavailableReason;
+use shared_types::{ConsequenceBlocker, WorktreeLockRequest, WorktreeRemoveWithBranchRequest};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
@@ -73,6 +73,8 @@ const PRUNABLE_BRANCH: &str = "prunable";
 const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
 const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
+const SUBMODULE_DIRECTORY: &str = "module";
+const SUBMODULE_FILE: &str = "module.txt";
 const README_FILE: &str = "README.md";
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const GITLINK_FILE: &str = ".git";
@@ -3604,6 +3606,122 @@ fn remove_worktree_allows_ignored_tree_without_force() {
         git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0).unwrap();
     assert_eq!(removed.worktree.path, added.worktree.path);
     assert!(!Path::new(&added.worktree.path).exists());
+}
+
+#[test]
+fn remove_worktree_refuses_clean_populated_submodule_without_deleting_anything() {
+    let fixture = build_fixture("remove-clean-submodule");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let checkout = Path::new(&added.worktree.path);
+    let module_path = checkout.join(SUBMODULE_DIRECTORY);
+    let module = Repository::init(&module_path).unwrap();
+    std::fs::write(module_path.join(SUBMODULE_FILE), "module content\n").unwrap();
+    let mut module_index = module.index().unwrap();
+    module_index.add_path(Path::new(SUBMODULE_FILE)).unwrap();
+    module_index.write().unwrap();
+    let module_tree_oid = module_index.write_tree().unwrap();
+    let module_tree = module.find_tree(module_tree_oid).unwrap();
+    let signature = Signature::now("GitVane", "gitvane@example.com").unwrap();
+    let module_tip = module
+        .commit(Some("HEAD"), &signature, &signature, "module commit", &module_tree, &[])
+        .unwrap();
+    let linked = Repository::open(checkout).unwrap();
+    let mut index = linked.index().unwrap();
+    let mut gitlink = index.get_path(Path::new(README_FILE), 0).unwrap();
+    gitlink.mode = 0o160000;
+    gitlink.id = module_tip;
+    gitlink.path = SUBMODULE_DIRECTORY.as_bytes().to_vec();
+    index.add(&gitlink).unwrap();
+    index.write().unwrap();
+    let tree_oid = index.write_tree().unwrap();
+    let tree = linked.find_tree(tree_oid).unwrap();
+    let parent = linked.head().unwrap().peel_to_commit().unwrap();
+    linked.commit(Some("HEAD"), &signature, &signature, "add module", &tree, &[&parent]).unwrap();
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(false).include_ignored(false);
+    let statuses = linked.statuses(Some(&mut options)).unwrap();
+    assert_eq!(statuses.len(), 0);
+    assert_eq!(index.get_path(Path::new(SUBMODULE_DIRECTORY), 0).unwrap().id, module_tip);
+
+    let consequence = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &WorktreeRemoveWithBranchRequest {
+            worktree_path: added.worktree.path.clone(),
+            branch_name: FEATURE_BRANCH.to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(consequence.blockers.len() >= 1);
+    assert!(
+        consequence
+            .blockers
+            .iter()
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+    );
+
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("a clean populated submodule must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert_eq!(
+        std::fs::read_to_string(module_path.join(SUBMODULE_FILE)).unwrap(),
+        "module content\n"
+    );
+    assert!(checkout.join(GITLINK_FILE).is_file());
+    assert!(module_path.join(GITLINK_FILE).is_dir());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[test]
+fn remove_worktree_refuses_ignored_nested_repository() {
+    let fixture = build_fixture("remove-ignored-repository");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::write(fixture.repo.path().join("info/exclude"), "build/\n").unwrap();
+    let nested = Path::new(&added.worktree.path).join("build/nested");
+    Repository::init(&nested).unwrap();
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("an ignored nested repository must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(nested.join(GITLINK_FILE).is_dir());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[test]
+fn remove_worktree_refuses_ignored_nested_bare_repository() {
+    let fixture = build_fixture("remove-ignored-bare-repository");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::write(fixture.repo.path().join("info/exclude"), "build/\n").unwrap();
+    let nested = Path::new(&added.worktree.path).join("build/nested.git");
+    Repository::init_bare(&nested).unwrap();
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("an ignored nested bare repository must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(nested.join(HEAD_FILE).is_file());
+    assert!(nested.join("objects").is_dir());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
 }
 
 #[test]

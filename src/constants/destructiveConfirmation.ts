@@ -68,7 +68,7 @@ export const DESTRUCTIVE_CONFIRMATION_COPY = {
     worktreeIsCurrent: () => 'This is the current worktree and cannot be removed.',
     worktreeLocked: () => 'The worktree is locked. Unlock it before removing it.',
     branchUnmerged: (branchName: string) => `${branchName} has commits that are not merged anywhere else.`,
-    dirtyWorktree: () => 'The worktree has uncommitted changes. Commit or stash them first.',
+    dirtyWorktree: () => 'The worktree has uncommitted changes or contains a nested repository.',
     commitOutsideRewritableRange: (commitOid: string) => `${shortOid(commitOid, 'compact')} lies outside the range this operation can rewrite.`,
     mergeCommitUnsupported: (commitOid: string) => `${shortOid(commitOid, 'compact')} is a merge commit, which this operation does not support.`,
   },

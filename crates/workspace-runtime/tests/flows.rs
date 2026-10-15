@@ -38,6 +38,7 @@ fn rejects(definition: &shared_types::flow::FlowDefinition, reason: FlowRejectio
 struct StubFlowRunner {
     outcomes: Mutex<VecDeque<&'static str>>,
     integrations: Mutex<u32>,
+    cleanup_fails: bool,
 }
 
 impl StubFlowRunner {
@@ -45,7 +46,13 @@ impl StubFlowRunner {
         Self {
             outcomes: Mutex::new(outcomes.iter().copied().collect()),
             integrations: Mutex::new(0),
+            cleanup_fails: false,
         }
+    }
+
+    fn with_cleanup_failure(mut self) -> Self {
+        self.cleanup_fails = true;
+        self
     }
 }
 
@@ -73,6 +80,18 @@ impl FlowNodeRunner for StubFlowRunner {
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             *self.integrations.lock().expect("integration lock") += 1;
+            Ok(())
+        })
+    }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.cleanup_fails {
+                return Err(Error::RepositoryPathUnavailable { path: "/tmp/missing".into() });
+            }
             Ok(())
         })
     }
@@ -632,6 +651,64 @@ async fn saved_execution_with_stub_runner_requires_current_checkpoint_revision()
 }
 
 #[tokio::test]
+async fn failed_stop_cleanup_cannot_turn_passed_gate_into_delivery_approval() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let runner = Arc::new(
+        StubFlowRunner::new(&["completed", "completed", "accepted", "completed", "passed"])
+            .with_cleanup_failure(),
+    );
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let review = service.start(built_in_definition().id, 1, package()).await.expect("review");
+    let delivery = service.approve(review.id, review.revision).await.expect("delivery gate");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    assert_eq!(*runner.integrations.lock().expect("integration lock"), 0);
+    let unavailable =
+        service.stop(delivery.id.clone(), delivery.revision).await.expect("failed stop cleanup");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_flow_rejection(
+        service.resume(unavailable.id.clone(), unavailable.revision).await,
+        FlowRejection::Checkpoint,
+    );
+    assert_eq!(*runner.integrations.lock().expect("integration lock"), 0);
+    assert_eq!(
+        store.get_flow_execution(unavailable.id).await.expect("stored execution"),
+        unavailable
+    );
+}
+
+#[tokio::test]
+async fn gate_retry_click_cannot_approve_later_delivery_checkpoint() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let runner = Arc::new(StubFlowRunner::new(&[
+        "completed",
+        "completed",
+        "accepted",
+        "completed",
+        "failed",
+        "passed",
+        "cleanup",
+    ]));
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let review = service.start(built_in_definition().id, 1, package()).await.expect("review");
+    let retry = service.approve(review.id, review.revision).await.expect("failed gate");
+    assert_eq!(retry.state, FlowExecutionState::WaitingGateRetry);
+    let delivery = service.approve(retry.id.clone(), retry.revision).await.expect("retried gate");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    assert_eq!(retry.current_node_id, delivery.current_node_id);
+    assert_flow_rejection(
+        service.approve(retry.id, retry.revision).await,
+        FlowRejection::ExecutionChanged,
+    );
+    assert_eq!(*runner.integrations.lock().expect("integration lock"), 0);
+    let completed =
+        service.approve(delivery.id, delivery.revision).await.expect("approve delivery");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    assert_eq!(*runner.integrations.lock().expect("integration lock"), 1);
+}
+
+#[tokio::test]
 async fn saved_execution_with_stub_provider_retries_then_approved_delivery_and_cleanup() {
     let directory = tempfile::tempdir().expect("flow data directory");
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
@@ -730,6 +807,7 @@ async fn saved_execution_with_stub_provider_retries_then_approved_delivery_and_c
             ("harvest", FlowNodeState::Completed, Some("completed")),
             ("integrate", FlowNodeState::Running, None),
             ("integrate", FlowNodeState::Waiting, Some("passed")),
+            ("integrate", FlowNodeState::Waiting, Some("approved")),
             ("integrate", FlowNodeState::Completed, Some("passed")),
             ("cleanup", FlowNodeState::Running, None),
             ("cleanup", FlowNodeState::Completed, None),

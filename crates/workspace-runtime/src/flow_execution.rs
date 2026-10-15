@@ -21,6 +21,7 @@ const OUTCOME_TASK_COMPLETED: &str = "task_completed";
 const OUTCOME_INTERRUPTED: &str = "interrupted";
 const OUTCOME_INTERRUPTED_BEFORE_START: &str = "interrupted_before_start";
 const OUTCOME_RESUMED: &str = "resumed";
+const OUTCOME_APPROVED: &str = "approved";
 pub const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
 
 fn rejected(reason: FlowRejection) -> Error {
@@ -265,6 +266,55 @@ fn restart_node(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
     append_event(execution, FlowNodeState::Running, Some(OUTCOME_RESUMED), attempt, now_ms)
 }
 
+pub(crate) fn delivery_approved(execution: &FlowExecution) -> bool {
+    let mut passed_gate = false;
+    let mut approved = false;
+    for event in &execution.events {
+        if event.node_id != execution.current_node_id || event.state != FlowNodeState::Waiting {
+            continue;
+        }
+        match event.outcome.as_deref() {
+            Some(OUTCOME_PASSED) => {
+                passed_gate = true;
+                approved = false;
+            }
+            Some(OUTCOME_FAILED) => {
+                passed_gate = false;
+                approved = false;
+            }
+            Some(OUTCOME_APPROVED) if passed_gate => approved = true,
+            _ => {}
+        }
+    }
+    passed_gate && approved
+}
+
+pub(crate) fn record_delivery_approval(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
+    if execution.state != FlowExecutionState::WaitingDelivery
+        || current_node(execution)?.kind != FlowNodeType::DeliveryIntegrate
+        || delivery_approved(execution)
+        || !execution
+            .events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.node_id == execution.current_node_id
+                    && event.state == FlowNodeState::Waiting
+                    && matches!(event.outcome.as_deref(), Some(OUTCOME_PASSED | OUTCOME_FAILED))
+            })
+            .is_some_and(|event| event.outcome.as_deref() == Some(OUTCOME_PASSED))
+    {
+        return Err(rejected(FlowRejection::Checkpoint));
+    }
+    let attempt = execution
+        .nodes
+        .iter()
+        .find(|entry| entry.node_id == execution.current_node_id)
+        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?
+        .attempts;
+    append_event(execution, FlowNodeState::Waiting, Some(OUTCOME_APPROVED), attempt, now_ms)
+}
+
 fn record_task(
     execution: &mut FlowExecution,
     run_id: String,
@@ -493,6 +543,16 @@ pub async fn approve_with_progress(
         }
         FlowExecutionState::WaitingDelivery => {
             progress.ensure_active()?;
+            if current_node(execution)?.kind != FlowNodeType::DeliveryIntegrate {
+                return Err(rejected(FlowRejection::Checkpoint));
+            }
+            if !delivery_approved(execution) {
+                record_delivery_approval(execution, now_ms)?;
+                progress.persist(execution).await?;
+            }
+            if !delivery_approved(execution) {
+                return Err(rejected(FlowRejection::Checkpoint));
+            }
             let integrated = runner.integrate(execution, progress).await;
             if progress.cancel_requested() {
                 return match integrated {
@@ -620,18 +680,8 @@ pub async fn resume_with_progress(
     now_ms: i64,
 ) -> Result<()> {
     let node = current_node(execution)?;
-    let approved_delivery = node.kind == FlowNodeType::DeliveryIntegrate
-        && execution
-            .events
-            .iter()
-            .rev()
-            .find(|event| {
-                event.node_id == node.id
-                    && event.state == FlowNodeState::Waiting
-                    && (event.outcome.as_deref() == Some(OUTCOME_PASSED)
-                        || event.outcome.as_deref() == Some(OUTCOME_FAILED))
-            })
-            .is_some_and(|event| event.outcome.as_deref() == Some(OUTCOME_PASSED));
+    let approved_delivery =
+        node.kind == FlowNodeType::DeliveryIntegrate && delivery_approved(execution);
     if execution.state != FlowExecutionState::Interrupted
         && !(execution.state == FlowExecutionState::Unavailable && approved_delivery)
     {

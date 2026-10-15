@@ -10,7 +10,7 @@ import type { StatusTone } from '@/constants/shell'
 import type { AgentRunId, FlowExecution } from '@/types/generated/bindings'
 
 const props = defineProps<{ execution: FlowExecution; selectedNodeId: string | null; checkpointPending: boolean; canResume: boolean }>()
-const emit = defineEmits<{ selectNode: [id: string]; checkpoint: [action: 'approve' | 'reject' | 'stop', nodeId: string]; openRun: [id: AgentRunId] }>()
+const emit = defineEmits<{ selectNode: [id: string]; checkpoint: [action: 'approve' | 'reject' | 'stop', nodeId: string, revision: number]; openRun: [id: AgentRunId] }>()
 const tone = computed<StatusTone>(() => FLOW_FAILURE_STATES.has(props.execution.state) ? 'danger'
   : props.execution.state === 'completed' ? 'success' : props.execution.state === 'stopped' ? 'neutral' : 'info')
 const entries = computed(() => [
@@ -23,6 +23,10 @@ const entries = computed(() => [
 ])
 const selectedNode = computed(() => props.execution.nodes.find(node => node.nodeId === props.selectedNodeId) ?? null)
 const selectedEvents = computed(() => props.execution.events.filter(event => event.nodeId === props.selectedNodeId))
+function emitCheckpoint(event: MouseEvent, action: 'approve' | 'reject' | 'stop', nodeId: string): void {
+  if (event.detail > 1) return
+  emit('checkpoint', action, nodeId, props.execution.revision)
+}
 function visibleOutcome(outcome: string | null): string | null {
   return outcome === null ? null : FLOW_COPY.outcomeNames[outcome] ?? null
 }
@@ -62,12 +66,12 @@ function visibleOutcome(outcome: string | null): string | null {
         </li></ol>
       </div>
       <div v-if="execution.currentNodeId === selectedNode.nodeId && !FLOW_TERMINAL_STATES.has(execution.state)" class="flow-checkpoint-actions">
-        <GcButton v-if="canResume" :disabled="checkpointPending" data-ui="flow.checkpoint-resume" @click="emit('checkpoint', 'approve', selectedNode.nodeId)">{{ FLOW_COPY.resume }}</GcButton>
+        <GcButton v-if="canResume" :disabled="checkpointPending" data-ui="flow.checkpoint-resume" @click="emitCheckpoint($event, 'approve', selectedNode.nodeId)">{{ FLOW_COPY.resume }}</GcButton>
         <template v-else-if="FLOW_CHECKPOINT_STATES.has(execution.state)">
-          <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-approve" @click="emit('checkpoint', 'approve', selectedNode.nodeId)">{{ FLOW_COPY.approve }}</GcButton>
-          <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-reject" @click="emit('checkpoint', 'reject', selectedNode.nodeId)">{{ FLOW_COPY.reject }}</GcButton>
+          <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-approve" @click="emitCheckpoint($event, 'approve', selectedNode.nodeId)">{{ FLOW_COPY.approve }}</GcButton>
+          <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-reject" @click="emitCheckpoint($event, 'reject', selectedNode.nodeId)">{{ FLOW_COPY.reject }}</GcButton>
         </template>
-        <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-stop" @click="emit('checkpoint', 'stop', selectedNode.nodeId)">{{ FLOW_COPY.stop }}</GcButton>
+        <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-stop" @click="emitCheckpoint($event, 'stop', selectedNode.nodeId)">{{ FLOW_COPY.stop }}</GcButton>
       </div>
     </template>
   </div>

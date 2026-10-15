@@ -49,8 +49,14 @@ const emit = defineEmits<{
   redo: []
   layout: []
   collapseInspector: []
-  checkpoint: [action: 'approve' | 'reject', nodeId: string]
+  checkpoint: [action: 'approve' | 'reject', nodeId: string, revision: number]
 }>()
+
+function emitCheckpoint(event: MouseEvent, action: 'approve' | 'reject', node: NodeCanvasNode): void {
+  const revision = node.run?.checkpointRevision
+  if (event.detail > 1 || revision === null || revision === undefined) return
+  emit('checkpoint', action, node.id, revision)
+}
 
 const canvasHost = ref<InstanceType<typeof GcCanvasHost> | null>(null)
 const creatorSearch = ref<InstanceType<typeof GcSearchInput> | null>(null)
@@ -490,8 +496,8 @@ function centerFromMinimap(point: { x: number; y: number }): void {
       >
         <GcFlowNodeContent :node="node" :view="mode === 'view'" />
         <div v-if="mode === 'view' && node.run?.checkpoint" class="node-canvas-checkpoint" data-ui="flow.canvas-checkpoint">
-          <GcButton size="content" :disabled="checkpointPending" data-ui="flow.canvas-approve" @click.stop="emit('checkpoint', 'approve', node.id)">{{ FLOW_COPY.approve }}</GcButton>
-          <GcButton size="content" :disabled="checkpointPending" data-ui="flow.canvas-reject" @click.stop="emit('checkpoint', 'reject', node.id)">{{ FLOW_COPY.reject }}</GcButton>
+          <GcButton size="content" :disabled="checkpointPending" data-ui="flow.canvas-approve" @click.stop="emitCheckpoint($event, 'approve', node)">{{ FLOW_COPY.approve }}</GcButton>
+          <GcButton size="content" :disabled="checkpointPending" data-ui="flow.canvas-reject" @click.stop="emitCheckpoint($event, 'reject', node)">{{ FLOW_COPY.reject }}</GcButton>
         </div>
         <GcStatusPill v-if="node.problems.length" class="node-canvas-invalid" tone="danger" :label="FLOW_COPY.invalidNode" :title="node.problems.join('; ')" />
         <GcCanvasPort

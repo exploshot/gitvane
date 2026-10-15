@@ -45,27 +45,30 @@ export function flowExecutionGraph(execution: FlowExecution, now = Date.now()): 
     const type = FLOW_NODE_TYPES.find(item => item.type === node.type)
     const run = nodeRuns.get(node.id)
     const state = run?.state ?? 'queued'
+    const checkpoint = execution.currentNodeId === node.id && state === 'waiting'
+      && FLOW_CHECKPOINT_STATES.has(execution.state)
     return {
       id: node.id, label: node.label, subtitle: node.type, icon: type?.icon ?? '',
       x: node.position.x, y: node.position.y, state: NODE_STATES[state],
       input: type?.input ?? true,
-      outputs: (type?.outcomes ?? []).map(outcome => ({ id: outcome, label: outcome })),
+      outputs: (type?.outcomes ?? []).map(outcome => ({ id: outcome, label: FLOW_COPY.outcomeNames[outcome] ?? FLOW_COPY.outcomeLabel })),
       problems: [],
       run: {
         status: FLOW_COPY.nodeStates[state],
         attempts: run && run.attempts > 1 ? FLOW_COPY.attemptCount(run.attempts,
           Math.max(run.attempts, node.settings?.max_attempts ?? run.attempts)) : null,
         duration: nodeDuration(execution, node.id, run, now),
-        checkpoint: execution.currentNodeId === node.id && state === 'waiting'
-          && FLOW_CHECKPOINT_STATES.has(execution.state),
+        checkpoint,
+        checkpointRevision: checkpoint ? execution.revision : null,
       },
     }
   })
   const edges = definition.edges.map(edge => {
     const count = eventsByEdge.get(`${edge.from}:${edge.outcome}`) ?? 0
+    const label = FLOW_COPY.outcomeNames[edge.outcome] ?? FLOW_COPY.outcomeLabel
     return {
       id: `${edge.from}:${edge.outcome}`, from: edge.from, port: edge.outcome, to: edge.to,
-      label: count > 0 ? `${edge.outcome} · ${FLOW_COPY.edgeTakenCount(count)}` : edge.outcome,
+      label: count > 0 ? `${label} · ${FLOW_COPY.edgeTakenCount(count)}` : label,
       taken: count > 0, takenCount: count,
     }
   })

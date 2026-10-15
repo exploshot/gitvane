@@ -5,6 +5,8 @@ export const FLOW_TERMINAL_STATES = new Set(['completed', 'rejected', 'stopped']
 export const FLOW_CHECKPOINT_STATES = new Set(['waiting_review', 'waiting_delivery', 'waiting_gate_retry'])
 export const FLOW_POLLING_STATES = new Set(['running', 'waiting_review', 'waiting_delivery', 'waiting_gate_retry'])
 export const FLOW_RESUMED_OUTCOME = 'resumed'
+export const FLOW_DELIVERY_APPROVED_OUTCOME = 'approved'
+export const FLOW_GATE_OUTCOMES = new Set(['passed', 'failed'])
 
 export function visibleFlowState(value: string | null | undefined): string {
   return value === null || value === undefined || FLOW_FAILURE_STATES.has(value) ? '' : value
@@ -209,7 +211,7 @@ export const FLOW_COPY = {
     accepted: 'Accepted', changes_needed: 'Changes needed', retry: 'Retry',
     exhausted: 'Attempts exhausted', passed: 'Passed', resumed: 'Resumed',
     interrupted: 'Interrupted', interrupted_before_start: 'Interrupted before start',
-    task_completed: 'Task completed',
+    task_completed: 'Task completed', approved: 'Approved',
   } as Record<string, string>,
   packageBriefLabel: 'Package brief',
   suppliedPlan: 'Supplied plan',

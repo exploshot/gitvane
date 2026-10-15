@@ -28,6 +28,7 @@ export interface NodeCanvasNode {
     readonly attempts: string | null
     readonly duration: string | null
     readonly checkpoint: boolean
+    readonly checkpointRevision: number | null
   }
 }
 

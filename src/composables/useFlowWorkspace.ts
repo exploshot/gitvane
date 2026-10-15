@@ -6,7 +6,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type Injectio
 import { archiveFlow, createFlow, duplicateFlow, getFlow, getFlowExecution, getFlowExecutionForRun, importFlowYaml, listFlowExecutions, listFlows, restoreFlow, startFlowExecution, saveFlowDraft, saveFlowVersion, validateFlow } from '@/api/flows';
 import { listRecentBusInbox } from '@/api/agentBus';
 import { layoutFlow } from '@/composables/flowLayout';
-import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX, FLOW_DELIVERY_INTEGRATE, FLOW_MAX_YAML_BYTES, FLOW_VALIDATION_COPY, FLOW_FAILURE_STATES, FLOW_POLLING_STATES } from '@/constants/flows';
+import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DELIVERY_APPROVED_OUTCOME, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX, FLOW_DELIVERY_INTEGRATE, FLOW_GATE_OUTCOMES, FLOW_MAX_YAML_BYTES, FLOW_VALIDATION_COPY, FLOW_FAILURE_STATES, FLOW_POLLING_STATES } from '@/constants/flows';
 import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus';
 import type { AgentRunDetail, AgentRunId, BusConversationEntry, BusConversationReceipt, BusPrincipalId, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings';
 import type { NodeCanvasGraph } from '@/types/nodeCanvas';
@@ -307,8 +307,19 @@ function canResumeExecution(execution: FlowExecution): boolean {
   if (execution.state === 'interrupted') return true
   if (execution.state !== 'unavailable') return false
   const node = execution.definition.nodes.find(item => item.id === execution.currentNodeId)
-  return node?.type === FLOW_DELIVERY_INTEGRATE
-    && execution.events.some(event => event.nodeId === node.id && event.state === 'waiting' && event.outcome === 'passed')
+  if (node?.type !== FLOW_DELIVERY_INTEGRATE) return false
+  let passed = false
+  let approved = false
+  for (const event of execution.events) {
+    if (event.nodeId !== node.id || event.state !== 'waiting') continue
+    if (event.outcome !== null && FLOW_GATE_OUTCOMES.has(event.outcome)) {
+      passed = event.outcome === 'passed'
+      approved = false
+    } else if (event.outcome === FLOW_DELIVERY_APPROVED_OUTCOME && passed) {
+      approved = true
+    }
+  }
+  return passed && approved
 }
 async function refresh(): Promise<void> {
   phase.value = 'loading'
@@ -448,14 +459,14 @@ function startExecution(): void {
     })
 }
 
-function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string): void {
+function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string, revision: number): void {
   const execution = selectedExecution.value
   if (execution === null || execution.currentNodeId !== nodeId || checkpointPending.value) return
   checkpointPending.value = true
   operationError.value = null
   executionPoll = setInterval(() => { void refreshExecutions(execution.flowId) }, FLOW_EXECUTION_POLL_MS)
   void backgroundTasks.track({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
-    () => flowExecutions.decide(action, execution.id, execution.revision)).then(() => {
+    () => flowExecutions.decide(action, execution.id, revision)).then(() => {
       return refreshExecutions(execution.flowId)
     }).catch(error => { operationError.value = errorText(error) }).finally(() => {
       checkpointPending.value = false

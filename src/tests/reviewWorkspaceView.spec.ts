@@ -970,10 +970,37 @@ describe('GcReviewWorkspaceView', () => {
     await useMessagesStore().act(messages[0]!.id)
     await flushPromises()
     expect(sync).toHaveBeenCalledWith(id)
-    expect(load).toHaveBeenCalledWith(id)
+    expect(load).toHaveBeenCalledWith(id, undefined, { suppressFailureMessage: true })
     expect(commands.analyzePullRequest).toHaveBeenCalledTimes(2)
     expect(sync.mock.invocationCallOrder[0]!).toBeLessThan(load.mock.invocationCallOrder[0]!)
     expect(load.mock.invocationCallOrder[0]!).toBeLessThan(commands.analyzePullRequest.mock.invocationCallOrder[1]!)
+    wrapper.unmount()
+  })
+
+  it('keeps a sync recovery failure in Messages when provider reload fails', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    commands.analyzePullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider', message: 'Head changed', refusal: {
+        [REVIEW_CAPTURE_REFUSAL_FIELDS.kind]: REVIEW_CAPTURE_REFUSAL_KIND,
+        [REVIEW_CAPTURE_REFUSAL_FIELDS.reason]: 'changeRequestMismatch',
+      },
+    } })
+    const reviews = useReviewTabsStore()
+    await useReviewAnalysisStore().analyze(reviews.records[id]!.context, HEAD)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const sync = vi.spyOn(reviews, 'sync').mockResolvedValue(true)
+    const load = vi.spyOn(reviews, 'load')
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Reload failed' } })
+    await messages.act(messages.items[0]!.id)
+    expect(sync).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledWith(id, undefined, { suppressFailureMessage: true })
+    expect(commands.analyzePullRequest).toHaveBeenCalledOnce()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.action?.label).toBe(REVIEW_RECOVERY_COPY.syncAndRetry)
+    expect(messages.items[0]?.action?.disabled?.()).toBe(false)
     wrapper.unmount()
   })
 

@@ -320,13 +320,12 @@ async function recover(): Promise<boolean> {
   try {
     if (!await reviews.sync(current.id)) return false
     if (providerTab.value?.id !== current.id) return false
-    await reviews.load(current.id)
+    if (!await reviews.load(current.id, undefined, { suppressFailureMessage: true })) return false
     if (providerTab.value?.id !== current.id) return false
     const headOid = reviews.records[current.id]?.detail?.request.headOid
-    if (headOid !== undefined) {
-      recovering.value = false
-      await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze, true)
-    }
+    if (headOid === undefined) return false
+    recovering.value = false
+    await trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze, true)
     return true
   } finally { recovering.value = false }
 }

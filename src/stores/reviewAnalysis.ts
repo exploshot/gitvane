@@ -598,6 +598,7 @@ let nextFileDiffStoreId = 0
 const prefetchWorkers = new WeakMap<object, Promise<void>>()
 const diffRequests = new WeakMap<object, Map<string, ReviewDiffRequest>>()
 const pageGenerationReloads = new WeakMap<object, string>()
+const failurePublicationGenerations = new WeakMap<object, number>()
 
 function fileDiffStoreId(store: object): number {
   const existing = fileDiffStoreIds.get(store)
@@ -669,7 +670,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         messages.dismissKey(obsoleteKey)
         toasts.remove(obsoleteKey)
       }
-      const toast = toasts.items.find(item => item.key === messageKey)
       if (failure === undefined && failedPages.length === 0) {
         toasts.remove(activeToastKey)
         messages.dismissKey(activeToastKey)
@@ -689,12 +689,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const recovery = recoveryPlan(record).action
       const actionLabel = recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.linkLocalRepository
         : recovery === 'syncAndRetry' ? REVIEW_RECOVERY_COPY.syncAndRetry : REVIEW_ANALYSIS_COPY.retry
-      if (toast?.message === message && toast.details === detail && toast.action?.label === actionLabel) return
       const generation = this.requestGeneration
+      const published = messages.items.find(item => item.key === messageKey && item.identity.kind === 'review-analysis')
+      if (published?.text === message && published.detail === detail && published.action?.label === actionLabel
+        && failurePublicationGenerations.get(toRaw(this)) === generation) return
       let toastId: number | null = null
       let running = false
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
         && this.requestGeneration === generation
+        && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
         && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
         && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
         && recoveryPlan(this.active).action === recovery
@@ -744,6 +747,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           },
         },
       })
+      failurePublicationGenerations.set(toRaw(this), generation)
     },
     async requestFailedPages(ordinals: readonly number[], retry: boolean): Promise<void> {
       let next = 0

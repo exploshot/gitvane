@@ -103,7 +103,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     <GcCanvasHost
       ref="canvasRef"
       class="review-canvas"
-      :aria-busy="busy"
     >
       <GcReviewConstellationSkeleton v-if="busy && layout.nodes.length === 0" />
       <div v-else-if="repositoryUnavailable" class="review-constellation-empty">

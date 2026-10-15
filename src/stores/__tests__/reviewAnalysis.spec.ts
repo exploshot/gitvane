@@ -26,6 +26,7 @@ import {
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
+import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
@@ -1588,6 +1589,27 @@ describe('review analysis store', () => {
     expect(canvas.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
   })
 
+  it('renews the retry action when an identical analysis failure repeats', async () => {
+    mockCommands.analyzePullRequest.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'Read failed' } })
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    const id = messages.items[0]!.id
+    expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+
+    await messages.act(id)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
+    expect(messages.items).toHaveLength(1)
+    store.requestGeneration += 1
+    store.publishToastFailure({ kind: 'failure', review, headOid })
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.action?.disabled?.()).toBe(false)
+
+    await messages.act(messages.items[0]!.id)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(3)
+  })
+
   it('directs a missing clone during repository resolution to linking', async () => {
     mockCommands.analyzePullRequest.mockResolvedValueOnce({
       status: 'error', error: { code: 'not_found', message: 'linked repository is missing' },
@@ -1634,7 +1656,11 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toHaveLength(1)
   })
 
-  const mixedPageFailures = [
+  const mixedPageFailures: ReadonlyArray<{
+    name: string
+    recoveries: readonly ReviewPageRecovery[]
+    action: ReviewAnalysisRecovery
+  }> = [
     { name: 'retry and sync', recoveries: ['retry', 'syncAndRetry'], action: 'syncAndRetry' },
     { name: 'retry and link', recoveries: ['retry', 'linkLocalRepository'], action: 'linkLocalRepository' },
     { name: 'retry, sync and link', recoveries: ['retry', 'syncAndRetry', 'linkLocalRepository'], action: 'linkLocalRepository' },
@@ -1721,11 +1747,16 @@ describe('review analysis store', () => {
       .toEqual(ordinals.map(ordinal => [ordinal, retry]))
   })
 
-  it('offers sync recovery when a page load reports a recoverable capture refusal', async () => {
+  it('keeps a failed sync page published until recovery reloads it successfully', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
     mockCommands.getReviewAnalysisPage.mockRejectedValueOnce(captureRefusal('changeRequestMismatch'))
     const store = useReviewAnalysisStore()
-    const syncAndRetry = vi.fn(async () => {})
+    let loadSucceeds = false
+    const syncAndRetry = vi.fn(async () => {
+      if (!loadSucceeds) return false
+      await store.load(review, headOid, true)
+      return true
+    })
     store.setRecoveryHandlers({ linkLocalRepository: vi.fn(async () => {}), syncAndRetry })
 
     await store.load(review, headOid)
@@ -1740,7 +1771,15 @@ describe('review analysis store', () => {
     expect(messages[0]?.action?.disabled?.()).toBe(false)
     await messages[0]?.action?.run()
     expect(syncAndRetry).toHaveBeenCalledOnce()
+    expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_CAPTURE_COPY.changeRequestMismatch)
+    expect(useMessagesStore().items).toHaveLength(1)
     expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
+    loadSucceeds = true
+    await messages[0]?.action?.run()
+    expect(syncAndRetry).toHaveBeenCalledTimes(2)
+    expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBeUndefined()
+    expect(store.active.pages[REVIEW_FIRST_PAGE_ORDINAL]).toBeDefined()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('keeps the provider summary in the toast and the diagnostic in message detail', async () => {

@@ -794,7 +794,7 @@ describe('GcReviewConstellation', () => {
     } })
     expect(wrapper.find('.review-canvas-stage').exists()).toBe(true)
     expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
-    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBe('true')
+    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBeUndefined()
     expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
     expect(wrapper.find('.review-constellation-busy').exists()).toBe(false)
   })
@@ -817,7 +817,7 @@ describe('GcReviewConstellation', () => {
       analysis: null, density: '1x', analyzing: false,
     } })
     expect(wrapper.find('[data-ui="review-constellation.progress"]').exists()).toBe(false)
-    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBe('false')
+    expect(wrapper.get('.review-canvas').attributes('aria-busy')).toBeUndefined()
   })
 
   it('keeps analysis progress in Background jobs', () => {

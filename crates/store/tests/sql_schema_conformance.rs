@@ -23,6 +23,9 @@ const COLUMN_INFO_QUERY: &str = "select name as column_name, \"type\" as declare
      \"notnull\" as not_null, pk as key_position from pragma_table_info(?) order by cid";
 const FOREIGN_KEY_QUERY: &str = "select \"id\" as key_id, \"table\" as parent_table, \
      \"from\" as child_column from pragma_foreign_key_list(?)";
+const TABLE_LIST_QUERY: &str = "select wr as without_rowid from pragma_table_list(?)";
+const IMPLICIT_ROWID_TABLES: [&str; 1] = ["conflict_agent_drafts"];
+const ROWID_COLUMN: &str = "rowid";
 
 const INTEGER_STORAGE: &str = "INTEGER";
 const TEXT_STORAGE: &str = "TEXT";
@@ -139,6 +142,12 @@ struct IntrospectedForeignKey {
     parent_table: String,
     #[diesel(sql_type = Text)]
     child_column: String,
+}
+
+#[derive(QueryableByName)]
+struct IntrospectedTable {
+    #[diesel(sql_type = Integer)]
+    without_rowid: i32,
 }
 
 fn strict_storage_class(declared: &str) -> String {
@@ -382,6 +391,8 @@ fn the_hand_maintained_schema_matches_every_migrated_column() {
 
     let catalogued = migrated_table_names(&mut connection);
     let declared = declared_tables();
+    let implicit_rowid_tables: BTreeSet<&str> = IMPLICIT_ROWID_TABLES.into_iter().collect();
+    assert_eq!(implicit_rowid_tables.len(), IMPLICIT_ROWID_TABLES.len());
     let declared_names: Vec<String> = declared.keys().cloned().collect();
     assert_eq!(
         declared_names, catalogued,
@@ -390,6 +401,7 @@ fn the_hand_maintained_schema_matches_every_migrated_column() {
 
     let mut introspected_total = 0usize;
     let mut keyed_tables = 0usize;
+    let mut verified_implicit_rowid_tables = BTreeSet::new();
     for table in &catalogued {
         let migrated = introspected_columns(&mut connection, table);
         assert!(!migrated.is_empty(), "migrated table {table} reports no column");
@@ -399,15 +411,48 @@ fn the_hand_maintained_schema_matches_every_migrated_column() {
         }
 
         let hand_maintained = declared.get(table).expect("declared table");
+        if implicit_rowid_tables.contains(table.as_str()) {
+            let rowid_columns: Vec<&ColumnShape> =
+                hand_maintained.iter().filter(|column| column.name == ROWID_COLUMN).collect();
+            assert_eq!(
+                rowid_columns,
+                vec![&ColumnShape {
+                    name: ROWID_COLUMN.to_owned(),
+                    storage: INTEGER_STORAGE.to_owned(),
+                    nullable: false,
+                    key_position: None,
+                }],
+                "{SCHEMA_PATH} must type the implicit rowid of {table} exactly"
+            );
+            assert!(
+                migrated.iter().all(|column| column.name != ROWID_COLUMN),
+                "migrated {table} declares rowid explicitly"
+            );
+            let table_info: Vec<IntrospectedTable> = sql_query(TABLE_LIST_QUERY)
+                .bind::<Text, _>(table)
+                .load(&mut connection)
+                .expect("table_list introspection");
+            assert_eq!(table_info.len(), 1, "migrated {table} has no unique table_list entry");
+            assert_eq!(table_info[0].without_rowid, 0, "migrated {table} is WITHOUT ROWID");
+            assert!(verified_implicit_rowid_tables.insert(table.as_str()));
+        }
+        let hand_maintained: Vec<&ColumnShape> = hand_maintained
+            .iter()
+            .filter(|column| {
+                !implicit_rowid_tables.contains(table.as_str()) || column.name != ROWID_COLUMN
+            })
+            .collect();
+        let migrated_columns: Vec<&ColumnShape> = migrated.iter().collect();
         assert_eq!(
-            hand_maintained, &migrated,
+            hand_maintained, migrated_columns,
             "{SCHEMA_PATH} disagrees with the migrated {table} on column set, order, \
              nullability, primary key or storage class"
         );
     }
 
     let declared_total: usize = declared.values().map(Vec::len).sum();
-    assert_eq!(declared_total, introspected_total);
+    assert_eq!(verified_implicit_rowid_tables, implicit_rowid_tables);
+    assert_eq!(declared_total, introspected_total + implicit_rowid_tables.len());
     assert!(
         introspected_total > catalogued.len(),
         "{introspected_total} columns across {} tables is too few to be a real schema",

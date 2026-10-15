@@ -39,7 +39,7 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
         git.write_text(
             '#!/bin/sh\n'
             'if [ "$1" = status ]; then exit 0; fi\n'
-            'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then echo "$PWD/gate.lock"; exit 0; fi\n'
+            'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then echo "$PWD/$3"; exit 0; fi\n'
             f'if [ "$1" = rev-parse ] && [ "$2" = HEAD ]; then echo {REVISION}; exit 0; fi\n'
             'exit 1\n'
         )
@@ -57,7 +57,7 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
         exporter.write_text(
             f'#!{sys.executable}\n'
             'import json, os, pathlib, sys\n'
-            'assert pathlib.Path(os.environ["LOCK"]).is_dir(), "build dispatched without gate ownership"\n'
+            'assert pathlib.Path(os.environ["LOCK"]).is_file(), "build dispatched without gate ownership"\n'
             'pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps(sys.argv[1:]))\n'
             'path = pathlib.Path(next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--path=")))\n'
             'path.mkdir()\n'
@@ -86,7 +86,8 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertFalse(lock.exists(), result.stderr)
+        self.assertTrue(lock.is_file(), result.stderr)
+        self.assertTrue((root / 'gate.evidence.lock').is_file(), result.stderr)
         return result, json.loads(capture.read_text()) if capture.exists() else None, destination
 
     def test_exports_variant_and_commit_provenance_after_a_successful_dispatch(self):

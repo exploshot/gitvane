@@ -16,6 +16,8 @@ import threading
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
+CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
+                     'verify', '--source=.', '--run-id=']
 SPEC = importlib.util.spec_from_file_location('gate', SOURCE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
@@ -27,6 +29,12 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
+    def assert_group_stopped(self, pid):
+        deadline = time.monotonic() + 2
+        while gate.group_alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(gate.group_alive(pid))
+
     def term_resistant_git(self, root):
         pid = root / 'git.pid'
         child = root / 'git'
@@ -125,9 +133,9 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         invocations = [line for line in make.splitlines() if 'gate.py precommand' in line]
-        self.assertEqual(len(invocations), 11)
+        self.assertEqual(len(invocations), 12)
         for invocation in invocations:
-            self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"', invocation)
+            self.assertIn('--silence-seconds "$${GATE_SILENCE_SECONDS}"', invocation)
 
     def test_standalone_macos_sdk_probe_stops_hanging_xcrun(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
@@ -135,7 +143,7 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertEqual(len(sdk_lines), 7)
         for line in sdk_lines:
             self.assertIn('gate.py precommand --label macos-sdk', line)
-            self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"', line)
+            self.assertIn('--silence-seconds "$${GATE_SILENCE_SECONDS}"', line)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             xcrun = root / 'xcrun'
@@ -208,7 +216,7 @@ class GateSupervisorTests(unittest.TestCase):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         targets = {}
         for name in ('verify-fast', 'verify'):
-            marker = f'\n{name}: gate-lock-acquire\n'
+            marker = f'\n{name}:\n'
             self.assertIn(marker, make)
             targets[name] = make.split(marker, 1)[1].split('\n\n', 1)[0]
         self.assertEqual(len(targets), 2)
@@ -217,25 +225,26 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertIn(f'gate.py {action}', recipe)
             self.assertIn('--managed', recipe)
             self.assertIn('$(GATE_DAGGER_RUN) verify', recipe)
-        self.assertIn('--stamp .gate.sha', targets['verify'])
+        self.assertIn('--stamp "$(GATE_SHA)"', targets['verify'])
+        self.assertIn('locked-shell --lock "$(GATE_LOCK)"', make)
         self.assertNotIn('git rev-parse HEAD > .gate.sha', targets['verify'])
 
     def test_verify_fast_preserves_green_evidence_and_streams_output(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
-        fast = make.split('\nverify-fast: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
+        fast = make.split('\nverify-fast:\n', 1)[1].split('\n\n', 1)[0]
         self.assertNotIn('rm -f .gate.log .gate.sha', fast)
         self.assertIn('gate.py run --managed', fast)
         self.assertIn('GATE_SILENCE_DEFAULT_SECONDS := 1500', make)
         self.assertIn('GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)', make)
         self.assertIn('DAGGER_CALL := dagger call --progress plain', make)
-        self.assertIn('DAGGER_RUN := python3 tools/ci/gate.py lane --managed', make)
+        self.assertIn('DAGGER_RUN := python3 $(GATE_SCRIPT) lane --managed', make)
         self.assertIn('rm -f "$(GATE_RAW_LOG).fast.verdict"', fast)
 
     def test_stalled_full_gate_keeps_raw_log(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             def stalled(_args):
                 args.raw.write_text('partial output\n')
                 gate.verdict(args.log, gate.STALLED, 'fixture timeout')
@@ -275,7 +284,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             args.stamp.write_text('stale-revision\n')
             head = ['first-revision']
             queries = []
@@ -304,7 +313,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             head = ['first-revision']
             exports = []
 
@@ -384,7 +393,8 @@ class GateSupervisorTests(unittest.TestCase):
                 with mock.patch.object(gate, 'export_revision', side_effect=export):
                     with mock.patch.dict(os.environ, {'LIVE_REPO': str(live),
                                                       'FINISHED': str(finished)}):
-                        self.assertEqual(gate.verify(args), 0)
+                        with mock.patch.object(gate, 'canonical_verify_command'):
+                            self.assertEqual(gate.verify(args), 0)
             self.assertEqual(finished.read_text(), 'revision A')
             self.assertEqual(args.stamp.read_text(), 'revision A\n')
 
@@ -445,13 +455,13 @@ class GateSupervisorTests(unittest.TestCase):
             root = Path(temporary)
             pid = self.term_resistant_git(root)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', silence_seconds=0.3,
-                             command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', silence_seconds=1.0,
+                             command=CANONICAL_COMMAND.copy())
             with mock.patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH']}):
                 with mock.patch.object(gate, 'STOP_SECONDS', 0.5):
                     self.assertEqual(gate.verify(args), 1)
             self.assertTrue(pid.exists())
-            self.assertFalse(gate.group_alive(int(pid.read_text())))
+            self.assert_group_stopped(int(pid.read_text()))
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.stamp.exists())
 
@@ -461,7 +471,7 @@ class GateSupervisorTests(unittest.TestCase):
             pid = self.term_resistant_git(root)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              stamp=root / 'gate.sha', silence_seconds=1.0,
-                             command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             command=CANONICAL_COMMAND.copy())
             def git(*arguments):
                 return '' if arguments[0] == 'status' else 'captured-revision'
             with mock.patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH']}):
@@ -469,7 +479,7 @@ class GateSupervisorTests(unittest.TestCase):
                     with mock.patch.object(gate, 'git', side_effect=git):
                         self.assertEqual(gate.verify(args), 1)
             self.assertTrue(pid.exists())
-            self.assertFalse(gate.group_alive(int(pid.read_text())))
+            self.assert_group_stopped(int(pid.read_text()))
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.stamp.exists())
 
@@ -478,7 +488,7 @@ class GateSupervisorTests(unittest.TestCase):
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              stamp=root / 'gate.sha', silence_seconds=0.15,
-                             command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             command=CANONICAL_COMMAND.copy())
 
             def git(*arguments):
                 return '' if arguments[0] == 'status' else 'captured-revision'
@@ -607,7 +617,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             args.stamp.write_text('stale-revision\n')
 
             def git(*arguments):
@@ -631,7 +641,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             previous = b'ERROR: previous_test (fixture.GateTests.previous_test)\n'
             args.raw.write_bytes(previous)
             args.stamp.write_text('stale-revision\n')
@@ -656,7 +666,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             args.raw.write_text('ERROR: previous_test (fixture.GateTests.previous_test)\n')
 
             def git(*arguments):
@@ -683,7 +693,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             failure = b'ERROR: binary_test (fixture.GateTests.binary_test)\xff\n'
 
             def git(*arguments):
@@ -721,7 +731,7 @@ class GateSupervisorTests(unittest.TestCase):
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              stamp=root / 'gate.sha',
-                             command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             command=CANONICAL_COMMAND.copy())
             failure = 'ERROR: test_fixture (fixture.GateTests.test_fixture)\n'
 
             def git(*arguments):
@@ -761,7 +771,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             statuses = iter(('', ' M changed-file'))
             def git(*arguments):
                 if arguments[0] == 'status':
@@ -782,7 +792,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             args.stamp.write_text('stale-revision\n')
             def git(*arguments):
                 return ' M changed-file' if arguments[0] == 'status' else 'captured-revision'
@@ -797,7 +807,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=CANONICAL_COMMAND.copy())
             def git(*arguments):
                 if arguments[0] == 'status':
                     return ''
@@ -814,18 +824,15 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertTrue(args.log.read_text().startswith('GATE GREEN\n'))
             self.assertFalse(args.raw.exists())
 
-    def test_cleanup_targets_use_releasable_token(self):
+    def test_cleanup_targets_use_advisory_lock(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
+        guarded = make.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
+        self.assertEqual(len(guarded), 66)
         targets = ('build-daemon', 'remote-live-testbin',
                    'tauri-macos-experimental-build', 'tauri-bundle')
-        self.assertEqual(len(targets), 4)
-        self.assertIn('export GATE_LOCK_TOKEN', make)
-        self.assertIn('gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"', make)
-        for target in targets:
-            recipe = make.split(f'\n{target}: gate-lock-acquire\n', 1)[1].split('\n\n', 1)[0]
-            if '$(TAURI_MACOS_SCRIPT)' in recipe:
-                recipe = make.split('define TAURI_MACOS_SCRIPT\n', 1)[1].split('\nendef', 1)[0]
-            self.assertIn('gate.py release --lock "$(GATE_LOCK)"', recipe)
+        self.assertTrue(set(targets) <= set(guarded))
+        self.assertIn('locked-shell --lock "$(GATE_LOCK)"', make)
+        self.assertIn('--evidence-lock "$(GATE_EVIDENCE_LOCK)"', make)
 
     def test_remote_live_export_releases_lock_on_success(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -834,28 +841,37 @@ class GateSupervisorTests(unittest.TestCase):
             gate_copy = root / 'tools/ci/gate.py'
             gate_copy.parent.mkdir(parents=True)
             shutil.copyfile(SOURCE, gate_copy)
+            shutil.copyfile(SOURCE.with_name('read_dagger_var.py'),
+                            gate_copy.with_name('read_dagger_var.py'))
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
             binary = root / 'bin'
             binary.mkdir()
             nix = binary / 'nix'
             nix.write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
             nix.chmod(0o700)
-            exporter = root / 'exporter'
+            exporter = binary / 'dagger'
             exporter.write_text(
                 f'#!{sys.executable}\n'
                 'import pathlib,sys\n'
                 'path=next(arg.split("=",1)[1] for arg in sys.argv if arg.startswith("--path="))\n'
                 'pathlib.Path(path).write_text("fixture")\n')
             exporter.chmod(0o700)
-            lock = root / 'gate.lock'
             result = subprocess.run(
-                ['make', 'remote-live-testbin', f'DAGGER_CALL={exporter}',
-                 'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
-                 'GATE_RAW_LOG=unused'],
+                ['make', 'remote-live-testbin', 'DAGGER_ENGINE=tcp://fixture.invalid:1234'],
                 cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertFalse(lock.exists())
             self.assertEqual((root / 'dist/live-remote/live_remote').read_text(), 'fixture')
+            locks = [path for path in (root / '.git').glob('gate.*.lock')
+                     if path.name != 'gate.evidence.lock']
+            self.assertEqual(len(locks), 1)
+            evidence = root / '.git/gate.evidence.lock'
+            self.assertTrue(evidence.is_file())
+            probe = subprocess.run([sys.executable, str(gate_copy), 'locked-shell',
+                                    '--lock', str(locks[0]), '--evidence-lock', str(evidence),
+                                    '--wait', '0', '--goal', 'probe', '--', '-c', 'true'],
+                                   cwd=root, capture_output=True, text=True)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
 
     def test_stream_copies_child_output_to_raw_and_terminal(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1101,7 +1117,7 @@ class GateSupervisorTests(unittest.TestCase):
                     self.assertEqual(gate.run(args), 128 + signal.SIGTERM)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
 
-    def test_silent_process_is_stopped_and_marked_red(self):
+    def test_silent_process_is_stopped_and_marked_stalled_with_signal(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
@@ -1111,7 +1127,7 @@ class GateSupervisorTests(unittest.TestCase):
                 with mock.patch('sys.stderr') as stderr:
                     self.assertEqual(gate.run(args), 1)
             stderr.write.assert_called()
-            self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.STALLED)
 
     def test_growing_log_survives_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1124,3 +1140,91 @@ class GateSupervisorTests(unittest.TestCase):
                 self.assertEqual(gate.run(args), 0)
                 self.assertGreater(time.monotonic() - started, args.silence_seconds)
             self.assertFalse(args.log.exists())
+
+    def test_noncanonical_supervised_command_cannot_stamp(self):
+        cases = (
+            ['true', '-m', 'ci', 'verify', '--source=.'],
+            [*CANONICAL_COMMAND[:8], '--tests=false', *CANONICAL_COMMAND[8:]],
+        )
+        self.assertEqual(len(cases), 2)
+        for command in cases:
+            with self.subTest(command=command):
+                with tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                                     stamp=root / 'gate.sha', command=command)
+                    args.stamp.write_text('stale-revision\n')
+                    with mock.patch.object(gate, 'git') as git:
+                        with mock.patch.object(gate, 'run') as runner:
+                            self.assertEqual(gate.verify(args), 1)
+                    git.assert_not_called()
+                    runner.assert_not_called()
+                    self.assertFalse(args.stamp.exists())
+                    self.assertTrue(args.log.read_text().startswith(gate.RED + '\n'))
+
+    def test_remote_live_export_releases_advisory_lock_on_success(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(SOURCE.parents[2] / 'Makefile', root / 'Makefile')
+            gate_copy = root / 'tools/ci/gate.py'
+            gate_copy.parent.mkdir(parents=True)
+            shutil.copyfile(SOURCE, gate_copy)
+            shutil.copyfile(SOURCE.with_name('read_dagger_var.py'),
+                            gate_copy.with_name('read_dagger_var.py'))
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            binary = root / 'bin'
+            binary.mkdir()
+            nix = binary / 'nix'
+            nix.write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
+            nix.chmod(0o700)
+            exporter = binary / 'dagger'
+            exporter.write_text(
+                f'#!{sys.executable}\n'
+                'import pathlib,sys\n'
+                'path=next(arg.split("=",1)[1] for arg in sys.argv if arg.startswith("--path="))\n'
+                'pathlib.Path(path).write_text("fixture")\n')
+            exporter.chmod(0o700)
+            lock = root / 'gate.lock'
+            evidence = root / 'evidence.lock'
+            result = subprocess.run(
+                ['make', 'remote-live-testbin',
+                 'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
+                 f'GATE_EVIDENCE_LOCK={evidence}',
+                 'GATE_RAW_LOG=unused'],
+                cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            derived = subprocess.run([sys.executable, str(gate_copy), 'lock-path',
+                                      '--engine', 'tcp://fixture.invalid:1234',
+                                      '--docker-host', ''], cwd=root, capture_output=True,
+                                     text=True, check=True)
+            derived_lock = Path(derived.stdout.strip())
+            derived_evidence = subprocess.run(
+                ['git', 'rev-parse', '--git-path', 'gate.evidence.lock'], cwd=root,
+                capture_output=True, text=True, check=True)
+            derived_evidence_lock = (root / derived_evidence.stdout.strip()).resolve()
+            selected = [path.resolve() for path in root.glob('*.lock')]
+            selected += [path.resolve() for path in (root / '.git').glob('*.lock')]
+            self.assertEqual(len(selected), 2)
+            self.assertEqual(set(selected), {derived_lock, derived_evidence_lock})
+            self.assertFalse(lock.exists())
+            self.assertFalse(evidence.exists())
+            probe = subprocess.run([sys.executable, str(gate_copy), 'locked-shell',
+                                    '--lock', str(derived_lock),
+                                    '--evidence-lock', str(derived_evidence_lock),
+                                    '--wait', '0', '--goal', 'probe', '--', '-c', 'true'],
+                                   cwd=root, capture_output=True, text=True)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            self.assertEqual((root / 'dist/live-remote/live_remote').read_text(), 'fixture')
+
+    def test_silent_process_is_stopped_and_marked_stalled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.1, stream=False,
+                             command=[sys.executable, '-c', 'import time; time.sleep(30)'])
+            with mock.patch.object(gate, 'POLL_SECONDS', 0.02):
+                with mock.patch('sys.stderr') as stderr:
+                    self.assertEqual(gate.run(args), 1)
+            stderr.write.assert_called()
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.STALLED)

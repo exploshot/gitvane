@@ -1,6 +1,8 @@
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,7 +35,7 @@ class MakefileDaggerContractTests(unittest.TestCase):
         targets = ('remote-live-testbin', 'microvm-measurement-testbin', 'build-e2e-fixtures')
         recipes = {}
         for target in targets:
-            marker = f'\n{target}: gate-lock-acquire\n'
+            marker = f'\n{target}:\n'
             self.assertIn(marker, self.makefile)
             recipes[target] = self.makefile.split(marker, 1)[1].split('\n\n', 1)[0]
         self.assertGreater(len(recipes), 0)
@@ -48,7 +50,7 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertIn('dag.container({ platform })', self.module)
 
     def test_macos_microvm_export_uses_sdk_and_macho_test_target(self):
-        marker = '\nmicrovm-measurement-macos-testbin: gate-lock-acquire\n'
+        marker = '\nmicrovm-measurement-macos-testbin:\n'
         self.assertIn(marker, self.makefile)
         recipe = self.makefile.split(marker, 1)[1].split('\n\n', 1)[0]
         self.assertIn('microvm-measurement-macos-test-bin --source=. --macos-sdk="$$sdk"', recipe)
@@ -74,8 +76,8 @@ class MakefileDaggerContractTests(unittest.TestCase):
                 self.assertEqual(result.stdout.count('generate-types --source=.'), 1)
                 self.assertEqual(result.stdout.count('export --path=src/types/generated'), 1)
                 self.assertEqual(result.stdout.count(f' {builder} --source=.'), 1)
-                self.assertEqual(result.stdout.count('gate.py owner'), 1)
-                self.assertGreaterEqual(result.stdout.count('gate.py release'), 1)
+                self.assertEqual(result.stdout.count('gate.py locked-shell'), 1)
+                self.assertEqual(result.stdout.count('--evidence-lock "'), 1)
                 self.assertIn('--qa-mcp="false"', result.stdout)
                 if builder == 'tauri-build':
                     self.assertIn(f'--target="{target}"', result.stdout)
@@ -96,10 +98,10 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertIn(' tauri-macos-experimental-build --source=.', macos_override.stdout)
         self.assertIn('--qa-mcp="true"', macos_override.stdout)
 
-        unsupported = self.dry_build('CLI_HOST_OS=FreeBSD', 'CLI_HOST_ARCH=riscv64')
-        self.assertEqual(unsupported.returncode, 0, unsupported.stderr)
-        self.assertIn('test -n ""', unsupported.stdout)
-        self.assertIn('build: unsupported host FreeBSD/riscv64', unsupported.stdout)
+        unsupported = self.dry_make('build', 'CLI_HOST_OS=FreeBSD',
+                                    'CLI_HOST_ARCH=riscv64', dry=False)
+        self.assertNotEqual(unsupported.returncode, 0)
+        self.assertIn('build: unsupported host FreeBSD/riscv64', unsupported.stderr)
 
         unsupported_targets = (
             'riscv64-unknown-linux-gnu',
@@ -109,11 +111,10 @@ class MakefileDaggerContractTests(unittest.TestCase):
         self.assertEqual(len(unsupported_targets), 3)
         for target in unsupported_targets:
             with self.subTest(target=target):
-                unsupported_target = self.dry_build(f'TAURI_TARGET={target}')
-                self.assertEqual(unsupported_target.returncode, 0,
-                                 unsupported_target.stderr)
-                self.assertIn('test -n ""', unsupported_target.stdout)
-                self.assertIn(f"TAURI_TARGET '{target}'", unsupported_target.stdout)
+                unsupported_target = self.dry_make('build', f'TAURI_TARGET={target}', dry=False)
+                self.assertNotEqual(unsupported_target.returncode, 0)
+                self.assertIn(f"TAURI_TARGET '{target}'", unsupported_target.stderr)
+                self.assertNotIn('generate-types --source=.', unsupported_target.stdout)
 
     def test_tauri_build_retains_linux_default_on_darwin(self):
         result = self.dry_make('tauri-build', 'CLI_HOST_OS=Darwin', 'CLI_HOST_ARCH=arm64')
@@ -139,12 +140,22 @@ class MakefileDaggerContractTests(unittest.TestCase):
     def dry_build(self, *variables):
         return self.dry_make('build', *variables)
 
-    def dry_make(self, goal, *variables):
+    def dry_make(self, goal, *variables, dry=True):
         environment = os.environ.copy()
         environment.pop('TAURI_TARGET', None)
         environment.pop('TAURI_QA_MCP', None)
-        return subprocess.run(
-            ('make', '-n', goal, 'GATE_LOCK=/private/tmp/ngg-build-test.lock',
-             'GATE_RAW_LOG=/private/tmp/ngg-build-test.log', 'DAGGER_CALL=echo', *variables),
-            cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
-        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+            (root / 'tools/ci').mkdir(parents=True)
+            for name in ('gate.py', 'read_dagger_var.py'):
+                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            command = ('make', '-n', goal) if dry else ('make', goal)
+            return subprocess.run(
+                (*command, f'GATE_LOCK={temporary}/engine.lock',
+                 f'GATE_EVIDENCE_LOCK={temporary}/evidence.lock',
+                 f'GATE_RAW_LOG={temporary}/gate.log', 'DAGGER_CALL=echo',
+                 'DAGGER_ENGINE=tcp://fixture.invalid:1234', *variables),
+                cwd=root, env=environment, capture_output=True, text=True, check=False,
+            )

@@ -24,7 +24,7 @@ def recipes(source):
     current = None
     in_definition = False
     for line in source.splitlines():
-        if line.startswith('define '):
+        if line.startswith(('define ', 'override define ')):
             in_definition = True
             current = None
         elif line == 'endef':
@@ -54,6 +54,9 @@ class GateSilenceLaneTests(unittest.TestCase):
                    for line in lines)
         }
         self.assertGreaterEqual(len(dagger_targets), MIN_DAGGER_TARGETS)
+        guarded = set(source.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split())
+        self.assertEqual(len(guarded), 66)
+        self.assertTrue(set(dagger_targets) <= guarded)
         protected = {}
         for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN'):
             assignments = re.findall(
@@ -62,17 +65,18 @@ class GateSilenceLaneTests(unittest.TestCase):
             modifier, value = assignments[0]
             protected[name] = value if modifier else OVERRIDE_VALUE
         for name in ('DAGGER_ENGINE', 'DAGGER_DOCKER_HOST'):
-            self.assertRegex(source, rf'(?m)^{name} \?=')
-            self.assertNotRegex(source, rf'(?m)^override {name} := ')
+            self.assertRegex(source, rf'(?m)^{name} :=')
+        self.assertIn('ifeq ($(origin DAGGER_ENGINE),command line)', source)
+        self.assertIn('override DAGGER_ENGINE := docker-image://', source)
         self.assertLess(source.index('GATE_SILENCE_SECONDS ?='),
                         source.index('override DAGGER_RUN :='))
         for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL'):
-            self.assertIn('gate.py lane --managed', protected[name])
-            self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"', protected[name])
+            self.assertIn('$(GATE_SCRIPT) lane --managed', protected[name])
+            self.assertIn('--silence-seconds "$${GATE_SILENCE_SECONDS}"', protected[name])
             self.assertIn('$(DAGGER_CALL)', protected[name])
         self.assertIn('DAGGER_CALL := dagger call --progress plain', source)
-        self.assertEqual(protected['GATE_DAGGER_RUN'], 'dagger call --progress plain -m ci')
-        definition = source.split('define export-lockfile\n', 1)[1].split('\nendef', 1)[0]
+        self.assertEqual(protected['GATE_DAGGER_RUN'], '$(DAGGER_CALL) -m ci')
+        definition = source.split('override define export-lockfile\n', 1)[1].split('\nendef', 1)[0]
         self.assertIn('$(DAGGER_RUN)', definition)
         for target, recipe in dagger_targets.items():
             with self.subTest(target=target):
@@ -84,6 +88,8 @@ class GateSilenceLaneTests(unittest.TestCase):
                     effective = line
                     for name, value in protected.items():
                         effective = effective.replace(f'$({name})', value)
+                    effective = effective.replace('$(GATE_SCRIPT)', 'tools/ci/gate.py')
+                    effective = effective.replace('$(DAGGER_CALL)', 'dagger call --progress plain')
                     self.assertNotIn(OVERRIDE_VALUE, effective)
                     for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL'):
                         if f'$({name})' in line:
@@ -162,7 +168,7 @@ class GateSilenceLaneTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertGreaterEqual(result.stdout.count('wrapper keepalive'), 3)
-            self.assertIn('gate-silence: GATE RED', result.stderr)
+            self.assertIn('gate-silence: GATE STALLED', result.stderr)
             self.assertTrue(killed.exists(), result.stderr)
 
     def test_invalid_silence_bounds_fail_before_spawning(self):
@@ -216,21 +222,18 @@ class GateSilenceLaneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             shutil.copyfile(MAKEFILE, root / 'Makefile')
-            binary = root / 'bin'
-            binary.mkdir()
-            marker = root / 'parse-helper-ran'
-            for name in ('python3', 'git', 'uname'):
-                stub = binary / name
-                stub.write_text(f'#!/bin/sh\ntouch "{marker}"\nexit 99\n')
-                stub.chmod(0o700)
-            environment = os.environ.copy()
-            environment['PATH'] = str(binary) + os.pathsep + environment['PATH']
+            (root / 'tools/ci').mkdir(parents=True)
+            for name in ('gate.py', 'read_dagger_var.py'):
+                shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
             result = subprocess.run(
-                ['make', '-n', 'fmt'], cwd=root, env=environment,
+                ['make', '-n', 'print-cli-target',
+                 'DAGGER_ENGINE=tcp://fixture.invalid:1234'], cwd=root,
+                env=os.environ.copy(),
                 capture_output=True, text=True, timeout=5, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('gate.py lane --managed', result.stdout)
-            self.assertFalse(marker.exists())
+            self.assertIn('printf', result.stdout)
+            self.assertFalse((root / '.git').exists())
+            self.assertFalse((root / 'flake.nix').exists())
 
 
 if __name__ == '__main__':

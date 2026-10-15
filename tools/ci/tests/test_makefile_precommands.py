@@ -11,13 +11,13 @@ ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z_0-9]*=')
 MAKE_ASSIGNMENT = re.compile(
     r'^(?:(?:override|export) )?([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|\?=|\+=|=)\s*(.*)$')
 KNOWN_SITES = (
-    (64, 'build-cli', 'xcrun'),
-    (110, 'capture-ipc-bindings-contract', 'git'),
-    (466, 'build-daemon', 'xcrun'),
-    (527, 'microvm-measurement-macos-testbin', 'xcrun'),
-    (617, 'TAURI_MACOS_SCRIPT', 'xcrun'),
-    (619, 'TAURI_MACOS_SCRIPT', 'git'),
-    (661, 'tauri-bundle', 'xcrun'),
+    (138, 'build-cli', 'xcrun'),
+    (184, 'capture-ipc-bindings-contract', 'git'),
+    (506, 'build-daemon', 'xcrun'),
+    (567, 'microvm-measurement-macos-testbin', 'xcrun'),
+    (662, 'TAURI_MACOS_SCRIPT', 'xcrun'),
+    (664, 'TAURI_MACOS_SCRIPT', 'git'),
+    (714, 'tauri-bundle', 'xcrun'),
 )
 BUILTINS = {
     ':', '.', '[', 'break', 'cd', 'command', 'continue', 'echo', 'eval',
@@ -361,7 +361,9 @@ def scan_rendered(rendered, target, line, invocations, variables, inherited,
             continue
         if word == 'python3' and tokens[position + 1:position + 3] in (
                 ['tools/ci/gate.py', 'lane'], ['tools/ci/gate.py', 'run'],
-                ['tools/ci/gate.py', 'verify']):
+                ['tools/ci/gate.py', 'verify'],
+                ['tools/ci/gate.py', 'locked-shell'],
+                ['$(GATE_SCRIPT)', 'locked-shell']):
             start = False
             position += 1
             continue
@@ -412,9 +414,14 @@ class MakefilePrecommandTests(unittest.TestCase):
                             re.MULTILINE)
         self.assertIsNotNone(wrapper)
         self.assertIn('gate.py precommand', wrapper.group(1))
-        self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"',
+        self.assertIn('--silence-seconds "$${GATE_SILENCE_SECONDS}"',
                       wrapper.group(1))
-        self.assertNotIn('$(MAKE) --no-print-directory', source)
+        dispatches = [line for line in source.splitlines()
+                      if '$(MAKE) --no-print-directory' in line]
+        self.assertEqual(len(dispatches), 1)
+        self.assertIn('locked-shell --lock "$(GATE_LOCK)"', dispatches[0])
+        self.assertIn('--evidence-lock "$(GATE_EVIDENCE_LOCK)"', dispatches[0])
+        self.assertIn('$(MAKECMDGOALS)', dispatches[0])
         for macro in RECIPE_MACROS:
             self.assertIn(f'override define {macro}\n', source)
         self.assertIn('$(TAURI_MACOS_SCRIPT)', source)

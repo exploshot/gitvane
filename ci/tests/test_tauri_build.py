@@ -29,19 +29,22 @@ class TauriBuildMakeTests(unittest.TestCase):
         exporter = root / 'dagger-fixture'
         exporter.write_text(f'#!{sys.executable}\n' +
                             'import json, os, pathlib, sys\n' +
-                            'assert pathlib.Path(os.environ["LOCK"]).is_dir(), "build dispatched without gate ownership"\n' +
+                            'assert pathlib.Path(os.environ["LOCK"]).is_file(), "build dispatched without gate ownership"\n' +
                             'pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps(sys.argv[1:]))\n' +
                             'sys.exit(int(os.environ["RESULT"]))\n')
         exporter.chmod(0o700)
         lock = root / 'gate.lock'
+        evidence = root / 'gate.evidence.lock'
         result = subprocess.run(['make', 'tauri-build', f'DAGGER_CALL={exporter}',
                                  'DAGGER_ENGINE=tcp://fixture.invalid:1234',
-                                 f'GATE_LOCK={lock}', f'TAURI_TARGET={target}', f'TAURI_QA_MCP={qa}'],
+                                 f'GATE_LOCK={lock}', f'GATE_EVIDENCE_LOCK={evidence}',
+                                 f'TAURI_TARGET={target}', f'TAURI_QA_MCP={qa}'],
                                 cwd=root, env={**os.environ, 'CAPTURE': str(capture), 'RESULT': str(status),
                                                'LOCK': str(lock),
                                                'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                                 capture_output=True, text=True)
-        self.assertFalse(lock.exists(), result.stderr)
+        self.assertTrue(lock.is_file(), result.stderr)
+        self.assertTrue(evidence.is_file(), result.stderr)
         return result, json.loads(capture.read_text()) if capture.exists() else None
 
     def test_release_and_explicit_qa_export_separately_and_propagate_failure(self):

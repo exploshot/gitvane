@@ -241,11 +241,11 @@ class AutoFastTests(unittest.TestCase):
     def fake_calls(self, state):
         return [json.loads(line) for line in (state / 'calls.jsonl').read_text().splitlines()]
 
-    def fast_recipe(self, release):
+    def fast_recipe(self):
         makefile = (FULL_SOURCE.parents[2] / 'Makefile').read_text()
         self.assertIn('test-e2e-auto-fast: export E2E_APP_BINARY', makefile)
         lines = makefile.splitlines(keepends=True)
-        start = lines.index('test-e2e-auto-fast: gate-lock-acquire\n') + 1
+        start = lines.index('test-e2e-auto-fast:\n') + 1
         recipe_lines = []
         for line in lines[start:]:
             if not line.startswith('\t'):
@@ -254,7 +254,7 @@ class AutoFastTests(unittest.TestCase):
         self.assertGreater(len(recipe_lines), 0)
         recipe = ''.join(recipe_lines).lstrip('@')
         self.assertNotIn('$(E2E_APP_BINARY)', recipe)
-        return recipe.replace('$(MAKE) --no-print-directory gate-lock-release', shlex.quote(str(release))).replace('$$', '$')
+        return recipe.replace('$$', '$')
 
     def fake_fast_recipe(self, directory):
         root = Path(directory)
@@ -300,13 +300,7 @@ else:
         time.sleep(0.1)
 ''')
         binary.chmod(0o700)
-        release = root / 'bin' / 'release'
-        release.write_text('#!/bin/sh\nif [ -e state/runner_pid ]; then\n'
-                           '    kill -0 "$(cat state/runner_pid)" 2>/dev/null && touch state/released_early\n'
-                           'else\n    test -e state/cleaned || touch state/released_early\nfi\n'
-                           'touch state/released\n')
-        release.chmod(0o700)
-        return state, release, binary.parent
+        return state, binary.parent
 
     def test_fake_driver_validates_git_fixtures_budget_and_orphan_audit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -810,13 +804,13 @@ else:
     def test_make_fast_target_quotes_app_binary_from_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            state, release, bin_directory = self.fake_fast_recipe(directory)
+            state, bin_directory = self.fake_fast_recipe(directory)
             app = root / 'app"$(touch injected)"'
             app.write_text('')
             app.chmod(0o700)
             environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
                                E2E_APP_BINARY=str(app), RECIPE_RUNNER_MODE='finish', DOCKER_HOST='unsafe')
-            result = subprocess.run(['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe(release)],
+            result = subprocess.run(['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe()],
                                     cwd=root, env=environment, capture_output=True, text=True,
                                     timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -824,21 +818,19 @@ else:
             self.assertEqual((state / 'context').read_text(), 'default')
             self.assertEqual((state / 'docker_host').read_text(), 'False')
             self.assertFalse((root / 'injected').exists())
-            self.assertTrue((state / 'released').exists())
-            self.assertFalse((state / 'released_early').exists())
 
-    def test_make_fast_target_signals_runner_waits_then_releases_lock(self):
+    def test_make_fast_target_signals_runner_and_waits_for_cleanup(self):
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signum=signum), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                state, release, bin_directory = self.fake_fast_recipe(directory)
+                state, bin_directory = self.fake_fast_recipe(directory)
                 app = root / 'app'
                 app.write_text('')
                 app.chmod(0o700)
                 environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
                                    E2E_APP_BINARY=str(app))
                 process = subprocess.Popen(
-                    ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe(release)],
+                    ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe()],
                     cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     text=True, start_new_session=True,
                 )
@@ -853,24 +845,22 @@ else:
                     expected_runner_signal = signal.SIGTERM if signum == signal.SIGINT else signum
                     self.assertEqual((state / 'received').read_text(), str(expected_runner_signal))
                     self.assertTrue((state / 'cleaned').exists())
-                    self.assertTrue((state / 'released').exists())
-                    self.assertFalse((state / 'released_early').exists())
                 finally:
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
 
-    def test_make_fast_target_second_signal_keeps_cleanup_and_lock_release_running(self):
+    def test_make_fast_target_second_signal_keeps_cleanup_running(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            state, release, bin_directory = self.fake_fast_recipe(directory)
+            state, bin_directory = self.fake_fast_recipe(directory)
             app = root / 'app'
             app.write_text('')
             app.chmod(0o700)
             environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
                                E2E_APP_BINARY=str(app))
             process = subprocess.Popen(
-                ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe(release)],
+                ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe()],
                 cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, start_new_session=True,
             )
@@ -887,8 +877,6 @@ else:
                 process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
                 self.assertEqual(process.returncode, app_runner.SIGNAL_EXIT_BASE + signal.SIGINT)
                 self.assertTrue((state / 'cleaned').exists())
-                self.assertTrue((state / 'released').exists())
-                self.assertFalse((state / 'released_early').exists())
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -897,7 +885,7 @@ else:
     def test_make_fast_target_defers_signal_before_runner_pid_is_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            state, release, bin_directory = self.fake_fast_recipe(directory)
+            state, bin_directory = self.fake_fast_recipe(directory)
             app = root / 'app'
             app.write_text('')
             app.chmod(0o700)
@@ -906,7 +894,7 @@ else:
             intercept = '''trap 'if [ "$BASH_COMMAND" = "runner=\\$!" ]; then trap - DEBUG; while [ ! -e state/ready ]; do sleep 0.005; done; kill -s TERM "$$"; fi' DEBUG
 '''
             process = subprocess.Popen(
-                ['bash', '-eu', '-o', 'pipefail', '-c', intercept + self.fast_recipe(release)],
+                ['bash', '-eu', '-o', 'pipefail', '-c', intercept + self.fast_recipe()],
                 cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, start_new_session=True,
             )
@@ -915,8 +903,6 @@ else:
                 self.assertEqual(process.returncode, app_runner.SIGNAL_EXIT_BASE + signal.SIGTERM)
                 self.assertEqual((state / 'received').read_text(), str(signal.SIGTERM))
                 self.assertTrue((state / 'cleaned').exists())
-                self.assertTrue((state / 'released').exists())
-                self.assertFalse((state / 'released_early').exists())
             finally:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -927,14 +913,14 @@ else:
     def test_make_fast_target_interrupts_before_runner_handler_is_installed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            state, release, bin_directory = self.fake_fast_recipe(directory)
+            state, bin_directory = self.fake_fast_recipe(directory)
             app = root / 'app'
             app.write_text('')
             app.chmod(0o700)
             environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
                                E2E_APP_BINARY=str(app), RECIPE_RUNNER_MODE='before_handler')
             process = subprocess.Popen(
-                ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe(release)],
+                ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe()],
                 cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, start_new_session=True,
             )
@@ -946,8 +932,6 @@ else:
                 process.send_signal(signal.SIGINT)
                 process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
                 self.assertEqual(process.returncode, app_runner.SIGNAL_EXIT_BASE + signal.SIGINT)
-                self.assertTrue((state / 'released').exists())
-                self.assertFalse((state / 'released_early').exists())
             finally:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)

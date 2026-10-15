@@ -220,7 +220,7 @@ describe('useStacksStore', () => {
     } })
     await store.refreshOverlaps(repoPath)
     expect(mockCommands.getWorktreeOverlaps).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toMatchObject([{ failure: { code: IPC_JOB_CANCELLED_ERROR_CODE }, text: 'requested by user' }])
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('reports a stack-load cancellation once', async () => {
@@ -230,7 +230,7 @@ describe('useStacksStore', () => {
     } })
     await store.load(repoPath)
     expect(mockCommands.listStacksForRepository).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toMatchObject([{ failure: { code: IPC_JOB_CANCELLED_ERROR_CODE }, text: 'scheduler shutdown' }])
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('reports one genuine overlap failure', async () => {

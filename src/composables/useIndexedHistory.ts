@@ -267,7 +267,6 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     schedule()
   }
   function retryStatus(owned: number): void {
-    statusFailures += 1
     if (disposed || owned !== generation) return
     if (statusFailures >= INDEX_FAILURE_MAX_ATTEMPTS) return
     const recover = statusFailures > INDEX_STATUS_RETRIES
@@ -275,6 +274,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     timer = setTimeout(() => { timer = null; void status(owned, recover) }, delay)
   }
   function retryTransientStatus(owned: number): void {
+    if (statusFailures >= INDEX_FAILURE_MAX_ATTEMPTS) return
     transientStatusAttempts += 1
     if (transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) {
       statusIpcError.value = null
@@ -295,8 +295,6 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (owned !== generation || disposed) return
       if (result.status === 'error') {
         if (result.error.code === INDEX_BUSY_ERROR_CODE || isJobSuperseded(result.error) || isJobCancelled(result.error)) {
-          statusError.value = null
-          statusIpcError.value = null
           retryTransientStatus(owned)
           return
         }
@@ -304,6 +302,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         const message = errorMessage(result.error, INDEX_COPY.indexUnavailable)
         statusError.value = message
         failProgress(message, result.error.code)
+        statusFailures += 1
         retryStatus(owned)
         return
       }
@@ -343,14 +342,13 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     } catch (reason: unknown) {
       if (owned === generation && (isJobSuperseded(reason) || isJobCancelled(reason)
         || ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE)) {
-        statusError.value = null
-        statusIpcError.value = null
         retryTransientStatus(owned)
       } else if (owned === generation) {
         statusIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null
         const message = errorMessage(reason, INDEX_COPY.indexUnavailable)
         statusError.value = message
         failProgress(message, ipcErrorCode(reason))
+        statusFailures += 1
         retryStatus(owned)
       }
     }

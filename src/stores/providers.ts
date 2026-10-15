@@ -4,7 +4,7 @@ import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import {
-  CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
+  CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE,
   CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
 } from '@/constants/credentialStore'
 import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
@@ -29,6 +29,7 @@ import type {
 interface ProviderState {
   accountStates: AccountState[]
   pendingCredentialTasks: Record<string, number>
+  accountLoadPendingTask: number | null
   accounts: ProviderAccountView[]
   accountsLoading: boolean
   accountsLoaded: boolean
@@ -89,7 +90,7 @@ function pause(milliseconds: number): Promise<void> {
 
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
-    accountStates: [], pendingCredentialTasks: {},
+    accountStates: [], pendingCredentialTasks: {}, accountLoadPendingTask: null,
     accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0,
     unavailable: [], error: null, accountLoadDetails: null, accountLoadCode: null,
     busy: false, connecting: false,
@@ -105,6 +106,33 @@ export const useProvidersStore = defineStore('providers', {
     },
   },
   actions: {
+    clearAccountLoadApproval(): void {
+      if (this.accountLoadPendingTask === null) return
+      useBackgroundTasksStore().abandon(this.accountLoadPendingTask)
+      this.accountLoadPendingTask = null
+    },
+    reportAccountLoadFailure(reason: unknown): void {
+      this.accountsLoaded = false
+      this.accountLoadCode = ipcErrorCode(reason) ?? null
+      if (this.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE) {
+        this.accountLoadDetails = null
+        this.error = null
+        useMessagesStore().dismissKey(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
+        useToastStore().remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
+        if (this.accountLoadPendingTask === null) {
+          const id = useBackgroundTasksStore().begin({ kind: 'credential-approval', phase: 'queued', identityKey: PROVIDER_ACCOUNT_LOAD_TOAST_KEY })
+          useBackgroundTasksStore().reveal(id)
+          this.accountLoadPendingTask = id
+        }
+        return
+      }
+      this.clearAccountLoadApproval()
+      const message = PROVIDER_COPY.operationFailed
+      this.accountLoadDetails = errorMessage(reason, message)
+      this.error = message
+      useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
+        source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails })
+    },
     publishAccountFailure(operation: ProviderFailureOperation, message: string): void {
       this.error = message
       useMessagesStore().add({ key: `provider-account:${operation}`, severity: 'error',
@@ -241,15 +269,10 @@ export const useProvidersStore = defineStore('providers', {
         const result = await commands.listProviderAccounts()
         if (request !== this.accountLoadGeneration) return
         if (result.status === 'error') {
-          this.accountsLoaded = false
-          const message = PROVIDER_COPY.operationFailed
-          this.accountLoadDetails = result.error.message
-          this.accountLoadCode = ipcErrorCode(result.error) ?? null
-          this.error = message
-          useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
-            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: result.error.message })
+          this.reportAccountLoadFailure(result.error)
           return
         }
+        this.clearAccountLoadApproval()
         const previousAccounts = JSON.stringify(this.accounts)
         const hadLoadedAccounts = this.accountsLoaded
         const listedIds = new Set([...result.data.accounts, ...result.data.unavailable].map(account => account.connectionId))
@@ -281,13 +304,7 @@ export const useProvidersStore = defineStore('providers', {
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
       } catch (reason: unknown) {
         if (request === this.accountLoadGeneration) {
-          this.accountsLoaded = false
-          const message = PROVIDER_COPY.operationFailed
-          this.accountLoadDetails = errorMessage(reason, message)
-          this.accountLoadCode = ipcErrorCode(reason) ?? null
-          this.error = message
-          useMessagesStore().add({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, severity: 'error',
-            source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails })
+          this.reportAccountLoadFailure(reason)
         }
       } finally {
         if (request === this.accountLoadGeneration) this.accountsLoading = false

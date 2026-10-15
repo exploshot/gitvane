@@ -80,7 +80,8 @@ describe('GcReviewWorkspaceContent', () => {
       },
     })
 
-    expect(wrapper.find('[data-ui="review.card"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="review.card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
   })
 
   it.each(['locked', 'denied'] as const)('does not show approval waiting for a %s credential', (reason) => {
@@ -101,7 +102,7 @@ describe('GcReviewWorkspaceContent', () => {
     expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
   })
 
-  it('keeps cached PR header and content beside the pending credential status', () => {
+  it('keeps cached PR content while credentials wait in Background jobs', () => {
     useProvidersStore().unavailable = [pending(connectionId)]
     const wrapper = shallowMount(GcReviewWorkspaceContent, {
       props: {
@@ -119,12 +120,12 @@ describe('GcReviewWorkspaceContent', () => {
       } },
     })
 
-    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="cached-provider-review"]').exists()).toBe(true)
     expect(wrapper.getComponent(GcReviewHeader).props('context')).toEqual(tab.review)
   })
 
-  it('shows the tab identity when credentials are pending before details load', () => {
+  it('renders no inline waiting state before review details load', () => {
     useProvidersStore().unavailable = [pending(connectionId)]
     const wrapper = shallowMount(GcReviewWorkspaceContent, {
       props: {
@@ -139,8 +140,7 @@ describe('GcReviewWorkspaceContent', () => {
       global: { stubs: { GcSurface: { template: '<section><slot /></section>' } } },
     })
 
-    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(true)
-    expect(wrapper.getComponent(GcReviewHeader).props('fallbackTitle')).toBe(tab.label)
-    expect(wrapper.getComponent(GcReviewHeader).props('context')).toEqual(tab.review)
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="review.card"]').exists()).toBe(false)
   })
 })

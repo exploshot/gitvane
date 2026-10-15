@@ -2,10 +2,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
+import { IpcApiError } from '@/api/ipcResult'
 import { PROVIDER_COPY } from '@/constants/providers'
 import {
   CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
-  CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
+  CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
 } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
@@ -33,6 +34,20 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('provider accounts', () => {
+  it.each(['returned', 'rejected'] as const)('queues a direct %s credential approval without a message', async outcome => {
+    const store = useProvidersStore()
+    const error = { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for keychain approval' }
+    if (outcome === 'returned') commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error })
+    else commands.listProviderAccounts.mockRejectedValueOnce(new IpcApiError(error))
+    await store.loadAccounts()
+    expect(store.accountLoadCode).toBe(CREDENTIAL_STORE_PENDING_CODE)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval' }])
+    expect(useMessagesStore().items).toHaveLength(0)
+    await store.loadAccounts()
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    expect(store.accounts).toEqual([account])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
   it.each(['returned', 'rejected'] as const)('publishes a %s connect failure once', async outcome => {
     const diagnostic = 'Provider connection unavailable'
     if (outcome === 'returned') commands.connectProvider.mockResolvedValue({ status: 'error', error: { code: 'provider', message: diagnostic } })

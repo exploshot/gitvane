@@ -23,7 +23,7 @@ import { REVIEW_REPOSITORY_LINK_COPY } from '@/constants/reviewRepository'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
@@ -97,7 +97,7 @@ describe('independent provider review tabs', () => {
     expect(await lookup).toBeNull()
     expect(useMessagesStore().items).toHaveLength(0)
   })
-  it('shows a rate-limit retry time in the review body and one message', async () => {
+  it('reports a rate limit in one message without an inline review error', async () => {
     const retrySeconds = 120
     const rateLimitMessage = `provider 'GitHub' rate limit exceeded: the provider rate limit is in cool-off; retry in ${retrySeconds} seconds`
     commands.getProviderReview.mockResolvedValue({ status: 'error', error: { code: 'provider',
@@ -108,14 +108,28 @@ describe('independent provider review tabs', () => {
     if (!pinia) throw new Error('Pinia fixture missing')
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await flushPromises()
-    const state = wrapper.get('[data-ui="review-unavailable-rate-limit"]')
-    expect(state.text()).toContain(REVIEW_TAB_COPY.rateLimited)
+    expect(wrapper.find('[data-ui="review-unavailable-rate-limit"]').exists()).toBe(false)
     const unavailable = useReviewTabsStore().records[id]?.unavailable
     expect(unavailable?.kind).toBe('rateLimited')
     if (unavailable?.kind !== 'rateLimited' || unavailable.retryAt === null) throw new Error('Rate limit retry time missing')
-    expect(state.text()).toContain(REVIEW_TAB_COPY.retryAt(unavailable.retryAt))
     expect(useMessagesStore().items.length).toBeGreaterThan(0)
     expect(useMessagesStore().items.filter(item => item.text === rateLimitMessage)).toHaveLength(1)
+    wrapper.unmount()
+  })
+  it('keeps a direct pending review load in Background jobs without an inline error', async () => {
+    commands.getProviderReview.mockResolvedValue({ status: 'error', error: {
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for keychain approval',
+    } })
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(useReviewTabsStore().records[id]?.unavailable).toEqual({ kind: 'credentialPending' })
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval' }])
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(wrapper.find('[data-ui="review.credential-store-unavailable"]').exists()).toBe(false)
     wrapper.unmount()
   })
   it('checks coupling for the complete PR file set', async () => {

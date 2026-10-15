@@ -30,7 +30,7 @@ export function isJobSuperseded(reason: unknown): boolean {
 export function isPendingOperation(reason: unknown): boolean {
   const code = ipcErrorCode(reason)
   return code === INDEX_BUSY_ERROR_CODE || code === CREDENTIAL_STORE_PENDING_CODE
-    || code === IPC_JOB_SUPERSEDED_ERROR_CODE
+    || code === IPC_JOB_SUPERSEDED_ERROR_CODE || code === IPC_JOB_CANCELLED_ERROR_CODE
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {

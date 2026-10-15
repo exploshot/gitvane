@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE } from '@/constants/savedPrViews'
@@ -14,28 +14,17 @@ beforeEach(() => {
   vi.useRealTimers()
 })
 
-it.each(['overlap', 'stacks', 'history', 'file-list'])(
-  'preserves a forwarded %s cancellation at the message bridge', kind => {
+it.each([IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE, INDEX_BUSY_ERROR_CODE, CREDENTIAL_STORE_PENDING_CODE])(
+  'drops a typed %s result at the message bridge', code => {
     const messages = useMessagesStore()
     const add = vi.spyOn(messages, 'add')
-    messages.add({ key: kind, failure: { kind, code: IPC_JOB_CANCELLED_ERROR_CODE }, severity: 'error',
-      source: kind, text: 'requested by user' })
+    messages.add({ key: code, failure: { kind: 'operation', code }, severity: 'error',
+      source: 'Operation', text: 'Waiting' })
     expect(add).toHaveBeenCalledOnce()
-    expect(messages.items).toMatchObject([{ failure: { code: IPC_JOB_CANCELLED_ERROR_CODE }, text: 'requested by user' }])
-    expect(useToastStore().items).toHaveLength(1)
+    expect(messages.items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   },
 )
-
-it('preserves a forwarded superseded failure so call sites own cancellation', () => {
-  const messages = useMessagesStore()
-  const add = vi.spyOn(messages, 'add')
-  const id = messages.add({ key: 'history', failure: { kind: 'history', code: IPC_JOB_SUPERSEDED_ERROR_CODE },
-    severity: 'error', source: 'History', text: 'Older history job was superseded' })
-  expect(add).toHaveBeenCalledOnce()
-  expect(id).toBeGreaterThan(0)
-  expect(messages.items).toMatchObject([{ failure: { code: IPC_JOB_SUPERSEDED_ERROR_CODE } }])
-  expect(useToastStore().items).toHaveLength(1)
-})
 
 it('silently releases a rejected superseded message action', async () => {
   const messages = useMessagesStore()
@@ -64,7 +53,7 @@ it('does not globally discard a forwarded keychain error', () => {
   expect(messages.items).toHaveLength(1)
 })
 
-it.each([INDEX_BUSY_ERROR_CODE, REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
+it.each([REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
   'does not globally discard a forwarded operation refusal %s', code => {
     const messages = useMessagesStore()
     messages.add({ key: code, failure: { kind: 'repository-load', code }, severity: 'error',

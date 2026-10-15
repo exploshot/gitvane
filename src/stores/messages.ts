@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { isPendingOperation } from '@/utils/ipcError'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
 export type MessageOperationKind = BackgroundTaskKind
@@ -49,6 +49,7 @@ export const useMessagesStore = defineStore('messages', () => {
   }))
 
   function add(input: MessageInput, options: { toast?: boolean } = {}): number {
+    if (isPendingOperation(input.failure)) return 0
     const timestamp = Date.now()
     const key = input.key
     const identity = failureIdentity(input)
@@ -101,7 +102,7 @@ export const useMessagesStore = defineStore('messages', () => {
     item.busy = true
     try { await item.action.run() }
     catch (reason: unknown) {
-      if (!isJobSuperseded(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
+      if (!isPendingOperation(reason)) add({ key: `message-action:${item.key}`, severity: 'error', source: item.source, text: TOAST_COPY.actionFailed })
     }
     finally { item.busy = false }
   }

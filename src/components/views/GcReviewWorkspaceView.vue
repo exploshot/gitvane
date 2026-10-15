@@ -65,12 +65,12 @@ const previewContext = ref<{
 const previewReturnFocus = ref<HTMLElement | null>(null)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
+const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
 useCredentialApprovalTask(() => providerTab.value !== null
-  && analysis.active.errorCode === CREDENTIAL_STORE_PENDING_CODE,
+  && (analysis.active.errorCode === CREDENTIAL_STORE_PENDING_CODE || record.value?.unavailable?.kind === 'credentialPending'),
   () => providerTab.value?.repoPath ?? null,
   () => providerTab.value?.review.connectionId ?? null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
-const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
 const activeAnalysisOwnerKey = computed(() => providerTab.value === null ? null
   : providerReviewTaskKey(providerTab.value.review, accountFor(providerTab.value.review.connectionId)))
 watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase, analysis.active.progress, analysis.active.analyzing] as const,

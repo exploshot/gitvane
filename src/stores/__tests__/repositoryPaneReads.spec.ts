@@ -42,9 +42,7 @@ describe('repository pane read actions', () => {
     const result = await useRepositoryStore().listDiffFiles('/repo', { kind: 'indexToHead' })
     expect(result.status).toBe('error')
     expect(commands.listDiffFiles).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toMatchObject([{ severity: 'error', text: 'requested by user',
-      failure: { code: IPC_JOB_CANCELLED_ERROR_CODE } }])
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('forwards diff summary reads through the repository store', async () => {

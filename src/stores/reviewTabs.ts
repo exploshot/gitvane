@@ -2,7 +2,7 @@ import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_JOB_LOG_UNAVAILABLE_CODE, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
@@ -18,7 +18,7 @@ import { isSuperseded } from '@/utils/superseded'
 import type { DiffFileSummary, ProviderChangedFile, ProviderCheck, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
-import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
@@ -300,8 +300,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.invalidateTasks(record, false, PR_LOAD_TASK_KINDS)
       if (!this.available(record)) {
         const providers = useProvidersStore()
-        const credentialPending = () => providers.unavailable.some(account => account.connectionId === record.context.connectionId
-          && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')
+        const credentialPending = () => providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
+          || providers.unavailable.some(account => account.connectionId === record.context.connectionId
+            && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')
         if (providers.accountsLoading) {
           await new Promise<void>(resolve => {
             const stop = watch(() => providers.accountsLoading, loading => {
@@ -343,8 +344,14 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           return false
         }
         if (result.status === 'error') {
+          if (isPendingOperation(result.error)) {
+            record.error = null
+            record.unavailable = result.error.code === CREDENTIAL_STORE_PENDING_CODE ? { kind: 'credentialPending' } : null
+            tasks.abandon(taskId)
+            return false
+          }
           reportCachedLoadFailure(record, result.error.message, () => this.load(id))
-          tasks.fail(taskId, result.error.message, { available: () => retryAvailable(record), run: () => { void this.load(id) } }, record.detail === null)
+          tasks.fail(taskId, result.error.message, { available: () => retryAvailable(record), run: () => { void this.load(id) } }, record.detail === null, result.error.code)
           return false
         }
         if (record.detail !== null && mergeBaseKey(record.detail) !== mergeBaseKey(result.data)) {
@@ -397,9 +404,15 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         return true
       } catch (error) {
         if (this.current(id, record, generation)) {
+          if (isPendingOperation(error)) {
+            record.error = null
+            record.unavailable = ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE ? { kind: 'credentialPending' } : null
+            tasks.abandon(taskId)
+            return false
+          }
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
           reportCachedLoadFailure(record, message, () => this.load(id))
-          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } }, record.detail === null)
+          tasks.fail(taskId, message, { available: () => retryAvailable(record), run: () => { void this.load(id) } }, record.detail === null, ipcErrorCode(error))
         }
         return false
       }

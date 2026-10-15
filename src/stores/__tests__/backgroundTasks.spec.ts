@@ -470,6 +470,20 @@ describe('background tasks store', () => {
     tasks.settle(id)
   })
 
+  it('drops a cancelled progress poll without a failure when cancellation was not requested', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'cancelled-poll', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'error', error: { code: 'job_cancelled', message: 'Job cancelled' } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.cancelling).toBe(false)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('publishes repository-unavailable polling failures to the message centre', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'unavailable-poll', sequence: 1 }

@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
-import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
@@ -14,9 +13,8 @@ import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
-import { retryCredentialStore } from '@/api/credentialStore'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -26,7 +24,6 @@ import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { useProvidersStore } from '@/stores/providers'
-import { useShellStore } from '@/stores/shell'
 import { useReviewTabsStore, type ReviewTabSection, type ReviewTabState } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
@@ -73,13 +70,14 @@ const emit = defineEmits<{
   previewClosed: []; closeShortcuts: []; section: [section: ReviewTabSection]; selectedPath: [path: string | null]
 }>()
 const providers = useProvidersStore()
-const shell = useShellStore()
 const reviews = useReviewTabsStore()
 const drafts = useReviewDraftsStore()
 const analysis = useReviewAnalysisStore()
-const providerCredentialUnavailable = computed(() => props.providerTab !== null && props.account === null
-  && providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
-    && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending'))
+const providerCredentialUnavailable = computed(() => props.providerTab !== null
+  && (props.record?.unavailable?.kind === 'credentialPending'
+    || props.account === null && (providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
+      || providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
+        && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending'))))
 useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value,
 () => { emit('loadAnalysis') })
 const draft = computed(() => reviews.draft(props.tab?.id ?? ''))
@@ -118,16 +116,6 @@ defineExpose({
       v-if="tab"
       class="review-content"
     >
-      <GcReviewHeader v-if="providerCredentialUnavailable && record?.detail == null && providerTab"
-        :context="providerTab.review" :fallback-title="providerTab.label"
-        :busy="record?.busy" @refresh="emit('load')" />
-      <GcSurface variant="island" v-if="providerCredentialUnavailable" class="flex min-h-0 flex-col"
-        :class="{ 'flex-1': record?.detail == null }" data-ui="review.card">
-        <GcCredentialWaitingState data-ui="review.credential-store-unavailable" show-account-settings
-          :compact="record?.detail != null" :retry-disabled="providers.accountsLoading"
-          @retry="retryCredentialStore(async () => { await providers.loadAccounts(); emit('loadAnalysis') })"
-          @open-settings="shell.openSettings('accounts')" />
-      </GcSurface>
       <template v-if="localTab && localReview">
         <div v-if="localReview.error && localReview.record === null"><GcButton @click="emit('back')">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton><GcButton :disabled="localReview.loading" @click="emit('load')">{{ REVIEW_TAB_COPY.retry }}</GcButton></div>
         <template v-if="localReview.record">
@@ -143,11 +131,7 @@ defineExpose({
         </template>
       </template>
       <template v-else-if="record && providerTab">
-      <div v-if="record.detail === null && !providerCredentialUnavailable && (!account || record.error)" class="flex flex-col gap-gc-12 p-gc-16">
-        <div v-if="record.unavailable?.kind === 'rateLimited'" role="status" data-ui="review-unavailable-rate-limit">
-          <p>{{ REVIEW_TAB_COPY.rateLimited }}</p>
-          <p>{{ record.unavailable.retryAt === null ? REVIEW_TAB_COPY.retryTimeUnknown : REVIEW_TAB_COPY.retryAt(record.unavailable.retryAt) }}</p>
-        </div>
+      <div v-if="record.detail === null && !providerCredentialUnavailable && record.unavailable?.kind !== 'rateLimited' && (!account || record.error)" class="flex flex-col gap-gc-12 p-gc-16">
         <div class="flex gap-gc-8"><GcButton @click="emit('back')">
           {{ REVIEW_TAB_COPY.accounts }}
         </GcButton><GcButton

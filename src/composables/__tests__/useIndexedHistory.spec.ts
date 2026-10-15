@@ -282,6 +282,26 @@ it('stops retrying a genuine status failure after the recovery limit', async () 
   scope.stop()
 })
 
+it.each([INDEX_BUSY_ERROR_CODE, 'job_cancelled'])('keeps genuine status failures through a %s response', async code => {
+  const failure = { status: 'error', error: { code: 'git', message: 'History index failed' } }
+  commands.getCommitIndexStatus.mockResolvedValueOnce(failure)
+  for (let attempt = 1; attempt < INDEX_FAILURE_MAX_ATTEMPTS - 1; attempt += 1) {
+    commands.getCommitIndexStatus.mockResolvedValueOnce(failure)
+  }
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code, message: 'Transient status' } })
+  commands.getCommitIndexStatus.mockResolvedValue(failure)
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * (INDEX_FAILURE_MAX_ATTEMPTS + 2))
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS + 1)
+  expect(history.error.value).toBe('History index failed')
+  expect(useMessagesStore().items).toMatchObject([{ text: 'History index failed', action: { label: INDEX_COPY.retry } }])
+  expect(useMessagesStore().items).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * 2)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS + 1)
+  scope.stop()
+})
+
 it('stops retrying a genuine range failure and publishes one retry action', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
     indexedCount: 1, totalCount: 1, isComplete: true } })

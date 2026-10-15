@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
-PROBE_DEFAULT_SECONDS = 5
+PROBE_DEFAULT_SECONDS = 120
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 POLL_SECONDS = 1
 STOP_SECONDS = 3
@@ -84,7 +84,10 @@ def probe_command(command, environment=None):
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        process.communicate()
+        process.kill()
+        process.stdout.close()
+        process.stderr.close()
+        process.wait(timeout=STOP_SECONDS)
         if SILENCE_DEADLINE.get() is not None and time.monotonic() >= SILENCE_DEADLINE.get():
             raise GateSilenceTimeout('Gate silence bound expired during preflight')
         raise subprocess.TimeoutExpired(command, timeout)
@@ -487,14 +490,17 @@ def git(*arguments):
 
 def precommand(args):
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
+    token = SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
     try:
-        result = subprocess.run(command, capture_output=True, check=True,
-                                timeout=probe_seconds())
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        result = probe_command(command)
+        result.check_returncode()
+    except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
         print(f'gate-precommand: {args.label} failed ({error})', file=sys.stderr)
         if args.sentinel:
             print(args.sentinel)
         return 1
+    finally:
+        SILENCE_DEADLINE.reset(token)
     sys.stdout.buffer.write(result.stdout)
     return 0
 
@@ -706,6 +712,7 @@ def main():
     before = commands.add_parser('precommand')
     before.add_argument('--label', required=True)
     before.add_argument('--sentinel', default='')
+    before.add_argument('--silence-seconds', required=True, type=silence_seconds)
     before.add_argument('command', nargs=argparse.REMAINDER)
     check = commands.add_parser('preflight')
     check.add_argument('--engine', required=True)

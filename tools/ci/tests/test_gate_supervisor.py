@@ -53,7 +53,8 @@ class GateSupervisorTests(unittest.TestCase):
     def test_precommand_times_out_and_emits_failure_sentinel(self):
         with tempfile.TemporaryDirectory() as temporary:
             command = [sys.executable, '-c', 'import time; time.sleep(10)']
-            args = Arguments(command=command, label='git-path', sentinel='__INVALID_GIT_PATH__')
+            args = Arguments(command=command, label='git-path', sentinel='__INVALID_GIT_PATH__',
+                             silence_seconds=1)
             output = io.StringIO()
             errors = io.StringIO()
             with mock.patch.object(gate, 'PROBE_DEFAULT_SECONDS', 0.2):
@@ -64,6 +65,65 @@ class GateSupervisorTests(unittest.TestCase):
                     self.assertLess(time.monotonic() - started, 1.5)
             self.assertEqual(output.getvalue().strip(), args.sentinel)
             self.assertIn('gate-precommand: git-path failed', errors.getvalue())
+
+    def test_precommand_caps_probe_at_silence_bound(self):
+        command = [sys.executable, '-c', 'import time; time.sleep(10)']
+        args = Arguments(command=command, label='git-path', sentinel='__INVALID_GIT_PATH__',
+                         silence_seconds=0.2)
+        output = io.StringIO()
+        errors = io.StringIO()
+        with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '5'}):
+            started = time.monotonic()
+            with redirect_stdout(output), redirect_stderr(errors):
+                self.assertEqual(gate.precommand(args), 1)
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 1.5)
+        self.assertEqual(output.getvalue().strip(), args.sentinel)
+        self.assertIn('Gate silence bound expired', errors.getvalue())
+        make = (SOURCE.parents[2] / 'Makefile').read_text()
+        invocations = [line for line in make.splitlines() if 'gate.py precommand' in line]
+        self.assertEqual(len(invocations), 5)
+        for invocation in invocations:
+            self.assertIn('--silence-seconds "$(GATE_SILENCE_SECONDS)"', invocation)
+
+    def test_probe_drain_closes_pipe_held_by_detached_descendant(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pid = root / 'descendant.pid'
+            helper = (
+                'import pathlib,subprocess,sys\n'
+                'child=subprocess.Popen([sys.executable,"-c",'
+                '"import time; time.sleep(30)"],start_new_session=True)\n'
+                'pathlib.Path(sys.argv[1]).write_text(str(child.pid))\n'
+            )
+            args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=2, stream=False, managed=True,
+                             command=[sys.executable, '-c', 'print("started")'])
+            def preflight(_args):
+                gate.probe_command([sys.executable, '-c', helper, str(pid)])
+            try:
+                with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '0.2'}):
+                    with mock.patch.object(gate, 'managed_environment', side_effect=preflight):
+                        started = time.monotonic()
+                        self.assertEqual(gate.run(args), 1)
+                        elapsed = time.monotonic() - started
+                self.assertLess(elapsed, 1.5)
+                self.assertTrue(pid.exists())
+                verdict = args.log.read_text()
+                self.assertEqual(verdict.splitlines()[0], gate.RED)
+                self.assertIn('Gate command could not start', verdict)
+                spec = importlib.util.spec_from_file_location(
+                    'agentq_gate', SOURCE.parents[1] / 'agent-queue/agentq_gate.py')
+                classifier = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(classifier)
+                self.assertEqual(classifier.classify_failure(verdict)['failure_class'],
+                                 'gate_unavailable')
+            finally:
+                if pid.exists():
+                    try:
+                        os.kill(int(pid.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
     def test_both_gate_targets_use_managed_supervisor(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()

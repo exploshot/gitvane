@@ -279,6 +279,44 @@ fn execution_rejects_rewritten_plan_and_node_evidence() {
     assert_eq!(persisted, original);
 }
 
+#[test]
+fn execution_rejects_changed_creation_time_without_corrupting_history() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let flow = definition();
+    create_flow(&mut connection, &flow).expect("create flow");
+    save_flow_version(&mut connection, &flow.id, |_| Ok(())).expect("save version");
+    let original =
+        execution(&flow, "creation-time-run".to_owned(), 10, FlowExecutionState::Running);
+    create_flow_execution(&mut connection, &original).expect("create execution");
+    let mut changed = original.clone();
+    changed.revision = 1;
+    changed.events.push(FlowExecutionEvent {
+        sequence: 1,
+        node_id: "worker".to_owned(),
+        state: FlowNodeState::Completed,
+        outcome: Some("completed".to_owned()),
+        attempt: 1,
+        at_ms: 11,
+    });
+    changed.created_at_ms = 11;
+    assert!(matches!(
+        update_flow_execution(&mut connection, &changed, 0),
+        Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
+    ));
+    assert_eq!(
+        store::get_flow_execution(&mut connection, &original.id).expect("read unchanged execution"),
+        original
+    );
+    changed.created_at_ms = original.created_at_ms;
+    update_flow_execution(&mut connection, &changed, 0)
+        .expect("update with original creation time");
+    assert_eq!(
+        store::get_flow_execution(&mut connection, &original.id).expect("read updated execution"),
+        changed
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn execution_driver_lock_is_exclusive_and_released_on_drop() {

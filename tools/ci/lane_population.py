@@ -29,16 +29,16 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2228),
     'agents': ('agents_integration', 346),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1037),
+    'store': ('store_integration', 1038),
     'ngg': ('ngg_integration', 666),
     'providers': ('providers_integration', 949),
     'shared-errors': ('shared_errors_integration', 30),
     'shared-types': ('shared_types_integration', 456),
-    'workspace-runtime': ('workspace_runtime_integration', 1184),
+    'workspace-runtime': ('workspace_runtime_integration', 1185),
     'gitvane-cli': ('gitvane_cli_integration', 1332),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2225, 'ngg': 665, 'shared-types': 457, 'workspace-runtime': 1190, 'gitvane-cli': 1334}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1211}
+MACOS_CONSOLIDATED_TESTS = {'agents': 330, 'git-engine': 2225, 'ngg': 665, 'shared-types': 457, 'workspace-runtime': 1191, 'gitvane-cli': 1334}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1212}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
     ('gitvane-core', 'stack_land', 27),
@@ -73,7 +73,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1205)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1206)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
     'git-engine': 'ab8133eb182577a1afc51707e0e10c53ba0610fcbfbaf383b53c0036a770a526',
@@ -98,7 +98,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': '4804bcb43845de35f88d4e13e5cd99d2d56b39dc05e7da343a62bd4bf39c2aef',
     'workspace-runtime': '0065a9cee02276c9d1ed7bff55df9f965bc45fd7fc75ca05f419cb8c0db1f917',
     'workspace-runtime+lease-test-support': '52eae719453608726bf650640f537cbbbb9e1ca55f3e1d65c470e9e71f68d62b',
-    'gitvane-cli': 'dbad032eeed10b189f89eeb4df7a0c70378843468ba4abcd090233674be47606',
+    'gitvane-cli': '3e83384d522daa1385b5fcea807df92e0fdde479c94f934d3a1f3ea3a5489742',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {
@@ -108,11 +108,11 @@ MACOS_NAME_DIGESTS = {
     'shared-types': '7564bad9609c7d9a4ca0f942b2745b3dea57d8885230945d236f724f83f90527',
     'workspace-runtime': 'ed9bccdafc214912266c08f8824215aab1fb13a4595a3529b849cbb07627acac',
     'workspace-runtime+lease-test-support': '2964a7ec2df85e767a9853c62d7cfd1514fa6015d9cf16d27d9aa9c1206d388f',
-    'gitvane-cli': 'c29ecb91ecaa35b5dd9701d9ff2a1571554419d6ed8a72c8f5b9dc46ec911b84',
+    'gitvane-cli': '40ced62d5069182eac5c7beaf0353053c4bc0516ff019cc5287d012f9c9ad0bd',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2227),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1036),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1037),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -136,6 +136,7 @@ ADDED_TEST_NAMES = {
     'store': (
         'sql_migration_jira_tracker_source::jira_source_migration_rewrites_a_legacy_tracker_and_keeps_it_readable',
         'sql_flows::execution_rejects_rewritten_plan_and_node_evidence',
+        'sql_flows::execution_rejects_changed_creation_time_without_corrupting_history',
     ),
     'providers': (
         'jira::adf_nested_lists_indent_from_their_parent_markers',
@@ -148,9 +149,9 @@ ADDED_TEST_NAMES = {
     'workspace-runtime': (
         'reads::retained_plain_log_cursor_round_trips_through_admitted_reads',
         'flows::execution_rejects_untrusted_plan_that_exceeds_task_and_text_caps',
+        'flows::saved_execution_with_stub_provider_retries_then_approved_delivery_and_cleanup',
     ),
     'gitvane-cli': (
-        'flow::gv_flow_direct_execution_verbs_match_run_commands',
         'log::emitted_log_cursor_pages_large_history_to_the_unpaged_log',
         'log::long_ref_selection_emits_a_resumable_remote_cursor',
         'log::path_log_cursor_rejects_foreign_repository_and_changed_history',

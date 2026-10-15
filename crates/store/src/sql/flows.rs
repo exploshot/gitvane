@@ -32,6 +32,15 @@ struct FlowRow {
     latest_version: i32,
 }
 
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = flow_definitions)]
+struct FlowSummaryRow {
+    id: String,
+    name: String,
+    archived: i32,
+    latest_version: i32,
+}
+
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = flow_versions)]
 struct VersionRow {
@@ -67,27 +76,27 @@ fn deserialize<T: serde::de::DeserializeOwned>(json: &str) -> Result<T> {
     serde_json::from_str(json).map_err(|_| rejected(FlowRejection::Yaml))
 }
 
-fn summary(row: &FlowRow) -> Result<FlowSummary> {
+fn summary(id: &str, name: &str, archived: i32, latest_version: i32) -> Result<FlowSummary> {
     Ok(FlowSummary {
-        id: row.id.clone(),
-        name: row.name.clone(),
-        archived: row.archived == ARCHIVED_TRUE,
-        latest_version: u32::try_from(row.latest_version)
+        id: id.to_owned(),
+        name: name.to_owned(),
+        archived: archived == ARCHIVED_TRUE,
+        latest_version: u32::try_from(latest_version)
             .map_err(|_| rejected(FlowRejection::Version))?,
     })
 }
 
 pub fn list_flows(connection: &mut SqliteConnection) -> Result<Vec<FlowSummary>> {
-    let rows: Vec<FlowRow> = flow_definitions::table
+    let rows: Vec<FlowSummaryRow> = flow_definitions::table
         .order((flow_definitions::name.asc(), flow_definitions::id.asc()))
         .limit(MAX_STORED_FLOWS + 1)
-        .select(FlowRow::as_select())
+        .select(FlowSummaryRow::as_select())
         .load(connection)
         .map_err(sql_err(LIST_OPERATION, FLOW_TABLE))?;
     if i64::try_from(rows.len()).map_err(|_| rejected(FlowRejection::Size))? > MAX_STORED_FLOWS {
         return Err(rejected(FlowRejection::Size));
     }
-    rows.iter().map(summary).collect()
+    rows.iter().map(|row| summary(&row.id, &row.name, row.archived, row.latest_version)).collect()
 }
 
 pub fn get_flow(connection: &mut SqliteConnection, id: &str) -> Result<FlowRecord> {
@@ -98,7 +107,7 @@ pub fn get_flow(connection: &mut SqliteConnection, id: &str) -> Result<FlowRecor
         .optional()
         .map_err(sql_err(GET_OPERATION, FLOW_TABLE))?
         .ok_or_else(|| rejected(FlowRejection::NotFound))?;
-    let summary = summary(&row)?;
+    let summary = summary(&row.id, &row.name, row.archived, row.latest_version)?;
     let draft: FlowDefinition = deserialize(&row.draft_json)?;
     if draft.id != id {
         return Err(rejected(FlowRejection::Identity));

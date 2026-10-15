@@ -420,15 +420,14 @@ pub async fn drive_with_progress(
                 if !flows::outcomes(node.kind).contains(&result.outcome.as_str()) {
                     return Err(rejected(FlowRejection::UnknownOutcome));
                 }
-                if let Some(plan) = &result.plan {
-                    if plan.is_empty()
+                if let Some(plan) = &result.plan
+                    && (plan.is_empty()
                         || plan.len() > flows::MAX_FLOW_AGENTS as usize
                         || plan.iter().any(|task| {
                             task.trim().is_empty() || task.len() > MAX_PACKAGE_TEXT_BYTES
-                        })
-                    {
-                        return Err(rejected(FlowRejection::Package));
-                    }
+                        }))
+                {
+                    return Err(rejected(FlowRejection::Package));
                 }
                 for run_id in &result.agent_run_ids {
                     shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;

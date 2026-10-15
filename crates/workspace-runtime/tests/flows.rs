@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
-use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeState, FlowPackage};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::{LiveWaitMode, await_live_work};
 use workspace_runtime::flow_service::FlowService;
@@ -629,6 +629,116 @@ async fn saved_execution_with_stub_runner_requires_current_checkpoint_revision()
     let listed = service.list(completed.flow_id.clone()).await.expect("list executions");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0], completed);
+}
+
+#[tokio::test]
+async fn saved_execution_with_stub_provider_retries_then_approved_delivery_and_cleanup() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let runner = Arc::new(StubFlowRunner::new(&[
+        "completed",
+        "completed",
+        "changes_needed",
+        "completed",
+        "accepted",
+        "completed",
+        "passed",
+        "cleanup",
+    ]));
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let review = service.start(built_in_definition().id, 1, package()).await.expect("review");
+    assert_eq!(review.state, FlowExecutionState::WaitingReview);
+    assert_eq!(review.current_node_id, "review");
+    assert_eq!(
+        review.nodes.iter().find(|node| node.node_id == "review").expect("review node").state,
+        FlowNodeState::Waiting
+    );
+    assert_eq!(
+        store.get_flow_execution(review.id.clone()).await.expect("persisted review"),
+        review
+    );
+    assert_eq!(*runner.integrations.lock().expect("integration lock"), 0);
+
+    let delivery =
+        service.approve(review.id.clone(), review.revision).await.expect("delivery checkpoint");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    assert_eq!(delivery.current_node_id, "integrate");
+    assert_eq!(
+        delivery.nodes.iter().find(|node| node.node_id == "integrate").expect("gate node").state,
+        FlowNodeState::Waiting
+    );
+    assert_eq!(
+        store.get_flow_execution(delivery.id.clone()).await.expect("persisted delivery"),
+        delivery
+    );
+    assert_eq!(*runner.integrations.lock().expect("integration lock"), 0);
+
+    let completed =
+        service.approve(delivery.id.clone(), delivery.revision).await.expect("approved delivery");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    assert_eq!(completed.current_node_id, "cleanup");
+    assert_eq!(
+        store.get_flow_execution(completed.id.clone()).await.expect("persisted completion"),
+        completed
+    );
+    assert_eq!(*runner.integrations.lock().expect("integration lock"), 1);
+    assert!(runner.outcomes.lock().expect("stub outcome lock").is_empty());
+
+    let expected_nodes = [
+        ("package", FlowNodeState::Completed, 1),
+        ("plan", FlowNodeState::Completed, 1),
+        ("implement", FlowNodeState::Completed, 2),
+        ("review", FlowNodeState::Completed, 2),
+        ("repair", FlowNodeState::Completed, 1),
+        ("attention", FlowNodeState::Queued, 0),
+        ("harvest", FlowNodeState::Completed, 1),
+        ("integrate", FlowNodeState::Completed, 1),
+        ("cleanup", FlowNodeState::Completed, 1),
+    ];
+    assert_eq!(completed.nodes.len(), expected_nodes.len());
+    for (node_id, state, attempts) in expected_nodes {
+        let node =
+            completed.nodes.iter().find(|node| node.node_id == node_id).expect("persisted node");
+        assert_eq!(node.state, state, "{node_id}");
+        assert_eq!(node.attempts, attempts, "{node_id}");
+    }
+
+    let timeline: Vec<_> = completed
+        .events
+        .iter()
+        .map(|event| (event.node_id.as_str(), event.state, event.outcome.as_deref()))
+        .collect();
+    assert_eq!(
+        timeline,
+        [
+            ("package", FlowNodeState::Running, None),
+            ("package", FlowNodeState::Completed, Some("received")),
+            ("plan", FlowNodeState::Running, None),
+            ("plan", FlowNodeState::Completed, Some("completed")),
+            ("implement", FlowNodeState::Running, None),
+            ("implement", FlowNodeState::Completed, Some("completed")),
+            ("review", FlowNodeState::Running, None),
+            ("review", FlowNodeState::Completed, Some("changes_needed")),
+            ("repair", FlowNodeState::Running, None),
+            ("repair", FlowNodeState::Completed, Some("retry")),
+            ("implement", FlowNodeState::Running, None),
+            ("implement", FlowNodeState::Completed, Some("completed")),
+            ("review", FlowNodeState::Running, None),
+            ("review", FlowNodeState::Waiting, Some("accepted")),
+            ("review", FlowNodeState::Completed, Some("accepted")),
+            ("harvest", FlowNodeState::Running, None),
+            ("harvest", FlowNodeState::Completed, Some("completed")),
+            ("integrate", FlowNodeState::Running, None),
+            ("integrate", FlowNodeState::Waiting, Some("passed")),
+            ("integrate", FlowNodeState::Completed, Some("passed")),
+            ("cleanup", FlowNodeState::Running, None),
+            ("cleanup", FlowNodeState::Completed, None),
+        ]
+    );
+    assert!(!completed.events.is_empty());
+    for (index, event) in completed.events.iter().enumerate() {
+        assert_eq!(usize::try_from(event.sequence).expect("sequence fits usize"), index + 1);
+    }
 }
 
 async fn review_decision_survives_failed_followup_update(approved: bool) {

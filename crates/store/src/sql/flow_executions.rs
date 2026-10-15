@@ -187,6 +187,7 @@ pub fn update_flow_execution(
 ) -> Result<FlowExecution> {
     let prior = get_flow_execution(connection, &execution.id)?;
     if prior.flow_id != execution.flow_id
+        || prior.created_at_ms != execution.created_at_ms
         || prior.version != execution.version
         || prior.definition != execution.definition
         || prior.package != execution.package

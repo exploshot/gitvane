@@ -23,7 +23,7 @@ use shared_types::{
 
 use crate::{
     agent_worktrees::agent_checkout_path,
-    checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
+    checkout::{branch_merge_status, create_branch_at_revision, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -1527,6 +1527,11 @@ fn remove_worktree_internal(
         return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
+    if force < FORCE_OVERRIDE_DIRTY && removal_file_type(&admin.join(MODULES_DIRECTORY))?.is_some()
+    {
+        return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
+    }
+
     if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
         let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
@@ -1580,6 +1585,14 @@ fn remove_worktree_internal(
         if let Err(error) = std::fs::rename(&admin, &staged_admin) {
             remove_removal_record(&record_path, REMOVE_OPERATION)?;
             return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
+        }
+        if registration_only
+            && !matches!(observe_removal_directory(checkout)?, RemovalObservation::Missing)
+        {
+            return Err(Error::WorktreeStagedDeletionFailed {
+                staging_path: staged_admin,
+                detail: WORKTREE_REGISTRATION_CHANGED.to_owned(),
+            });
         }
         remove_staged_directory(&staged_admin).map_err(|error| {
             Error::WorktreeStagedDeletionFailed {
@@ -2190,8 +2203,8 @@ fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
         }
         ConsequenceBlocker::WorktreeIsCurrent => CURRENT_WORKTREE_BLOCKER.to_string(),
         ConsequenceBlocker::WorktreeLocked => LOCKED_WORKTREE_BLOCKER.to_string(),
-        ConsequenceBlocker::BranchUnmerged { branch_name } => {
-            format!("branch '{branch_name}' is not fully merged")
+        ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref } => {
+            format!("branch '{branch_name}' is not fully merged into {checked_ref}")
         }
         ConsequenceBlocker::DirtyWorktree => DIRTY_WORKTREE_BLOCKER.to_string(),
         ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
@@ -2512,6 +2525,9 @@ fn recover_staged_admin(
             }
             remove_removal_record(marker, PRUNE_OPERATION)?;
             return Ok(Some(path_as_string(&record.staged_admin, PRUNE_OPERATION)?));
+        }
+        if !matches!(observe_removal_directory(&record.checkout)?, RemovalObservation::Missing) {
+            return Ok(None);
         }
     }
     if admin == RemovalMatch::Present {
@@ -4274,8 +4290,12 @@ fn worktree_removal_blockers(
                 .push(ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: record.path });
         }
     }
-    if !branch_is_merged(repo, branch, BRANCH_OPERATION)? {
-        blockers.push(ConsequenceBlocker::BranchUnmerged { branch_name: branch_name.to_string() });
+    let (merged, checked_ref) = branch_merge_status(repo, branch, BRANCH_OPERATION)?;
+    if !merged {
+        blockers.push(ConsequenceBlocker::BranchUnmerged {
+            branch_name: branch_name.to_string(),
+            checked_ref,
+        });
     }
 
     Ok(blockers)

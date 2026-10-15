@@ -3,7 +3,7 @@ import type { ConsequenceBlocker, DeleteRemoteBranchRequest, DestructiveOperatio
 import { pluralize } from '@/utils/pluralize'
 
 export type RemoteDeleteOperation = Omit<DeleteRemoteBranchRequest, 'expectedRemoteOid'> & { kind: 'deleteRemoteBranch'; expectedRemoteOid: string }
-export type LocalDeleteOperation = { kind: 'deleteLocalBranch'; branchName: string; merged: boolean }
+export type LocalDeleteOperation = { kind: 'deleteLocalBranch'; branchName: string; merged: boolean; checkedRef: string }
 export type LocalMergeConfirmationOperation = {
   kind: 'mergeLocalPullRequest'
   strategy: LocalMergeStrategy
@@ -20,7 +20,7 @@ export const REMOTE_DELETE_COPY = {
 export const LOCAL_DELETE_COPY = {
   title: 'Delete local branch?',
   description: (branch: string) => `Delete local branch ${branch}?`,
-  unmerged: (branch: string) => `${branch} is not merged into the current branch. Deleting it may discard commits.`,
+  unmerged: (branch: string, checkedRef: string) => `${branch} is not merged into ${checkedRef}. Deleting it may discard commits.`,
 } as const
 
 export const LOCAL_MERGE_CONFIRMATION_COPY = {
@@ -67,7 +67,7 @@ export const DESTRUCTIVE_CONFIRMATION_COPY = {
     branchCheckedOutElsewhere: (worktreePath: string) => `The branch is checked out in another worktree at ${worktreePath}.`,
     worktreeIsCurrent: () => 'This is the current worktree and cannot be removed.',
     worktreeLocked: () => 'The worktree is locked. Unlock it before removing it.',
-    branchUnmerged: (branchName: string) => `${branchName} has commits that are not merged anywhere else.`,
+    branchUnmerged: (branchName: string, checkedRef: string) => `${branchName} is not merged into ${checkedRef}.`,
     dirtyWorktree: () => 'The worktree has uncommitted changes or contains a nested repository.',
     commitOutsideRewritableRange: (commitOid: string) => `${shortOid(commitOid, 'compact')} lies outside the range this operation can rewrite.`,
     mergeCommitUnsupported: (commitOid: string) => `${shortOid(commitOid, 'compact')} is a merge commit, which this operation does not support.`,
@@ -110,7 +110,7 @@ export function consequenceBlockerSentence(blocker: ConsequenceBlocker): string 
     case 'branchCheckedOutElsewhere': return copy.branchCheckedOutElsewhere(blocker.worktreePath)
     case 'worktreeIsCurrent': return copy.worktreeIsCurrent()
     case 'worktreeLocked': return copy.worktreeLocked()
-    case 'branchUnmerged': return copy.branchUnmerged(blocker.branchName)
+    case 'branchUnmerged': return copy.branchUnmerged(blocker.branchName, blocker.checkedRef)
     case 'dirtyWorktree': return copy.dirtyWorktree()
     case 'commitOutsideRewritableRange': return copy.commitOutsideRewritableRange(blocker.commitOid)
     case 'mergeCommitUnsupported': return copy.mergeCommitUnsupported(blocker.commitOid)

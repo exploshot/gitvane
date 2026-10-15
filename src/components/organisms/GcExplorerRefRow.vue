@@ -295,7 +295,7 @@ async function chooseContextAction(action: string): Promise<void> {
     />
     <GcDestructiveConfirmation
       v-if="localDelete !== null"
-      :operation="{ kind: 'deleteLocalBranch', branchName: localDelete.branchName, merged: localDelete.merged }"
+      :operation="{ kind: 'deleteLocalBranch', branchName: localDelete.branchName, merged: localDelete.merged, checkedRef: localDelete.checkedRef }"
       :consequence="null"
       :mainline-candidates="[]"
       :selected-mainline-index="null"

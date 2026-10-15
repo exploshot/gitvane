@@ -101,10 +101,11 @@ function deferred() {
 
 describe('GcDestructiveConfirmation', () => {
   it('requires confirmation and warns when a local branch is unmerged', async () => {
-    const wrapper = mountConfirmation({ kind: 'deleteLocalBranch', branchName: BRANCH_NAME, merged: false })
+    const checkedRef = 'refs/remotes/origin/main'
+    const wrapper = mountConfirmation({ kind: 'deleteLocalBranch', branchName: BRANCH_NAME, merged: false, checkedRef })
     expect(wrapper.get('[data-ui="destructive-confirmation.description"]').text()).toBe(LOCAL_DELETE_COPY.description(BRANCH_NAME))
     expect(wrapper.find('[data-ui="branch-action.unmerged-warning"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(BRANCH_NAME))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === LOCAL_DELETE_COPY.unmerged(BRANCH_NAME, checkedRef))).toBe(true)
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     expect(wrapper.emitted('confirm')).toHaveLength(1)
   })
@@ -160,7 +161,7 @@ describe('GcDestructiveConfirmation', () => {
   it('disables confirm and names every blocker the engine reported', () => {
     const blockers = [
       { kind: 'worktreeIsCurrent' },
-      { kind: 'branchUnmerged', branchName: BRANCH_NAME },
+      { kind: 'branchUnmerged', branchName: BRANCH_NAME, checkedRef: 'refs/remotes/origin/main' },
       { kind: 'branchCheckedOutElsewhere', worktreePath: WORKTREE_PATH },
     ] as const
     const wrapper = mountConfirmation(OPERATIONS.removeWorktreeWithBranch, {
@@ -168,9 +169,21 @@ describe('GcDestructiveConfirmation', () => {
     })
     expect(blockers.length).toBeGreaterThanOrEqual(MINIMUM_VARIANTS)
     expect(wrapper.findAll('[data-ui="destructive-confirmation.blocker"]')).toHaveLength(0)
-    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchUnmerged(BRANCH_NAME))).toBe(true)
+    expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchUnmerged(BRANCH_NAME, 'refs/remotes/origin/main'))).toBe(true)
     expect(useMessagesStore().items.some(item => item.text === DESTRUCTIVE_CONFIRMATION_COPY.blockers.branchCheckedOutElsewhere(WORKTREE_PATH))).toBe(true)
     expect(wrapper.get('[data-ui="destructive-confirmation.confirm"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('names the checked upstream in a worktree branch blocker', () => {
+    mountConfirmation(OPERATIONS.removeWorktreeWithBranch, {
+      consequence: makeConsequence(OPERATIONS.removeWorktreeWithBranch, {
+        blockers: [{ kind: 'branchUnmerged', branchName: BRANCH_NAME,
+          checkedRef: 'refs/remotes/origin/main' }],
+      }),
+    })
+
+    expect(useMessagesStore().items.some(item => item.text ===
+      'feature is not merged into refs/remotes/origin/main.')).toBe(true)
   })
 
   it('lists ignored output as discarded in a worktree removal confirmation', () => {

@@ -360,10 +360,12 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             has_parent: true,
             has_older_neighbor: false,
             branch_merged: Some(true),
+            branch_merge_target: Some("HEAD".into()),
             branch_checked_out: Some(false),
         },
         [
             "branchCheckedOut",
+            "branchMergeTarget",
             "branchMerged",
             "hasOlderNeighbor",
             "hasParent",
@@ -938,8 +940,11 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check!(ConsequenceBlocker, ConsequenceBlocker::WorktreeLocked, ["kind"]);
     check!(
         ConsequenceBlocker,
-        ConsequenceBlocker::BranchUnmerged { branch_name: "topic".into() },
-        ["branchName", "kind"]
+        ConsequenceBlocker::BranchUnmerged {
+            branch_name: "topic".into(),
+            checked_ref: "HEAD".into(),
+        },
+        ["branchName", "checkedRef", "kind"]
     );
     check!(ConsequenceBlocker, ConsequenceBlocker::DirtyWorktree, ["kind"]);
     check!(

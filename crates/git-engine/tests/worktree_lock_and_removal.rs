@@ -486,7 +486,8 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
     assert_population(consequence.blockers.len(), EXPECTED_BLOCKER_COUNT, "unmerged blockers");
     assert!(matches!(
         &consequence.blockers[0],
-        ConsequenceBlocker::BranchUnmerged { branch_name } if branch_name == FEATURE_BRANCH
+        ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref }
+            if branch_name == FEATURE_BRANCH && checked_ref == "HEAD"
     ));
 
     let err = git_engine::remove_worktree_with_branch(

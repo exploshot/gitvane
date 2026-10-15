@@ -1789,6 +1789,53 @@ fn prune_replays_registration_only_removal_with_inaccessible_checkout() {
 
 #[cfg(unix)]
 #[test]
+fn registration_only_removal_preserves_inaccessible_checkout_and_admin_modules() {
+    let fixture = build_fixture("registration-only-preserves-admin");
+    let outside = tempfile::tempdir().expect("outside parent must be created");
+    let checkout = outside.path().join(FEATURE_WORKTREE_PATH);
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        checkout.to_str().expect("checkout path must be UTF-8"),
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("linked worktree must be created");
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let module_file = admin.join(MODULES_DIRECTORY).join(SUBMODULE_DIRECTORY).join(SUBMODULE_FILE);
+    std::fs::create_dir_all(module_file.parent().unwrap()).unwrap();
+    std::fs::write(&module_file, "retained module object\n").unwrap();
+    let restore = RestorePermissions::deny(checkout.clone());
+
+    let blocked =
+        git_engine::remove_worktree_registration(repo_path(&fixture), &added.worktree.path)
+            .expect_err("admin modules must block registration-only removal");
+    assert!(matches!(blocked, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert_eq!(std::fs::read_to_string(&module_file).unwrap(), "retained module object\n");
+    assert!(admin.is_dir());
+
+    std::fs::remove_dir_all(admin.join(MODULES_DIRECTORY)).unwrap();
+    let staged =
+        git_engine::remove_worktree_registration(repo_path(&fixture), &added.worktree.path)
+            .expect_err("inaccessible checkout must retain staged admin");
+    let staged_path = match staged {
+        Error::WorktreeStagedDeletionFailed { staging_path, .. } => staging_path,
+        other => panic!("unexpected removal error: {other}"),
+    };
+    assert!(staged_path.is_dir());
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+    assert_eq!(result.unrecovered_staged_paths.len(), 1);
+    assert!(result.recovered_staged_paths.is_empty());
+    assert_eq!(result.unrecovered_staged_paths, vec![staged_path.to_str().unwrap().to_owned()]);
+    assert!(staged_path.is_dir());
+    drop(restore);
+    assert!(checkout.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
 fn prune_reports_a_symlinked_recovery_directory_without_reading_its_markers() {
     let fixture = build_fixture("symlinked-removal-recovery");
     let outside = tempfile::tempdir().expect("outside directory must be created");

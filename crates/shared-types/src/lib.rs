@@ -910,6 +910,7 @@ pub struct ContextTargetState {
     pub has_parent: bool,
     pub has_older_neighbor: bool,
     pub branch_merged: Option<bool>,
+    pub branch_merge_target: Option<String>,
     pub branch_checked_out: Option<bool>,
 }
 
@@ -1539,6 +1540,8 @@ pub enum ConsequenceBlocker {
     BranchUnmerged {
         #[serde(rename = "branchName")]
         branch_name: String,
+        #[serde(rename = "checkedRef")]
+        checked_ref: String,
     },
     DirtyWorktree,
     CommitOutsideRewritableRange {

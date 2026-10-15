@@ -101,7 +101,7 @@ fn destructive_operations_use_camel_case_for_all_variant_fields() {
 fn consequence_blockers_keep_camel_case_details() {
     let values = [
         json!({"kind": "branchCheckedOutElsewhere", "worktreePath": "/repo/work"}),
-        json!({"kind": "branchUnmerged", "branchName": "topic"}),
+        json!({"kind": "branchUnmerged", "branchName": "topic", "checkedRef": "HEAD"}),
         json!({"kind": "commitOutsideRewritableRange", "commitOid": "abc"}),
         json!({"kind": "mergeCommitUnsupported", "commitOid": "abc"}),
     ];

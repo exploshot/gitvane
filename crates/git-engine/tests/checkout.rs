@@ -120,7 +120,24 @@ fn context_target_uses_upstream_when_head_does_not_contain_branch() {
         .unwrap();
     let state = inspect_context_target(repo_path(&fixture), &tip.to_string(), Some(TOPIC)).unwrap();
     assert_eq!(state.branch_merged, Some(true));
+    assert_eq!(state.branch_merge_target.as_deref(), Some(TRACKING_REF));
     assert!(!state.rewrite_reachable);
+}
+
+#[test]
+fn context_target_falls_back_to_head_when_configured_upstream_is_missing() {
+    let fixture = BareRemoteFixture::new("context-target-missing-upstream");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let mut branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
+    branch.set_upstream(Some("origin/main")).unwrap();
+    fixture.local.config().unwrap().set_str("branch.topic.merge", "refs/heads/missing").unwrap();
+    let tip = branch.get().target().unwrap();
+
+    let state = inspect_context_target(repo_path(&fixture), &tip.to_string(), Some(TOPIC)).unwrap();
+
+    assert_eq!(state.branch_merged, Some(true));
+    assert_eq!(state.branch_merge_target.as_deref(), Some("HEAD"));
+    assert_eq!(state.branch_checked_out, Some(false));
 }
 
 #[test]
@@ -383,16 +400,14 @@ fn delete_refusal_names_upstream_when_neither_target_contains_branch() {
 }
 
 #[test]
-fn delete_does_not_fall_back_to_head_for_missing_configured_upstream() {
+fn delete_falls_back_to_head_for_missing_configured_upstream() {
     let fixture = BareRemoteFixture::new("branch-delete-missing-upstream");
     create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
     let mut branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
     branch.set_upstream(Some("origin/main")).unwrap();
     fixture.local.config().unwrap().set_str("branch.topic.merge", "refs/heads/missing").unwrap();
-    let error = delete(&fixture, TOPIC, false).unwrap_err();
-    assert!(matches!(error, Error::BranchMutationRefused { detail, .. }
-        if detail.contains("refs/heads/missing")));
-    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+    delete(&fixture, TOPIC, false).unwrap();
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_err());
 }
 
 #[test]

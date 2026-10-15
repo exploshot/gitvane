@@ -316,7 +316,7 @@ pub fn inspect_context_target(
     let repo = open_repository(repo_path)?;
     let oid = validated_oid(commit_oid)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
-    let (branch_merged, branch_checked_out) = if let Some(name) = branch_name {
+    let (branch_merged, branch_merge_target, branch_checked_out) = if let Some(name) = branch_name {
         validate_branch_name(name)?;
         let branch = repo.find_branch(name, BranchType::Local).map_err(|err| {
             if err.code() == ErrorCode::NotFound {
@@ -334,7 +334,7 @@ pub fn inspect_context_target(
                 detail: STALE_BRANCH.into(),
             });
         }
-        let merged = branch_is_merged(&repo, &branch, INSPECT_CONTEXT_TARGET)?;
+        let (merged, merge_target) = branch_merge_status(&repo, &branch, INSPECT_CONTEXT_TARGET)?;
         let worktrees = list_worktrees(repo_path)?;
         let occupied = if worktrees.iter().any(|tree| tree.branch_name.as_deref() == Some(name)) {
             Some(true)
@@ -343,9 +343,9 @@ pub fn inspect_context_target(
         } else {
             Some(false)
         };
-        (Some(merged), occupied)
+        (Some(merged), Some(merge_target), occupied)
     } else {
-        (None, None)
+        (None, None, None)
     };
     let head = match repo.head() {
         Ok(head) if head.is_branch() => Some(head),
@@ -398,45 +398,19 @@ pub fn inspect_context_target(
         has_parent: parent.is_some(),
         has_older_neighbor: parent.is_some_and(|older| older.parent_count() > 0),
         branch_merged,
+        branch_merge_target,
         branch_checked_out,
     })
 }
 
-pub(crate) fn branch_is_merged(
-    repo: &Repository,
-    branch: &Branch<'_>,
-    operation: &'static str,
-) -> Result<bool, Error> {
-    Ok(branch_merge_status(repo, branch, operation)?.0)
-}
-
-fn branch_merge_status(
+pub(crate) fn branch_merge_status(
     repo: &Repository,
     branch: &Branch<'_>,
     operation: &'static str,
 ) -> Result<(bool, String), Error> {
-    let branch_name = branch
-        .name()
-        .map_err(|err| git_err(operation, err))?
-        .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH.into() })?;
     let upstream = match branch.upstream() {
         Ok(upstream) => Some(upstream),
-        Err(err) if err.code() == ErrorCode::NotFound => {
-            let config = repo.config().map_err(|err| git_err(operation, err))?;
-            let key = format!("branch.{branch_name}.merge");
-            match config.get_string(&key) {
-                Ok(configured) => {
-                    return Err(Error::BranchMutationRefused {
-                        branch_name: branch_name.to_owned(),
-                        detail: format!(
-                            "{UNMERGED_BRANCH} configured upstream {configured}; explicit opt-in required"
-                        ),
-                    });
-                }
-                Err(err) if err.code() == ErrorCode::NotFound => None,
-                Err(err) => return Err(git_err(operation, err)),
-            }
-        }
+        Err(err) if err.code() == ErrorCode::NotFound => None,
         Err(err) => return Err(git_err(operation, err)),
     };
     let (target, target_name) = match &upstream {

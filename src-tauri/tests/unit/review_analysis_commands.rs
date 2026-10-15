@@ -2058,6 +2058,7 @@ const EXPECTED_RETRY_CAPTURE_REQUESTS: usize =
 const FIXTURE_TRANSFER_BYTES: usize = 128;
 const MANAGED_FIXTURE_PATH: &str = "review-sandboxes-v1/github.com/42";
 const SHARED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+const LARGE_LINKED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[tokio::test]
 async fn shared_start_publishes_cached_review_without_analysis() {
@@ -2490,6 +2491,90 @@ async fn gui_precompute_uses_shared_start_for_managed_review() {
         .await
         .expect("current scope");
     assert!(published.is_some());
+}
+
+#[tokio::test]
+async fn gui_precompute_uses_linked_inventory_without_provider_files() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).expect("worktree directory");
+    let (base, head) = committed_large_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("store"));
+    let target = target_with_head(head.clone());
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+    ]);
+    let provider = Arc::new(
+        connected_service(
+            Arc::clone(&store),
+            &target.account,
+            connection_with_transport(&scope(), Arc::clone(&transport)),
+        )
+        .await,
+    );
+    let queue = ReviewPrecomputeQueue::default();
+    let service = Arc::new(ReviewRepositoryService::new(directory.path().join("app")));
+    let work_store = Arc::clone(&store);
+    let mut status = queue
+        .enqueue_with_subscription(
+            target.account.id.as_str().to_owned(),
+            target.pull_request.id.as_str().to_owned(),
+            head.clone(),
+            ReviewOrderRuleTable::default().digest(),
+            move |sink, cancellation| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    cancellation,
+                    work_store,
+                    provider,
+                    credentials(),
+                    service,
+                )
+            },
+        )
+        .expect("precompute queued");
+    tokio::time::timeout(LARGE_LINKED_START_DEADLINE, async {
+        loop {
+            match status.borrow_and_update().clone() {
+                ReviewPrecomputeStatus::Finished(result) => break result,
+                ReviewPrecomputeStatus::Cancelled => panic!("precompute cancelled"),
+                ReviewPrecomputeStatus::Progress(_) => status.changed().await.expect("status"),
+            }
+        }
+    })
+    .await
+    .expect("precompute deadline")
+    .expect("linked analysis published");
+    let scope = ReviewAnalysisScope {
+        provider_kind: DtoProviderKind::GitHub,
+        provider_account_id: target.account.id.as_str().to_owned(),
+        provider_repository_id: target.repository.id.as_str().to_owned(),
+        pull_request_id: target.pull_request.id.as_str().to_owned(),
+        base_oid: base,
+        head_oid: head.clone(),
+    };
+    let manifest =
+        store.get_review_analysis_manifest(scope).await.expect("manifest").expect("published");
+    assert!(manifest.complete);
+    assert!(manifest.file_ids.len() >= MINIMUM_LARGE_REVIEW_FILES);
+    assert_eq!(manifest.file_ids.len(), LARGE_REVIEW_FILE_COUNT);
+    let paths = transport.paths();
+    assert_eq!(paths.len(), EXPECTED_FAST_CAPTURE_REQUESTS);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repositories/42/pulls/7".to_owned(),
+    ]);
+    assert!(!directory.path().join("app").join(MANAGED_FIXTURE_PATH).exists());
 }
 
 #[test]

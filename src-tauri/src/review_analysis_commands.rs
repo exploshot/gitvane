@@ -1026,10 +1026,7 @@ pub(crate) async fn review_precompute_work(
     credentials: Arc<dyn RepositoryCredentials>,
     service: Arc<ReviewRepositoryService>,
 ) -> Result<(), Error> {
-    let target = resolve_review_target(&review, &store, &provider)
-        .await
-        .map_err(IpcError::into_shared_error)?;
-    if target.repository_access.is_none() && !service.has_custom_driver() {
+    if !service.has_custom_driver() {
         let progress: gitvane_core::review_analysis_start::ReviewProgressSink =
             Arc::new(move |update| progress_sink.update(update));
         return gitvane_core::review_analysis_start::start_review_analysis(

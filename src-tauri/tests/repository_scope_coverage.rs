@@ -3838,24 +3838,11 @@ fn verified_review_precompute_commands(universe: &Universe) -> BTreeSet<String> 
     let analysis = parse(REVIEW_ANALYSIS_SOURCE);
     let functions = free_functions(&analysis);
     let work = functions.get(REVIEW_ANALYSIS_QUEUE_WORK).expect("review precompute worker");
-    let Some(syn::Stmt::Expr(Expr::If(branch), None)) = work.block.stmts.get(1) else {
-        panic!("review precompute must select its managed path after resolving the target");
+    let Some(syn::Stmt::Expr(Expr::If(branch), None)) = work.block.stmts.first() else {
+        panic!("review precompute must select the shared path first");
     };
     assert!(branch.else_branch.is_none());
-    let Expr::Binary(condition) = branch.cond.as_ref() else {
-        panic!("review precompute must distinguish linked and managed repositories");
-    };
-    assert!(matches!(&condition.op, syn::BinOp::And(_)));
-    let Expr::MethodCall(missing_access) = condition.left.as_ref() else {
-        panic!("review precompute must test linked repository access");
-    };
-    assert_eq!(missing_access.method, "is_none");
-    let Expr::Field(access) = missing_access.receiver.as_ref() else {
-        panic!("review precompute must test the resolved target's repository access");
-    };
-    assert!(matches!(&access.member, syn::Member::Named(name) if name == "repository_access"));
-    assert!(forwards_binding(&access.base, "target"));
-    let Expr::Unary(custom_driver) = condition.right.as_ref() else {
+    let Expr::Unary(custom_driver) = branch.cond.as_ref() else {
         panic!("review precompute must keep custom drivers on the admitted path");
     };
     assert!(matches!(&custom_driver.op, syn::UnOp::Not(_)));
@@ -3865,7 +3852,6 @@ fn verified_review_precompute_commands(universe: &Universe) -> BTreeSet<String> 
     assert_eq!(driver.method, "has_custom_driver");
     assert!(forwards_binding(&driver.receiver, "service"));
     let worker_calls = history_call_names(&work.block);
-    assert!(worker_calls.contains("resolve_review_target"));
     assert!(worker_calls.contains(REVIEW_ANALYSIS_RUN));
     let run = functions.get(REVIEW_ANALYSIS_RUN).expect("review analysis worker");
     let run_calls = history_call_names(&run.block);

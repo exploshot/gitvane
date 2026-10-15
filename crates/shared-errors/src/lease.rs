@@ -18,6 +18,8 @@ pub enum LeaseError {
     RepositoryLeaseFenced { lease_id: String, fence: u64 },
     #[error("repository lease control record is malformed: {reason}")]
     RepositoryLeaseMalformedControlRecord { reason: &'static str },
+    #[error("repository lease control record belongs to another repository")]
+    RepositoryLeaseForeignControlRecord,
     #[error("worktree is occupied by an agent")]
     Occupied,
     #[error("worktree is occupied by agent {owner} on task {task_id}")]

@@ -370,6 +370,9 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
         LeaseError::RepositoryLeaseMalformedControlRecord { reason } => {
             Error::RepositoryLeaseMalformedControlRecord { reason }
         }
+        LeaseError::RepositoryLeaseForeignControlRecord => {
+            Error::RepositoryLeaseForeignControlRecord
+        }
         LeaseError::NotFound => Error::RepositoryLeaseNotFound,
         LeaseError::ForeignOwner => Error::RepositoryLeaseForeignOwner,
         LeaseError::Capacity => Error::RepositoryLeaseCapacity,

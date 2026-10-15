@@ -2101,6 +2101,7 @@ async fn shared_start_uses_complete_provider_inventory_when_linked_head_cannot_b
     let (prefix, suffix) = fixture.head.split_at(2);
     let object = fixture.worktree.join(".git/objects").join(prefix).join(suffix);
     assert!(object.is_file());
+    std::fs::remove_file(&object).expect("remove linked head object");
     std::fs::write(&object, b"invalid commit object").expect("corrupt linked head");
     assert!(
         git_engine::review_head_commit_present(
@@ -2141,6 +2142,7 @@ async fn shared_start_retries_complete_provider_inventory_when_linked_base_canno
     let (prefix, suffix) = fixture.base.split_at(2);
     let object = fixture.worktree.join(".git/objects").join(prefix).join(suffix);
     assert!(object.is_file());
+    std::fs::remove_file(&object).expect("remove linked base object");
     std::fs::write(&object, b"invalid commit object").expect("corrupt linked base");
     let linked_path = fixture.worktree.to_str().expect("linked path");
     assert!(

@@ -650,7 +650,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'gate.lock'
             lock.mkdir()
-            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.owner_file(lock).write_text('4321 first\n')
             gate.record_group(lock, 'first', 9876)
             with mock.patch.object(gate, 'alive', return_value=False):
                 with mock.patch.object(gate, 'group_alive', return_value=True):
@@ -663,7 +663,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'gate.lock'
             lock.mkdir()
-            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.owner_file(lock).write_text('4321 first\n')
             child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
                                      start_new_session=True)
             try:
@@ -682,7 +682,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'gate.lock'
             lock.mkdir()
-            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.owner_file(lock).write_text('4321 first\n')
             with self.assertRaises(ValueError):
                 gate.record_group(lock, 'second', 9876)
             self.assertFalse(gate.group_file(lock).exists())
@@ -691,7 +691,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'gate.lock'
             lock.mkdir()
-            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.owner_file(lock).write_text('4321 first\n')
             self.assertEqual(gate.release(Arguments(lock=lock, token='second')), 1)
             self.assertTrue(lock.exists())
             self.assertEqual(gate.release(Arguments(lock=lock, token='first')), 0)
@@ -701,7 +701,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'gate.lock'
             lock.mkdir()
-            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.owner_file(lock).write_text('4321 first\n')
             gate.record_group(lock, 'first', 9876)
             with mock.patch.object(gate, 'group_alive', return_value=True):
                 self.assertEqual(gate.release(Arguments(lock=lock, token='first')), 1)
@@ -714,7 +714,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'gate.lock'
             lock.mkdir()
-            gate.owner(Arguments(lock=lock, pid=4321, token='old'))
+            gate.owner_file(lock).write_text('4321 old\n')
             def race(_pid):
                 (lock / 'pid').write_text('9876 new\n')
                 return False

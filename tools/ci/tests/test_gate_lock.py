@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -44,7 +45,7 @@ class GateLockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'lock'
             lock.mkdir()
-            gate.owner(self.arguments(lock))
+            gate.owner_file(lock).write_text(f'{os.getpid()} first\n')
             output = io.StringIO()
             with contextlib.redirect_stderr(output):
                 status = gate.acquire(self.arguments(lock, token='second'))
@@ -61,54 +62,89 @@ class GateLockTests(unittest.TestCase):
             self.assertTrue(lock.is_dir())
             self.assertIn(f'another build/verification owns the lock at {lock}', output.getvalue())
 
-    def test_old_ownerless_evidence_lock_recovers(self):
+    def test_old_ownerless_evidence_lock_remains_busy(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             evidence = root / 'evidence.lock'
             evidence.mkdir()
-            old = gate.time.time() - gate.OWNERLESS_LOCK_RECOVERY_SECONDS - 1
+            old = gate.time.time() - 60
             os.utime(evidence, (old, old))
             arguments = self.arguments(root / 'engine.lock')
             arguments.evidence_lock = evidence
             output = io.StringIO()
             with contextlib.redirect_stderr(output):
-                self.assertEqual(gate.acquire(arguments), 0)
-            self.assertIn('owner file absent', output.getvalue())
-            self.assertEqual(gate.release(arguments), 0)
-            self.assertFalse(evidence.exists())
+                self.assertEqual(gate.acquire(arguments), BUSY_STATUS)
+            self.assertTrue(evidence.is_dir())
+            self.assertFalse(Path(arguments.lock).exists())
+            self.assertIn(f'another build/verification owns the lock at {evidence}', output.getvalue())
 
     def test_persistent_mkdir_failure_exhausts_absent_lock_retries(self):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'lock'
             output = io.StringIO()
-            with mock.patch.object(gate.Path, 'mkdir', side_effect=PermissionError('Operation not permitted')) as mkdir:
+            with mock.patch.object(gate, 'rename_no_replace', side_effect=PermissionError('Operation not permitted')) as rename:
                 with contextlib.redirect_stderr(output):
                     status = gate.acquire(self.arguments(lock, wait=90))
             self.assertEqual(status, 1)
-            self.assertEqual(mkdir.call_count, MAX_ABSENT_FAILURES)
+            self.assertEqual(rename.call_count, MAX_ABSENT_FAILURES)
             self.assertIn('failed to create lock', output.getvalue())
             self.assertIn('Operation not permitted', output.getvalue())
             self.assertFalse(lock.exists())
 
-    def test_missing_lock_after_mkdir_failure_retries(self):
+    def test_missing_lock_after_publish_failure_retries(self):
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / 'lock'
-            lock.mkdir()
             attempts = []
-            real_mkdir = Path.mkdir
+            real_rename = gate.rename_no_replace
 
-            def mkdir(path):
-                attempts.append(path)
+            def rename(source, target):
+                attempts.append(target)
                 if len(attempts) == 1:
-                    lock.rmdir()
                     raise FileExistsError('File exists')
-                return real_mkdir(path)
+                return real_rename(source, target)
 
-            with mock.patch.object(gate.Path, 'mkdir', autospec=True, side_effect=mkdir):
+            with mock.patch.object(gate, 'rename_no_replace', side_effect=rename):
                 self.assertEqual(gate.acquire(self.arguments(lock, wait=90)), 0)
             self.assertEqual(len(attempts), MAX_ABSENT_FAILURES)
             self.assertTrue(lock.is_dir())
             self.assertEqual(gate.release(self.arguments(lock)), 0)
+
+    def test_paused_acquirer_cannot_overwrite_successor_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'lock'
+            paused = threading.Event()
+            resume = threading.Event()
+            real_rename = gate.rename_no_replace
+            first = self.arguments(lock, token='first')
+            second = self.arguments(lock, token='second')
+            outcomes = []
+
+            def rename(source, target):
+                if gate.owner_file(source).read_text().split()[1] == 'first':
+                    paused.set()
+                    if not resume.wait(5):
+                        raise TimeoutError('paused acquirer was not resumed')
+                return real_rename(source, target)
+
+            def acquire_first():
+                with contextlib.redirect_stderr(io.StringIO()):
+                    outcomes.append(gate.acquire(first))
+
+            with mock.patch.object(gate, 'rename_no_replace', side_effect=rename):
+                thread = threading.Thread(target=acquire_first)
+                thread.start()
+                try:
+                    self.assertTrue(paused.wait(5))
+                    self.assertEqual(gate.acquire(second), 0)
+                    resume.set()
+                    thread.join(5)
+                    self.assertFalse(thread.is_alive())
+                    self.assertEqual(outcomes, [BUSY_STATUS])
+                    self.assertEqual(gate.owner_file(lock).read_text(), f'{second.pid} second\n')
+                    self.assertEqual(gate.release(second), 0)
+                finally:
+                    resume.set()
+                    thread.join(5)
 
     def test_evidence_lock_blocks_other_engine_in_same_worktree(self):
         with tempfile.TemporaryDirectory() as temporary:

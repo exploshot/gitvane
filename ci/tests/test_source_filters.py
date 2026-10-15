@@ -183,6 +183,7 @@ class SourceFilters(unittest.TestCase):
         self.assertIn('Makefile', includes)
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
         self.assertIn('repository-lease-tests --source=.', (ROOT / 'Makefile').read_text())
+        self.assertIn("test.id().startswith('test_source_filters.MountedSourceFilters.')", source)
 
     def test_architecture_docs_suite_is_mounted_and_discovered(self):
         source = CI_SOURCE.read_text()
@@ -239,7 +240,7 @@ class FrontendSourceCoverage(unittest.TestCase):
 class MountedSourceFilters(unittest.TestCase):
     def setUp(self):
         if 'NGG_SOURCE_FILTER_PROBE' not in os.environ:
-            self.skipTest('requires the Dagger source filter probe')
+            self.fail('NGG_SOURCE_FILTER_PROBE is required for mount assertions')
         self.root = Path(os.environ['NGG_SOURCE_FILTER_PROBE'])
         self.original = self.files('original')
         self.assertGreater(len(self.original), 0)

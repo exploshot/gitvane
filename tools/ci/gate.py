@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import copy
+import ctypes
 import fcntl
 import hashlib
 import math
@@ -23,7 +24,9 @@ NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 5
 POLL_SECONDS = 1
 MAX_ABSENT_LOCK_FAILURES = 2
-OWNERLESS_LOCK_RECOVERY_SECONDS = 10
+DARWIN_RENAME_EXCL = 0x4
+LINUX_AT_FDCWD = -100
+LINUX_RENAME_NOREPLACE = 1
 STOP_SECONDS = 3
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
@@ -161,9 +164,24 @@ def group_file(lock):
     return Path(lock) / 'pgid'
 
 
-def owner(args):
-    owner_file(args.lock).write_text(f'{args.pid} {args.token}\n')
-    return 0
+def rename_no_replace(source, target):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'darwin':
+        rename = libc.renamex_np
+        rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+        arguments = (os.fsencode(source), os.fsencode(target), DARWIN_RENAME_EXCL)
+    elif sys.platform.startswith('linux'):
+        rename = libc.renameat2
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                           ctypes.c_char_p, ctypes.c_uint)
+        arguments = (LINUX_AT_FDCWD, os.fsencode(source), LINUX_AT_FDCWD,
+                     os.fsencode(target), LINUX_RENAME_NOREPLACE)
+    else:
+        raise OSError(f'Exclusive directory rename is unavailable on {sys.platform}')
+    rename.restype = ctypes.c_int
+    if rename(*arguments) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(source), str(target))
 
 
 def lock_path(args):
@@ -180,41 +198,49 @@ def lock_path(args):
 
 def acquire_one(args):
     lock = Path(args.lock)
+    private = None
+    try:
+        private = Path(tempfile.mkdtemp(prefix=f'.{lock.name}.pending.', dir=lock.parent))
+        owner_file(private).write_text(f'{args.pid} {args.token}\n')
+    except OSError as error:
+        if private is not None:
+            shutil.rmtree(private)
+        print(f'gate-lock: failed to prepare lock at {lock}: {error}', file=sys.stderr)
+        return 1
     waited = 0
     absent_failures = 0
-    while True:
-        try:
-            lock.mkdir()
-        except OSError as error:
-            if lock.is_dir():
-                if stale(args) == 0:
-                    continue
-                absent_failures = 0
-            elif lock.exists() or lock.is_symlink():
-                print(f'gate-lock: failed to create lock at {lock}: {error}', file=sys.stderr)
-                return 1
-            else:
-                absent_failures += 1
-                if absent_failures >= MAX_ABSENT_LOCK_FAILURES:
+    try:
+        while True:
+            try:
+                rename_no_replace(private, lock)
+            except OSError as error:
+                if lock.is_dir():
+                    if stale(args) == 0:
+                        continue
+                    absent_failures = 0
+                elif lock.exists() or lock.is_symlink():
                     print(f'gate-lock: failed to create lock at {lock}: {error}', file=sys.stderr)
                     return 1
-                continue
-            if waited >= args.wait:
-                print(f'gate-lock: another build/verification owns the lock at {lock} '
-                      f'(busy after {waited}s, not retrying)', file=sys.stderr)
-                print(f'gate-lock: to wait for it, retry with: '
-                      f'TE_GATE_LOCK_WAIT=1800 make {args.goal}', file=sys.stderr)
-                print('gate-lock: do not delete an active lock', file=sys.stderr)
-                return 17
-            time.sleep(POLL_SECONDS)
-            waited += POLL_SECONDS
-        else:
-            try:
-                return owner(args)
-            except OSError as error:
-                lock.rmdir()
-                print(f'gate-lock: failed to record owner at {lock}: {error}', file=sys.stderr)
-                return 1
+                else:
+                    absent_failures += 1
+                    if absent_failures >= MAX_ABSENT_LOCK_FAILURES:
+                        print(f'gate-lock: failed to create lock at {lock}: {error}', file=sys.stderr)
+                        return 1
+                    continue
+                if waited >= args.wait:
+                    print(f'gate-lock: another build/verification owns the lock at {lock} '
+                          f'(busy after {waited}s, not retrying)', file=sys.stderr)
+                    print(f'gate-lock: to wait for it, retry with: '
+                          f'TE_GATE_LOCK_WAIT=1800 make {args.goal}', file=sys.stderr)
+                    print('gate-lock: do not delete an active lock', file=sys.stderr)
+                    return 17
+                time.sleep(POLL_SECONDS)
+                waited += POLL_SECONDS
+            else:
+                return 0
+    finally:
+        if private.exists():
+            shutil.rmtree(private)
 
 
 def acquire(args):
@@ -268,16 +294,7 @@ def stale(args):
             try:
                 recorded = owner_file(lock).read_text().strip()
             except FileNotFoundError:
-                state = lock.stat()
-                if (time.time() - state.st_mtime < OWNERLESS_LOCK_RECOVERY_SECONDS or
-                        any(lock.iterdir())):
-                    return 1
-                current = lock.stat()
-                if (current.st_ino != state.st_ino or
-                        current.st_mtime_ns != state.st_mtime_ns or
-                        current.st_ctime_ns != state.st_ctime_ns):
-                    return 1
-                pid = None
+                return 1
             else:
                 pid = int(recorded.split()[0])
                 group = group_file(lock)
@@ -292,32 +309,36 @@ def stale(args):
         except (OSError, ValueError, IndexError):
             return 1
         try:
-            if pid is not None:
-                (tombstone / 'pid').unlink()
+            (tombstone / 'pid').unlink()
             orphan = tombstone / 'pgid'
             if orphan.exists():
                 orphan.unlink()
             tombstone.rmdir()
         except OSError:
             return 1
-    reason = 'owner file absent' if pid is None else f'owner pid {pid} exited'
+    reason = f'owner pid {pid} exited'
     print(f'gate-lock: recovered stale lock at {args.lock} ({reason})', file=sys.stderr)
     return 0
 
 
 def release_one(args):
-    path = owner_file(args.lock)
+    lock = Path(args.lock)
+    path = owner_file(lock)
     try:
         if path.read_text().strip().split()[1:] != [args.token]:
             return 1
-        group = group_file(args.lock)
+        group = group_file(lock)
         if group.exists():
             pgid = int(group.read_text().strip())
             if pgid <= 0 or group_alive(pgid):
                 return 1
-            group.unlink()
-        path.unlink()
-        Path(args.lock).rmdir()
+        tombstone = lock.with_name(f'{lock.name}.released.{uuid.uuid4().hex}')
+        lock.rename(tombstone)
+        released_group = group_file(tombstone)
+        if released_group.exists():
+            released_group.unlink()
+        owner_file(tombstone).unlink()
+        tombstone.rmdir()
     except (OSError, ValueError):
         return 1
     return 0
@@ -630,13 +651,11 @@ def main():
     take.add_argument('--token', required=True)
     take.add_argument('--wait', required=True, type=int)
     take.add_argument('--goal', required=True)
-    for action in ('owner', 'stale', 'release'):
+    for action in ('stale', 'release'):
         sub = commands.add_parser(action)
         sub.add_argument('--lock', required=True)
         if action == 'release':
             sub.add_argument('--evidence-lock')
-        if action == 'owner':
-            sub.add_argument('--pid', required=True, type=int)
         if action != 'stale':
             sub.add_argument('--token', required=True)
     for action in ('run', 'verify', 'lane'):
@@ -660,7 +679,7 @@ def main():
         if not args.command:
             parser.error(f'{args.action} requires a command')
     return {'preflight': preflight, 'lock-path': lock_path, 'acquire': acquire,
-            'owner': owner, 'stale': stale,
+            'stale': stale,
             'release': release, 'run': run, 'verify': verify, 'lane': lane}[args.action](args)
 
 

@@ -128,6 +128,6 @@ class MakefileDaggerContractTests(unittest.TestCase):
         environment.pop('TAURI_QA_MCP', None)
         return subprocess.run(
             ('make', '-n', goal, 'GATE_LOCK=/private/tmp/ngg-build-test.lock',
-             'GATE_RAW_LOG=/private/tmp/ngg-build-test.log', 'DAGGER_RUN=echo', *variables),
+             'GATE_RAW_LOG=/private/tmp/ngg-build-test.log', 'DAGGER_CALL=echo', *variables),
             cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
         )

@@ -526,7 +526,7 @@ class GateSupervisorTests(unittest.TestCase):
             exporter.chmod(0o700)
             lock = root / 'gate.lock'
             result = subprocess.run(
-                ['make', 'remote-live-testbin', f'DAGGER_RUN={exporter}',
+                ['make', 'remote-live-testbin', f'DAGGER_CALL={exporter}',
                  'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
                  'GATE_RAW_LOG=unused'],
                 cwd=root, env={**os.environ, 'PATH': f'{binary}{os.pathsep}{os.environ["PATH"]}'},

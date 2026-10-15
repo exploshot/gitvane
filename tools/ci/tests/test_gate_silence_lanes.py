@@ -12,6 +12,7 @@ GATE = ROOT / 'tools/ci/gate.py'
 DAGGER_REFERENCE = re.compile(r'\$\((?:DAGGER_RUN|WATCH_DAGGER_CALL|GATE_DAGGER_RUN|DAGGER_CALL)\)')
 TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')
 MIN_DAGGER_TARGETS = 61
+OVERRIDE_VALUE = 'printf unwatched'
 
 
 def recipes(source):
@@ -49,20 +50,41 @@ class GateSilenceLaneTests(unittest.TestCase):
                    for line in lines)
         }
         self.assertGreaterEqual(len(dagger_targets), MIN_DAGGER_TARGETS)
-        self.assertIn('gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
-                      re.search(r'^DAGGER_RUN := (.+)$', source, re.MULTILINE).group(1))
-        self.assertLess(source.index('GATE_SILENCE_SECONDS ?='), source.index('DAGGER_RUN :='))
-        self.assertIn('gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
-                      re.search(r'^WATCH_DAGGER_CALL := (.+)$', source, re.MULTILINE).group(1))
+        protected = {}
+        for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN'):
+            assignments = re.findall(
+                rf'^(override )?{name} := (.+)$', source, re.MULTILINE)
+            self.assertEqual(len(assignments), 1, name)
+            modifier, value = assignments[0]
+            protected[name] = value if modifier else OVERRIDE_VALUE
+        for name in ('DAGGER_ENGINE', 'DAGGER_DOCKER_HOST'):
+            self.assertRegex(source, rf'(?m)^{name} := ')
+            self.assertNotRegex(source, rf'(?m)^override {name} := ')
+        self.assertLess(source.index('GATE_SILENCE_SECONDS ?='),
+                        source.index('override DAGGER_RUN :='))
+        for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL'):
+            self.assertIn('gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)"',
+                          protected[name])
+            self.assertIn('$(DAGGER_CALL)', protected[name])
+        self.assertEqual(protected['GATE_DAGGER_RUN'], '$(DAGGER_CALL) -m ci')
         definition = source.split('define export-lockfile\n', 1)[1].split('\nendef', 1)[0]
         self.assertIn('$(DAGGER_RUN)', definition)
         for target, recipe in dagger_targets.items():
             with self.subTest(target=target):
+                if '$(call export-lockfile,' in recipe:
+                    recipe += '\n' + definition
                 self.assertNotIn('$(DAGGER_CALL)', recipe)
                 self.assertNotIn('dagger call', recipe)
                 for line in recipe.splitlines():
+                    effective = line
+                    for name, value in protected.items():
+                        effective = effective.replace(f'$({name})', value)
+                    self.assertNotIn(OVERRIDE_VALUE, effective)
+                    for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL'):
+                        if f'$({name})' in line:
+                            self.assertIn('gate.py lane', effective)
                     if '$(GATE_DAGGER_RUN)' in line:
-                        self.assertRegex(line, r'gate\.py (?:verify|run).*-- .*\$\(GATE_DAGGER_RUN\)')
+                        self.assertRegex(effective, r'gate\.py (?:verify|run).*-- .*\$\(DAGGER_CALL\)')
         self.assertIn('$(DAGGER_RUN) history-index-tests --source=.',
                       dagger_targets['test-history-index'])
 

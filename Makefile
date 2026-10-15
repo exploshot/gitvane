@@ -11,10 +11,6 @@ DAGGER_ENGINE_OPTIONAL :=
 ifeq ($(origin DAGGER_ENGINE),command line)
 DAGGER_ENGINE_OPTIONAL := yes
 endif
-ifeq ($(origin DAGGER_RUN),command line)
-DAGGER_ENGINE_OPTIONAL := yes
-endif
-
 ifeq ($(DAGGER_ENGINE),)
 DAGGER_LOCAL_DEFAULT := yes
 ifeq ($(DAGGER_ENGINE_OPTIONAL),)
@@ -42,9 +38,9 @@ DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || 
 DAGGER_CALL := nix develop --command dagger call --progress plain
 GATE_SILENCE_DEFAULT_SECONDS := 1500
 GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
-DAGGER_RUN := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
-WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
-GATE_DAGGER_RUN := $(if $(filter command line,$(origin DAGGER_RUN)),$(DAGGER_RUN),$(DAGGER_CALL) -m ci)
+override DAGGER_RUN := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL) -m ci
+override WATCH_DAGGER_CALL := $(DAGGER_PREFLIGHT)python3 tools/ci/gate.py lane --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(DAGGER_CALL)
+override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
@@ -144,7 +140,6 @@ IPC_BINDINGS_CONTRACT := tools/ci/contracts/ipc-bindings-v1.json
 
 capture-ipc-bindings-contract:
 	@set -eu; \
-	test "$(origin DAGGER_RUN)" != "command line" || test "$(origin DAGGER_CALL)" = "command line" || { echo "capture-ipc-bindings-contract: DAGGER_RUN override requires a DAGGER_CALL override" >&2; exit 1; }; \
 	temporary=; baseline_source=; baseline_export=; \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
 		if [ -n "$$temporary" ]; then rm -f "$$temporary" || status=1; fi; \

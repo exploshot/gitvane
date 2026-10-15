@@ -6,7 +6,7 @@ import { reviewSelectionFallback } from '@/composables/useReviewConstellationLay
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
-import { REVIEW_ANALYSIS_COPY, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy, REVIEW_NODE_EXPANSION_BATCH_LIMIT } from '@/constants/reviewAnalysis'
 import { REVIEW_CANVAS_FOCUS_INSETS, REVIEW_CANVAS_ZOOM_STEP } from '@/constants/reviewCanvas'
 import type { ReviewCanvasCard } from '@/composables/useReviewConstellationLayout'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
@@ -59,21 +59,12 @@ const positionLabel = computed(() => REVIEW_CANVAS_ARIA.positionPill(
   stackNumber.value,
   stacks.value.length,
 ))
-const actionLabel = computed(() => {
-  if (props.repositoryUnavailable || props.recovery === 'linkLocalRepository') return REVIEW_ANALYSIS_COPY.linkLocalRepository
-  if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
-  if (props.error !== null && props.analysis === null) return REVIEW_ANALYSIS_COPY.retry
-  return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
-})
-const actionDisabled = computed(() => busy.value || props.recovering)
+const actionLabel = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze)
+const actionDisabled = computed(() => busy.value)
 const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
 const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
 
-function primaryAction(): void {
-  if (props.repositoryUnavailable || props.recovery === 'linkLocalRepository') emit('linkRepository')
-  else if (props.canRecover) emit('recover')
-  else emit('analyze')
-}
+function primaryAction(): void { emit('analyze') }
 watch(() => ({ scope: props.analysis?.scope, fileIds: previewFileIds.value }), (current, previous) => {
   if (previous !== undefined && current.scope === previous.scope
     && current.fileIds.length === previous.fileIds.length

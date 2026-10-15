@@ -393,7 +393,7 @@ it('keeps an exhausted range failure through a successful status poll', async ()
   scope.stop()
 })
 
-it('clears the range failure message and background failure after another range succeeds', async () => {
+it('clears the range failure message and background failure after that range recovers', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'recovery',
     indexedCount: 2, totalCount: 2, isComplete: true } })
   for (let attempt = 0; attempt < INDEX_FAILURE_MAX_ATTEMPTS; attempt += 1) {
@@ -401,9 +401,10 @@ it('clears the range failure message and background failure after another range 
       code: 'git', message: 'History rows failed',
     } })
   }
-  commands.getCommitRange.mockImplementation(async (_path, { snapshot, start }) => ({ status: 'ok', data: {
-    snapshot, start, layoutPending: false, nodes: [{ ...childCommit, sha: String(start).padStart(40, '0') }],
-    layout: [{ sha: String(start).padStart(40, '0'), row: start, lane: 0, edges: [] }],
+  commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
+    snapshot, start, layoutPending: false,
+    nodes: Array.from({ length: count }, (_, offset) => ({ ...childCommit, sha: String(start + offset).padStart(40, '0') })),
+    layout: Array.from({ length: count }, (_, offset) => ({ sha: String(start + offset).padStart(40, '0'), row: start + offset, lane: 0, edges: [] })),
   } }))
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
@@ -411,16 +412,57 @@ it('clears the range failure message and background failure after another range 
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
   expect(useMessagesStore().items).toHaveLength(1)
   expect(useBackgroundTasksStore().failures).toHaveLength(1)
-  history.request(1, 1)
+  await useMessagesStore().act(useMessagesStore().items[0]!.id)
   await vi.advanceTimersByTimeAsync(80)
   expect(commands.getCommitRange).toHaveBeenNthCalledWith(INDEX_FAILURE_MAX_ATTEMPTS + 1, '/repo', {
-    snapshot: 'recovery', start: 1, count: 1, pinnedSha: null,
+    snapshot: 'recovery', start: 0, count: 2, pinnedSha: null,
   })
   expect(history.error.value).toBeNull()
-  expect(history.nodes.value.has(1)).toBe(true)
+  expect(history.nodes.value.size).toBe(2)
   expect(useMessagesStore().items).toHaveLength(0)
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
   expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  scope.stop()
+})
+
+it('keeps range A failed when range B succeeds', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'separate-ranges',
+    indexedCount: 2, totalCount: 2, isComplete: true } })
+  let recoverB = false
+  commands.getCommitRange.mockImplementation(async (_path, { snapshot, start }) => start === 0 || !recoverB
+    ? { status: 'error', error: { code: 'git', message: start === 0 ? 'Range A failed' : 'Range B failed' } }
+    : { status: 'ok', data: {
+      snapshot, start, layoutPending: false, nodes: [{ ...childCommit, sha: String(start).padStart(40, '0') }],
+      layout: [{ sha: String(start).padStart(40, '0'), row: start, lane: 0, edges: [] }],
+    } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  const rangeAIdentity = useMessagesStore().items[0]?.identity.subject
+  const rangeAFailureId = useBackgroundTasksStore().failures[0]?.id
+  history.request(1, 1)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_FAILURE_MAX_ATTEMPTS)
+  expect(commands.getCommitRange).toHaveBeenNthCalledWith(INDEX_FAILURE_MAX_ATTEMPTS + 1, '/repo', {
+    snapshot: 'separate-ranges', start: 1, count: 1, pinnedSha: null,
+  })
+  const failures = useMessagesStore().items.filter(item => item.failure?.kind === 'indexing')
+  expect(failures).toHaveLength(2)
+  expect(new Set(failures.map(item => item.identity.subject)).size).toBe(2)
+  expect(useBackgroundTasksStore().failures).toHaveLength(2)
+  recoverB = true
+  const rangeB = failures.find(item => item.text === 'Range B failed')
+  if (rangeB === undefined) throw new Error('Range B failure is missing')
+  await useMessagesStore().act(rangeB.id)
+  await vi.advanceTimersByTimeAsync(80)
+  expect(history.nodes.value.has(0)).toBe(false)
+  expect(history.nodes.value.has(1)).toBe(true)
+  expect(history.error.value).toBe('Range A failed')
+  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items[0]?.identity.subject).toBe(rangeAIdentity)
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures[0]?.id).toBe(rangeAFailureId)
   scope.stop()
 })
 

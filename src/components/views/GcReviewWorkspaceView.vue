@@ -146,9 +146,7 @@ const draftSavedAt = computed(() => {
 })
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
 const canAnalyze = computed(() => account.value !== null && analysis.active.analysis === null
-  && analysis.active.recovery !== 'linkLocalRepository'
   && !analysis.active.loading && !analysis.active.analyzing)
-const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
 const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => {
   const priorities = Object.create(null) as Record<string, ReviewPriority>
@@ -403,12 +401,6 @@ function openFullDiff(selection: { path: string; anchor: ReviewAnchor | null }):
   selectedAnchor.value = selection.anchor
   if (selection.anchor !== null) selectAnchor(selection.anchor)
 }
-function retrySelectedAnchor(): void {
-  const anchor = analysis.selectedAnchor
-  if (anchor === null) return
-  const fileId = fileIdForAnchor(anchor)
-  if (fileId !== null) void analysis.selectAnchor(anchor, fileId)
-}
 function openDetailPane(): void {
   if (mode.value !== 'constellation') return
   detailPaneOpen.value = true
@@ -464,13 +456,17 @@ useReviewKeyboard({
   composerOpen: (target) => reviewComposerOpen.value && isReviewKeyboardTargetEditable(target),
 })
 onMounted(() => {
+  analysis.setRecoveryActions({ linkRepository, syncAndRetry: recover })
   analysis.publishToastFailure({ kind: 'mount' })
   if (providerTab.value && !providers.accounts.length && !providers.accountsLoading
     && !providers.unavailable.some(account => account.connectionId === providerTab.value?.review.connectionId
       && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')) void providers.loadAccounts()
   if (localTab.value && localReview.value?.record === null) load()
 })
-onUnmounted(() => analysis.publishToastFailure({ kind: 'unmount' }))
+onUnmounted(() => {
+  analysis.setRecoveryActions(null)
+  analysis.publishToastFailure({ kind: 'unmount' })
+})
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
   if (providers.accountsLoading || !record.value || !providerTab.value) return
   if (account.value === null && (providers.accountsLoaded || providers.error !== null)) return
@@ -551,19 +547,19 @@ watch(mode, (next) => {
     <GcReviewWorkspaceContent ref="content" :tab="tab" :provider-tab="providerTab" :local-tab="localTab"
       :local-review="localReview" :record="record" :account="account" :coupling-repo-path="couplingRepoPath"
       :coupling-paths="couplingPaths" :mode="mode" :draft-notice="draftNotice" :draft-saved-at="draftSavedAt"
-      :session-comments-pending="sessionCommentsPending" :can-analyze="canAnalyze" :can-recover="canRecover"
-      :recovering="recovering" :priority-by-path="priorityByPath" :stack-scope="stackScope"
+      :session-comments-pending="sessionCommentsPending" :can-analyze="canAnalyze"
+      :priority-by-path="priorityByPath" :stack-scope="stackScope"
       :selected-anchor="selectedAnchor" :selected-stack-id="selectedStackId" :expansion-keys-by-stack-id="expansionKeysByStackId"
       :detail-pane-visible="detailPaneVisible" :detail-review-node-id="detailReviewNodeId" :dependency-pane-open="dependencyPaneOpen"
       :dependency-return-focus="dependencyReturnFocus"
       :preview-open="previewOpen" :preview-context="previewContext" :shortcut-sheet-open="shortcutSheetOpen"
-      @load-analysis="loadAnalysis" @back="back" @load="load" @analyze="analyze" @link-repository="linkRepository"
-      @recover="recover" @toggle-preview="togglePreview" @select-stack="selectStack"
+      @load-analysis="loadAnalysis" @back="back" @load="load" @analyze="analyze"
+      @toggle-preview="togglePreview" @select-stack="selectStack"
       @open-dependency-details="openDependencyDetails"
       @open-full-diff="openFullDiff"
       @select-anchor="selectAnchor" @select-file-anchor="selectFileAnchor" @select-review-node="selectReviewNode"
       @request-stack="requestStack" @finish-detail-pane-close="finishDetailPaneClose" @close-detail-pane="closeDetailPane"
-      @retry-selected-anchor="retrySelectedAnchor" @preview-closed="onPreviewClosed"
+      @preview-closed="onPreviewClosed"
       @close-shortcuts="shortcutSheetOpen = false" @section="setSection" @selected-path="setSelectedPath" />
   </GcPageTemplate>
 </template>

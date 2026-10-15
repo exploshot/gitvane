@@ -7,9 +7,7 @@ import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
-import { REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
-import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useMessagesStore } from '@/stores/messages'
 import type { DiffFile, ReviewAnchor, ReviewNodeId } from '@/types/generated/bindings'
@@ -19,7 +17,6 @@ interface PaneOverrides {
   anchor: ReviewAnchor | null
   diff: DiffFile | null
   failed: boolean
-  recovery: ReviewAnalysisRecovery | null
   returnFocusTo: HTMLElement | null
   reviewTabId: string | null
   baseOid: string | null
@@ -35,7 +32,6 @@ function mountPane(overrides: Partial<PaneOverrides> = {}) {
       reviewNodeId: overrides.reviewNodeId ?? null,
       failed: overrides.failed ?? false,
       viewerKey: 'tab-1',
-      recovery: overrides.recovery ?? null,
       returnFocusTo: overrides.returnFocusTo ?? null,
       reviewTabId: overrides.reviewTabId ?? null,
       baseOid: overrides.baseOid ?? null,
@@ -133,39 +129,16 @@ describe('GcReviewDetailPane', () => {
     wrapper.unmount()
   })
 
-  it('shows only retry controls when a selected diff failed', () => {
+  it('renders no inline recovery when a selected diff failed', () => {
     const wrapper = mountPane({
       diff: null,
       failed: true,
       anchor: selectedAnchor(),
     })
     const buttons = wrapper.findAll('.review-detail-pane-body button')
-    expect(buttons.map(button => button.text())).toEqual([REVIEW_DETAIL_PANE_COPY.retry])
+    expect(buttons).toHaveLength(0)
     expect(wrapper.text()).not.toContain(REVIEW_DETAIL_PANE_COPY.empty)
     expect(wrapper.findComponent(GcReviewCommentableDiff).exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('offers retry and the sync recovery when the diff failed', async () => {
-    const wrapper = mountPane({ failed: true, recovery: 'syncAndRetry' })
-    const buttons = wrapper.findAll('.review-detail-pane-error button')
-    expect(buttons).toHaveLength(2)
-    const recover = buttons.find((button) => button.text() === REVIEW_RECOVERY_COPY.syncAndRetry)
-    const retry = buttons.find((button) => button.text() === REVIEW_DETAIL_PANE_COPY.retry)
-    expect(recover).toBeDefined()
-    expect(retry).toBeDefined()
-    await recover?.trigger('click')
-    await retry?.trigger('click')
-    expect(wrapper.emitted('recover')).toHaveLength(1)
-    expect(wrapper.emitted('retry')).toHaveLength(1)
-    wrapper.unmount()
-  })
-
-  it('withholds the sync recovery when the store offers none', () => {
-    const wrapper = mountPane({ failed: true })
-    const buttons = wrapper.findAll('.review-detail-pane-error button')
-    expect(buttons).toHaveLength(1)
-    expect(buttons[0]?.text()).toBe(REVIEW_DETAIL_PANE_COPY.retry)
     wrapper.unmount()
   })
 

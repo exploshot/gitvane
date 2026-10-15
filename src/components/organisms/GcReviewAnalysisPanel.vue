@@ -14,7 +14,7 @@ import GcReviewAnalysisIntent from '@/components/molecules/GcReviewAnalysisInten
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/organisms/GcReviewStackRail.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
-import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
+import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { expansionNodeKey, useReviewDensity, type ReviewFoldGroup } from '@/composables/useReviewDensity'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_ANALYSIS_ICONS, REVIEW_DENSITY_OPTIONS, REVIEW_NODE_EXPANSION_BATCH_LIMIT, REVIEW_TREE_INDENT_PX, REVIEW_ROUTE_FILE_ROW_HEIGHT_PX, REVIEW_ROUTE_FILE_WINDOW_OVERSCAN, REVIEW_ROUTE_FILE_WINDOW_THRESHOLD, REVIEW_ROUTE_FILE_LIST_MAX_HEIGHT_PX, REVIEW_VIRTUAL_LIST_MAX_VIEWPORT_HEIGHT, REVIEW_HOTSPOT_WINDOW_SECONDS, REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
 import {
@@ -49,7 +49,6 @@ const props = withDefaults(defineProps<{
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
   error?: string | null
-  recovery?: ReviewAnalysisRecovery | null
   repositoryUnavailable?: boolean
   loading?: boolean
   analyzing?: boolean
@@ -59,7 +58,6 @@ const props = withDefaults(defineProps<{
   selectedStackId: null,
   selectedAnchor: null,
   error: null,
-  recovery: null,
   repositoryUnavailable: false,
   loading: false,
   analyzing: false,
@@ -76,7 +74,6 @@ const emit = defineEmits<{
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   setNodesExpanded: [request: SetReviewNodesExpandedRequest]
   analyze: []
-  linkRepository: []
   requestOrdinal: [ordinal: number]
 }>()
 interface OrderedFile {
@@ -167,7 +164,6 @@ const confidence = computed(() => props.analysis?.confidence === null || props.a
   ? null
   : `${Math.round(props.analysis.confidence * 100)}%`)
 const needsRepository = computed(() => props.repositoryUnavailable)
-const canLinkRepository = computed(() => props.recovery === 'linkLocalRepository')
 const panelTitle = computed(() => needsRepository.value ? copy.noPlanTitle
   : props.analysis?.intent ?? copy.noPlanTitle)
 const emptyDetail = computed(() => {
@@ -352,12 +348,11 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
     </header>
     <div class="review-analysis-actions">
       <GcButton
-        v-if="!needsRepository && !canLinkRepository && error === null && Object.keys(pageErrors).length === 0"
+        v-if="!needsRepository"
         variant="ghost"
         :disabled="busy"
         @click="emit('analyze')"
       >{{ actionLabel }}</GcButton>
-      <GcButton v-if="!needsRepository && canLinkRepository && analysis !== null" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
       <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null || needsRepository ? '' : announcement }}</p>
     </div>
     <div v-if="(analysis === null || needsRepository) && !busy" class="review-analysis-empty">
@@ -366,7 +361,6 @@ function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
         :line="copy.noPlanTitle"
         :detail="emptyDetail"
       />
-      <GcButton v-if="canLinkRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
     <template v-if="analysis !== null && !needsRepository">
       <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" :repository-available="ownership.repositoryAvailable.value" />

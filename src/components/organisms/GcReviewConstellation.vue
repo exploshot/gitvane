@@ -26,11 +26,7 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   densityBusy: false,
   loading: false,
   analyzing: false,
-  error: null,
-  recovery: null,
   repositoryUnavailable: false,
-  canRecover: false,
-  recovering: false,
   fileDiffs: () => ({}),
   reviewTabId: null,
   baseOid: null,
@@ -110,7 +106,6 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       <div v-if="busy && analysis === null" class="review-constellation-empty" aria-hidden="true" />
       <div v-else-if="repositoryUnavailable" class="review-constellation-empty">
         <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
-        <GcButton variant="primary" @click="emit('linkRepository')">{{ actionLabel }}</GcButton>
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">

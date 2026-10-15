@@ -18,7 +18,6 @@ import { DIFF_COPY } from '@/constants/diff'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_RECOVERY_COPY,
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_DETAIL_PANE_COPY,
@@ -28,7 +27,6 @@ import {
   REVIEW_DETAIL_PANE_MIN_WIDTH_PX,
 } from '@/constants/reviewDetailPane'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
 import type { DiffFile, ProviderReviewComment, ReviewAnalysis, ReviewAnchor, ReviewNodeId } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -39,8 +37,6 @@ const props = withDefaults(defineProps<{
   anchor: ReviewAnchor | null
   failed: boolean
   viewerKey: string
-  recovery?: ReviewAnalysisRecovery | null
-  recovering?: boolean
   returnFocusTo?: HTMLElement | null
   reviewTabId?: string | null
   baseOid?: string | null
@@ -53,8 +49,6 @@ const props = withDefaults(defineProps<{
 }>(), {
   analysis: null,
   reviewNodeId: null,
-  recovery: null,
-  recovering: false,
   returnFocusTo: null,
   reviewTabId: null,
   baseOid: null,
@@ -65,7 +59,7 @@ const props = withDefaults(defineProps<{
   animationOrigin: null,
   maximizeOnMount: false,
 })
-const emit = defineEmits<{ close: []; retry: []; recover: []; selectNode: [node: ReviewNodeId] }>()
+const emit = defineEmits<{ close: []; selectNode: [node: ReviewNodeId] }>()
 
 const marks = useReviewMarksStore()
 const reviewMarkStatus = computed(() => props.reviewNodeId === null ? 'unreviewed' : marks.status(props.reviewNodeId))
@@ -320,22 +314,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             :node-id="reviewNodeId"
             @select-node="emit('selectNode', $event)"
           />
-          <div v-if="failed" class="review-detail-pane-error"><GcButton
-                v-if="recovery === 'syncAndRetry'"
-                size="row"
-                variant="primary"
-                :disabled="recovering"
-                @click="emit('recover')"
-              >
-                {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
-              </GcButton><GcButton
-                size="row"
-                variant="secondary"
-                :disabled="recovering"
-                @click="emit('retry')"
-              >
-                {{ REVIEW_DETAIL_PANE_COPY.retry }}
-              </GcButton></div>
           <GcEmptyState
             v-if="diff === null && anchor === null"
             layout="stage"
@@ -441,25 +419,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
   font-size: var(--gc-size-11);
   line-height: var(--gc-line-body);
 }
-.review-detail-pane-error {
-  display: grid;
-  gap: var(--gc-size-8);
-  border-left: var(--gc-size-2) solid var(--gc-red);
-  background: var(--gc-elev);
-  padding: var(--gc-size-10) var(--gc-size-12);
-  font-size: var(--gc-size-11);
-  line-height: var(--gc-line-body);
-}
-.review-detail-pane-persistence-error {
-  position: absolute;
-  inset-block-start: var(--gc-size-8);
-  inset-inline-end: var(--gc-size-8);
-  z-index: 12;
-  width: max-content;
-  max-width: min(90vw, 360px);
-}
-.review-detail-pane-error-title { color: var(--gc-red); font-weight: 600; }
-.review-detail-pane-error-actions { display: flex; gap: var(--gc-size-8); }
 .review-detail-pane-rail { display: flex; flex: 1; flex-direction: column; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8) 0; }
 .review-detail-pane-rail-label { writing-mode: vertical-rl; text-orientation: mixed; font-size: var(--gc-size-11); color: var(--gc-tx3); }
 </style>

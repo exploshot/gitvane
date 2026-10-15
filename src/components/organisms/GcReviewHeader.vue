@@ -5,7 +5,6 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import { computed, inject } from 'vue'
 
-import GcButton from '@/components/atoms/GcButton.vue'
 import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { reportOidCopyFailure } from '@/composables/reportOidCopyFailure'
@@ -15,7 +14,7 @@ import GcReviewHeaderActions from '@/components/molecules/GcReviewHeaderActions.
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { ISSUE_TRACKER_COPY as issueCopy } from '@/constants/issueTracker'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
-import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_TITLE_ISSUE_SUFFIX_PATTERN } from '@/constants/issueTracker'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVED_TIME_FORMAT } from '@/constants/reviewDrafts'
@@ -34,9 +33,6 @@ const props = withDefaults(defineProps<{
   draftNotice?: string | null
   draftSavedAt?: number | null
   draftWarning?: boolean
-  draftCanLink?: boolean
-  recovering?: boolean
-  canRecover?: boolean
   hasDraft?: boolean
   draftCount?: number
   canDiscard?: boolean
@@ -53,15 +49,12 @@ const props = withDefaults(defineProps<{
   draftNotice: null,
   draftSavedAt: null,
   draftWarning: false,
-  draftCanLink: false,
-  recovering: false,
-  canRecover: false,
   hasDraft: false,
   draftCount: 0,
   canDiscard: false,
   draftActionDisabled: false,
 })
-const emit = defineEmits<{ refresh: []; analyze: []; recover: []; preview: []; review: []; discard: []; linkRepository: [] }>()
+const emit = defineEmits<{ refresh: []; analyze: []; preview: []; review: []; discard: [] }>()
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
 const identity = computed(() => props.localRecord?.id ?? `#${props.detail?.request.number ?? props.context?.number ?? ''}`)
@@ -99,10 +92,7 @@ const selectedIssueRepository = computed({
         :draft-action-disabled="draftActionDisabled" @preview="emit('preview')" @review="emit('review')" @discard="emit('discard')">
         <template #menu>
           <GcMenuItem :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcMenuItem>
-          <GcMenuItem v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcMenuItem>
-          <GcMenuItem v-if="canRecover" :disabled="recovering" data-review-recover @click="emit('recover')">
-            {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
-          </GcMenuItem>
+          <GcMenuItem v-if="detail" :disabled="busy || analyzing || !canAnalyze" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcMenuItem>
           <GcMenuItem v-if="detail" :href="detail.request.webUrl">{{ copy.openProvider }}</GcMenuItem>
           <slot name="actions" />
         </template>
@@ -130,7 +120,6 @@ const selectedIssueRepository = computed({
     </div>
     <div v-if="detail && draftWarning && draftNotice" class="review-draft-warning" role="status">
       {{ draftNotice }}
-      <GcButton v-if="draftCanLink" @click="emit('linkRepository')">{{ REVIEW_ANALYSIS_COPY.linkLocalRepository }}</GcButton>
     </div>
     <details v-if="detail?.request.body" class="review-description">
       <summary>{{ copy.description }}</summary>

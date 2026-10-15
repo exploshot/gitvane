@@ -43,8 +43,6 @@ const props = defineProps<{
   draftSavedAt: number | null
   sessionCommentsPending: boolean
   canAnalyze: boolean
-  canRecover: boolean
-  recovering: boolean
   priorityByPath: Readonly<Record<string, ReviewPriority>>
   stackScope: ReviewStackScope | null
   selectedAnchor: ReviewAnchor | null
@@ -59,12 +57,12 @@ const props = defineProps<{
   shortcutSheetOpen: boolean
 }>()
 const emit = defineEmits<{
-  loadAnalysis: []; back: []; load: []; analyze: []; linkRepository: []; recover: []; togglePreview: []
+  loadAnalysis: []; back: []; load: []; analyze: []; togglePreview: []
   selectStack: [stack: ReviewStack | null]
   openDependencyDetails: [anchor: HTMLElement | null]
   openFullDiff: [selection: { path: string; anchor: ReviewAnchor | null }]
   selectAnchor: [anchor: ReviewAnchor]; selectFileAnchor: [anchor: ReviewAnchor]; selectReviewNode: [node: ReviewNodeId]
-  requestStack: [ordinal: number]; finishDetailPaneClose: []; closeDetailPane: []; retrySelectedAnchor: []
+  requestStack: [ordinal: number]; finishDetailPaneClose: []; closeDetailPane: []
   previewClosed: []; closeShortcuts: []; section: [section: ReviewTabSection]; selectedPath: [path: string | null]
 }>()
 const providers = useProvidersStore()
@@ -138,11 +136,8 @@ defineExpose({
           :draft-notice="draftNotice"
           :draft-saved-at="draftSavedAt"
           :draft-warning="!drafts.isDurable(providerTab.id) || sessionCommentsPending"
-          :draft-can-link="drafts.records[providerTab.id]?.localRepositoryId === null"
           :can-analyze="canAnalyze"
           :analyzing="analysis.active.analyzing"
-          :can-recover="canRecover"
-          :recovering="recovering"
           :has-draft="drafts.isDurable(providerTab.id) || drafts.pendingCount(providerTab.id) > 0"
           :draft-count="drafts.pendingCount(providerTab.id)"
           :can-discard="drafts.records[providerTab.id]?.draft !== null && drafts.records[providerTab.id]?.draft !== undefined"
@@ -152,8 +147,6 @@ defineExpose({
             || drafts.records[providerTab.id]?.draft?.state === 'submitting'"
           @refresh="emit('load')"
           @analyze="emit('analyze')"
-          @link-repository="emit('linkRepository')"
-          @recover="emit('recover')"
           @preview="emit('togglePreview')"
           @review="providerReview?.focusReview()"
           @discard="providerReview?.requestDiscardReview()"
@@ -211,13 +204,9 @@ defineExpose({
                 :density="analysis.active.density"
                 :density-busy="analysis.active.preferencesLoading"
                 :expanded-node-keys-by-stack-id="expansionKeysByStackId"
-                :error="analysis.active.error"
-                :recovery="analysis.active.recovery"
                 :repository-unavailable="analysis.active.repositoryUnavailable"
-                :can-recover="canRecover"
                 :loading="analysis.active.loading"
                 :analyzing="analysis.active.analyzing"
-                :recovering="recovering"
                 :selected-stack-id="selectedStackId"
                 :file-diffs="analysis.active.fileDiffs"
                 :review-tab-id="providerTab.id"
@@ -237,8 +226,6 @@ defineExpose({
                 @select-stack="emit('selectStack', $event)"
                 @request-ordinal="emit('requestStack', $event)"
                 @analyze="emit('analyze')"
-                @link-repository="emit('linkRepository')"
-                @recover="emit('recover')"
               >
                 <template #detail>
                   <GcReviewDetailPane
@@ -253,8 +240,6 @@ defineExpose({
                     :viewer-key="providerTab.id"
                     :content-title="dependencyPaneOpen ? DEPENDENCY_DETAIL_COPY.title : undefined"
                     :return-focus-to="dependencyPaneOpen ? dependencyReturnFocus : null"
-                    :recovery="analysis.active.recovery"
-                    :recovering="recovering"
                     :review-tab-id="providerTab.id"
                     :base-oid="record.detail.request.baseOid"
                     :head-oid="record.detail.request.headOid"
@@ -262,8 +247,6 @@ defineExpose({
                     :pr-author="record.detail.request.author"
                     :local-analysis-mode="localAnalysisMode"
                     @close="emit('finishDetailPaneClose')"
-                    @retry="emit('retrySelectedAnchor')"
-                    @recover="emit('recover')"
                   >
                     <template
                       v-if="dependencyPaneOpen"
@@ -292,14 +275,12 @@ defineExpose({
             :density-busy="analysis.active.preferencesLoading"
             :expanded-node-keys-by-stack-id="expansionKeysByStackId"
             :error="analysis.active.error"
-            :recovery="analysis.active.recovery"
             :repository-unavailable="analysis.active.repositoryUnavailable"
             :loading="analysis.active.loading"
             :analyzing="analysis.active.analyzing"
             :selected-stack-id="selectedStackId"
             :selected-anchor="analysis.selectedAnchor"
             @analyze="emit('analyze')"
-            @link-repository="emit('linkRepository')"
             @select-anchor="emit('selectFileAnchor', $event)"
             @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded"

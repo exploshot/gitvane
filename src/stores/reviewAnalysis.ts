@@ -27,6 +27,7 @@ import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_RECOVERY_COPY,
   REVIEW_CONSTELLATION_COPY,
   REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_REPOSITORY_REFUSAL_COPY,
@@ -76,6 +77,7 @@ const REVIEW_FAILURE_SOURCE = {
   expansion: 'expansion',
 } as const
 const REVIEW_EXPANSION_TOAST_KEY = 'review-expansion'
+const recoveryActions = new WeakMap<object, { linkRepository: () => Promise<void>; syncAndRetry: () => Promise<void> }>()
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
 function monotonicReviewProgress(
@@ -300,14 +302,14 @@ function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureStat
 }
 
 function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
-  return Object.values(record.failures).filter(failure => !failure.repositoryUnavailable
-    && failure.code !== CREDENTIAL_STORE_PENDING_CODE).at(-1)
+  return Object.entries(record.failures).filter(([source, failure]) => !Object.keys(record.pageErrors)
+    .some(ordinal => source === failureSource(REVIEW_FAILURE_SOURCE.page, ordinal))
+    && failure.code !== CREDENTIAL_STORE_PENDING_CODE).at(-1)?.[1]
 }
 
 function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
   return Object.keys(record.pageErrors).map(Number).filter(ordinal =>
-    record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable !== true
-    && record.pageErrorCodes[ordinal] !== CREDENTIAL_STORE_PENDING_CODE)
+    record.pageErrorCodes[ordinal] !== CREDENTIAL_STORE_PENDING_CODE)
 }
 
 function syncFailure(record: ReviewAnalysisRecord): void {
@@ -612,6 +614,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
+    setRecoveryActions(actions: { linkRepository: () => Promise<void>; syncAndRetry: () => Promise<void> } | null): void {
+      if (actions === null) recoveryActions.delete(toRaw(this))
+      else recoveryActions.set(toRaw(this), actions)
+    },
     reportOwnershipUnavailable(path: string, reason: string): void {
       const messages = useMessagesStore()
       const key = `review-ownership:${path}`
@@ -625,30 +631,39 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (update.kind === 'mount') this.reviewViewMounted = true
       if (update.kind === 'unmount') this.reviewViewMounted = false
       const toasts = useToastStore()
+      const messages = useMessagesStore()
       const review = this.activeReview
       const activeToastKey = this.reviewViewMounted && review !== null ? failureToastKey(review) : null
       for (const toast of toasts.items) {
         if (toast.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX) && toast.key !== activeToastKey) toasts.remove(toast.key)
       }
-      if (review === null || activeToastKey === null) return
-      const record = this.active
-      const failedPages = reportableFailedPages(record)
-      const failure = reportableFailure(record)
-      const toast = toasts.items.find(item => item.key === activeToastKey)
-      if (failure === undefined && failedPages.length === 0) {
-        if (toast !== undefined) toasts.remove(activeToastKey)
-        useMessagesStore().dismissKey(activeToastKey)
+      if (review === null || activeToastKey === null) {
+        for (const item of messages.items) {
+          if (item.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX)) messages.dismiss(item.id)
+        }
         return
       }
+      const record = this.active
       const headOid = record.manifest?.scope.headOid ?? this.activeHeadOid
       if (update.kind === 'failure' && (!sameReview(update.review, review)
         || this.activeKey !== reviewKey(review, update.headOid) && record.manifest?.scope.headOid !== update.headOid)) return
+      const failedPages = reportableFailedPages(record)
+      const failure = reportableFailure(record)
+      const toast = toasts.items.find(item => item.key === activeToastKey)
+      const desiredKeys = new Set<string>()
+      if (failure !== undefined) desiredKeys.add(activeToastKey)
+      for (const ordinal of failedPages) desiredKeys.add(`${activeToastKey}:page:${ordinal}`)
+      for (const item of messages.items) {
+        if (item.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX) && !desiredKeys.has(item.key)) messages.dismiss(item.id)
+      }
+      if (failure === undefined && failedPages.length === 0) {
+        if (toast !== undefined) toasts.remove(activeToastKey)
+        return
+      }
       const message = failure?.message ?? record.pageErrors[failedPages[0]!]
       if (message === undefined) return
       const detail = failure?.details ?? record.pageErrorDetails[failedPages[0]!]
-      if (toast?.message === message && toast.details === detail) return
       const generation = this.requestGeneration
-      let toastId: number | null = null
       const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
         && this.requestGeneration === generation
         && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
@@ -656,33 +671,76 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && !Object.values(this.active.pageLoading).some(Boolean)
         && Object.keys(this.active.pageTaskIds).length === 0
         && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
-        && useMessagesStore().items.some(item => item.id === toastId)
-      toastId = useMessagesStore().add({
-        key: activeToastKey,
-        identity: { kind: 'review-analysis', subject: activeToastKey },
-        failure: { kind: 'review-analysis', code: failure?.code ?? record.pageErrorCodes[failedPages[0]!] ?? 'ipc',
-          provider: review.connectionId, repository: review.fullPath },
-        severity: 'error',
-        source: REVIEW_ANALYSIS_COPY.title,
-        text: message,
-        detail,
-        action: {
-          label: REVIEW_ANALYSIS_COPY.retry,
-          disabled: () => !canRetry(),
-          run: async () => {
-            if (!canRetry()) return
-            const current = this.active
-            const currentFailure = reportableFailure(current)
-            const currentFailedPages = reportableFailedPages(current)
-            if (currentFailure !== undefined || current.manifest === null
-              || currentFailedPages.some(ordinal => current.pageRecoveries[ordinal] === 'reanalyze')) {
-              await this.retryTrackedAnalysis(review, headOid)
-            } else {
-              await Promise.all(currentFailedPages.map(ordinal => this.requestPage(ordinal, true)))
-            }
-          },
+      const recoveryForPage = (ordinal: number): ReviewAnalysisRecovery | null =>
+        this.active.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.recovery ?? null
+      const canRecover = (recovery: ReviewAnalysisRecovery | null): boolean =>
+        recovery === null || recoveryActions.has(toRaw(this))
+      const recoveryLabel = (recovery: ReviewAnalysisRecovery | null): string =>
+        recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.linkLocalRepository
+          : recovery === 'syncAndRetry' ? REVIEW_RECOVERY_COPY.syncAndRetry : REVIEW_ANALYSIS_COPY.retry
+      const runRecovery = async (recovery: ReviewAnalysisRecovery | null): Promise<boolean> => {
+        if (recovery === null) return false
+        const action = recoveryActions.get(toRaw(this))
+        if (action === undefined) return true
+        if (recovery === 'linkLocalRepository') await action.linkRepository()
+        else await action.syncAndRetry()
+        return true
+      }
+      const pageAction = (ordinal: number) => ({
+        label: recoveryLabel(recoveryForPage(ordinal)),
+        disabled: () => !canRetry() || this.active.pageErrors[ordinal] === undefined
+          || !canRecover(recoveryForPage(ordinal)),
+        run: async () => {
+          if (!canRetry() || this.active.pageErrors[ordinal] === undefined) return
+          if (await runRecovery(recoveryForPage(ordinal))) return
+          if (this.active.pageRecoveries[ordinal] === 'reanalyze') await this.retryTrackedAnalysis(review, headOid)
+          else await this.requestPage(ordinal, true)
         },
       })
+      for (const ordinal of failedPages) {
+        const key = `${activeToastKey}:page:${ordinal}`
+        const text = record.pageErrors[ordinal]
+        if (text === undefined) continue
+        const pageDetail = record.pageErrorDetails[ordinal]
+        if (messages.items.some(item => item.key === key && item.text === text && item.detail === pageDetail)) continue
+        messages.add({ key, identity: { kind: 'review-analysis', subject: key },
+          failure: { kind: 'review-analysis', code: record.pageErrorCodes[ordinal] ?? 'ipc',
+            provider: review.connectionId, repository: review.fullPath },
+          severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text, detail: pageDetail,
+          action: pageAction(ordinal) }, { toast: false })
+      }
+      const action = {
+        label: recoveryLabel(record.repositoryUnavailable ? record.recovery : failure?.recovery ?? null),
+        disabled: () => !canRetry() || !canRecover(this.active.repositoryUnavailable
+          ? this.active.recovery : reportableFailure(this.active)?.recovery ?? null),
+        run: async () => {
+          if (!canRetry()) return
+          const current = this.active
+          const currentFailure = reportableFailure(current)
+          if (await runRecovery(current.repositoryUnavailable ? current.recovery : currentFailure?.recovery ?? null)) return
+          const currentFailedPages = reportableFailedPages(current)
+          if (currentFailure !== undefined || current.manifest === null
+            || currentFailedPages.some(ordinal => current.pageRecoveries[ordinal] === 'reanalyze')) {
+            await this.retryTrackedAnalysis(review, headOid)
+          } else {
+            await Promise.all(currentFailedPages.map(ordinal => this.requestPage(ordinal, true)))
+          }
+        },
+      }
+      if (failure !== undefined && !messages.items.some(item => item.key === activeToastKey
+        && item.text === message && item.detail === detail && item.action?.label === action.label
+        && item.failure?.code === failure.code)) {
+        messages.add({ key: activeToastKey, identity: { kind: 'review-analysis', subject: activeToastKey },
+          failure: { kind: 'review-analysis', code: failure.code ?? 'ipc',
+            provider: review.connectionId, repository: review.fullPath },
+          severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: message, detail, action })
+        return
+      }
+      if (toast?.message === message && toast.details === detail) return
+      const toastInput = { key: activeToastKey, kind: 'error' as const, message, details: detail, action,
+        journaled: true }
+      if (toast === undefined) toasts.show(toastInput)
+      else toasts.update(toastInput)
     },
     analysisTask(ownerKey: string): ReviewAnalysisTask | undefined {
       return this.analysisTasks[ownerKey]

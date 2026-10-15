@@ -1721,8 +1721,11 @@ describe('review analysis store', () => {
     expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.repositoryUnavailable).toBe(true)
-    expect(useToastStore().items).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{
+      text: REVIEW_REPOSITORY_UNAVAILABLE,
+      action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository },
+    }])
   })
 
   it('reports a validation page failure while another page has a repository unavailable state', async () => {
@@ -1739,11 +1742,13 @@ describe('review analysis store', () => {
     expect(store.active.repositoryUnavailable).toBe(true)
     expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.pageErrors[REVIEW_SECOND_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
-    expect(useMessagesStore().items).toMatchObject([{
-      failure: { kind: 'review-analysis', code: 'validation' },
-      text: REVIEW_ANALYSIS_COPY.invalidPayload,
-      detail: 'Invalid page payload',
-    }])
+    expect(useMessagesStore().items).toMatchObject([
+      { failure: { kind: 'review-analysis', code: 'repository_not_in_session' },
+        action: { label: REVIEW_ANALYSIS_COPY.linkLocalRepository } },
+      { failure: { kind: 'review-analysis', code: 'validation' },
+        text: REVIEW_ANALYSIS_COPY.invalidPayload, detail: 'Invalid page payload' },
+    ])
+    expect(useMessagesStore().items).toHaveLength(plan.stacks.length)
     expect(useToastStore().items).toHaveLength(1)
   })
 
@@ -1928,14 +1933,11 @@ function mountAnalysisSurfaces(pinia: ReturnType<typeof createPinia>) {
           analysis: store.active.analysis,
           density: store.active.density,
           error: store.active.error,
-          recovery: store.active.recovery,
           repositoryUnavailable: store.active.repositoryUnavailable,
         }),
         h(GcReviewConstellation, {
           analysis: store.active.analysis,
           density: store.active.density,
-          error: store.active.error,
-          recovery: store.active.recovery,
           repositoryUnavailable: store.active.repositoryUnavailable,
         }),
       ])
@@ -1996,12 +1998,10 @@ it('keeps both surfaces hidden while any file diff has a repository failure', as
   expect(store.active.repositoryUnavailable).toBe(true)
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
-  expect(panel.get('.review-analysis-empty button').text()).toContain('Link a local repository')
-  expect(constellation.get('.review-constellation-empty button').text()).toContain('Link a local repository')
-  await panel.get('.review-analysis-empty button').trigger('click')
-  await constellation.get('.review-constellation-empty button').trigger('click')
-  expect(panel.emitted('linkRepository')).toHaveLength(1)
-  expect(constellation.emitted('linkRepository')).toHaveLength(1)
+  expect(panel.get('.review-analysis-empty').findAll('button')).toHaveLength(0)
+  expect(constellation.get('.review-constellation-empty').findAll('button')).toHaveLength(0)
+  expect(useMessagesStore().items.find(item => item.failure?.kind === 'review-analysis')?.action?.label)
+    .toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
   expect(wrapper.find('.review-rail').exists()).toBe(false)
 
   await store.ensureFileDiff('b', true)
@@ -2038,18 +2038,16 @@ it('hides retained cards and offers repository linking when a page load loses th
   expect(store.active.pageErrors[1]).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
-  expect(panel.get('.review-analysis-empty button').text()).toContain('Link a local repository')
-  expect(constellation.get('.review-constellation-empty button').text()).toContain('Link a local repository')
+  expect(panel.get('.review-analysis-empty').findAll('button')).toHaveLength(0)
+  expect(constellation.get('.review-constellation-empty').findAll('button')).toHaveLength(0)
   expect(wrapper.find('.review-rail').exists()).toBe(false)
   mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'transport', message: 'Later diff failed' }))
   await store.ensureFileDiff('a')
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.errorDetails).toBe('Page grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')
-  await panel.get('.review-analysis-empty button').trigger('click')
-  await constellation.get('.review-constellation-empty button').trigger('click')
-  expect(panel.emitted('linkRepository')).toHaveLength(1)
-  expect(constellation.emitted('linkRepository')).toHaveLength(1)
+  expect(useMessagesStore().items.find(item => item.failure?.kind === 'review-analysis')?.action?.label)
+    .toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
   wrapper.unmount()
 })
 
@@ -2568,7 +2566,7 @@ it('keeps the toast when the first of two failed pages is retried successfully',
   expect(useToastStore().items[0]?.action?.disabled?.()).toBe(false)
 })
 
-it('keeps each failed page in Background jobs until that page recovers', async () => {
+it('keeps each failed page in Messages and Background jobs until that page recovers', async () => {
   const plan = analysis()
   plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
@@ -2580,18 +2578,25 @@ it('keeps each failed page in Background jobs until that page recovers', async (
   const failed = tasks.failures.filter(task => task.kind === 'review-analysis-page')
   expect(failed).toHaveLength(2)
   expect(new Set(failed.map(task => task.identityKey)).size).toBe(plan.stacks.length)
-  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toMatchObject([
-    { action: { label: REVIEW_ANALYSIS_COPY.retry } },
+  const pageMessages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
+  expect(pageMessages).toHaveLength(plan.stacks.length)
+  expect(new Set(pageMessages.map(item => item.identity.subject)).size).toBe(plan.stacks.length)
+  expect(pageMessages.map(item => item.action?.label)).toEqual([
+    REVIEW_ANALYSIS_COPY.retry, REVIEW_ANALYSIS_COPY.retry,
   ])
 
   mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
-  await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+  await useMessagesStore().act(pageMessages[0]!.id)
   expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toMatchObject([
     { identityKey: failed.find(task => task.detail?.includes('Stack 2 of 2'))?.identityKey },
   ])
   expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+  const remainingMessages = useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')
+  expect(remainingMessages).toHaveLength(1)
+  expect(remainingMessages[0]?.key).toBe(pageMessages[1]?.key)
   await store.requestPage(REVIEW_SECOND_PAGE_ORDINAL, true)
   expect(tasks.failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'review-analysis')).toHaveLength(0)
 })
 
 it('dismisses the toast after the last failed page is retried successfully', async () => {

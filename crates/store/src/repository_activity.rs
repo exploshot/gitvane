@@ -714,8 +714,16 @@ pub fn repository_activity_ready(
 ) -> Result<bool, Error> {
     let repository_key = key(repository)?;
     let read = db.begin_read().map_err(failure)?;
-    let counts = read.open_table(META).map_err(failure)?;
-    let lines = read.open_table(LINE_META).map_err(failure)?;
+    let counts = match read.open_table(META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
+        Err(error) => return Err(failure(error)),
+    };
+    let lines = match read.open_table(LINE_META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
+        Err(error) => return Err(failure(error)),
+    };
     let count = counts
         .get(repository_key.as_slice())
         .map_err(failure)?

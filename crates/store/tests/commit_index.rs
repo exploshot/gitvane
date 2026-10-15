@@ -835,6 +835,45 @@ fn unchanged_membership_rebinds_completed_activity_without_recounting() {
 }
 
 #[test]
+fn fresh_store_activity_reads_return_typed_empty_state() {
+    use shared_types::repository_insights::ActivitySelection;
+
+    let directory = tempfile::tempdir().expect("store directory");
+    let db = store::open_or_create(&directory.path().join("state.redb")).expect("fresh store");
+    assert!(
+        !store::commit_index_layout_is_complete(&db, "repo", "snapshot")
+            .expect("absent commit index")
+    );
+    assert!(
+        !store::repository_activity_ready(&db, "repo", "snapshot", 0).expect("absent activity")
+    );
+    assert!(
+        store::get_repository_activity_days(&db, "repo", "snapshot", 0, 0)
+            .expect("absent days")
+            .is_none()
+    );
+    let selection = ActivitySelection {
+        from_day: 0,
+        through_day: 0,
+        weekday: None,
+        hour: None,
+        offset: 0,
+        limit: 1,
+    };
+    assert!(
+        store::get_repository_activity_commits(&db, "repo", "snapshot", &selection)
+            .expect("absent commits")
+            .is_none()
+    );
+    begin_commit_index(&db, "repo", "snapshot").expect("begin history");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish history");
+    assert!(
+        !store::repository_activity_ready(&db, "repo", "snapshot", 0)
+            .expect("history without activity")
+    );
+}
+
+#[test]
 fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     use shared_types::repository_insights::{ActivityCommit, ActivitySelection};
 

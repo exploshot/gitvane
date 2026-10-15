@@ -1149,15 +1149,15 @@ pub fn commit_index_layout_is_complete_with_reads(
     let mut reads = 0;
     let repository_key = key(repo_id)?;
     let read = db.begin_read().map_err(failure)?;
-    let metadata = read.open_table(META).map_err(failure)?;
-    let status: CommitIndexStatus = decode(
-        metadata
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?
-            .value(),
-        MAX_METADATA_BYTES,
-    )?;
+    let metadata = match read.open_table(META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok((false, reads)),
+        Err(error) => return Err(failure(error)),
+    };
+    let Some(value) = metadata.get(repository_key.as_slice()).map_err(failure)? else {
+        return Ok((false, reads));
+    };
+    let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
     require_snapshot(&status, snapshot)?;
     let mapping = row_order(&read, &repository_key)?;
     if mapping.count()? != status.indexed_count {

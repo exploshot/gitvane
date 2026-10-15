@@ -17,6 +17,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
+  REVIEW_RECOVERY_COPY,
   REVIEW_FIRST_PAGE_ORDINAL,
   REVIEW_HEAD_RESTART_LIMIT,
   REVIEW_SECOND_PAGE_ORDINAL,
@@ -1632,6 +1633,28 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toHaveLength(1)
   })
 
+  it('offers sync recovery when a page load reports a recoverable capture refusal', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    mockCommands.getReviewAnalysisPage.mockRejectedValueOnce(captureRefusal('changeRequestMismatch'))
+    const store = useReviewAnalysisStore()
+    const syncAndRetry = vi.fn(async () => {})
+    store.setRecoveryHandlers({ linkLocalRepository: vi.fn(async () => {}), syncAndRetry })
+
+    await store.load(review, headOid)
+
+    expect(store.active.pageRecoveries[REVIEW_FIRST_PAGE_ORDINAL]).toBe('syncAndRetry')
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      text: REVIEW_CAPTURE_COPY.changeRequestMismatch,
+      action: { label: REVIEW_RECOVERY_COPY.syncAndRetry },
+    })
+    expect(messages[0]?.action?.disabled?.()).toBe(false)
+    await messages[0]?.action?.run()
+    expect(syncAndRetry).toHaveBeenCalledOnce()
+    expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
+  })
+
   it('keeps the provider summary in the toast and the diagnostic in message detail', async () => {
     const providerMessage = 'provider secret from an IPC failure'
     mockCommands.analyzePullRequest.mockResolvedValueOnce({
@@ -1923,6 +1946,7 @@ it('hides retained cards and offers repository linking when a page load loses th
   expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
   expect(store.active.recovery).toBe('linkLocalRepository')
   expect(store.active.pageErrors[1]).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+  expect(store.active.pageRecoveries[1]).toBe('linkLocalRepository')
   const panel = wrapper.getComponent(GcReviewAnalysisPanel)
   const constellation = wrapper.getComponent(GcReviewConstellation)
   expect(useMessagesStore().items).toMatchObject([{
@@ -1941,6 +1965,12 @@ it('hides retained cards and offers repository linking when a page load loses th
   expect(store.active.errorDetails).toBe('Page grant lost')
   expect(store.active.recovery).toBe('linkLocalRepository')
   expect(useMessagesStore().items[0]?.action?.label).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
+  const linkLocalRepository = vi.fn(async () => {})
+  store.setRecoveryHandlers({ linkLocalRepository, syncAndRetry: vi.fn(async () => {}) })
+  expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(false)
+  await useMessagesStore().items[0]?.action?.run()
+  expect(linkLocalRepository).toHaveBeenCalledOnce()
+  expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
   expect(panel.emitted('linkRepository')).toBeUndefined()
   expect(constellation.emitted('linkRepository')).toBeUndefined()
   expect(wrapper.text()).not.toContain('Page grant lost')

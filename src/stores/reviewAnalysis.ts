@@ -101,7 +101,7 @@ function monotonicReviewProgress(
   }
 }
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
-export type ReviewPageRecovery = 'retry' | 'reanalyze'
+export type ReviewPageRecovery = 'retry' | 'reanalyze' | ReviewAnalysisRecovery
 
 export interface ReviewAnalysisRecoveryHandlers {
   linkLocalRepository: () => Promise<void>
@@ -109,6 +109,8 @@ export interface ReviewAnalysisRecoveryHandlers {
 }
 
 function pageRecovery(reason: unknown): ReviewPageRecovery {
+  const recovery = reviewAnalysisMessage(reason).recovery
+  if (recovery !== null) return recovery
   if (!(reason instanceof ReviewAnalysisApiError)) return 'reanalyze'
   const code = reason.ipcError.code
   return code === 'transport' || code === 'busy' || code === 'scheduler_saturated'
@@ -306,11 +308,13 @@ function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureStat
 }
 
 function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
+  const firstPage = reportableFailedPages(record)[0]
+  if (firstPage !== undefined) {
+    return record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(firstPage))]
+  }
   const failures = Object.values(record.failures)
   const otherFailure = failures.filter(failure => !failure.repositoryUnavailable).at(-1)
   if (otherFailure !== undefined) return otherFailure
-  if (Object.keys(record.pageErrors).some(ordinal =>
-    record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, ordinal)]?.repositoryUnavailable !== true)) return undefined
   return failures.at(-1)
 }
 
@@ -320,6 +324,15 @@ function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
     ...ordinals.filter(ordinal => record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable !== true),
     ...ordinals.filter(ordinal => record.failures[failureSource(REVIEW_FAILURE_SOURCE.page, String(ordinal))]?.repositoryUnavailable === true),
   ]
+}
+
+function reportableRecovery(record: ReviewAnalysisRecord): ReviewAnalysisRecovery | null {
+  const failure = reportableFailure(record)
+  if (failure !== undefined) return failure.recovery
+  const page = reportableFailedPages(record)[0]
+  if (page === undefined) return null
+  const recovery = record.pageRecoveries[page]
+  return recovery === 'linkLocalRepository' || recovery === 'syncAndRetry' ? recovery : null
 }
 
 function syncFailure(record: ReviewAnalysisRecord): void {
@@ -656,7 +669,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const message = failure?.message ?? record.pageErrors[failedPages[0]!]
       if (message === undefined) return
       const detail = failure?.details ?? record.pageErrorDetails[failedPages[0]!]
-      const recovery = failure?.recovery ?? null
+      const recovery = reportableRecovery(record)
       const actionLabel = recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.linkLocalRepository
         : recovery === 'syncAndRetry' ? REVIEW_RECOVERY_COPY.syncAndRetry : REVIEW_ANALYSIS_COPY.retry
       if (toast?.message === message && toast.details === detail && toast.action?.label === actionLabel) return
@@ -669,7 +682,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && !Object.values(this.active.pageLoading).some(Boolean)
         && Object.keys(this.active.pageTaskIds).length === 0
         && (reportableFailure(this.active) !== undefined || reportableFailedPages(this.active).length > 0)
-        && (reportableFailure(this.active)?.recovery ?? null) === recovery
+        && reportableRecovery(this.active) === recovery
         && (recovery === null || this.recoveryHandlers !== null)
         && useMessagesStore().items.some(item => item.id === toastId)
       toastId = useMessagesStore().add({
@@ -1045,7 +1058,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (manifest === null || review === null || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= manifest.stackIds.length
         || manifest.pendingStackIds?.includes(manifest.stackIds[ordinal])
         || record.pageLoading[ordinal] || record.pages[ordinal] !== undefined
-        || record.pageRecoveries[ordinal] === 'reanalyze'
+        || record.pageRecoveries[ordinal] !== undefined && record.pageRecoveries[ordinal] !== 'retry'
         || !retry && record.pageErrors[ordinal] !== undefined) return
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
       const generation = record.pageGeneration

@@ -170,6 +170,8 @@ def locked_shell(args):
         print('gate-lock: TE_GATE_LOCK_WAIT must be nonnegative', file=sys.stderr)
         return 1
     descriptors = []
+    process = None
+    previous = {}
     deadline = time.monotonic() + args.wait
     try:
         for path in (args.evidence_lock, args.lock):
@@ -200,13 +202,57 @@ def locked_shell(args):
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:
             raise ValueError('Missing shell command')
-        return subprocess.call(['bash', *command], close_fds=True)
+        environment = os.environ.copy()
+        environment['GATE_INHERITED_FDS'] = ','.join(map(str, descriptors))
+
+        def interrupted(signum, _frame):
+            raise GateInterrupted(signum)
+
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[signum] = signal.signal(signum, interrupted)
+        process = subprocess.Popen(['bash', *command], pass_fds=tuple(descriptors),
+                                   start_new_session=True, env=environment)
+        return process.wait()
+    except GateInterrupted as error:
+        return 128 + error.signum
     except (OSError, ValueError) as error:
         print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
         return 1
     finally:
+        if process is not None:
+            stop(process)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
         for descriptor in reversed(descriptors):
             os.close(descriptor)
+
+
+class GateInterrupted(Exception):
+    def __init__(self, signum):
+        self.signum = signum
+
+
+def lock_held(args):
+    try:
+        raw = os.environ['GATE_INHERITED_FDS'].split(',')
+        if len(raw) != 2:
+            return 1
+        descriptors = tuple(int(value) for value in raw)
+        if len(set(descriptors)) != 2:
+            return 1
+        for descriptor, path in zip(descriptors, (args.evidence_lock, args.lock)):
+            held = os.fstat(descriptor)
+            current = os.stat(path, follow_symlinks=False)
+            if not stat.S_ISREG(held.st_mode) or (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
+                return 1
+            duplicate = os.dup(descriptor)
+            try:
+                fcntl.flock(duplicate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(duplicate)
+        return 0
+    except (KeyError, OSError, ValueError):
+        return 1
 
 
 def stop(group):
@@ -501,6 +547,9 @@ def main():
     hold.add_argument('--wait', required=True, type=int)
     hold.add_argument('--goal', required=True)
     hold.add_argument('command', nargs=argparse.REMAINDER)
+    inherited = commands.add_parser('lock-held')
+    inherited.add_argument('--lock', required=True)
+    inherited.add_argument('--evidence-lock', required=True)
     for action in ('run', 'verify', 'lane'):
         supervise = commands.add_parser(action)
         if action != 'lane':
@@ -519,6 +568,7 @@ def main():
         if not args.command:
             parser.error(f'{args.action} requires a command')
     return {'preflight': preflight, 'lock-path': lock_path, 'locked-shell': locked_shell,
+            'lock-held': lock_held,
             'run': run, 'verify': verify, 'lane': lane}[args.action](args)
 
 

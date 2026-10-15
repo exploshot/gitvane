@@ -102,6 +102,50 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.raw.read_bytes())
 
+    def test_term_ignoring_docker_probe_writes_red_before_kill(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pid = root / 'docker.pid'
+            docker = root / 'docker'
+            docker.write_text(
+                f'#!{sys.executable}\n'
+                'import os,pathlib,signal,time\n'
+                'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                f'pathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\n'
+                'time.sleep(30)\n')
+            docker.chmod(0o755)
+            args = Arguments(action='run', log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.5, stream=False, managed=True,
+                             engine='docker-image://fixture', docker_host='',
+                             command=[sys.executable, '-c', 'print("started")'])
+            environment = {'PATH': str(root) + os.pathsep + os.environ['PATH'],
+                           'GATE_PROBE_SECONDS': '5'}
+            killed_after_red = []
+            signals = []
+            killpg = os.killpg
+
+            def observe_killpg(group, signum):
+                signals.append(signum)
+                if signum == signal.SIGKILL:
+                    killed_after_red.append(args.log.read_text().splitlines()[0] == gate.RED)
+                killpg(group, signum)
+
+            with mock.patch.dict(os.environ, environment):
+                with mock.patch.object(gate, 'hook_index_check', return_value=None):
+                    with mock.patch.object(gate, 'nix_check', return_value=None):
+                        with mock.patch.object(gate, 'dagger_variable', return_value=''):
+                            with mock.patch.object(gate.os, 'killpg', side_effect=observe_killpg):
+                                started = time.monotonic()
+                                self.assertEqual(gate.run(args), 1)
+                                elapsed = time.monotonic() - started
+            self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
+            self.assertTrue(pid.exists())
+            self.assertEqual(killed_after_red, [True])
+            self.assertEqual(signals, [signal.SIGKILL])
+            self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+            self.assertFalse(gate.group_alive(int(pid.read_text())))
+            self.assertFalse(args.raw.read_bytes())
+
     def test_stalled_tcp_resolution_marks_red_within_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -27,9 +27,11 @@ from urllib.parse import urlparse
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 120
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
+SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
 POLL_SECONDS = 1
 BUSY_STATUS = 17
 STOP_SECONDS = 3
+KILL_WAIT_SECONDS = 0.2
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
 RED = 'GATE RED'
@@ -365,6 +367,8 @@ def locked_shell(args):
     descriptors = []
     previous = {}
     supervised = None
+    silence_token = None
+    log_token = None
     deadline = time.monotonic() + args.wait
     try:
         for path in (args.evidence_lock, args.lock):
@@ -407,6 +411,8 @@ def locked_shell(args):
         log = Path(selected_log) if selected_log else Path(f'{args.lock}.verdict.log')
         raw = Path(f'{args.lock}.raw.log')
         wrapper_log = Path(f'{args.lock}.supervisor.log')
+        silence_token = SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
+        log_token = SILENCE_LOG.set(wrapper_log)
         make_options = os.environ.get('MAKEFLAGS', '').split(' ', 1)[0]
         dry_run = not make_options.startswith('-') and 'n' in make_options
         if selected_log and not dry_run and args.goal in ('verify', 'verify-fast'):
@@ -449,6 +455,10 @@ def locked_shell(args):
         print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
         return 1
     finally:
+        if log_token is not None:
+            SILENCE_LOG.reset(log_token)
+        if silence_token is not None:
+            SILENCE_DEADLINE.reset(silence_token)
         for signum, handler in previous.items():
             signal.signal(signum, handler)
         for descriptor in reversed(descriptors):
@@ -583,6 +593,8 @@ def release(args):
 
 
 def stop(group, deadline=None):
+    if deadline is None:
+        deadline = SILENCE_DEADLINE.get()
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
     try:
         grace = (STOP_SECONDS if deadline is None else
@@ -599,6 +611,10 @@ def stop(group, deadline=None):
                 group.wait(timeout=grace)
             except subprocess.TimeoutExpired:
                 pass
+        expired = deadline is not None and time.monotonic() >= deadline
+        log = SILENCE_LOG.get()
+        if expired and log is not None:
+            verdict(log, RED, 'Gate silence bound expired during process cleanup')
         try:
             os.killpg(group.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -607,9 +623,11 @@ def stop(group, deadline=None):
             if group.poll() is None:
                 raise
         try:
-            group.wait(timeout=STOP_SECONDS)
+            group.wait(timeout=KILL_WAIT_SECONDS if deadline is not None else STOP_SECONDS)
         except subprocess.TimeoutExpired as error:
             raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
+        if expired:
+            raise GateSilenceTimeout('Gate silence bound expired during process cleanup')
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
@@ -642,6 +660,7 @@ def run(args):
     if deadline is None:
         deadline = time.monotonic() + args.silence_seconds
         token = SILENCE_DEADLINE.set(deadline)
+    log_token = SILENCE_LOG.set(args.log)
     raw = Path(args.raw)
     with raw.open('wb') as output:
         received = []
@@ -775,6 +794,7 @@ def run(args):
                 signal.signal(signum, handler)
             if token is not None:
                 SILENCE_DEADLINE.reset(token)
+            SILENCE_LOG.reset(log_token)
 
 
 def git(*arguments):
@@ -953,6 +973,7 @@ def canonical_verify_command(command, source=None, fast=False):
 
 def verify(args):
     token = SILENCE_DEADLINE.set(time.monotonic() + getattr(args, 'silence_seconds', PROBE_DEFAULT_SECONDS))
+    log_token = SILENCE_LOG.set(args.log)
     try:
         with preparation_deadline() as finish_preparation:
             return verify_revision(args, finish_preparation)
@@ -961,6 +982,7 @@ def verify(args):
         print(f'gate-silence: {RED}: {error}', file=sys.stderr)
         return 1
     finally:
+        SILENCE_LOG.reset(log_token)
         SILENCE_DEADLINE.reset(token)
 
 

@@ -162,7 +162,7 @@ class GateSilenceLaneTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertGreaterEqual(result.stdout.count('wrapper keepalive'), 3)
-            self.assertIn('gate-silence: GATE STALLED', result.stderr)
+            self.assertIn('gate-silence: GATE RED', result.stderr)
             self.assertTrue(killed.exists(), result.stderr)
 
     def test_invalid_silence_bounds_fail_before_spawning(self):

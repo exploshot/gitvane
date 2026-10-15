@@ -85,12 +85,16 @@ def preparation_deadline():
     previous_handler = signal.getsignal(signal.SIGALRM)
     previous_timer = signal.getitimer(signal.ITIMER_REAL)
     started = time.monotonic()
+    preparing = True
 
     def expired(_signum, _frame):
-        raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
+        if preparing:
+            raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
 
     def finish():
+        nonlocal preparing
         signal.setitimer(signal.ITIMER_REAL, 0)
+        preparing = False
         if time.monotonic() >= deadline:
             raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
 
@@ -107,31 +111,58 @@ def preparation_deadline():
                              max(previous_timer[0] - elapsed, 0.000001), previous_timer[1])
 
 
-def probe_command(command, environment=None):
-    timeout = bounded_seconds()
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               start_new_session=True, env=environment)
+def start_child(command, **options):
+    bounded_seconds()
+    process = None
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.kill()
-        process.stdout.close()
-        process.stderr.close()
-        process.wait(timeout=STOP_SECONDS)
-        if SILENCE_DEADLINE.get() is not None and time.monotonic() >= SILENCE_DEADLINE.get():
-            raise GateSilenceTimeout('Gate silence bound expired during preflight')
-        raise subprocess.TimeoutExpired(command, timeout)
-    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            process = subprocess.Popen(command, start_new_session=True, **options)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        return process
+    except BaseException:
+        if process is not None:
+            stop(process)
+        raise
+
+
+def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
+                  text=False, check=False):
+    timeout = bounded_seconds()
+    process = None
+    try:
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+        try:
+            process = start_child(command, stdout=stdout, stderr=subprocess.PIPE,
+                                  env=environment, cwd=cwd, text=text)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        stdout, stderr = process.communicate(timeout=timeout)
+        result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        if check:
+            result.check_returncode()
+        return result
+    except BaseException as error:
+        if process is not None:
+            try:
+                stop(process)
+            finally:
+                if process.stdout is not None:
+                    process.stdout.close()
+                if process.stderr is not None:
+                    process.stderr.close()
+        if isinstance(error, subprocess.TimeoutExpired) and (SILENCE_DEADLINE.get() is not None
+                and time.monotonic() >= SILENCE_DEADLINE.get()):
+            raise GateSilenceTimeout('Gate silence bound expired during preflight') from error
+        raise
 
 
 def dagger_variable(name):
-    result = probe_command([sys.executable, str(ENV_READER), name, *ENV_FILES])
-    if result.returncode:
-        raise ValueError(f'Cannot read {name} from Dagger settings')
+    try:
+        result = probe_command([sys.executable, str(ENV_READER), name, *ENV_FILES], check=True)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f'Cannot read {name} from Dagger settings') from error
     value = result.stdout.decode().strip()
     if value in {'__INVALID_DAGGER_VAR__', '__MISSING_DAGGER_MAIN_WORKTREE__'}:
         raise ValueError(f'Invalid Dagger settings for {name}: {value}')
@@ -236,10 +267,10 @@ def hook_index_check(root=ROOT):
     hooks_dir = root / GIT_HOOKS_PATH
     try:
         hooks = {str(path.relative_to(root)) for path in hooks_dir.iterdir() if path.is_file()}
-        result = subprocess.run(['git', 'ls-files', '-s', '-z', '--', str(GIT_HOOKS_PATH)],
-                                cwd=root, capture_output=True, check=True,
-                                timeout=bounded_seconds())
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        result = probe_command(['git', 'ls-files', '-s', '-z', '--', str(GIT_HOOKS_PATH)],
+                               cwd=root, check=True)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
+            GateSilenceTimeout) as error:
         return f'Cannot inspect tracked git hooks at {hooks_dir} ({error})'
     if not hooks:
         return f'No git hooks found under {GIT_HOOKS_PATH}; expected at least one'
@@ -366,22 +397,26 @@ def release(args):
 
 
 def stop(group):
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
     try:
-        os.killpg(group.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
-        group.wait(timeout=STOP_SECONDS)
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(group.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    try:
-        group.wait(timeout=STOP_SECONDS)
-    except subprocess.TimeoutExpired as error:
-        raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
+        try:
+            os.killpg(group.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            group.wait(timeout=STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(group.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            group.wait(timeout=STOP_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def run_failure(args, message):
@@ -416,6 +451,7 @@ def run(args):
         received = []
         previous = {}
         process = None
+        termination_attempted = False
         def forward(signum, _frame):
             received.append(signum)
             if process is not None:
@@ -433,9 +469,13 @@ def run(args):
             if getattr(args, 'managed', False):
                 args.environment = managed_environment(args)
             bounded_seconds()
-            process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True, cwd=getattr(args, 'cwd', None),
-                                       env=getattr(args, 'environment', None))
+            previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+            try:
+                process = start_child(args.command, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, cwd=getattr(args, 'cwd', None),
+                                      env=getattr(args, 'environment', None))
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
             if getattr(args, 'lock', None):
                 record_group(args.lock, args.token, process.pid)
             if received:
@@ -473,16 +513,18 @@ def run(args):
                     SILENCE_DEADLINE.set(deadline)
                 remaining = min(deadline, last_growth + args.silence_seconds) - time.monotonic()
                 if remaining <= 0:
+                    termination_attempted = True
                     stop(process)
                     copier.join(timeout=STOP_SECONDS)
                     message = (f'No command output for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
-                    verdict(args.log, STALLED, message)
-                    print(f'gate-silence: {STALLED}: {message}', file=sys.stderr)
+                    verdict(args.log, RED, message)
+                    print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
                 time.sleep(min(POLL_SECONDS, remaining))
             copier.join(timeout=STOP_SECONDS)
             if received:
+                termination_attempted = True
                 stop(process)
                 run_failure(args, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
@@ -490,20 +532,25 @@ def run(args):
                 run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
             return process.returncode
         except GateSilenceTimeout as error:
-            verdict(args.log, STALLED, str(error))
-            print(f'gate-silence: {STALLED}: {error}', file=sys.stderr)
+            if process is not None and not termination_attempted:
+                try:
+                    stop(process)
+                except GateSilenceTimeout as stop_error:
+                    error = stop_error
+            verdict(args.log, RED, str(error))
+            print(f'gate-silence: {RED}: {error}', file=sys.stderr)
             return 1
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             if process is not None:
                 try:
                     stop(process)
                 except GateSilenceTimeout as stop_error:
-                    verdict(args.log, STALLED, str(stop_error))
-                    print(f'gate-silence: {STALLED}: {stop_error}', file=sys.stderr)
+                    verdict(args.log, RED, str(stop_error))
+                    print(f'gate-silence: {RED}: {stop_error}', file=sys.stderr)
                     return 1
             if time.monotonic() >= deadline:
-                verdict(args.log, STALLED, f'Gate silence bound expired during preflight ({error})')
-                print(f'gate-silence: {STALLED}: {error}', file=sys.stderr)
+                verdict(args.log, RED, f'Gate silence bound expired during preflight ({error})')
+                print(f'gate-silence: {RED}: {error}', file=sys.stderr)
                 return 1
             message = f'Gate command could not start ({error})'
             run_failure(args, message)
@@ -519,8 +566,7 @@ def run(args):
 def git(*arguments):
     command = ['git', *arguments]
     try:
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                                check=True, timeout=bounded_seconds())
+        result = probe_command(command, cwd=ROOT, text=True, check=True)
     except subprocess.TimeoutExpired as error:
         if SILENCE_DEADLINE.get() is not None and time.monotonic() >= SILENCE_DEADLINE.get():
             raise GateSilenceTimeout(f'Gate silence bound expired during Git {arguments[0]}') from error
@@ -533,11 +579,11 @@ def precommand(args):
     token = SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
     result = None
     try:
-        result = probe_command(command)
-        result.check_returncode()
+        result = probe_command(command, check=True)
     except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
-        if result is not None and result.stderr:
-            sys.stderr.buffer.write(result.stderr)
+        stderr = result.stderr if result is not None else getattr(error, 'stderr', None)
+        if stderr:
+            sys.stderr.buffer.write(stderr)
         print(f'gate-precommand: {args.label} failed ({error})', file=sys.stderr)
         if args.sentinel:
             print(args.sentinel)
@@ -560,8 +606,8 @@ def export_revision(revision, source):
     archive = source.parent / 'source.tar'
     with archive.open('wb') as output:
         try:
-            subprocess.run(['git', 'archive', '--format=tar', revision], cwd=ROOT,
-                           stdout=output, check=True, timeout=bounded_seconds())
+            probe_command(['git', 'archive', '--format=tar', revision], cwd=ROOT,
+                          stdout=output, check=True)
         except subprocess.TimeoutExpired as error:
             if SILENCE_DEADLINE.get() is not None and time.monotonic() >= SILENCE_DEADLINE.get():
                 raise GateSilenceTimeout('Gate silence bound expired during Git archive') from error
@@ -612,8 +658,8 @@ def export_revision(revision, source):
 
 def summarize_failure(log, raw, retain_raw=False):
     try:
-        summary = subprocess.run([sys.executable, str(GATE_SUMMARY), 'summary', str(raw)],
-                                 capture_output=True, check=True, timeout=bounded_seconds()).stdout
+        summary = probe_command([sys.executable, str(GATE_SUMMARY), 'summary', str(raw)],
+                                check=True).stdout
         log.write_bytes(summary + b'---\n' + raw.read_bytes())
         if not retain_raw:
             raw.unlink()
@@ -672,8 +718,8 @@ def verify(args):
         with preparation_deadline() as finish_preparation:
             return verify_revision(args, finish_preparation)
     except GateSilenceTimeout as error:
-        verdict(args.log, STALLED, str(error))
-        print(f'gate-silence: {STALLED}: {error}', file=sys.stderr)
+        verdict(args.log, RED, str(error))
+        print(f'gate-silence: {RED}: {error}', file=sys.stderr)
         return 1
     finally:
         SILENCE_DEADLINE.reset(token)

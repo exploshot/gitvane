@@ -31,7 +31,10 @@ KEYWORDS = {
 }
 SUPERVISED = {'DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN'}
 RECIPE_MACROS = {'export-lockfile', 'TAURI_MACOS_SCRIPT'}
-PUNCTUATION = set(';&|(){}')
+PUNCTUATION = set(';&|(){}<>')
+OPERATORS = (';;&', '&>>', '<<<', ';;', ';&', '&&', '||', '>>', '>|',
+             '<<', '<>', '>&', '<&', '&>')
+REDIRECTIONS = {'>', '>>', '>|', '<', '<<', '<<<', '<>', '>&', '<&', '&>', '&>>'}
 MAKE_FUNCTIONS = {
     'addprefix', 'addsuffix', 'and', 'basename', 'call', 'dir', 'error',
     'eval', 'filter', 'filter-out', 'findstring', 'firstword', 'foreach',
@@ -60,10 +63,10 @@ def recipe_lines(source):
             definition = None
             current = None
         elif definition is not None:
-            yield definition, number, line.strip().lstrip('@').removesuffix('\\').strip()
+            yield definition, number, line.strip().lstrip('@-+').removesuffix('\\').strip()
         elif line.startswith('\t'):
             if current is not None:
-                yield current, number, line.lstrip('\t@').removesuffix('\\').strip()
+                yield current, number, line.lstrip('\t@-+').removesuffix('\\').strip()
         elif definition is None:
             match = TARGET.match(line)
             current = match.group(1) if match else None
@@ -200,18 +203,58 @@ def make_words(script, target, line, invocations, variables, active=()):
 
 
 def tokens_for(script):
-    script = re.sub(r'(?:\d*)?>&\d|\d*>&(?:\d|/\S+)|\d*>/\S+',
-                    ' REDIRECT ', script)
     script = shell_without_comments(script)
-    lexer = shlex.shlex(script, posix=True, punctuation_chars=';&|(){}')
+    script = shell_newlines(script)
+    lexer = shlex.shlex(script, posix=True, punctuation_chars=';&|(){}<>')
     lexer.whitespace_split = True
+    lexer.whitespace = ' \t\r'
     result = []
     for token in lexer:
         if token and set(token) <= PUNCTUATION:
-            result.extend(re.findall(r';;&|;;|;&|[;&|(){}]', token))
+            while token:
+                operator = next((item for item in OPERATORS
+                                 if token.startswith(item)), None)
+                if operator is None:
+                    operator = token[0]
+                result.append(operator)
+                token = token[len(operator):]
         else:
             result.append(token)
-    return result
+    commands = []
+    position = 0
+    while position < len(result):
+        token = result[position]
+        if token in REDIRECTIONS:
+            if commands and commands[-1].isdigit():
+                commands.pop()
+            position += 2
+            continue
+        commands.append(token)
+        position += 1
+    return commands
+
+
+def shell_newlines(script):
+    rendered = []
+    quote = None
+    index = 0
+    while index < len(script):
+        char = script[index]
+        if char == '\\' and index + 1 < len(script) and script[index + 1] == '\n' and quote != "'":
+            index += 2
+            continue
+        if char == '\\' and quote != "'" and index + 1 < len(script):
+            rendered.extend(script[index:index + 2])
+            index += 2
+            continue
+        if char in "'\"":
+            if quote == char:
+                quote = None
+            elif quote is None:
+                quote = char
+        rendered.append(' ; ' if char == '\n' and quote is None else char)
+        index += 1
+    return ''.join(rendered)
 
 
 def shell_without_comments(script):
@@ -250,7 +293,7 @@ def scan_rendered(rendered, target, line, invocations, variables, inherited,
     wrapped = inherited
     while position < len(tokens):
         word = tokens[position]
-        if word in (';', ';;', ';&', ';;&', '&', '|', '}', '{', '(', ')'):
+        if word in (';', ';;', ';&', ';;&', '&&', '||', '&', '|', '}', '{', '(', ')', '\n'):
             if word in (';;', ';&', ';;&') and case_patterns:
                 case_patterns[-1] = True
             start = True
@@ -476,3 +519,43 @@ class MakefilePrecommandTests(unittest.TestCase):
                             and call.command == 'git' and not call.wrapped]
                 self.assertEqual(len(injected), 1)
                 self.assertGreater(len(changed), len(baseline))
+
+    def test_redirect_mutations_expose_following_unwrapped_commands(self):
+        source = MAKEFILE.read_text()
+        marker = 'repin:\n\t$(GATE_PRECOMMAND) python3 tools/ci/repin.py'
+        self.assertEqual(source.count(marker), 1)
+        baseline = invocations_in(source)
+        self.assertTrue(baseline)
+        cases = (
+            '$(GATE_PRECOMMAND) git status >/dev/null;git status',
+            '$(GATE_PRECOMMAND) git status 2>/dev/null&&git status',
+            '$(GATE_PRECOMMAND) git status >/dev/null||git status',
+            '$(GATE_PRECOMMAND) git status >/dev/null|git status',
+            '@echo $$($(GATE_PRECOMMAND) git status >/dev/null;git status)',
+            '@( $(GATE_PRECOMMAND) git status >/dev/null;git status )',
+            '@$(GATE_PRECOMMAND) git status >/dev/null; \\\n\tgit status',
+            '@$(GATE_PRECOMMAND) git status >/dev/null;git status',
+            '-$(GATE_PRECOMMAND) git status >/dev/null;git status',
+            '+$(GATE_PRECOMMAND) git status >/dev/null;git status',
+        )
+        self.assertEqual(len(cases), 10)
+        for recipe in cases:
+            with self.subTest(recipe=recipe):
+                changed = invocations_in(source.replace(marker, marker + '\n\t' + recipe))
+                injected = [call for call in changed if call.target == 'repin'
+                            and call.command == 'git' and not call.wrapped]
+                self.assertEqual(len(injected), 1)
+
+    def test_redirect_newline_starts_unwrapped_command(self):
+        scripts = (
+            'GATE_PRECOMMAND git status >/dev/null\ngit status',
+            'GATE_PRECOMMAND git status >/dev/null; \\\ngit status',
+        )
+        self.assertEqual(len(scripts), 2)
+        for script in scripts:
+            with self.subTest(script=script):
+                tokens = tokens_for(script)
+                self.assertIn(';', tokens)
+                invocations = []
+                scan_script(script, 'fixture', 1, invocations, {})
+                self.assertEqual([call.command for call in invocations if not call.wrapped], ['git'])

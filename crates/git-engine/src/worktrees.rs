@@ -94,6 +94,7 @@ const REFS_DIRECTORY: &str = "refs";
 const NESTED_REPOSITORY_BLOCKER: &str = "the worktree contains a nested repository";
 const GITDIR_FILE: &str = "gitdir";
 const GITLINK_FILE: &str = ".git";
+const GITLINK_MODE: u32 = 0o160000;
 const GITDIR_PREFIX: &str = "gitdir: ";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
@@ -1321,55 +1322,111 @@ pub(crate) fn remove_ignored_only_worktree(
     remove_worktree_internal(repo_path, worktree_path, 0, false)
 }
 
-fn worktree_removal_counts(repo: &Repository) -> Result<(usize, usize), Error> {
+fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+    }
+}
+
+fn nested_repository_at(path: &Path) -> Result<bool, Error> {
+    if !removal_file_type(path)?.is_some_and(|file_type| file_type.is_dir()) {
+        return Ok(false);
+    }
+    if removal_file_type(&path.join(GITLINK_FILE))?.is_some() {
+        return Ok(true);
+    }
+    let head = removal_file_type(&path.join(HEAD_FILE))?.is_some_and(|kind| kind.is_file());
+    let objects =
+        removal_file_type(&path.join(OBJECTS_DIRECTORY))?.is_some_and(|kind| kind.is_dir());
+    let refs = removal_file_type(&path.join(REFS_DIRECTORY))?.is_some_and(|kind| kind.is_dir());
+    Ok(head && objects && refs)
+}
+
+#[cfg(unix)]
+fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
+    use std::os::unix::ffi::OsStrExt;
+
+    Ok(Path::new(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+#[cfg(not(unix))]
+fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
+    Ok(Path::new(
+        std::str::from_utf8(bytes)
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?,
+    ))
+}
+
+fn worktree_removal_status(
+    repo: &Repository,
+    checkout: &Path,
+) -> Result<(bool, usize, usize), Error> {
     let mut options = StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(false).include_ignored(false);
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(false)
+        .include_ignored(false)
+        .recurse_ignored_dirs(false);
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|err| git_err(REMOVE_OPERATION, err))?;
     let mut modified = 0;
     let mut untracked = 0;
+    let mut nested = false;
     for entry in statuses.iter() {
         let status = entry.status();
         if status.contains(GitStatus::WT_NEW) {
             untracked += 1;
+            let relative = worktree_removal_path(entry.path_bytes())?;
+            if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+                return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_TRAVERSAL));
+            }
+            nested |= nested_repository_at(&checkout.join(relative))?;
         } else if status != GitStatus::CURRENT {
             modified += 1;
         }
     }
-    Ok((modified, untracked))
-}
-
-fn worktree_contains_nested_repository(checkout: &Path) -> Result<bool, Error> {
-    let mut directories = vec![checkout.to_path_buf()];
-    while let Some(directory) = directories.pop() {
-        let mut has_head = false;
-        let mut has_objects = false;
-        let mut has_refs = false;
-        let entries = std::fs::read_dir(&directory)
-            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-        for entry in entries {
-            let entry =
-                entry.map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-            let file_type = entry
-                .file_type()
-                .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-            let file_name = entry.file_name();
-            let name = file_name.as_os_str();
-            if directory != checkout && name == std::ffi::OsStr::new(GITLINK_FILE) {
-                return Ok(true);
-            }
-            has_head |= name == std::ffi::OsStr::new(HEAD_FILE) && file_type.is_file();
-            has_objects |= name == std::ffi::OsStr::new(OBJECTS_DIRECTORY) && file_type.is_dir();
-            has_refs |= name == std::ffi::OsStr::new(REFS_DIRECTORY) && file_type.is_dir();
-            if file_type.is_dir() && name != std::ffi::OsStr::new(GITLINK_FILE) {
-                directories.push(entry.path());
-            }
+    let index = repo.index().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    let mut inspected_directories = HashSet::new();
+    for entry in index.iter() {
+        let relative = worktree_removal_path(&entry.path)?;
+        if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+            return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_TRAVERSAL));
         }
-        if directory != checkout && has_head && has_objects && has_refs {
-            return Ok(true);
+        let mut parent = relative.parent();
+        while let Some(directory) = parent {
+            if directory.as_os_str().is_empty() {
+                break;
+            }
+            if inspected_directories.insert(directory.to_path_buf()) {
+                nested |= nested_repository_at(&checkout.join(directory))?;
+            }
+            parent = directory.parent();
+        }
+        if entry.mode != GITLINK_MODE {
+            continue;
+        }
+        let path = checkout.join(relative);
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => {
+                let mut entries = std::fs::read_dir(&path)
+                    .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+                if entries
+                    .next()
+                    .transpose()
+                    .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
+                    .is_some()
+                {
+                    nested = true;
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
         }
     }
-    Ok(false)
+    Ok((nested, modified, untracked))
 }
 
 fn remove_worktree_internal(
@@ -1445,10 +1502,10 @@ fn remove_worktree_internal(
 
     if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
-        if worktree_contains_nested_repository(checkout)? {
+        let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
+        if nested {
             return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
         }
-        let (modified, untracked) = worktree_removal_counts(&linked)?;
         if modified + untracked > 0 {
             return Err(Error::WorktreeRemoveDirtyCounts {
                 worktree_path: worktree_path.to_string(),
@@ -4145,8 +4202,8 @@ fn worktree_removal_blockers(
     if force < FORCE_OVERRIDE_DIRTY {
         let linked =
             open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
-        let nested = worktree_contains_nested_repository(Path::new(&state.worktree.path))?;
-        let (modified, untracked) = worktree_removal_counts(&linked)?;
+        let (nested, modified, untracked) =
+            worktree_removal_status(&linked, Path::new(&state.worktree.path))?;
         if nested || modified + untracked > 0 {
             blockers.push(ConsequenceBlocker::DirtyWorktree);
         }

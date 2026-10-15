@@ -3658,7 +3658,7 @@ fn remove_worktree_refuses_clean_populated_submodule_without_deleting_anything()
         },
     )
     .unwrap();
-    assert!(consequence.blockers.len() >= 1);
+    assert!(!consequence.blockers.is_empty());
     assert!(
         consequence
             .blockers
@@ -3680,7 +3680,7 @@ fn remove_worktree_refuses_clean_populated_submodule_without_deleting_anything()
 }
 
 #[test]
-fn remove_worktree_refuses_ignored_nested_repository() {
+fn remove_worktree_allows_ignored_nested_repository() {
     let fixture = build_fixture("remove-ignored-repository");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
@@ -3693,16 +3693,16 @@ fn remove_worktree_refuses_ignored_nested_repository() {
     std::fs::write(fixture.repo.path().join("info/exclude"), "build/\n").unwrap();
     let nested = Path::new(&added.worktree.path).join("build/nested");
     Repository::init(&nested).unwrap();
-    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
-        .expect_err("an ignored nested repository must prevent removal");
-    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
-        if detail.contains("nested repository")));
     assert!(nested.join(GITLINK_FILE).is_dir());
-    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("an ignored nested repository must not block removal");
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(!nested.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
 }
 
 #[test]
-fn remove_worktree_refuses_ignored_nested_bare_repository() {
+fn remove_worktree_allows_ignored_nested_bare_repository() {
     let fixture = build_fixture("remove-ignored-bare-repository");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
@@ -3715,13 +3715,107 @@ fn remove_worktree_refuses_ignored_nested_bare_repository() {
     std::fs::write(fixture.repo.path().join("info/exclude"), "build/\n").unwrap();
     let nested = Path::new(&added.worktree.path).join("build/nested.git");
     Repository::init_bare(&nested).unwrap();
-    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
-        .expect_err("an ignored nested bare repository must prevent removal");
-    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
-        if detail.contains("nested repository")));
     assert!(nested.join(HEAD_FILE).is_file());
     assert!(nested.join("objects").is_dir());
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("an ignored nested bare repository must not block removal");
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(!nested.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+}
+
+#[test]
+fn remove_worktree_refuses_untracked_nested_repository() {
+    let fixture = build_fixture("remove-untracked-repository");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let nested = Path::new(&added.worktree.path).join("nested");
+    Repository::init(&nested).unwrap();
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("an untracked nested repository must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(nested.join(GITLINK_FILE).is_dir());
     assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[test]
+fn remove_worktree_refuses_nested_repository_in_tracked_directory() {
+    let fixture = build_fixture("remove-tracked-directory-repository");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let checkout = Path::new(&added.worktree.path);
+    let tracked = checkout.join("tracked");
+    std::fs::create_dir(&tracked).unwrap();
+    std::fs::write(tracked.join("file"), "tracked content\n").unwrap();
+    let linked = Repository::open(checkout).unwrap();
+    let mut index = linked.index().unwrap();
+    index.add_path(Path::new("tracked/file")).unwrap();
+    index.write().unwrap();
+    assert!(index.get_path(Path::new("tracked/file"), 0).is_some());
+    let tree_oid = index.write_tree().unwrap();
+    let tree = linked.find_tree(tree_oid).unwrap();
+    let parent = linked.head().unwrap().peel_to_commit().unwrap();
+    let signature = test_signature();
+    linked
+        .commit(Some("HEAD"), &signature, &signature, "add tracked directory", &tree, &[&parent])
+        .unwrap();
+    Repository::init(&tracked).unwrap();
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(false).include_ignored(false);
+    let statuses = linked.statuses(Some(&mut options)).unwrap();
+    assert_eq!(statuses.len(), 0);
+
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("a nested repository inside a tracked directory must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(tracked.join(GITLINK_FILE).is_dir());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn preview_worktree_removal_does_not_open_ignored_directory() {
+    let fixture = build_fixture("preview-unreadable-ignored");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::write(fixture.repo.path().join("info/exclude"), "build/\n").unwrap();
+    let ignored = Path::new(&added.worktree.path).join("build");
+    std::fs::create_dir(&ignored).unwrap();
+    std::fs::write(ignored.join("generated"), "generated").unwrap();
+    let restore = RestorePermissions::deny(ignored);
+    let consequence = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &WorktreeRemoveWithBranchRequest {
+            worktree_path: added.worktree.path.clone(),
+            branch_name: FEATURE_BRANCH.to_owned(),
+        },
+    )
+    .expect("an unreadable ignored directory must not block preview");
+    assert_eq!(consequence.removed_worktree_paths, vec![added.worktree.path.clone()]);
+    assert!(consequence.blockers.is_empty());
+    drop(restore);
+    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("ignored output must not block removal");
 }
 
 #[test]

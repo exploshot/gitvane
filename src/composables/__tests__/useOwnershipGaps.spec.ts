@@ -9,6 +9,7 @@ import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 import { REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { REPOSITORY_REFRESH, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -49,7 +50,8 @@ function render(path = ref<string | null>(REPO)) {
         'data-repository-available': String(ownership.repositoryAvailable.value),
         'data-freshness': ownership.freshness.value.kind === 'live' ? 'live' : ownership.freshness.value.reason,
       },
-        h(GcOwnershipGaps, { result: ownership.result.value, freshness: ownership.freshness.value }))
+        h(GcOwnershipGaps, { result: ownership.result.value, freshness: ownership.freshness.value,
+          repositoryAvailable: ownership.repositoryAvailable.value }))
     },
   }))
   wrappers.push(wrapper)
@@ -96,6 +98,28 @@ afterEach(() => {
 })
 
 describe('linked review repository ownership without a repository tab', () => {
+  it('keeps missing CODEOWNERS in the panel without reporting a message', async () => {
+    vi.mocked(getOwnershipGaps).mockResolvedValue({ state: 'absent' })
+    const { wrapper } = render()
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledOnce()
+    expect(wrapper.attributes('data-state')).toBe('absent')
+    expect(wrapper.text()).toContain(REVIEW_ANALYSIS_COPY.ownersAbsent)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('reports repeated ownership read failures once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.mocked(getOwnershipGaps).mockResolvedValue({ state: 'readError', reason: 'read failed' })
+    const { wrapper } = render()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.attributes('data-state')).toBe('readError')
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.count).toBe(1)
+  })
+
   it('reloads a same-path CODEOWNERS change and clears coverage when the repository disappears', async () => {
     vi.mocked(getOwnershipGaps)
       .mockResolvedValueOnce(available('src/original.ts'))
@@ -308,6 +332,27 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('src/newer.ts')
     expect(wrapper.text()).not.toContain('src/older.ts')
+  })
+
+  it('retries a superseded ownership read under the current revision without a message', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = useRepositoryStore()
+    store.registerTab('linked-tab')
+    store.$patch({ repoPath: REPO, loadState: 'ready' })
+    vi.mocked(getOwnershipGaps)
+      .mockRejectedValueOnce({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older ownership read was superseded' })
+      .mockResolvedValueOnce(available('src/recovered.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    expect(wrapper.attributes('data-state')).toBe('loading')
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs - 1)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.text()).toContain('src/recovered.ts')
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('ignores a retired watcher callback after the replacement watch completes', async () => {

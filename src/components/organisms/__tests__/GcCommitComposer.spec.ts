@@ -8,7 +8,9 @@ import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { COMMIT_SHORTCUT } from '@/constants/keyboardShortcuts'
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitIdentity, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
@@ -89,9 +91,37 @@ beforeEach(() => {
   commands.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['a.ts'], unobservedPaths: [], relations: [], missing: [] } })
 })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcCommitComposer', () => {
+  it.each(['returned', 'rejected'] as const)('keeps a %s superseded identity silent', async outcome => {
+    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older identity read was superseded' }
+    if (outcome === 'returned') commands.getCommitIdentity.mockResolvedValueOnce({ status: 'error', error: failure })
+    else commands.getCommitIdentity.mockRejectedValueOnce(failure)
+    const { pinia, wrapper } = composer()
+    await flushPromises()
+    expect(commands.getCommitIdentity).toHaveBeenCalledOnce()
+    expect(wrapper.text()).not.toContain(failure.message)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+  })
+
+  it.each(['returned', 'rejected'] as const)('retries a %s superseded insight without publishing a failure', async outcome => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older insight was superseded' }
+    if (outcome === 'returned') commands.getMessageInsights.mockResolvedValueOnce({ status: 'error', error: failure })
+    else commands.getMessageInsights.mockRejectedValueOnce(failure)
+    const { pinia } = composer()
+    await vi.advanceTimersByTimeAsync(0)
+    await flushPromises()
+    expect(commands.getMessageInsights).toHaveBeenCalledOnce()
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(MESSAGE_INSIGHTS_RETRY_MS)
+    await flushPromises()
+    expect(commands.getMessageInsights).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the clean-tree composer compact and restores the description when staging', async () => {
     const context = setup()
     context.repository.$patch({ status: { ...statusOf(sha), entries: [] } })

@@ -1,6 +1,6 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
@@ -91,9 +91,10 @@ export function useGraphPages() {
     const current = () => report && !disposed && cancellation === generation && context === scope()
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
-      if (current() && result.status === 'error' && result.error.code !== 'job_not_found') reportFailure(result.error.message)
+      if (current() && result.status === 'error' && result.error.code !== 'job_not_found'
+        && !isJobSuperseded(result.error)) reportFailure(result.error.message)
     } catch (reason: unknown) {
-      if (current()) reportFailure(errorMessage(reason, GRAPH_PAGES.cancelFailed))
+      if (current() && !isJobSuperseded(reason)) reportFailure(errorMessage(reason, GRAPH_PAGES.cancelFailed))
     }
   }
   function cancel(): Promise<void> { return stop(true) }
@@ -144,7 +145,10 @@ export function useGraphPages() {
         if (!current()) return false
         activeJob.value = null
         if (isSuperseded(result)) return false
-        if (result.status === 'error') { reportFailure(result.error.message); return false }
+        if (result.status === 'error') {
+          if (!isJobSuperseded(result.error)) reportFailure(result.error.message)
+          return false
+        }
         const page = result.data
         if (!isGraphPage(page) || snapshot !== null && snapshot !== page.snapshotId
           || requestedCursor !== null && page.nextCursor?.position === requestedCursor.position) throw new Error(GRAPH_PAGES.invalid)
@@ -169,7 +173,7 @@ export function useGraphPages() {
             activeJob.value = null
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {
-              reportFailure(refsResult.error.message)
+              if (!isJobSuperseded(refsResult.error)) reportFailure(refsResult.error.message)
               return false
             }
             const refsPage = refsResult.data
@@ -239,7 +243,7 @@ export function useGraphPages() {
       }
       return false
     } catch (reason: unknown) {
-      if (current()) {
+      if (current() && !isJobSuperseded(reason)) {
         const message = errorMessage(reason, GRAPH_PAGES.invalid)
         reportFailure(message)
       }

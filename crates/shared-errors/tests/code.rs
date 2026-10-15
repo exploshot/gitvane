@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    FlowRejection, HistoryIndexRetry, PullRequestStartRejection, ReviewRepositoryRejection,
-    TransportCause,
+    FlowRejection, HistoryIndexRetry, JobCancellationCause, PullRequestStartRejection,
+    ReviewRepositoryRejection, TransportCause,
 };
 
 const EXPECTED_CLASS_COUNT: usize = 9;
@@ -38,6 +38,25 @@ fn error_codes_are_unique_and_cover_every_variant() {
     assert!(!ERROR_CODES.is_empty());
     let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
     assert_eq!(unique.len(), ERROR_CODES.len());
+}
+
+#[test]
+fn job_cancellation_code_distinguishes_supersession_from_user_and_shutdown() {
+    let causes = [
+        (JobCancellationCause::SupersededByNewerRequest, "job_superseded"),
+        (JobCancellationCause::RequestedByUser, "job_cancelled"),
+        (JobCancellationCause::SchedulerShutdown, "job_cancelled"),
+    ];
+    assert_eq!(causes.len(), 3);
+    for (cause, code) in causes {
+        let error = Error::JobCancelled {
+            query_key: "test".to_owned(),
+            sequence: 1,
+            reason: "cancelled".to_owned(),
+            cause,
+        };
+        assert_eq!(error.code(), code);
+    }
 }
 
 #[test]

@@ -600,6 +600,7 @@ fn check_not_cancelled(
             query_key: job.query_key.clone(),
             sequence: job.sequence,
             reason: STACK_MUTATION_CANCELLED.to_string(),
+            cause: shared_errors::JobCancellationCause::Other,
         });
     }
     Ok(())

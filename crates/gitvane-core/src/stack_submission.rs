@@ -972,6 +972,7 @@ pub fn confirm_stack_submission_impl(
                 query_key: job.query_key.clone(),
                 sequence: job.sequence,
                 reason: SUBMISSION_INTERRUPTED.to_string(),
+                cause: shared_errors::JobCancellationCause::Other,
             });
         }
         let ordinal = u32::try_from(index).map_err(|_| step_mismatch())?;

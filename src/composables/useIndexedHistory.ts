@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
@@ -188,7 +188,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       rangeError.value = null
       rangeIpcError.value = null
     } catch (reason: unknown) {
-      if (owned === generation) { layoutPending.value = false; rangeIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null; rangeError.value = errorMessage(reason, INDEX_COPY.rangeUnavailable) }
+      if (owned === generation && !isJobSuperseded(reason)) {
+        layoutPending.value = false
+        rangeIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null
+        rangeError.value = errorMessage(reason, INDEX_COPY.rangeUnavailable)
+      }
     } finally {
       if (owned === generation) {
         busy = false
@@ -258,7 +262,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
-      if (owned === generation) { statusIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null; statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable); retryStatus(owned) }
+      if (owned === generation && !isJobSuperseded(reason)) {
+        statusIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null
+        statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable)
+        retryStatus(owned)
+      }
     }
   }
   function reset(retryFailed: boolean): void {

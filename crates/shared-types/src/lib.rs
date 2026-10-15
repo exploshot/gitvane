@@ -937,6 +937,16 @@ pub enum JobCancellationReason {
     SchedulerShutdown,
 }
 
+impl From<JobCancellationReason> for shared_errors::JobCancellationCause {
+    fn from(reason: JobCancellationReason) -> Self {
+        match reason {
+            JobCancellationReason::RequestedByUser => Self::RequestedByUser,
+            JobCancellationReason::SupersededByNewerRequest => Self::SupersededByNewerRequest,
+            JobCancellationReason::SchedulerShutdown => Self::SchedulerShutdown,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum JobPhase {

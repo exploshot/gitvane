@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use shared_errors::Error;
+use shared_errors::{Error, JobCancellationCause};
 use workspace_runtime::overlap::{MAX_IDLE_OVERLAP_SEQUENCES, OverlapCoordinator, OverlapRequest};
 
 const REPOSITORY: &str = "coalescing-repository";
@@ -36,7 +36,10 @@ async fn newer_overlap_requests_cancel_queued_assessments_and_leave_only_the_lat
             }
         }));
     }
-    assert!(matches!(first.checkpoint(), Err(Error::JobCancelled { .. })));
+    assert!(matches!(
+        first.checkpoint(),
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
+    ));
     drop(first_assessment);
     assert_eq!(queued.len(), REQUEST_COUNT);
     let mut completed = 0;
@@ -57,7 +60,10 @@ async fn watch_invalidation_cancels_an_active_overlap_at_its_next_checkpoint() {
     let request = request(&coordinator, REPOSITORY);
     let _assessment = request.enter().await.unwrap();
     coordinator.invalidate(REPOSITORY).unwrap();
-    assert!(matches!(request.checkpoint(), Err(Error::JobCancelled { .. })));
+    assert!(matches!(
+        request.checkpoint(),
+        Err(Error::JobCancelled { cause: JobCancellationCause::Other, .. })
+    ));
 }
 
 #[tokio::test]

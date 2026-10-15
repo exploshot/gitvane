@@ -99,17 +99,12 @@ describe('GcPullRequestInbox', () => {
   it('keeps inbox retry available when one account is pending and another is available', async () => {
     const providers = useProvidersStore()
     providers.accounts = [account]
-    providers.accountStates = [
-      { kind: 'available', account },
+    providers.accountStates = [{ kind: 'available', account }]
+    providers.transitionAccount('github|pending-account',
       { kind: 'credentialPending', account: {
         connectionId: 'github|pending-account', detail: CREDENTIAL_STORE_COPY.unavailable,
         errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: 'promptPending', canDisconnect: true,
-      } },
-    ]
-    useMessagesStore().add({ key: 'provider-account:github|pending-account',
-      identity: { kind: 'provider-account', subject: 'github|pending-account' },
-      failure: { kind: 'provider-account', code: CREDENTIAL_STORE_UNAVAILABLE_CODE },
-      severity: 'warning', source: 'GitHub', text: CREDENTIAL_STORE_COPY.unavailable }, { toast: false })
+      } })
     mockCommands.listPullRequestInbox
       .mockResolvedValueOnce({ status: 'error', error: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'pending' } })
       .mockResolvedValueOnce({ status: 'error', error: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: 'pending' } })
@@ -117,7 +112,8 @@ describe('GcPullRequestInbox', () => {
 
     const wrapper = await mountInbox()
     const messages = useMessagesStore().items
-    expect(messages).toHaveLength(2)
+    expect(messages).toHaveLength(1)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'github|pending-account' }])
     const inboxErrors = messages.filter(message => message.identity.kind === 'pr-inbox-load')
     expect(inboxErrors).toHaveLength(1)
     expect(inboxErrors[0]?.action?.label).toBe(CREDENTIAL_STORE_COPY.retryAccounts)

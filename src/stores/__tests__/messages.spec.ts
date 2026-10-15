@@ -15,26 +15,26 @@ beforeEach(() => {
 })
 
 it.each(['overlap', 'stacks', 'history', 'file-list'])(
-  'drops typed %s cancellation at the message bridge', kind => {
+  'preserves a forwarded %s cancellation at the message bridge', kind => {
     const messages = useMessagesStore()
     const add = vi.spyOn(messages, 'add')
     messages.add({ key: kind, failure: { kind, code: IPC_JOB_CANCELLED_ERROR_CODE }, severity: 'error',
       source: kind, text: 'requested by user' })
     expect(add).toHaveBeenCalledOnce()
-    expect(messages.items).toHaveLength(0)
-    expect(useToastStore().items).toHaveLength(0)
+    expect(messages.items).toMatchObject([{ failure: { code: IPC_JOB_CANCELLED_ERROR_CODE }, text: 'requested by user' }])
+    expect(useToastStore().items).toHaveLength(1)
   },
 )
 
-it('drops a typed superseded failure before the message and toast bridges', () => {
+it('preserves a forwarded superseded failure so call sites own cancellation', () => {
   const messages = useMessagesStore()
   const add = vi.spyOn(messages, 'add')
   const id = messages.add({ key: 'history', failure: { kind: 'history', code: IPC_JOB_SUPERSEDED_ERROR_CODE },
     severity: 'error', source: 'History', text: 'Older history job was superseded' })
   expect(add).toHaveBeenCalledOnce()
-  expect(id).toBe(0)
-  expect(messages.items).toHaveLength(0)
-  expect(useToastStore().items).toHaveLength(0)
+  expect(id).toBeGreaterThan(0)
+  expect(messages.items).toMatchObject([{ failure: { code: IPC_JOB_SUPERSEDED_ERROR_CODE } }])
+  expect(useToastStore().items).toHaveLength(1)
 })
 
 it('silently releases a rejected superseded message action', async () => {
@@ -50,27 +50,27 @@ it('silently releases a rejected superseded message action', async () => {
   expect(useToastStore().items).toHaveLength(1)
 })
 
-it('keeps pending keychain access out of messages across accounts', () => {
+it('does not globally discard a forwarded keychain error', () => {
   const messages = useMessagesStore()
   for (const account of ['one', 'one', 'two']) messages.add({
     key: 'keychain', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.',
   })
-  expect(messages.items).toHaveLength(0)
-  expect(useToastStore().items).toHaveLength(0)
+  expect(messages.items).toMatchObject([{ count: 3, failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE } }])
+  expect(useToastStore().items).toHaveLength(1)
   messages.clear()
   messages.add({ key: 'again', failure: { kind: 'provider', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'one' },
     severity: 'error', source: 'Provider', text: 'Keychain access is waiting for approval.' })
-  expect(messages.items).toHaveLength(0)
+  expect(messages.items).toHaveLength(1)
 })
 
 it.each([INDEX_BUSY_ERROR_CODE, REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
-  'keeps typed pending operation %s out of messages', code => {
+  'does not globally discard a forwarded operation refusal %s', code => {
     const messages = useMessagesStore()
     messages.add({ key: code, failure: { kind: 'repository-load', code }, severity: 'error',
       source: 'Repository', text: 'worker busy' })
-    expect(messages.items).toHaveLength(0)
-    expect(useToastStore().items).toHaveLength(0)
+    expect(messages.items).toMatchObject([{ failure: { code } }])
+    expect(useToastStore().items).toHaveLength(1)
   },
 )
 

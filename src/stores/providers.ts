@@ -16,7 +16,6 @@ import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { REPOSITORY_ISSUES_COPY, trackerIssueToastKey } from '@/constants/repositoryIssues'
-import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { commands } from '@/api/ipcCommands'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
@@ -116,11 +115,6 @@ export const useProvidersStore = defineStore('providers', {
         failure: { kind: 'issues', repository: path, code }, severity: 'error',
         source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.loadFailed, detail })
     },
-    reportIssueCredentialUnavailable(account: string): void {
-      useMessagesStore().add({ key: `credential-store:${account}`,
-        failure: { kind: 'issues', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
-        severity: 'error', source: REPOSITORY_ISSUES_COPY.title, text: CREDENTIAL_STORE_COPY.unavailable })
-    },
     reportTrackerIssueFailure(path: string, connectionId: string, detail: string): void {
       useMessagesStore().add({ key: trackerIssueToastKey(path, connectionId), severity: 'error',
         source: REPOSITORY_ISSUES_COPY.title, text: REPOSITORY_ISSUES_COPY.trackerFailed, detail })
@@ -180,11 +174,6 @@ export const useProvidersStore = defineStore('providers', {
         })
       }
     },
-    reportProviderCredentialUnavailable(): void {
-      useMessagesStore().add({ key: 'credential-store:provider',
-        failure: { kind: 'repository-provider-link', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: 'provider' },
-        severity: 'error', source: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, text: CREDENTIAL_STORE_COPY.unavailable })
-    },
     reportIssueIntakeUnavailable(repoPath: string | null, message: string): void {
       const messages = useMessagesStore()
       if (messages.items.some(item => item.text === message)) return
@@ -220,8 +209,8 @@ export const useProvidersStore = defineStore('providers', {
       }
       if (next?.kind === 'credentialPending' && pendingTask === undefined) {
         const id = tasks.begin({ kind: 'credential-approval', phase: 'queued', identityKey: connectionId })
-        this.pendingCredentialTasks[connectionId] = id
         tasks.reveal(id)
+        this.pendingCredentialTasks[connectionId] = id
       }
       if (next !== null && next.kind !== 'available' && next.kind !== 'credentialPending') messages.add({
         key,

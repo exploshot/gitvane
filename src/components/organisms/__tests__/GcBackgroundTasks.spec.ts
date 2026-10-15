@@ -44,6 +44,7 @@ describe('GcBackgroundTasks', () => {
     const { tasks, messages, wrapper } = setup()
     const id = tasks.begin({ kind: 'credential-approval', phase: 'queued', identityKey: 'account-1' })
     tasks.reveal(id)
+    await nextTick()
     await wrapper.get(TRIGGER).trigger('click')
     await nextTick()
     expect(panel()?.querySelectorAll('[data-ui="background-tasks.queued-task"]')).toHaveLength(1)

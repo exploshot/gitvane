@@ -8,7 +8,6 @@ import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcIssueDetailSections from '@/components/molecules/GcIssueDetailSections.vue'
@@ -27,11 +26,10 @@ const {
   listElement, now, visibleIssues, entryId, entryTitle, entryState, displayIssues,
   selected, detailLoading, detailUnavailable, loadTrackerDetail, refreshTrackerList, syncTooltip, syncIndicator, hasTrackerPages,
   nextCursor, history, loading, loadError, opening, starting, shell,
-  resolve, refresh, next, previous, moreTrackers, prepareJiraFlow, selectEntry, onRowClick,
+  refresh, next, previous, moreTrackers, prepareJiraFlow, selectEntry, onRowClick,
   toggleMenu, openEntry, startEntry, entryAssignee, entryInitials, entryStateLabel, sourceLabel,
-  linkedBranches, linkedPullRequests, updatedLabel, onRowKeydown, retryCredentialStore,
+  linkedBranches, linkedPullRequests, updatedLabel, onRowKeydown,
   relativeShort, ISSUE_ROW_HEIGHT_PX, ISSUE_SOURCE_WIDTH_PX, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, copy,
-  useProvidersStore
 } = useIssueIntake(props)
 useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 function commentAge(createdAtMillis: number): string {
@@ -54,10 +52,7 @@ function onJiraUpdated(): void {
     <div class="issue-content">
       <GcSurface variant="island" class="issue-card">
         <div class="issue-main">
-          <GcCredentialWaitingState v-if="state.kind === 'credentialStoreUnavailable'" data-ui="issues.credential-store-unavailable" show-account-settings
-            @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await resolve(repoPath) })"
-            @open-settings="shell.openSettings('accounts')" />
-          <template v-else-if="state.kind === 'unavailable' || state.kind === 'authorization'"></template>
+          <template v-if="state.kind === 'credentialStoreUnavailable' || state.kind === 'unavailable' || state.kind === 'authorization'"></template>
           <div v-else-if="state.kind === 'notLinked'" class="issue-message">
             <GcButton size="sm" v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</GcButton>
           </div>

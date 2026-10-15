@@ -268,7 +268,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       const link = await resolveRepositoryIssueProviderLink(path)
       if (owner !== generation.value) return
       if (link.kind !== 'connected') {
-        if (link.kind === 'credentialStoreUnavailable') { credentialStoreUnavailable('provider'); return }
+        if (link.kind === 'credentialStoreUnavailable') { credentialStoreUnavailable(); return }
         if (link.kind === 'unavailable') {
           unavailableRepository()
           state.value = { ...link, message: link.scope === 'remoteSession' ? copy.remoteSessionUnavailable : copy.unavailable }
@@ -288,7 +288,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       )
       if (owner !== generation.value) return
       if (mapped.status === 'error') {
-        if (ipcErrorCode(mapped.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable(link.connectionId); return }
+        if (ipcErrorCode(mapped.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable(); return }
         if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(mapped.error); return }
         state.value = { kind: 'error', message: copy.loadFailed }
         failure(path, false, mapped.error)
@@ -305,7 +305,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       if (owner === generation.value && isRemoteRepository(path)) void loadMentions(path, owner)
     } catch (error) {
       if (owner === generation.value) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable('provider'); return }
+        if (ipcErrorCode(error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialStoreUnavailable(); return }
         if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
         state.value = { kind: 'error', message: copy.loadFailed }
         failure(path, false, error)

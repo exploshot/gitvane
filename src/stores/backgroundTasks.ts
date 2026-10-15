@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isPendingOperation } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
@@ -306,7 +306,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
-    if (isPendingOperation({ code })) { remove(task.id); return }
+    if (isPendingOperation({ code }) || (task.cancelling && isJobCancelled({ code }))) { remove(task.id); return }
     remove(task.id)
     publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
@@ -554,7 +554,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         identity: { kind: start.kind,
           subject: JSON.stringify([start.repoPath ?? null, start.subject ?? null, start.identityKey ?? null, code ?? null]) },
         failure: { kind: start.kind, code, repository: start.repoPath },
-        severity: 'error', source: start.kind === 'component-progress' ? MESSAGE_COPY.operationSource
+        severity: 'error', source: start.kind === 'component-progress' ? start.subject ?? MESSAGE_COPY.operationSource
           : BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
         detail: start.detail ?? undefined,
         action: retry === null ? undefined : {

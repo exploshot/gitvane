@@ -294,21 +294,17 @@ it('shows typed unavailable when no repository is open', async () => {
   expect(ipc.resolveRepositoryProviderLink).not.toHaveBeenCalled()
 })
 
-it('shows keychain unavailability with a retry action', async () => {
+it('queues keychain approval without an inline state', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
     code: CREDENTIAL_STORE_UNAVAILABLE_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
   } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/keychain' } })
   await flushPromises()
   expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
-  const waiting = wrapper.get('[data-ui="issues.credential-store-unavailable"]')
-  expect(waiting.text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+  expect(wrapper.find('[data-ui="issues.credential-store-unavailable"]').exists()).toBe(false)
   expect(useMessagesStore().items.filter(item => item.text === CREDENTIAL_STORE_COPY.unavailable)).toHaveLength(0)
   expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', repoPath: '/repos/keychain' }])
-  expect(waiting.classes()).toContain('gc-empty-state--stage')
-  expect(waiting.element.closest('.issue-card')).not.toBeNull()
-  expect(waiting.findAll('button')).toHaveLength(2)
-  expect(waiting.get('button').text()).toBe(CREDENTIAL_STORE_COPY.retryAccounts)
+  expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
 })
 
 it('shows a typed unavailable remote session without a provider error toast', async () => {

@@ -86,7 +86,7 @@ it('registers indexing as a background task that settles when the index complete
   const tasks = useBackgroundTasksStore()
   const scope = effectScope()
   scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))
-  expect(tasks.tasks.filter(task => task.kind === 'indexing')).toHaveLength(0)
+  expect(tasks.tasks.filter(task => task.kind === 'indexing')).toMatchObject([{ phase: 'queued', repoPath: '/repo' }])
   await vi.advanceTimersByTimeAsync(0)
   expect(tasks.tasks.filter(task => task.kind === 'indexing')).toHaveLength(0)
   expect(tasks.failures.map(failure => [failure.kind, failure.repoPath, failure.message])).toEqual([['indexing', '/repo', 'index unavailable']])

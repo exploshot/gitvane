@@ -248,7 +248,7 @@ it.each(['remote_protocol', 'repository_not_in_session'] as const)('keeps %s fro
   await vi.advanceTimersByTimeAsync(0)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.detail ?? '')).toContain('request refused')
+  expect((useMessagesStore().items.filter(item => item.severity === 'error').at(-1)?.text ?? '')).toContain('request refused')
   expect(wrapper.find('[data-ui="graph-insights.error"]').exists()).toBe(false)
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(false)
 })

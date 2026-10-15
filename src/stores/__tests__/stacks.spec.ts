@@ -212,7 +212,7 @@ describe('useStacksStore', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('drops an overlap cancellation without a message', async () => {
+  it('reports a user-requested overlap cancellation once', async () => {
     const store = useStacksStore()
     store.repoState(repoPath).discoveryState = 'available'
     mockCommands.getWorktreeOverlaps.mockResolvedValue({ status: 'error', error: {
@@ -220,17 +220,17 @@ describe('useStacksStore', () => {
     } })
     await store.refreshOverlaps(repoPath)
     expect(mockCommands.getWorktreeOverlaps).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useMessagesStore().items).toMatchObject([{ failure: { code: IPC_JOB_CANCELLED_ERROR_CODE }, text: 'requested by user' }])
   })
 
-  it('drops a stack-load cancellation without a message', async () => {
+  it('reports a stack-load cancellation once', async () => {
     const store = useStacksStore()
     mockCommands.listStacksForRepository.mockResolvedValue({ status: 'error', error: {
       code: IPC_JOB_CANCELLED_ERROR_CODE, message: 'scheduler shutdown',
     } })
     await store.load(repoPath)
     expect(mockCommands.listStacksForRepository).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useMessagesStore().items).toMatchObject([{ failure: { code: IPC_JOB_CANCELLED_ERROR_CODE }, text: 'scheduler shutdown' }])
   })
 
   it('reports one genuine overlap failure', async () => {
@@ -909,6 +909,18 @@ describe('useStacksStore', () => {
 
     expect(useMessagesStore().items.find(message => message.key === `stack:${repoPath}:apply`)?.text).toBe(STACK_REFUSAL_COPY.restackPreviewStale)
     expect(store.stateFor(repoPath).preview).toBeNull()
+  })
+
+  it('reports an occupied worktree during a user-requested restack with owner and task', async () => {
+    const refusal = 'worktree occupied by agent reviewer on task NGG-1964'
+    mockCommands.applyStackRestack.mockResolvedValue({ status: 'error', error: {
+      code: 'worktree_occupied_by_agent', message: refusal,
+    } })
+    const store = useStacksStore()
+    const result = await store.applyRestack(repoPath, diamondStackFixture(), diamondPreviewAllVerdicts())
+    expect(result).toBe(false)
+    expect(useMessagesStore().items).toMatchObject([{ failure: { code: 'worktree_occupied_by_agent' },
+      text: refusal }])
   })
 
   it('drives continue/skip/abort through the paused operation and refreshes state', async () => {

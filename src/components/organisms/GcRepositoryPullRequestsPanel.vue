@@ -2,9 +2,6 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcCredentialWaitingState from '@/components/molecules/GcCredentialWaitingState.vue'
-import GcSurface from '@/components/atoms/GcSurface.vue'
-import { retryCredentialStore } from '@/api/credentialStore'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import {
@@ -23,16 +20,13 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/reposit
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
-import { useProvidersStore } from '@/stores/providers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { useShellStore } from '@/stores/shell'
 import type { ProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()
 const repository = useRepositoryStore()
 const backgroundTasks = useBackgroundTasksStore()
-const shell = useShellStore()
 const remoteSignature = (): string | null => repository.remoteEntriesLoaded
   ? JSON.stringify(repository.remoteEntries.map(remote => [remote.name, remote.sanitizedUrl])) : null
 
@@ -101,7 +95,6 @@ function scheduleExpiry(repoPath: string, identity: string, key: string, signatu
 
 function showState(repoPath: string | null, value: PanelState): void {
   snapshot.value = { repoPath, state: value }
-  if (value.kind === 'credentialStoreUnavailable') useProvidersStore().reportProviderCredentialUnavailable()
   if (repoPath !== null && value.kind === 'notLinked') backgroundTasks.warn({ kind: 'component-progress',
     repoPath, subject: COPY.notLinkedHeading, identityKey: value.reason }, COPY.notLinkedReason[value.reason])
 }
@@ -189,11 +182,7 @@ onUnmounted(() => { generation += 1; clearExpiryTimer() })
     </template>
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
-    <GcSurface variant="island" v-else-if="state.kind === 'credentialStoreUnavailable'" class="flex min-h-0 flex-1 flex-col" data-ui="pr-panel.card">
-      <GcCredentialWaitingState data-ui="pr-panel.credential-store-unavailable" show-account-settings
-        @retry="retryCredentialStore(async () => { await useProvidersStore().loadAccounts(); await load(repoPath) })"
-        @open-settings="shell.openSettings('accounts')" />
-    </GcSurface>
+    <div v-else-if="state.kind === 'credentialStoreUnavailable'" />
     <GcEmptyState v-else-if="state.kind === 'unavailable' && repoPath === null" icon="pullRequests" :line="COPY.noRepository" />
     <div v-else-if="state.kind === 'unavailable' || state.kind === 'authorization' || state.kind === 'error'" />
   </div>

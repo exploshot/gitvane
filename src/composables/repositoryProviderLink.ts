@@ -7,7 +7,7 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullR
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -131,38 +131,46 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
     leaseTimer = setTimeout(() => { leaseTimer = null; void resolve(path, owner, attempt + 1) }, delay)
   }
+  function reportFailure(path: string, owner: number, message: string, code?: string, retry = false): void {
+    clearLease()
+    failure.value = message
+    messages.add({ key: `repository-provider-link:${path}`,
+      identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
+      source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
+      failure: { kind: 'repository-provider-link', code },
+      action: retry ? { label: SAVED_PR_VIEW_COPY.retryAccount, run: () => {
+        if (owner !== generation) return
+        messages.dismissKey(`repository-provider-link:${path}`)
+        failure.value = null
+        void resolve(path, owner, 0)
+      } } : undefined })
+  }
+  function retryLease(path: string, owner: number, attempt: number, message: string): void {
+    if (attempt + 1 < REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS) waitForLease(path, owner, attempt)
+    else reportFailure(path, owner, message, REPOSITORY_PROVIDER_LEASE_BUSY_CODE, true)
+  }
   async function resolve(path: string | null, owner: number, attempt: number): Promise<void> {
     if (path === null) return
     try {
       const link = await resolveRepositoryProviderLink(path)
       if (owner !== generation) return
       if (link.kind === 'error' && link.code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
-        waitForLease(path, owner, attempt)
+        retryLease(path, owner, attempt, link.message)
         return
       }
       clearLease()
       messages.dismissKey(`repository-provider-link:${path}`)
       if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
       else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
-        failure.value = link.message
-        messages.add({ key: `repository-provider-link:${path}`,
-          identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
-          source: SAVED_PR_VIEW_COPY.accountFailed, text: link.message,
-          failure: { kind: 'repository-provider-link', code: link.code } })
+        reportFailure(path, owner, link.message, link.code)
       }
     } catch (reason: unknown) {
       if (owner === generation) {
         if (ipcErrorCode(reason) === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
-          waitForLease(path, owner, attempt)
+          retryLease(path, owner, attempt, errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed))
           return
         }
-        clearLease()
-        const message = errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed)
-        failure.value = message
-        messages.add({ key: `repository-provider-link:${path}`,
-          identity: { kind: 'repository-provider-link', subject: path }, severity: 'error',
-          source: SAVED_PR_VIEW_COPY.accountFailed, text: message,
-          failure: { kind: 'repository-provider-link', code: ipcErrorCode(reason) } })
+        reportFailure(path, owner, errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed), ipcErrorCode(reason))
       }
     }
   }
@@ -174,6 +182,6 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
     failure.value = null
     void resolve(path, generation, 0)
   }, { immediate: true })
-  onScopeDispose(clearLease)
+  onScopeDispose(() => { generation += 1; clearLease() })
   return { accountId, failure }
 }

@@ -93,10 +93,8 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
       severity: 'error', source: copy.title, text: copy.loadFailed, detail: providerFailureDetail(reason) })
   }
 
-  function credentialStoreUnavailable(account: string): void {
+  function credentialStoreUnavailable(): void {
     state.value = { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_UNAVAILABLE_CODE }
-    messages.add({ key: `credential-store:${account}`, failure: { kind: 'issues', code: CREDENTIAL_STORE_UNAVAILABLE_CODE, provider: account },
-      severity: 'error', source: copy.title, text: CREDENTIAL_STORE_COPY.unavailable })
   }
 
   function unavailableRepository(error?: unknown): void {
@@ -279,12 +277,12 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
       ])
       if (owner !== generation.value || requestId !== trackerRequest.value) return
       if (connections.status === 'error') {
-        if (ipcErrorCode(connections.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable('youtrack') }
+        if (ipcErrorCode(connections.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable() }
         else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
         return
       }
       if (bindings.status === 'error') {
-        if (ipcErrorCode(bindings.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable('youtrack'); return }
+        if (ipcErrorCode(bindings.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable(); return }
         unavailable = isUnavailableRepositoryError(bindings.error)
         if (unavailable) unavailableRepository(bindings.error)
         else { failed = true; trackerFailure(path, 'bindings', undefined, automatic) }
@@ -333,7 +331,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
         if (settled.status === 'rejected') { failedProjects.add(request.key); reportFailure(request.connectionId); continue }
         const outcome = settled.value.result
         if (outcome.status === 'error') {
-          if (ipcErrorCode(outcome.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable(request.connectionId) }
+          if (ipcErrorCode(outcome.error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable() }
           else { failedProjects.add(request.key); reportFailure(request.connectionId) }
           continue
         }
@@ -371,7 +369,7 @@ export function useIssueIntakeRequests(context: IssueIntakeRequestsContext) {
       }
     } catch (error) {
       if (owner === generation.value && requestId === trackerRequest.value) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable('youtrack'); return }
+        if (ipcErrorCode(error) === CREDENTIAL_STORE_UNAVAILABLE_CODE) { credentialUnavailable = true; credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(error)) { unavailable = true; unavailableRepository(error) }
         else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
       }

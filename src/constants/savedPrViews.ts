@@ -8,6 +8,7 @@ export const REPOSITORY_PROVIDER_LEASE_RETRY_MS = 500
 export const REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS = 5_000
 export const REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER = 2
 export const REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT = 10
+export const REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS = 6
 export const REPOSITORY_PROVIDER_LEASE_BUSY_CODE = 'worktree_occupied_by_agent'
 
 export type SavedPrViewClauseField =
@@ -75,6 +76,7 @@ export const SAVED_PR_VIEW_COPY = {
   noAccount: 'PR views need a provider account. None is selected for this workspace yet.',
   accountFailed: 'Repository provider lookup failed',
   accountPending: 'Waiting for repository worktree',
+  retryAccount: 'Retry provider lookup',
   accountUnresolved: (message: string) => `PR views need a provider account. ${message}`,
   create: 'New view',
   createTitle: 'New PR view',

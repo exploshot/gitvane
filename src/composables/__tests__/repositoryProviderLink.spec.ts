@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveRepositoryProviderLink, useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
 import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
-import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_RETRY_MS, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
@@ -88,6 +88,37 @@ describe('useRepositoryProviderAccount', () => {
     expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
     expect(accountId.value).toBe(linked.providerAccountId)
     expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('ends repeated lease contention with one retryable owner and task message', async () => {
+    vi.useFakeTimers()
+    const refusal = 'worktree occupied by agent reviewer on task NGG-1964'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: REPOSITORY_PROVIDER_LEASE_BUSY_CODE, message: refusal,
+    } })
+    const { accountId, failure } = setup()
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(1)
+    for (let attempt = 0; attempt < REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS - 1; attempt += 1) {
+      const delay = Math.min(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
+        REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
+      await vi.advanceTimersByTimeAsync(delay)
+    }
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS)
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBe(refusal)
+    expect(useBackgroundTasksStore().queued).toHaveLength(0)
+    expect(useMessagesStore().items).toMatchObject([{ text: refusal,
+      failure: { code: REPOSITORY_PROVIDER_LEASE_BUSY_CODE },
+      action: { label: SAVED_PR_VIEW_COPY.retryAccount } }])
+    await vi.advanceTimersByTimeAsync(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS)
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS)
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const item = useMessagesStore().items[0]
+    if (item === undefined) throw new Error('Expected retryable lease refusal')
+    await useMessagesStore().act(item.id)
+    await flushPromises()
+    expect(accountId.value).toBe(linked.providerAccountId)
     expect(useMessagesStore().items).toHaveLength(0)
   })
   it('resolves the account from the repository link without the pull request dashboard', async () => {

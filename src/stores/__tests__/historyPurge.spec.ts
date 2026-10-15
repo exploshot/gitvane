@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobId } from '@/types/generated/bindings'
 import { HISTORY_PURGE_COPY, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
-import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 
 const commands = vi.hoisted(() => ({
   purgeHistory: vi.fn(), undoHistoryPurge: vi.fn(), finalizeHistoryPurge: vi.fn(), listHistoryPurges: vi.fn(),
@@ -147,6 +147,17 @@ describe('history purge wizard state', () => {
       source: HISTORY_PURGE_COPY.title,
       text: HISTORY_PURGE_COPY.refreshed,
     }))
+  })
+
+  it('silently settles a rejected superseded purge job', async () => {
+    const store = await confirmedPurge()
+    commands.purgeHistory.mockRejectedValueOnce({ code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older purge was superseded' })
+
+    expect(await store.purge()).toBe(false)
+    expect(commands.purgeHistory).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', outcome: 'cancelled' }))
   })
 
   it('refuses a stale preview after paths change', async () => {

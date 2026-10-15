@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcHistoryCodeSearch from '@/components/organisms/GcHistoryCodeSearch.vue'
 import { HISTORY_SEARCH_COPY, HISTORY_SEARCH_POLL_MS } from '@/constants/historySearch'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 
@@ -141,6 +142,23 @@ it('clears running state and task when a search is superseded', async () => {
   expect(wrapper.get('[data-ui="history-search.submit"]').attributes('disabled')).toBeUndefined()
   expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(0)
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
+})
+
+it.each(['returned', 'rejected'] as const)('keeps a %s superseded search silent', async outcome => {
+  const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older search was superseded' }
+  if (outcome === 'returned') api.searchHistory.mockResolvedValueOnce({ status: 'error', error: failure })
+  else api.searchHistory.mockRejectedValueOnce(failure)
+  const pinia = createPinia()
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [pinia] } })
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('code')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(api.searchHistory).toHaveBeenCalledOnce()
+  expect(wrapper.get('[data-ui="history-search.submit"]').attributes('disabled')).toBeUndefined()
+  expect(useBackgroundTasksStore(pinia).tasks).toHaveLength(0)
+  expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+  expect(useMessagesStore(pinia).items).toHaveLength(0)
 })
 
 it('lets a newer search retain its running state after the old result is superseded', async () => {

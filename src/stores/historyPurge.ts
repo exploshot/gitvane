@@ -11,11 +11,11 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { commands, commandsForOwner } from '@/api/ipcCommands'
 import type { HistorySizeOutcome, IpcError, JobId, PathMatcher, PurgeManifest, PurgeReport, PurgeRequest, RefScope, RemoteRef, SecretPattern } from '@/types/generated/bindings'
-import { toIpcError } from '@/utils/ipcError'
+import { isJobSuperseded, toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
-import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
 import { isSuperseded } from '@/utils/superseded'
 
 const HEX = /^[0-9a-f]+$/u
@@ -133,6 +133,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   }
 
   function publishFailure(kind: keyof typeof HISTORY_PURGE_MESSAGE_KIND, path: string, failure: IpcError): void {
+    if (isJobSuperseded(failure)) return
     useMessagesStore().add({ key: `history-purge:${HISTORY_PURGE_MESSAGE_KIND[kind]}:${path}`,
       severity: 'error', source: HISTORY_PURGE_COPY.title, text: failure.message })
   }
@@ -201,6 +202,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       const result = await commandsForOwner(useHistoryPurgeStore()).getHistorySize(path, scope, job)
       if (!current() || isSuperseded(result)) return
       if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) return
         sizeAudit.value = null
         publish('error', result.error.message)
       } else if (isHistorySizeOutcome(result.data)) {
@@ -211,7 +213,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
         publish('error', HISTORY_PURGE_COPY.failed)
       }
     } catch (reason: unknown) {
-      if (current()) {
+      if (current() && !isJobSuperseded(reason)) {
         sizeAudit.value = null
         publish('error', toIpcError(reason, HISTORY_PURGE_COPY.failed).message)
       }
@@ -342,7 +344,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       step.value = 'preview'
       return true
     } catch (reason: unknown) {
-      publishFailure('preview', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
+      if (!isJobSuperseded(reason)) publishFailure('preview', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       return false
     } finally {
       busy.value = false
@@ -363,7 +365,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     try {
       job = await newJob()
     } catch (reason: unknown) {
-      publishFailure('purge', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
+      if (!isJobSuperseded(reason)) publishFailure('purge', path, toIpcError(reason, HISTORY_PURGE_COPY.failed))
       busy.value = false
       return false
     }
@@ -384,6 +386,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     let pollPending = false
     const progressFailures = new Set<string>()
     function reportProgressFailure(failure: IpcError): void {
+      if (isJobSuperseded(failure)) return
       const identity = JSON.stringify([failure.code, failure.message])
       if (progressFailures.has(identity)) return
       progressFailures.add(identity)
@@ -396,7 +399,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       void commands.getJobProgress(job).then(result => {
         if (purgeJob.value?.queryKey !== job.queryKey) return
         if (result.status === 'error') {
-          if (result.error.code !== 'job_not_found' && result.error.code !== IPC_JOB_SUPERSEDED_ERROR_CODE) {
+          if (result.error.code !== 'job_not_found' && !isJobSuperseded(result.error)) {
             reportProgressFailure(result.error)
           }
           return
@@ -419,7 +422,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
           if (!progressFailures.has(JSON.stringify([result.error.code, result.error.message]))) {
             publishFailure('purge', path, result.error)
           }
-        } else if (result.error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) backgroundTasks.finishClone(taskId, 'cancelled')
+        } else if (isJobSuperseded(result.error)) backgroundTasks.finishClone(taskId, 'cancelled')
         else {
           publishFailure('purge', path, result.error)
           backgroundTasks.fail(taskId, result.error.message, null, false, result.error.code)
@@ -444,8 +447,11 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       return true
     } catch (reason: unknown) {
       const failure = toIpcError(reason, HISTORY_PURGE_COPY.failed)
-      publishFailure('purge', path, failure)
-      backgroundTasks.fail(taskId, failure.message, null, false, failure.code)
+      if (isJobSuperseded(failure)) backgroundTasks.finishClone(taskId, 'cancelled')
+      else {
+        publishFailure('purge', path, failure)
+        backgroundTasks.fail(taskId, failure.message, null, false, failure.code)
+      }
       return false
     } finally {
       clearInterval(interval)
@@ -463,6 +469,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     try {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
       if (result.status === 'error') {
+        if (isJobSuperseded(result.error)) { cancelling.value = false; return false }
         const backgroundTasks = useBackgroundTasksStore()
         const task = backgroundTasks.tasks.find(candidate => candidate.id === taskId)
         if (task !== undefined) backgroundTasks.recordFailure(task, result.error.message, null, true, result.error.code)
@@ -471,6 +478,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       }
       return true
     } catch (reason: unknown) {
+      if (isJobSuperseded(reason)) { cancelling.value = false; return false }
       const cancellationError = toIpcError(reason, HISTORY_PURGE_COPY.failed)
       const backgroundTasks = useBackgroundTasksStore()
       const task = backgroundTasks.tasks.find(candidate => candidate.id === taskId)

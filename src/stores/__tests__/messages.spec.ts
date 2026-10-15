@@ -5,7 +5,7 @@ import { MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { IPC_JOB_CANCELLED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -23,6 +23,17 @@ it.each(['overlap', 'stacks', 'history', 'file-list'])(
     expect(useToastStore().items).toHaveLength(1)
   },
 )
+
+it('drops a typed superseded failure before the message and toast bridges', () => {
+  const messages = useMessagesStore()
+  const add = vi.spyOn(messages, 'add')
+  const id = messages.add({ key: 'history', failure: { kind: 'history', code: IPC_JOB_SUPERSEDED_ERROR_CODE },
+    severity: 'error', source: 'History', text: 'Older history job was superseded' })
+  expect(add).toHaveBeenCalledOnce()
+  expect(id).toBe(0)
+  expect(messages.items).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
+})
 
 it('records credential store unavailability once for the session across accounts', () => {
   const messages = useMessagesStore()

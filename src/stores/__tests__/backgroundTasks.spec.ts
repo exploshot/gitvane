@@ -9,6 +9,7 @@ import { useToastStore } from '@/stores/toasts'
 import { supersededJob } from '@/utils/jobSupersession'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
@@ -26,6 +27,21 @@ afterEach(() => {
 })
 
 describe('background tasks store', () => {
+  it('drops a superseded failure before task history and messages', async () => {
+    const tasks = useBackgroundTasksStore()
+    const failure = { ipcError: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older job was superseded' } }
+    const run = vi.fn().mockRejectedValue(failure)
+
+    await expect(tasks.track({ kind: 'history-search', repoPath: REPO }, run)).rejects.toBe(failure)
+    expect(run).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(tasks.recordFailure({ kind: 'history-search', repoPath: REPO }, failure.ipcError.message,
+      null, true, IPC_JOB_SUPERSEDED_ERROR_CODE)).toBe(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
   it('owns one failure when opening a finished local clone throws', async () => {
     const tasks = useBackgroundTasksStore()
     const destination = '/srv/cloned'

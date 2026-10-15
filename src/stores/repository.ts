@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
 import { errorMessage, isBindingsOutOfDate, isJobSuperseded, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
-import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -843,13 +842,13 @@ export const useRepositoryStore = defineStore('repository', {
         const pending = commandsForOwner(this).listDiffFiles(repoPath, target, job)
         tasks.submitted(task, job)
         const result = await pending
-        if (result.status === 'error' && result.error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) tasks.abandon(task)
+        if (result.status === 'error' && isJobSuperseded(result.error)) tasks.abandon(task)
         else if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
         else tasks.settle(task)
         return result
       } catch (reason: unknown) {
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-        if (error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) tasks.abandon(task)
+        if (isJobSuperseded(error)) tasks.abandon(task)
         else tasks.fail(task, error.message, null, true, error.code)
         return { status: 'error', error }
       }
@@ -2202,7 +2201,7 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live === null) return
         if (isSuperseded(result)) { live.state.commitDiffLoadState = 'idle'; return }
-        if (result.status === 'error' && result.error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) {
+        if (result.status === 'error' && isJobSuperseded(result.error)) {
           live.state.commitDiffLoadState = 'idle'; return
         }
         if (result.status === 'error') {
@@ -2302,7 +2301,7 @@ export const useRepositoryStore = defineStore('repository', {
           const live = current()
           if (live === null) return
           if (isSuperseded(result)) { live.state.diffLoadState = 'idle'; return }
-          if (result.status === 'error' && result.error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) {
+          if (result.status === 'error' && isJobSuperseded(result.error)) {
             live.state.diffLoadState = 'idle'; return
           }
           live.state.diffLoadedFor = loadedFor
@@ -2331,9 +2330,9 @@ export const useRepositoryStore = defineStore('repository', {
         } catch (reason: unknown) {
           const live = current()
           if (live === null) return
-          live.state.diffLoadedFor = loadedFor
           const error = toIpcError(reason, SHELL_COPY.ipcFailed)
-          if (error.code === IPC_JOB_SUPERSEDED_ERROR_CODE) { live.state.diffLoadState = 'idle'; return }
+          if (isJobSuperseded(error)) { live.state.diffLoadState = 'idle'; return }
+          live.state.diffLoadedFor = loadedFor
           live.state.diffLoadState = 'error'; live.state.diffError = error
           publishDiffFailure(repoPath, target, null, error)
         }

@@ -5,7 +5,7 @@ import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_R
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { clearCredentialStoreCooldown } from '@/api/credentialStore'
 
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
 import { ephemeralJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
@@ -832,7 +832,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             }
           }
         } catch (reason: unknown) {
-          if (current()) {
+          if (current() && !isJobSuperseded(reason)) {
             state.error = reviewAnalysisMessage(reason).message
             fail(record, reason, source)
             const review = record.review

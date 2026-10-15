@@ -85,6 +85,7 @@ describe('review plan side panel layout', () => {
     expect(status.attributes('role')).toBe('status')
     expect(status.text()).toBe(REVIEW_ANALYSIS_COPY.ownersAbsent)
     const hint = declarations('src/components/molecules/GcOwnershipGaps.vue', '.review-analysis-inline-hint')
+    expect(hint.margin).toBe('0')
     expect(hint.padding).toBe('var(--gc-size-10) var(--gc-size-12)')
     expect(hint.color).toBe('var(--gc-tx3)')
     expect(hint['font-size']).toBe('var(--gc-size-11)')

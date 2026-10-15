@@ -17,6 +17,7 @@ import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type { HistorySearchHit, HistorySearchOutcome, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
+import { isJobSuperseded } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null; available: boolean }>()
 const emit = defineEmits<{ reveal: [sha: string]; close: [] }>()
@@ -111,6 +112,7 @@ async function submit(): Promise<void> {
     const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job, requestOwner)
     if (generation !== run) return
     if (isSuperseded(result)) { clear(); state.value = 'idle'; return }
+    if (result.status === 'error' && isJobSuperseded(result.error)) { clear(); state.value = 'idle'; return }
     if (result.status === 'error' || !valid(result.data)) {
       state.value = 'unavailable'
       tasks.fail(task, result.status === 'error' ? result.error.message : copy.invalidResult, null)
@@ -123,7 +125,8 @@ async function submit(): Promise<void> {
     state.value = 'ready'
     tasks.settle(task)
     taskId = null
-  } catch {
+  } catch (reason: unknown) {
+    if (generation === run && isJobSuperseded(reason)) { clear(); state.value = 'idle'; return }
     if (generation === run) { state.value = 'unavailable'; if (taskId !== null) tasks.fail(taskId, copy.failed, null); taskId = null }
   } finally {
     if (generation === run) {

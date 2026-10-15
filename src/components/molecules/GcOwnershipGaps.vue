@@ -28,5 +28,5 @@ defineProps<{ result: OwnershipGaps | null; freshness?: OwnershipFreshness; repo
 
 <style scoped>
 .review-analysis-owners { padding: var(--gc-size-10) var(--gc-size-12); }
-.review-analysis-inline-hint { padding: var(--gc-size-10) var(--gc-size-12); color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.review-analysis-inline-hint { margin: 0; padding: var(--gc-size-10) var(--gc-size-12); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 </style>

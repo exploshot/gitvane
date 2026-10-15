@@ -3,6 +3,9 @@ use std::{
     process,
 };
 
+#[path = "../src/staged_admin_removal.rs"]
+mod staged_admin_removal;
+
 use git2::{Repository, Signature, StatusOptions, WorktreeAddOptions};
 use shared_errors::Error;
 #[cfg(unix)]
@@ -1461,6 +1464,28 @@ fn prune_recovers_record_and_reports_sibling_staging_outside_remaining_worktree_
     assert!(!removal.marker.exists());
     assert!(!staged.exists());
     assert!(!removal.staged_admin.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_preserves_modules_added_to_staged_admin() {
+    let fixture = build_fixture("recorded-removal-modules-added-after-staging");
+    let removal = recorded_removal(&fixture);
+    let staged_checkout = removal.staging.join(STAGED_CHECKOUT_DIRECTORY);
+    std::fs::rename(&removal.checkout, &staged_checkout).unwrap();
+    std::fs::rename(&removal.admin, &removal.staged_admin).unwrap();
+    let module = removal.staged_admin.join(MODULES_DIRECTORY).join(SUBMODULE_FILE);
+    std::fs::create_dir(module.parent().unwrap()).unwrap();
+    std::fs::write(&module, b"retained module object").unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert!(!result.unrecovered_staged_paths.is_empty());
+    assert!(result.unrecovered_staged_paths.contains(&removal.marker.to_str().unwrap().to_owned()));
+    assert_eq!(std::fs::read(&module).unwrap(), b"retained module object");
+    assert!(removal.staged_admin.is_dir());
+    assert!(staged_checkout.is_dir());
+    assert!(removal.marker.is_file());
 }
 
 #[cfg(unix)]
@@ -3794,6 +3819,44 @@ fn remove_worktree_refuses_admin_modules_directory_without_deleting_anything() {
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("nested repository")));
     assert_eq!(std::fs::read_to_string(&module_file).unwrap(), "retained module object\n");
+    assert!(Path::new(&added.worktree.path).is_dir());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[test]
+fn staged_admin_modules_added_after_staging_restore_admin_and_refuse_removal() {
+    let fixture = build_fixture("staged-admin-modules-race");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let reservation = tempfile::Builder::new()
+        .prefix(ADMIN_STAGING_PREFIX)
+        .tempdir_in(fixture.repo.commondir())
+        .unwrap();
+    let staged_admin = reservation.path().to_path_buf();
+    reservation.close().unwrap();
+    assert!(!staged_admin_removal::admin_modules_present(&admin).unwrap());
+    std::fs::rename(&admin, &staged_admin).unwrap();
+    let module = staged_admin.join(MODULES_DIRECTORY).join(SUBMODULE_FILE);
+    std::fs::create_dir(module.parent().unwrap()).unwrap();
+    std::fs::write(&module, "retained module object\n").unwrap();
+
+    let error = staged_admin_removal::refuse_staged_admin_modules(&admin, &staged_admin)
+        .expect_err("new modules entry must refuse staged admin deletion");
+
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert_eq!(
+        std::fs::read_to_string(admin.join(MODULES_DIRECTORY).join(SUBMODULE_FILE)).unwrap(),
+        "retained module object\n"
+    );
+    assert!(!staged_admin.exists());
     assert!(Path::new(&added.worktree.path).is_dir());
     assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
 }

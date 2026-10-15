@@ -69,6 +69,7 @@ mod scan_checkpoint;
 mod signing;
 mod stack_push;
 mod stack_submission;
+mod staged_admin_removal;
 pub mod staged_directory_removal;
 mod staging;
 mod stash;

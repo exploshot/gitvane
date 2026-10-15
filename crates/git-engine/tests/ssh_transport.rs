@@ -812,7 +812,7 @@ fn ssh_refspec_push_uses_distinct_source_and_destination_with_expected_oid() {
     .unwrap();
     assert_eq!(pushed.branch_name, "published");
     assert_eq!(pushed.advertised_remote_oid, Some(old.to_string()));
-    assert_eq!(pushed.remote_oid, Some(new.to_string()));
+    assert_eq!(pushed.remote_oid, new.to_string());
     assert_eq!(fixture.remote.refname_to_id(destination).unwrap(), new);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }

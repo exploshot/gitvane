@@ -31,6 +31,9 @@ use crate::{
         git_err, open_admitted_linked_worktree, open_repository, repository_directory_error,
         with_admitted_worktree,
     },
+    staged_admin_removal::{
+        NESTED_REPOSITORY_BLOCKER, admin_modules_present, refuse_staged_admin_modules,
+    },
     status::get_repository_status,
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
@@ -91,9 +94,6 @@ const DETACH_TIMESTAMP_UNAVAILABLE: &str = "system clock is before the Unix epoc
 const HEAD_FILE: &str = "HEAD";
 const OBJECTS_DIRECTORY: &str = "objects";
 const REFS_DIRECTORY: &str = "refs";
-const MODULES_DIRECTORY: &str = "modules";
-#[cfg(unix)]
-const NESTED_REPOSITORY_BLOCKER: &str = "the worktree contains a nested repository";
 const GITDIR_FILE: &str = "gitdir";
 const GITLINK_FILE: &str = ".git";
 const GITLINK_MODE: u32 = 0o160000;
@@ -1332,10 +1332,6 @@ fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
     }
 }
 
-fn admin_modules_present(admin: &Path) -> Result<bool, Error> {
-    Ok(removal_file_type(&admin.join(MODULES_DIRECTORY))?.is_some())
-}
-
 fn nested_repository_at(path: &Path) -> Result<bool, Error> {
     if !removal_file_type(path)?.is_some_and(|file_type| file_type.is_dir()) {
         return Ok(false);
@@ -1587,8 +1583,13 @@ fn remove_worktree_internal(
             remove_removal_record(&record_path, REMOVE_OPERATION)?;
             return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
         }
-        if registration_only && admin_modules_present(&staged_admin)? {
-            return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
+        if force < FORCE_OVERRIDE_DIRTY {
+            if let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin) {
+                if !matches!(&error, Error::WorktreeRollbackFailed { .. }) {
+                    remove_removal_record(&record_path, REMOVE_OPERATION)?;
+                }
+                return Err(error);
+            }
         }
         remove_staged_directory(&staged_admin).map_err(|error| {
             Error::WorktreeStagedDeletionFailed {
@@ -1673,8 +1674,29 @@ fn remove_worktree_internal(
             detail: INVALID_WORKTREE_GITLINK.to_owned(),
         });
     }
+    if force < FORCE_OVERRIDE_DIRTY {
+        if let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin) {
+            if matches!(&error, Error::WorktreeRollbackFailed { .. }) {
+                return Err(error);
+            }
+            if let Err(rollback_error) = std::fs::rename(&staged, checkout) {
+                return Err(Error::WorktreeRollbackFailed {
+                    original: Box::new(error),
+                    rollback_detail: rollback_error.to_string(),
+                });
+            }
+            remove_staged_directory(&staging_dir).map_err(|cleanup_error| {
+                worktree_err(REMOVE_OPERATION, &cleanup_error.to_string())
+            })?;
+            remove_removal_record(&record_path, REMOVE_OPERATION)?;
+            return Err(error);
+        }
+    }
     let mut deletion_failures = Vec::new();
     for path in [&staged, &staged_admin] {
+        if path == &staged_admin && force < FORCE_OVERRIDE_DIRTY {
+            refuse_staged_admin_modules(&admin, &staged_admin)?;
+        }
         let removal = if path == &staged {
             remove_recorded_checkout(&record)
         } else {
@@ -2622,6 +2644,11 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
             return Ok(None);
         }
         remove_removal_record(marker, PRUNE_OPERATION)?;
+        return Ok(None);
+    }
+    if admin == RemovalMatch::Present && admin_modules_present(&record.admin)?
+        || staged_admin == RemovalMatch::Present && admin_modules_present(&record.staged_admin)?
+    {
         return Ok(None);
     }
     if admin == RemovalMatch::Present {

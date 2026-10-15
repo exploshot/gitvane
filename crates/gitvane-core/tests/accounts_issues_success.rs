@@ -883,6 +883,22 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     )
     .await?;
     assert!(!admitted_bindings(Arc::clone(&sql), path.clone()).await?.is_empty());
+    let denied_admissions = AtomicUsize::new(0);
+    let denied_preview = preview_admitted(
+        &service,
+        path.clone(),
+        connection.connection_id.clone(),
+        "NGG-7".to_owned(),
+        |_store, _path| async {
+            denied_admissions.fetch_add(1, Ordering::SeqCst);
+            Err::<Vec<RepositoryTrackerBinding>, PreviewTestError>(PreviewTestError::from(
+                Error::Validation { reason: "repository admission denied".to_owned() },
+            ))
+        },
+    )
+    .await;
+    assert!(denied_preview.is_err());
+    assert_eq!(denied_admissions.load(Ordering::SeqCst), 1);
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let edit_service = Arc::clone(&service);
@@ -949,7 +965,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     );
     let asset = asset_admitted(
         &service,
-        path,
+        path.clone(),
         connection.connection_id.clone(),
         "NGG-7".to_owned(),
         asset_id,
@@ -957,6 +973,21 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     )
     .await?;
     assert!(asset.starts_with(&PNG[..8]));
+    store::remove_repository_tracker_binding(&sql, Path::new(&path), &connection.connection_id)?;
+    assert!(admitted_bindings(Arc::clone(&sql), path.clone()).await?.is_empty());
+    assert!(
+        preview_admitted(
+            &service,
+            path,
+            connection.connection_id.clone(),
+            "NGG-7".to_owned(),
+            |store, path| async move {
+                admitted_bindings(store, path).await.map_err(PreviewTestError::from)
+            },
+        )
+        .await
+        .is_err()
+    );
     disconnect_impl(&service, connection).await?;
     assert!(list_connections_impl(&service).await?.is_empty());
     assert!(credentials.0.lock().map_err(|_| "credentials lock unavailable")?.is_empty());

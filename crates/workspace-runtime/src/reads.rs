@@ -498,16 +498,15 @@ impl ReadOperation {
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
             Self::Diff { .. } => GitOperationKind::BackgroundRead,
             Self::WorktreeWipDiff { .. } => GitOperationKind::BackgroundRead,
-            Self::DiffFiles { .. } => GitOperationKind::BackgroundRead,
+            Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::FileHistory { .. } | Self::FileAtRevision { .. } => GitOperationKind::HeavyRead,
-            Self::FileBlame { .. } | Self::GraphPage { .. } | Self::LogPage { .. } => {
-                GitOperationKind::BackgroundRead
-            }
+            Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
+            Self::GraphPage { .. } | Self::LogPage { .. } => GitOperationKind::IndexedRead,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,

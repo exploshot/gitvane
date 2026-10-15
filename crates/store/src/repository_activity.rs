@@ -714,8 +714,16 @@ pub fn repository_activity_ready(
 ) -> Result<bool, Error> {
     let repository_key = key(repository)?;
     let read = db.begin_read().map_err(failure)?;
-    let counts = read.open_table(META).map_err(failure)?;
-    let lines = read.open_table(LINE_META).map_err(failure)?;
+    let counts = match read.open_table(META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
+        Err(error) => return Err(failure(error)),
+    };
+    let lines = match read.open_table(LINE_META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
+        Err(error) => return Err(failure(error)),
+    };
     let count = counts
         .get(repository_key.as_slice())
         .map_err(failure)?
@@ -918,7 +926,7 @@ pub fn replace_repository_activity_prefix(
     }
     for (day, mut cached) in changed {
         let (first, last) = rank_bounds(day);
-        cached.largest.clear();
+        let previous_largest = std::mem::take(&mut cached.largest);
         for record in rank
             .range(
                 (repository_key.as_slice(), first.as_slice())
@@ -927,9 +935,15 @@ pub fn replace_repository_activity_prefix(
             .map_err(failure)?
             .take(LARGEST_PER_DAY)
         {
-            let (_, commit_key) = record.map_err(failure)?;
+            let (_, ranked_key) = record.map_err(failure)?;
+            if let Some(candidate) = previous_largest.iter().find(|candidate| {
+                commit_key(candidate.timestamp, &candidate.sha).as_slice() == ranked_key.value()
+            }) {
+                cached.largest.push(candidate.clone());
+                continue;
+            }
             let candidate = commits
-                .get((repository_key.as_slice(), commit_key.value()))
+                .get((repository_key.as_slice(), ranked_key.value()))
                 .map_err(failure)?
                 .ok_or_else(|| failure("activity ranked commit is missing"))?;
             cached.largest.push(decode(candidate.value(), MAX_COMMIT_BYTES)?);

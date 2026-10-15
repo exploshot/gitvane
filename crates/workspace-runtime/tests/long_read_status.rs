@@ -91,7 +91,7 @@ async fn saturated_long_reads_do_not_queue_repository_status() {
     let (entered_sender, mut entered_receiver) = tokio::sync::mpsc::unbounded_channel();
     let mut releases = Vec::new();
     let mut handles = Vec::new();
-    for (index, operation) in operations.into_iter().enumerate() {
+    for (index, _) in operations.into_iter().enumerate() {
         let (release_sender, release_receiver) = mpsc::channel();
         releases.push(release_sender);
         let entered = entered_sender.clone();
@@ -101,7 +101,7 @@ async fn saturated_long_reads_do_not_queue_repository_status() {
             scheduler
                 .run_read_in_lane(
                     GitOperationKind::HeavyRead,
-                    operation.lane(),
+                    JobLane::Background,
                     Some(repository),
                     Some(job(index)),
                     move |context| {
@@ -173,7 +173,12 @@ async fn long_reads_publish_work_progress_in_scheduler_records() {
     assert_long_read_population(&operations);
     let mut counts = Vec::new();
     for (index, operation) in operations.into_iter().enumerate() {
-        assert_eq!(operation.lane(), JobLane::Background);
+        let expected = match &operation {
+            ReadOperation::FileBlame { .. } => JobLane::Background,
+            ReadOperation::GraphPage { .. } | ReadOperation::LogPage { .. } => JobLane::Interactive,
+            _ => panic!("unexpected long read operation"),
+        };
+        assert_eq!(operation.lane(), expected);
         let result = execute_read(
             Arc::clone(&scope),
             &scheduler,

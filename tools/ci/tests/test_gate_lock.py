@@ -28,6 +28,9 @@ READY_SECONDS = 5
 POLL_SECONDS = 0.02
 EXPECTED_WORKTREES = 3
 EXPECTED_LOCK_FILES = 2
+WRAPPER_SILENCE_SECONDS = 1.5
+NESTED_LANE_SILENCE_SECONDS = 1.3
+NESTED_LANE_START_DELAY_SECONDS = 0.3
 
 
 class GateLockTests(unittest.TestCase):
@@ -134,10 +137,51 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual((root / f'{lock.name}.verdict.log').read_text().splitlines()[0],
                              gate.RED)
             self.assertIn('No command output', result.stderr)
+            self.assertEqual(result.stderr.count('gate-silence: GATE RED:'), 1)
+            self.assertEqual(len((root / f'{lock.name}.verdict.log').read_text().splitlines()), 2)
             acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
                                       cwd=root, capture_output=True, text=True,
                                       timeout=READY_SECONDS, check=False)
             self.assertEqual(acquired.returncode, 0, acquired.stderr)
+
+    def test_wrapper_timeout_stops_nested_lane_session_and_releases_both_locks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / 'engine.lock'
+            evidence = root / 'evidence.lock'
+            marker = root / 'lane-child.pid'
+            child = (
+                'import os,pathlib,signal,sys,time; '
+                'paths=[pathlib.Path(value) for value in sys.argv[2:]]; '
+                'locks={(path.stat().st_dev,path.stat().st_ino) for path in paths}; '
+                'fds=[int(value) for value in os.environ["GATE_INHERITED_FDS"].split(",")]; '
+                'found=sum((os.fstat(fd).st_dev,os.fstat(fd).st_ino) in locks '
+                'for fd in fds if os.path.exists(f"/dev/fd/{fd}")); '
+                'pathlib.Path(sys.argv[1]).write_text(f"{os.getpid()} {found}"); '
+                'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                'time.sleep(30)'
+            )
+            lane = [sys.executable, str(SOURCE), 'lane', '--silence-seconds',
+                    str(NESTED_LANE_SILENCE_SECONDS),
+                    '--', sys.executable, '-c', child, str(marker), str(lock), str(evidence)]
+            script = f'sleep {NESTED_LANE_START_DELAY_SECONDS}; {shlex.join(lane)}'
+            result = subprocess.run(self.command(lock, evidence, 0, script,
+                                                 silence_seconds=WRAPPER_SILENCE_SECONDS),
+                                    cwd=root, capture_output=True, text=True,
+                                    timeout=READY_SECONDS, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertTrue(marker.exists())
+            child_pid, inherited_locks = map(int, marker.read_text().split())
+            self.assertEqual(inherited_locks, 0)
+            self.assertFalse(gate.group_alive(child_pid))
+            self.assertIn('No command output', result.stderr)
+            self.assertEqual(result.stderr.count('gate-silence: GATE RED:'), 1)
+            verdict_lines = (root / f'{lock.name}.verdict.log').read_text().splitlines()
+            self.assertEqual(verdict_lines[0], gate.RED)
+            self.assertEqual(len(verdict_lines), 2)
+            for path in (evidence, lock):
+                with path.open('rb') as stream:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def holder(self, lock, evidence, marker, cwd=None):
         script = f'printf ready > "{marker}"; sleep {HOLDER_SECONDS}'
@@ -180,7 +224,7 @@ class GateLockTests(unittest.TestCase):
             finally:
                 self.finish(holder)
 
-    def test_sigkill_keeps_both_locks_until_child_exits(self):
+    def test_sigkill_releases_both_locks_despite_surviving_lane_child(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             lock = root / 'engine.lock'
@@ -213,21 +257,9 @@ class GateLockTests(unittest.TestCase):
                 holder.wait(timeout=READY_SECONDS)
                 os.kill(shell_pid, signal.SIGKILL)
                 os.kill(supervisor_pid, signal.SIGKILL)
-                for path in (evidence, lock):
-                    with path.open('rb') as stream:
-                        with self.assertRaises(BlockingIOError):
-                            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                blocked = subprocess.run(self.command(lock, evidence, 0, 'true'),
-                                         capture_output=True, text=True, check=False)
-                self.assertEqual(blocked.returncode, BUSY_STATUS, blocked.stderr)
-                os.kill(int(child.read_text()), signal.SIGTERM)
-                deadline = time.monotonic() + READY_SECONDS
-                while time.monotonic() < deadline:
-                    acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
-                                              capture_output=True, text=True, check=False)
-                    if acquired.returncode == 0:
-                        break
-                    time.sleep(POLL_SECONDS)
+                self.assertTrue(gate.alive(int(child.read_text())))
+                acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
+                                          capture_output=True, text=True, check=False)
                 self.assertEqual(acquired.returncode, 0, acquired.stderr)
                 self.assertEqual({path: path.stat().st_ino for path in selected}, identities)
             finally:

@@ -127,13 +127,20 @@ def start_child(command, **options):
     bounded_seconds()
     process = None
     try:
+        record_session = options.pop('record_session', True)
         environment = options.get('env')
-        inherited = (os.environ if environment is None else environment).get('GATE_INHERITED_FDS')
-        if inherited is not None:
-            options['pass_fds'] = tuple(int(value) for value in inherited.split(','))
+        child_environment = os.environ if environment is None else environment
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
         try:
             process = subprocess.Popen(command, start_new_session=True, **options)
+            sessions = child_environment.get('GATE_CHILD_SESSIONS')
+            if sessions is not None and record_session:
+                descriptor = os.open(sessions, os.O_WRONLY | os.O_APPEND | os.O_CLOEXEC |
+                                     os.O_NOFOLLOW)
+                try:
+                    os.write(descriptor, f'{process.pid}\n'.encode())
+                finally:
+                    os.close(descriptor)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
         return process
@@ -369,6 +376,7 @@ def locked_shell(args):
     supervised = None
     silence_token = None
     log_token = None
+    session_directory = None
     deadline = time.monotonic() + args.wait
     try:
         for path in (args.evidence_lock, args.lock):
@@ -401,6 +409,10 @@ def locked_shell(args):
             raise ValueError('Missing shell command')
         environment = os.environ.copy()
         environment['GATE_INHERITED_FDS'] = ','.join(map(str, descriptors))
+        session_directory = tempfile.TemporaryDirectory(prefix='gate-sessions-')
+        sessions = Path(session_directory.name) / 'children'
+        sessions.touch(mode=0o600)
+        environment['GATE_CHILD_SESSIONS'] = str(sessions)
 
         def interrupted(signum, _frame):
             raise GateInterrupted(signum)
@@ -423,9 +435,11 @@ def locked_shell(args):
                                         silence_seconds=getattr(args, 'silence_seconds',
                                                                 PROBE_DEFAULT_SECONDS),
                                         stream=True, preserve_stderr=True, managed=False,
-                                        command=['bash', *command], environment=environment)
+                                        command=['bash', *command], environment=environment,
+                                        sessions=sessions, pass_fds=tuple(descriptors),
+                                        record_session=False)
         status = run(supervised)
-        if getattr(supervised, 'process', None) is not None:
+        if getattr(supervised, 'process', None) is not None and not supervised.timed_out:
             stop(supervised.process)
         if supervised.timed_out:
             verdict(log, RED, wrapper_log.read_text().splitlines()[1])
@@ -455,6 +469,8 @@ def locked_shell(args):
         print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
         return 1
     finally:
+        if session_directory is not None:
+            session_directory.cleanup()
         if log_token is not None:
             SILENCE_LOG.reset(log_token)
         if silence_token is not None:
@@ -592,7 +608,17 @@ def release(args):
     return 0
 
 
-def stop(group, deadline=None):
+def stop_registered_sessions(path):
+    groups = {int(line) for line in path.read_text().splitlines()}
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        for group in groups:
+            try:
+                os.killpg(group, signum)
+            except ProcessLookupError:
+                pass
+
+
+def stop(group, deadline=None, red_written=False):
     if deadline is None:
         deadline = SILENCE_DEADLINE.get()
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
@@ -613,7 +639,7 @@ def stop(group, deadline=None):
                 pass
         expired = deadline is not None and time.monotonic() >= deadline
         log = SILENCE_LOG.get()
-        if expired and log is not None:
+        if expired and log is not None and not red_written:
             verdict(log, RED, 'Gate silence bound expired during process cleanup')
         try:
             os.killpg(group.pid, signal.SIGKILL)
@@ -626,7 +652,7 @@ def stop(group, deadline=None):
             group.wait(timeout=KILL_WAIT_SECONDS if deadline is not None else STOP_SECONDS)
         except subprocess.TimeoutExpired as error:
             raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
-        if expired:
+        if expired and not red_written:
             raise GateSilenceTimeout('Gate silence bound expired during process cleanup')
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
@@ -688,9 +714,11 @@ def run(args):
             try:
                 stderr = (subprocess.PIPE if getattr(args, 'preserve_stderr', False)
                           else subprocess.STDOUT)
+                pass_fds = getattr(args, 'pass_fds', ())
                 process = start_child(args.command, stdout=subprocess.PIPE,
                                       stderr=stderr, cwd=getattr(args, 'cwd', None),
-                                      env=getattr(args, 'environment', None))
+                                      env=getattr(args, 'environment', None), pass_fds=pass_fds,
+                                      record_session=getattr(args, 'record_session', True))
                 args.process = process
                 args.process_pid = process.pid
             finally:
@@ -746,7 +774,14 @@ def run(args):
                     message = (f'No command output for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
                     verdict(args.log, RED, message)
-                    stop(process, deadline=deadline)
+                    sessions = getattr(args, 'sessions', None)
+                    if sessions is not None:
+                        stop_registered_sessions(sessions)
+                    try:
+                        stop(process, deadline=deadline, red_written=True)
+                    except GateSilenceTimeout as error:
+                        print(f'gate-silence: {RED}: {error}', file=sys.stderr)
+                        return 1
                     for copier in copiers:
                         copier.join(timeout=STOP_SECONDS)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)

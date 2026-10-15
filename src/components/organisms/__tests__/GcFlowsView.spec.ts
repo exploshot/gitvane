@@ -453,8 +453,10 @@ describe('GcFlowsView', () => {
     await flushPromises()
     await withRun.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
-    expect(withRun.get('[data-node="start"] .node-canvas-state').text()).toBe('done')
-    expect(withRun.get('[data-node="worker"] .node-canvas-state').text()).toBe('waiting')
+    expect(withRun.get('[data-node="start"] .node-canvas-state').text()).toBe('Completed')
+    expect(withRun.get('[data-node="start"] .node-canvas-state').attributes('data-state')).toBe('done')
+    expect(withRun.get('[data-node="worker"] .node-canvas-state').text()).toBe('Waiting for checkpoint')
+    expect(withRun.get('[data-node="worker"] .node-canvas-state').attributes('data-state')).toBe('waiting')
   })
 
   it('keeps one primary action across the header and each tab toolbar', async () => {
@@ -832,7 +834,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('[data-node="worker"]').text()).toContain('Worker')
     expect(wrapper.get('[data-node="worker"]').text()).not.toContain('Changed draft')
     expect(wrapper.get('[data-node="worker"]').text()).toContain('2/2')
-    expect(wrapper.get('[data-edge-id="worker:completed"].taken').exists()).toBe(true)
+    expect(wrapper.find('[data-edge-id="worker:completed"].taken').exists()).toBe(true)
   })
 
   it('opens selected node run data and its event slice from the canvas', async () => {

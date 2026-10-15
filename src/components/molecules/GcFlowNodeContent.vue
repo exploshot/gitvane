@@ -15,7 +15,7 @@ const STATE_ICONS: Record<NodeCanvasNode['state'], IconName> = {
   <span class="node-canvas-icon"><GcIcon :name="node.run ? STATE_ICONS[node.state] : 'agents'" size="row" /></span>
   <strong>{{ node.label }}</strong>
   <small>{{ node.subtitle }}</small>
-  <span v-if="view && node.state !== 'idle'" class="node-canvas-state" :class="[node.state, { checkpoint: node.run?.checkpoint }]" :title="node.run?.status ?? FLOW_COPY.canvasStates[node.state]">
+  <span v-if="view && node.state !== 'idle'" class="node-canvas-state" :class="[node.state, { checkpoint: node.run?.checkpoint }]" :data-state="node.state" :title="node.run?.status ?? FLOW_COPY.canvasStates[node.state]">
     <span class="node-canvas-state-label">{{ node.run?.status ?? FLOW_COPY.canvasStates[node.state] }}</span>
     <span v-if="node.run?.attempts" data-ui="flow.node-attempts">{{ node.run.attempts }}</span>
     <span v-if="node.run?.duration" data-ui="flow.node-duration">{{ node.run.duration }}</span>

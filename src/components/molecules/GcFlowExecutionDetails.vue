@@ -23,8 +23,8 @@ const entries = computed(() => [
 ])
 const selectedNode = computed(() => props.execution.nodes.find(node => node.nodeId === props.selectedNodeId) ?? null)
 const selectedEvents = computed(() => props.execution.events.filter(event => event.nodeId === props.selectedNodeId))
-function visibleOutcome(outcome: string | null): string {
-  return outcome === null ? '' : FLOW_COPY.outcomeNames[outcome] ?? outcome
+function visibleOutcome(outcome: string | null): string | null {
+  return outcome === null ? null : FLOW_COPY.outcomeNames[outcome] ?? null
 }
 </script>
 
@@ -37,7 +37,7 @@ function visibleOutcome(outcome: string | null): string {
       <li v-for="event in execution.events" :key="event.sequence" :class="{ current: selectedNodeId === event.nodeId }">
         <GcButton size="content" variant="ghost" @click="emit('selectNode', event.nodeId)">
           {{ event.sequence }} · {{ execution.definition.nodes.find(node => node.id === event.nodeId)?.label ?? event.nodeId }} · {{ FLOW_COPY.nodeStates[event.state] }} · {{ FLOW_COPY.attempt }} {{ event.attempt }} · {{ new Date(event.atMs).toLocaleString() }}
-          <span v-if="event.outcome !== null"> · {{ FLOW_COPY.outcomeLabel }}: {{ visibleOutcome(event.outcome) }}</span>
+          <span v-if="visibleOutcome(event.outcome) !== null"> · {{ FLOW_COPY.outcomeLabel }}: {{ visibleOutcome(event.outcome) }}</span>
         </GcButton>
       </li>
     </ol>
@@ -58,7 +58,7 @@ function visibleOutcome(outcome: string | null): string {
       <div data-ui="flow.node-events"><GcSectionHeader variant="eyebrow" as="h4" :title="FLOW_COPY.nodeEvents" />
         <ol><li v-for="event in selectedEvents" :key="event.sequence">
           {{ event.sequence }} · {{ FLOW_COPY.nodeStates[event.state] }} · {{ FLOW_COPY.attempt }} {{ event.attempt }}
-          <span v-if="event.outcome !== null"> · {{ FLOW_COPY.outcomeLabel }}: {{ visibleOutcome(event.outcome) }}</span>
+          <span v-if="visibleOutcome(event.outcome) !== null"> · {{ FLOW_COPY.outcomeLabel }}: {{ visibleOutcome(event.outcome) }}</span>
         </li></ol>
       </div>
       <div v-if="execution.currentNodeId === selectedNode.nodeId && !FLOW_TERMINAL_STATES.has(execution.state)" class="flow-checkpoint-actions">

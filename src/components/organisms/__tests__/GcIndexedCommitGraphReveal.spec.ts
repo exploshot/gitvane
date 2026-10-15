@@ -51,10 +51,14 @@ it('publishes one repository identified message after eight genuine range failur
     },
     global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } },
   })
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * (INDEX_FAILURE_MAX_ATTEMPTS - 2))
+  await vi.advanceTimersByTimeAsync(32)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+  for (let attempt = 1; attempt < INDEX_FAILURE_MAX_ATTEMPTS - 1; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS + 32)
+  }
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS - 1)
   expect(useMessagesStore(pinia).items).toHaveLength(0)
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS + 32)
   const messages = useMessagesStore(pinia).items
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS)
   expect(messages).toHaveLength(1)

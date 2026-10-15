@@ -166,6 +166,16 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     }
     rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS)
   }
+  function failRange(message: string, ipc: IpcError | null, code?: string): void {
+    layoutPending.value = false
+    rangeIpcError.value = ipc
+    rangeError.value = message
+    rangeFailures += 1
+    if (rangeFailures >= INDEX_FAILURE_MAX_ATTEMPTS) {
+      transientRangeExhausted = true
+      failProgress(message, code)
+    }
+  }
   async function fetchRange(): Promise<void> {
     if (busy || path.value === null || snapshot.value === null || indexedCount.value === 0) return
     const missing = missingRange()
@@ -195,25 +205,18 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
           retryRange()
           return
         }
-        layoutPending.value = false
-        rangeIpcError.value = result.error
-        const message = errorMessage(result.error, INDEX_COPY.rangeUnavailable)
-        rangeError.value = message
-        rangeFailures += 1
-        if (rangeFailures >= INDEX_FAILURE_MAX_ATTEMPTS) {
-          transientRangeExhausted = true
-          failProgress(message, result.error.code)
-        }
+        failRange(errorMessage(result.error, INDEX_COPY.rangeUnavailable), result.error, result.error.code)
         return
       }
       const range = result.data
-      transientRangeAttempts = 0
-      rangeFailures = 0
       if (range.snapshot !== token || range.start !== first || (range.nodes.length === 0 && !range.layoutPending) || range.nodes.length > count || !isCommitNodeArray(range.nodes)
         || !Array.isArray(range.layout) || range.layout.length !== range.nodes.length
         || range.layout.some((row, offset) => row.sha !== range.nodes[offset]?.sha || !Number.isSafeInteger(row.lane) || row.lane < 0 || !Array.isArray(row.edges))) {
-        rangeIpcError.value = null; rangeError.value = INDEX_COPY.invalidRange; return
+        failRange(INDEX_COPY.invalidRange, null)
+        return
       }
+      transientRangeAttempts = 0
+      rangeFailures = 0
       const settled = layoutPending.value && !range.layoutPending
       const next = settled ? new Map<number, CommitNode>() : new Map(nodes.value)
       const nextLayout = settled ? new Map<number, GraphLayoutRow>() : new Map(layout.value)
@@ -237,6 +240,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         progressTask = null
       }
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
+      if (rangeError.value !== null && statusError.value === null) {
+        if (progressFailure !== null) tasks.dismiss(progressFailure)
+        progressFailure = null
+        useMessagesStore().dismissOperation('indexing', repo, null, null)
+      }
       rangeError.value = null
       rangeIpcError.value = null
     } catch (reason: unknown) {
@@ -244,15 +252,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         || ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE)) {
         retryRange()
       } else if (owned === generation) {
-        layoutPending.value = false
-        rangeIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null
-        const message = errorMessage(reason, INDEX_COPY.rangeUnavailable)
-        rangeError.value = message
-        rangeFailures += 1
-        if (rangeFailures >= INDEX_FAILURE_MAX_ATTEMPTS) {
-          transientRangeExhausted = true
-          failProgress(message, ipcErrorCode(reason))
-        }
+        failRange(errorMessage(reason, INDEX_COPY.rangeUnavailable), reason instanceof IpcApiError ? reason.ipcError : null, ipcErrorCode(reason))
       }
     } finally {
       if (owned === generation) {

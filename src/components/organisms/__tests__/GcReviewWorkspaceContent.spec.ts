@@ -6,7 +6,7 @@ import GcReviewWorkspaceContent from '@/components/organisms/GcReviewWorkspaceCo
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
-import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { REVIEW_TAB_KIND } from '@/constants/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
@@ -71,7 +71,7 @@ describe('GcReviewWorkspaceContent', () => {
       global: { stubs: { GcProviderReview: { template: '<div><slot name="constellation" /></div>' } } },
     })
     const child = mode === 'files' ? wrapper.getComponent(GcReviewAnalysisPanel) : wrapper.getComponent(GcReviewConstellation)
-    expect(child.props('pageWaiting')).toEqual({ 1: true })
+    expect(child.props().pageWaiting).toEqual({ 1: true })
   })
 
   it.each(['files', 'constellation'] as const)('renders no analysis empty state for pending credentials in %s mode', mode => {

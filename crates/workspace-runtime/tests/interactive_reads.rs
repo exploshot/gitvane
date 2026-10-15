@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use shared_types::DiffTarget;
-use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
+use shared_types::{GraphPageRequest, JobCancelRequest, JobCancellationReason, JobId, JobPhase};
 use workspace_runtime::jobs::{
     GitOperationKind, GitScheduler, INTERACTIVE_READ_BUDGET, SchedulerLimits,
 };
@@ -30,6 +30,9 @@ const WORKTREE_WIP_TARGET_REF: &str = "HEAD";
 const MIN_DIFF_FILES: usize = 2;
 const SLOW_JOB_TEST_CHILD: &str = "GITVANE_SLOW_ADMISSION_TEST_CHILD";
 const SLOW_JOB_QUERY_KEY: &str = "admission-slow-status";
+const BACKGROUND_REGISTRY_RECORDS: usize = 4;
+const BACKGROUND_HOLD_DEADLINE: Duration = Duration::from_secs(30);
+const HISTORY_PAGE_LIMIT: u32 = 1;
 
 fn fixture(path: &Path) {
     let repo = git2::Repository::init(path).unwrap();
@@ -341,10 +344,6 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     }).await.unwrap();
     let queued_diff_operations = [
         (
-            JobId { query_key: DIFF_FILES_QUERY_KEY.to_owned(), sequence: 1 },
-            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
-        ),
-        (
             JobId { query_key: DIFF_STATS_QUERY_KEY.to_owned(), sequence: 1 },
             ReadOperation::DiffStats {
                 target: DiffTarget::WorkdirToIndex,
@@ -375,6 +374,24 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         .await
         .unwrap();
     }
+    let listing_job = JobId { query_key: DIFF_FILES_QUERY_KEY.to_owned(), sequence: 1 };
+    let listing = tokio::time::timeout(
+        READ_DEADLINE,
+        read_with_job(
+            Arc::clone(&scope),
+            &scheduler,
+            path.clone(),
+            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+            listing_job.clone(),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(listing, ReadResult::DiffFiles(files) if files.len() >= MIN_DIFF_FILES));
+    let listing_progress = scheduler.poll(&listing_job).unwrap();
+    assert_eq!(listing_progress.phase, JobPhase::Succeeded);
+    assert!(listing_progress.completed_units as usize >= MIN_DIFF_FILES);
+    assert_eq!(listing_progress.total_units, Some(listing_progress.completed_units));
     let timed = [
         ReadOperation::Status {},
         ReadOperation::DiffFile {
@@ -446,25 +463,138 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     assert_eq!(progress.phase, JobPhase::Succeeded);
     assert_eq!(progress.completed_units as usize, full_files.len());
     assert_eq!(progress.total_units, Some(progress.completed_units));
-    let listing = queued_diff_reads.remove(0).await.unwrap();
-    assert!(matches!(listing, ReadResult::DiffFiles(files) if files.len() >= MIN_DIFF_FILES));
     assert!(matches!(queued_diff_reads.remove(0).await.unwrap(), ReadResult::DiffStats(_)));
     let wip_files = match queued_diff_reads.remove(0).await.unwrap() {
         ReadResult::Diff(files) => files,
         _ => panic!("expected WIP diff"),
     };
     assert!(wip_files.len() >= MIN_DIFF_FILES);
-    let listing_progress =
-        scheduler.poll(&JobId { query_key: DIFF_FILES_QUERY_KEY.to_owned(), sequence: 1 }).unwrap();
-    assert_eq!(listing_progress.phase, JobPhase::Succeeded);
-    assert!(listing_progress.completed_units as usize >= MIN_DIFF_FILES);
-    assert_eq!(listing_progress.total_units, Some(listing_progress.completed_units));
     let wip_progress = scheduler
         .poll(&JobId { query_key: WORKTREE_WIP_QUERY_KEY.to_owned(), sequence: 1 })
         .unwrap();
     assert_eq!(wip_progress.phase, JobPhase::Succeeded);
     assert!(wip_progress.completed_units as usize > wip_files.len());
     assert_eq!(wip_progress.total_units, Some(wip_progress.completed_units));
+}
+
+#[tokio::test]
+async fn full_background_registry_does_not_block_file_list_or_history_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    fixture(&path);
+    let scope = scope(&path);
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: 1,
+        records: BACKGROUND_REGISTRY_RECORDS,
+        result_bytes: SchedulerLimits::default().result_bytes,
+    })
+    .unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(
+                GitOperationKind::BackgroundRead,
+                None,
+                Some(JobId { query_key: "registry-holder".to_owned(), sequence: 1 }),
+                move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(BACKGROUND_HOLD_DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
+            .await
+    });
+    started.await.unwrap();
+    let mut backlog = Vec::new();
+    for index in 0..BACKGROUND_REGISTRY_RECORDS - 1 {
+        let id = JobId { query_key: format!("registry-backlog-{index}"), sequence: 1 };
+        let queued = scheduler.clone();
+        let submitted = id.clone();
+        backlog.push(tokio::spawn(async move {
+            queued.run(GitOperationKind::BackgroundRead, None, Some(submitted), |_| Ok(())).await
+        }));
+        tokio::time::timeout(READ_DEADLINE, async {
+            while !matches!(scheduler.poll(&id), Ok(progress) if progress.phase == JobPhase::Queued)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(backlog.len() + 1, BACKGROUND_REGISTRY_RECORDS);
+    assert_eq!(scheduler.submitted_job_count(), BACKGROUND_REGISTRY_RECORDS);
+    let files = tokio::time::timeout(
+        READ_DEADLINE,
+        read(
+            Arc::clone(&scope),
+            &scheduler,
+            path.clone(),
+            ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false },
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(files, ReadResult::DiffFiles(files) if !files.is_empty()));
+    let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap();
+    let services =
+        ReadServices { graph_pages: Some(Arc::new(Mutex::new(pages))), ..ReadServices::default() };
+    let request = || GraphPageRequest {
+        pinned_sha: None,
+        seed_filter: None,
+        cursor: None,
+        limit: HISTORY_PAGE_LIMIT,
+    };
+    let graph = tokio::time::timeout(
+        READ_DEADLINE,
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            services.clone(),
+            path.clone(),
+            ReadOperation::GraphPage { request: request() },
+            Some(JobId { query_key: "indexed-page".to_owned(), sequence: 1 }),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matches!(graph, ReadResult::GraphPage(_)));
+    let revision =
+        git2::Repository::open(&path).unwrap().head().unwrap().peel_to_commit().unwrap().id();
+    let log = tokio::time::timeout(
+        READ_DEADLINE,
+        execute_read(
+            scope,
+            &scheduler,
+            services,
+            path,
+            ReadOperation::LogPage {
+                request: request(),
+                positive_refs: vec![revision.to_string()],
+                filter: git_engine::LogFilter::default(),
+                graph: false,
+                oneline: true,
+                cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+            },
+            Some(JobId { query_key: "indexed-log-page".to_owned(), sequence: 1 }),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matches!(log, ReadResult::LogPage { .. }));
+    assert!(!held.is_finished());
+    assert!(backlog.iter().all(|job| !job.is_finished()));
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    for job in backlog {
+        job.await.unwrap().unwrap();
+    }
 }
 
 #[tokio::test]

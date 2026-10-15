@@ -91,6 +91,7 @@ fn revision_shas(path: &Path) -> BTreeSet<String> {
 struct Fixture {
     _root: tempfile::TempDir,
     path: PathBuf,
+    db: Arc<store::StoreHandle>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     services: ReadServices,
@@ -127,8 +128,9 @@ impl Fixture {
         let callback_pause = Arc::clone(&pause_requested);
         let callback_paused = Arc::clone(&paused);
         let callback_resume = Arc::clone(&resume);
+        let db = Arc::new(store::open_in_memory().unwrap());
         let history = Arc::new(HistoryIndexService::new(
-            Arc::new(store::open_in_memory().unwrap()),
+            Arc::clone(&db),
             Arc::clone(&scope),
             scheduler.clone(),
             tokio::runtime::Handle::current(),
@@ -151,6 +153,7 @@ impl Fixture {
         Self {
             _root: root,
             path,
+            db,
             scope,
             scheduler,
             services,
@@ -415,6 +418,67 @@ async fn indexed_hotspots_report_replaced_snapshot_then_read_new_history() {
         .into_file_hotspots()
         .expect("hotspot state");
     assert!(matches!(ready, FileHotspots::Available { .. }));
+}
+
+#[tokio::test]
+async fn warm_history_job_keeps_layout_validation_reads_outside_the_tip_delta() {
+    const MIN_POPULATION: usize = 10;
+    const MAX_DELTA_IO: usize = 2;
+    let fixture = Fixture::build();
+    let initial = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .expect("initial history")
+        .into_commit_index_status()
+        .expect("initial status");
+    let complete = local_completed(&fixture, &initial.snapshot).await;
+    assert!(complete.indexed_count as usize >= MIN_POPULATION);
+    let completed = Arc::new(AtomicUsize::new(0));
+    let completed_callback = Arc::clone(&completed);
+    let service = HistoryIndexService::new(
+        Arc::clone(&fixture.db),
+        Arc::clone(&fixture.scope),
+        fixture.scheduler.clone(),
+        tokio::runtime::Handle::current(),
+        Arc::new(move |progress| {
+            if progress.is_complete {
+                completed_callback.store(progress.indexed_count as usize, Ordering::Release);
+            }
+            Ok(())
+        }),
+    );
+    let admission = workspace_runtime::history_index::HistoryAdmission::new(
+        Arc::clone(&fixture.scope),
+        fixture.admission(),
+        HistoryOwner::in_process(),
+    )
+    .expect("history admission");
+    let repo = fixture.path.to_str().expect("repository path").to_owned();
+    service
+        .start_admitted_history(repo.clone(), None, admission.clone(), false)
+        .expect("warm history job");
+    tokio::time::timeout(SETTLE, async {
+        while completed.load(Ordering::Acquire) < complete.indexed_count as usize {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("warm history completion");
+    let warm_reads = service.layout_validation_reads_for_test();
+    assert!(warm_reads >= complete.indexed_count as usize);
+    git(&fixture.path, &["commit", "--allow-empty", "-m", "tip delta"]);
+    service.start_admitted_history(repo, None, admission, false).expect("tip history job");
+    let expected = complete.indexed_count as usize + 1;
+    tokio::time::timeout(SETTLE, async {
+        while completed.load(Ordering::Acquire) < expected {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("tip history completion");
+    assert_eq!(completed.load(Ordering::Acquire), expected);
+    let delta_reads = service.layout_validation_reads_for_test() - warm_reads;
+    assert!(delta_reads <= MAX_DELTA_IO);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

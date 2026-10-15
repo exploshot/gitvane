@@ -15,7 +15,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 63
+PUBLIC_SOURCE_FUNCTIONS = 64
 
 
 class SourceFilters(unittest.TestCase):
@@ -172,8 +172,8 @@ class SourceFilters(unittest.TestCase):
         runners = ts_source.lane_runners(body)
         self.assertGreater(len(runners), 0)
         self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId)')
-        self.assertEqual(runners.get('repositoryLeaseTests'), 'this.repositoryLeaseTestsBody(source, runId, sizing.cargoJobs)')
-        self.assertIn("'--features', 'lease-test-support'", source)
+        self.assertEqual(runners.get('repositoryLeaseTests'), 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust)')
+        self.assertIn("'lease-test-support'", (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text())
         self.assertIn("LANE_POPULATION, LANE_POPULATION_HEADERS", source)
         includes = self.ci_array('CI_TEST_SOURCE')
         self.assertIn('ci/tests/**', includes)

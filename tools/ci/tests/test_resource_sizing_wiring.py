@@ -269,10 +269,22 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn("const CARGO_REAL_ACCEPTANCE_JOBS = '1'", source)
         self.assertIn("acceptanceRust = rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS)", verify)
         self.assertIn(".withExec(['python3', CARGO_REAL_ACCEPTANCE])", verify)
-        self.assertIn('const outputs = await Promise.all([', verify)
+        self.assertIn('return completedOutputs([', verify)
         self.assertIn('rust.stdout(),', verify)
         self.assertIn('acceptanceRust.stdout()', verify)
         self.assertNotIn(".withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])", verify)
+        precompile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', ROOT_OWNERSHIP_TEST, ROOT_SSH_OWNERSHIP_TEST])"
+        lease_compile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])"
+        discovery = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST"
+        execution = 'this.runPreparedTestShards(rustTestShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS)'
+        self.assertEqual(verify.count(precompile), 1)
+        self.assertEqual(verify.count(lease_compile), 1)
+        self.assertLess(verify.index(precompile), verify.index(lease_compile))
+        self.assertLess(verify.index(precompile), verify.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'))
+        self.assertLess(verify.index('...ROOT_SSH_OWNERSHIP_TEST_ARGS'), verify.index('rust = this.rustTestContainer(rust)'))
+        self.assertLess(verify.index(discovery), verify.index('rust = this.rustTestContainer(rust)'))
+        self.assertLess(verify.index(discovery), verify.index(execution))
+        self.assertIn('mcpRust = rust', verify)
 
     def test_tauri_mcp_rust_uses_its_isolated_volume(self):
         source = SOURCE.read_text()

@@ -54,8 +54,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 370
-TOOLS_CI_TEST_DIGEST = '26cd8c760b9c928563bb31fb532a8b97dd824f651f70a5598616009daaa6de0c'
+TOOLS_CI_TEST_COUNT = 376
+TOOLS_CI_TEST_DIGEST = 'ddf8f7105a960fbba27be58c1a7c9fb4c0911178a08391dbef5da02ad1e0a429'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -347,6 +347,13 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     arguments.extend(['--test', target, '--', '--list'])
     if skip is not None:
         arguments.extend(['--skip', skip])
+    output = cargo(arguments, launcher)
+    names = DISCOVERED_TEST.findall(output)
+    summaries = DISCOVERED_SUMMARY.findall(output)
+    check_discovered_names(package, target, expected, names, summaries, features, skip)
+
+
+def check_discovered_names(package, target, expected, names, summaries, features=None, skip=None):
     if sys.platform == 'darwin':
         if features is not None:
             expected = MACOS_FEATURE_TESTS.get((package, features), expected)
@@ -356,9 +363,6 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
                 unfiltered = CONSOLIDATED_TESTS[package][1]
                 filtered = FILTERED_TESTS[package][1]
                 expected -= unfiltered - filtered
-    output = cargo(arguments, launcher)
-    names = DISCOVERED_TEST.findall(output)
-    summaries = DISCOVERED_SUMMARY.findall(output)
     if len(summaries) != 1 or len(names) != expected or int(summaries[0][0]) != expected:
         raise ValueError(
             f'{package}: expected {expected} discovered tests, '

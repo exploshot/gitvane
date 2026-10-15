@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import lane_population
+
+
+WORKSPACE_ARGS = ('--locked', '--workspace', '--no-fail-fast')
+LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
+              'lease-test-support', '--test', 'workspace_runtime_integration',
+              '--no-fail-fast')
+LEASE_PREFIXES = ('repository_leases::', 'lease_gate::')
+SLOW_TARGETS = {
+    'store_integration', 'git_engine_integration',
+    'gitvane_cli_integration', 'ngg_integration', 'ssh_bootstrap',
+    'workspace_runtime_integration',
+}
+TEST_NAME = re.compile(r'^(.+): (?:test|benchmark)$', re.MULTILINE)
+TEST_SUMMARY = re.compile(
+    r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; '
+    r'(\d+) ignored; (\d+) measured; (\d+) filtered out;', re.MULTILINE,
+)
+TARGET_ROOT = Path('/src/target').resolve()
+SOURCE_ROOT = Path('/src').resolve()
+
+
+def capture(command, cwd=None, env=None):
+    result = subprocess.run(command, cwd=cwd, env=env, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            check=False)
+    if result.returncode:
+        raise ValueError(f'{command[0]} exited {result.returncode}: {result.stderr}')
+    return result.stdout
+
+
+def package_metadata():
+    document = json.loads(capture(['cargo', 'metadata', '--locked', '--no-deps',
+                                   '--format-version', '1']))
+    return {package['id']: package for package in document['packages']}
+
+
+def test_names(executable, cwd):
+    output = capture([executable, '--list'], cwd=cwd)
+    names = TEST_NAME.findall(output)
+    summaries = lane_population.DISCOVERED_SUMMARY.findall(output)
+    if len(summaries) != 1 or sum(map(int, summaries[0])) != len(names):
+        raise ValueError(f'{executable}: test list disagrees with its summary')
+    if len(names) != len(set(names)):
+        raise ValueError(f'{executable}: duplicate test names')
+    return names
+
+
+def selected_names(binary, mode, skips):
+    names = binary['names']
+    if mode == 'lease':
+        return [name for name in names if name.startswith(LEASE_PREFIXES)]
+    return [name for name in names if name.rsplit('::', 1)[-1] not in skips]
+
+
+def matching_binary(binaries, package, target):
+    matches = [binary for binary in binaries
+               if binary['package'] == package and binary['target'] == target]
+    if len(matches) != 1:
+        raise ValueError(f'{package}/{target}: expected one test binary, found {len(matches)}')
+    return matches[0]
+
+
+def check_inventory(binary, expected, features=None, skip=None):
+    names = binary['names']
+    if skip is not None:
+        names = [name for name in names
+                 if name.rsplit('::', 1)[-1] != skip]
+    lane_population.check_discovered_names(
+        binary['package'], binary['target'], expected, names,
+        [(str(len(names)), '0')], features, skip,
+    )
+
+
+def prepare(path, mode, skips):
+    if mode not in ('workspace', 'lease'):
+        raise ValueError(f'unknown test mode: {mode}')
+    packages = package_metadata()
+    args = WORKSPACE_ARGS if mode == 'workspace' else LEASE_ARGS
+    command = ['cargo', 'test', *args, '--no-run', '--message-format=json']
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    binaries = {}
+    for line in process.stdout:
+        try:
+            artifact = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise ValueError(f'cargo emitted invalid artifact JSON: {error}') from error
+        if artifact.get('reason') != 'compiler-artifact' or not artifact.get('executable'):
+            continue
+        if not artifact.get('profile', {}).get('test'):
+            continue
+        package = packages.get(artifact['package_id'])
+        if package is None:
+            raise ValueError(f'unknown Cargo package: {artifact["package_id"]}')
+        cwd = Path(package['manifest_path']).parent.resolve()
+        if not cwd.is_relative_to(SOURCE_ROOT):
+            raise ValueError(f'test package is outside the source tree: {cwd}')
+        executable = Path(artifact['executable']).resolve()
+        if not executable.is_relative_to(TARGET_ROOT) or not executable.is_file():
+            raise ValueError(f'test executable is outside the target cache: {executable}')
+        binary = {
+            'package': package['name'],
+            'cwd': str(cwd),
+            'target': artifact['target']['name'],
+            'executable': str(executable),
+            'names': test_names(str(executable), str(cwd)),
+        }
+        if str(executable) in binaries:
+            raise ValueError(f'duplicate test executable: {executable}')
+        binaries[str(executable)] = binary
+    status = process.wait()
+    if status:
+        raise ValueError(f'cargo test --no-run exited {status}')
+    if not binaries:
+        raise ValueError('Cargo compiled no test binaries')
+    ordered = sorted(binaries.values(), key=lambda binary:
+                     (binary['package'], binary['target'], binary['executable']))
+    if mode == 'lease':
+        feature = lane_population.FEATURE_TESTS
+        check_inventory(matching_binary(ordered, feature[0], feature[1]),
+                        feature[3], features=feature[2])
+    else:
+        for package, (target, expected) in lane_population.CONSOLIDATED_TESTS.items():
+            binary = matching_binary(ordered, package, target)
+            check_inventory(binary, expected)
+            if package in lane_population.FILTERED_TESTS:
+                skip, filtered_expected = lane_population.FILTERED_TESTS[package]
+                check_inventory(binary, filtered_expected, skip=skip)
+        for package, target, expected in lane_population.ADDITIONAL_TESTS:
+            check_inventory(matching_binary(ordered, package, target), expected)
+        for skip in skips:
+            matches = sum(name.rsplit('::', 1)[-1] == skip
+                          for binary in binaries.values() for name in binary['names'])
+            if matches != 1:
+                raise ValueError(f'{skip}: expected one ownership test, found {matches}')
+    selected = sum(len(selected_names(binary, mode, skips)) for binary in ordered)
+    if selected == 0:
+        raise ValueError('test inventory is empty')
+    Path(path).write_text(json.dumps({'mode': mode, 'skips': skips,
+                                      'selected': selected, 'binaries': ordered}))
+    print(f'LANE_POPULATION prepared={selected} binaries={len(ordered)} mode={mode}')
+
+
+def shard_for(binary, name, shard_count):
+    key = f'{binary["package"]}/{binary["target"]}'
+    if binary['target'] in SLOW_TARGETS:
+        key += f'/{name}'
+    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big') % shard_count
+
+
+def shard_selections(manifest, shard_count):
+    selections = [[] for _ in range(shard_count)]
+    for binary in manifest['binaries']:
+        names = selected_names(binary, manifest['mode'], manifest['skips'])
+        if names:
+            for shard in range(shard_count):
+                selected = [name for name in names
+                            if shard_for(binary, name, shard_count) == shard]
+                if selected:
+                    selections[shard].append((binary, selected))
+        elif manifest['mode'] == 'workspace' and not binary['names']:
+            shard = shard_for(binary, '', shard_count)
+            selections[shard].append((binary, []))
+    return selections
+
+
+def run_binary(binary, names, unprivileged):
+    environment = os.environ.copy()
+    environment['CARGO_MANIFEST_DIR'] = binary['cwd']
+    environment['LD_LIBRARY_PATH'] = (
+        f'{TARGET_ROOT}/debug/deps:{TARGET_ROOT}/debug:'
+        f'{environment.get("LD_LIBRARY_PATH", "")}'
+    )
+    command = [binary['executable'], *names, '--exact'] if names else [binary['executable']]
+    if unprivileged:
+        command = ['runuser', '-u', 'rust-test', '--', 'env',
+                   'HOME=/home/rust-test',
+                   'XDG_CONFIG_HOME=/home/rust-test/.config',
+                   'XDG_DATA_HOME=/home/rust-test/.local/share', *command]
+    result = subprocess.run(command, cwd=binary['cwd'], env=environment,
+                            text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, check=False)
+    print(f'Running {binary["package"]}/{binary["target"]}', flush=True)
+    print(result.stdout, end='', flush=True)
+    summaries = TEST_SUMMARY.findall(result.stdout)
+    if result.returncode or len(summaries) != 1:
+        return False, 0
+    passed, failed, ignored, measured, _ = map(int, summaries[0])
+    if failed:
+        return False, passed + failed
+    if names and passed + failed + ignored + measured != len(names):
+        return False, passed + failed
+    return True, passed + failed
+
+
+def run(path, shard, shard_count):
+    if shard_count < 1 or shard < 0 or shard >= shard_count:
+        raise ValueError('invalid shard index or count')
+    manifest = json.loads(Path(path).read_text())
+    if manifest['mode'] not in ('workspace', 'lease'):
+        raise ValueError('unknown test mode in shard manifest')
+    selections = shard_selections(manifest, shard_count)
+    selected_total = sum(len(names) for selection in selections
+                         for _, names in selection)
+    if selected_total != manifest['selected']:
+        raise ValueError(f'{selected_total} partitioned tests; expected {manifest["selected"]}')
+    chosen = selections[shard]
+    if not any(names for _, names in chosen):
+        raise ValueError(f'shard {shard} has no selected tests')
+    passed = 0
+    failures = 0
+    for binary, names in chosen:
+        ok, count = run_binary(binary, names, manifest['mode'] == 'workspace')
+        passed += count
+        failures += not ok
+    print(f'LANE_POPULATION shard={shard} selected={sum(len(names) for _, names in chosen)} '
+          f'ran={passed} binaries={len(chosen)}', flush=True)
+    if passed == 0 or failures:
+        raise ValueError(f'shard {shard}: {passed} tests ran, {failures} binaries failed')
+
+
+def main(arguments):
+    if len(arguments) >= 3 and arguments[0] == 'prepare':
+        prepare(arguments[1], arguments[2], arguments[3:])
+    elif len(arguments) == 4 and arguments[0] == 'run':
+        run(arguments[1], int(arguments[2]), int(arguments[3]))
+    else:
+        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [SKIP...] | run PATH INDEX COUNT')
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError) as error:
+        print(f'sharded cargo tests: {error}', file=sys.stderr)
+        sys.exit(1)

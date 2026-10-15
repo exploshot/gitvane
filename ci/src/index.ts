@@ -101,6 +101,11 @@ const RUST_HOST_UNKNOWN = 'The engine Rust toolchain did not report a native hos
 const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool', 'python3']
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
+const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
+const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
+const LEASE_TEST_MANIFEST = '/tmp/lease-test-manifest.json'
+const RUST_TEST_SHARDS = 4
+const LEASE_TEST_SHARDS = 2
 const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
 const RUST_TEST_GIT_NAME = 'Rust test runner'
@@ -212,6 +217,21 @@ const LANE_TIMING_DECIMAL_PLACES = 3
 
 function laneTiming(name: string, started: number): string {
   return `ci_lane_time lane=${name} elapsed_s=${((Date.now() - started) / MILLISECONDS_PER_SECOND).toFixed(LANE_TIMING_DECIMAL_PLACES)}`
+}
+
+async function completedOutputs(tasks: Promise<string>[]): Promise<string> {
+  const settled = await Promise.allSettled(tasks)
+  const output = settled.map((result, index) => {
+    if (result.status === 'fulfilled') return result.value
+    const cause = result.reason
+    if (typeof cause === 'object' && cause !== null && 'stdout' in cause && 'stderr' in cause
+      && typeof cause.stdout === 'string' && typeof cause.stderr === 'string') {
+      return `task ${index} failed: ${String(cause)}\n${cause.stdout}\n${cause.stderr}`
+    }
+    return `task ${index} failed: ${String(cause)}`
+  })
+  if (settled.some(result => result.status === 'rejected')) throw new Error(output.join('\n'))
+  return output.join('\n')
 }
 
 function remoteLiveTestExecutablePath(buildLog: string, testName: string): string {
@@ -1048,10 +1068,30 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'workspace_runtime_integration', '--no-fail-fast', '--', 'repository_leases::', 'lease_gate::']
-    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
-      .stdout()
+    const prepared = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
+    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS)
+  }
+
+  private async runPreparedTestShards(prepared: Container, manifest: string, count: number): Promise<string> {
+    const output = await completedOutputs(Array.from({ length: count }, (_, index) => prepared
+      .withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)])
+      .stdout()))
+    const inventory = JSON.parse(await prepared.file(manifest).contents()) as { selected: number }
+    const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) ran=(\d+) binaries=(\d+)$/gm)]
+    if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
+      || populations.length !== count
+      || new Set(populations.map(population => Number(population[1]))).size !== count
+      || populations.some(population => Number(population[2]) < 1 || Number(population[3]) < 1)
+      || populations.reduce((total, population) => total + Number(population[2]), 0) !== inventory.selected) {
+      throw new Error('shard populations do not equal the pinned test inventory')
+    }
+    return output
+  }
+
+  private async verifyRepositoryLeaseTests(source: Directory, runId: string, cargoJobs: number, prepared?: Container): Promise<string> {
+    if (prepared === undefined) return this.repositoryLeaseTestsBody(source, runId, cargoJobs)
+    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, LEASE_TEST_SHARDS)
   }
 
   @func()
@@ -1367,6 +1407,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
     let mcpRust: Container | undefined
     let acceptanceRust: Container | undefined
+    let repositoryLeaseRust: Container | undefined
+    let rustTestShards: Container | undefined
 
     if (tests) {
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
@@ -1374,10 +1416,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', CARGO_REAL_ACCEPTANCE])
+      rust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', ROOT_OWNERSHIP_TEST, ROOT_SSH_OWNERSHIP_TEST])
+      repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])
       rust = rust.withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
       rust = this.rustTestContainer(rust)
-        .withExec([...LANE_POPULATION, 'consolidated'])
-        .withExec([...CARGO_SNAPSHOT, 'test', ...UNPRIVILEGED_WORKSPACE_TEST_ARGS])
+      rustTestShards = rust
+      rust = rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
         .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
@@ -1390,12 +1434,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::'])
     }
     const runRust = async (): Promise<string> => {
-      const outputs = await Promise.all([
+      return completedOutputs([
         rust.stdout(),
+        ...(rustTestShards === undefined ? [] : [this.runPreparedTestShards(rustTestShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS)]),
         ...(mcpRust === undefined ? [] : [mcpRust.stdout()]),
         ...(acceptanceRust === undefined ? [] : [acceptanceRust.stdout()]),
       ])
-      return outputs.join('\n')
     }
 
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
@@ -1414,7 +1458,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       tauriWdio: () => this.tauriWdioBody(source, runId, sizing.cargoJobs),
       ciTests: () => this.ciTests(source, runId),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
-      repositoryLeaseTests: () => this.repositoryLeaseTestsBody(source, runId, sizing.cargoJobs),
+      repositoryLeaseTests: () => this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust),
     }
     const macosClippyRunner = macosSdk === undefined
       ? undefined

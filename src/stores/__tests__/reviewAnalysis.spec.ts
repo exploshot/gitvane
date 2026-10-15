@@ -1562,15 +1562,29 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toHaveLength(0)
   })
 
-  it('publishes an ordinary review plan load failure with its IPC code', async () => {
+  it('publishes an analysis failure with retry while the canvas stays neutral', async () => {
     mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce({
       status: 'error', error: { code: 'store', message: 'Read failed' },
     })
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
-    expect(useMessagesStore().items).toMatchObject([{ failure: { kind: 'review-analysis', code: 'store' } }])
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      failure: { kind: 'review-analysis', code: 'store' },
+      action: { label: REVIEW_ANALYSIS_COPY.retry },
+    })
+    expect(messages[0]?.action?.run).toEqual(expect.any(Function))
     expect(useToastStore().items).toHaveLength(1)
+    const canvas = mount(GcReviewConstellation, { props: {
+      analysis: store.active.analysis, density: store.active.density,
+    } })
+    expect(canvas.find('.review-constellation-error').exists()).toBe(false)
+    expect(canvas.find('[role="alert"]').exists()).toBe(false)
+    expect(canvas.get('.review-constellation-empty button').text()).toBe(REVIEW_ANALYSIS_COPY.analyze)
+    expect(canvas.text()).not.toContain(REVIEW_ANALYSIS_COPY.storageFailed)
+    expect(canvas.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
   })
 
   it('directs a missing clone during repository resolution to linking', async () => {

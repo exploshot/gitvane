@@ -14,7 +14,6 @@ export function constellationProps(): Required<ReviewConstellationProps> {
     selectedStackId: null,
     loading: false,
     analyzing: false,
-    error: null,
     recovery: null,
     repositoryUnavailable: false,
     canRecover: false,

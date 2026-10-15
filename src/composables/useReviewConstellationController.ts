@@ -62,7 +62,6 @@ const positionLabel = computed(() => REVIEW_CANVAS_ARIA.positionPill(
 const actionLabel = computed(() => {
   if (props.repositoryUnavailable || props.recovery === 'linkLocalRepository') return REVIEW_ANALYSIS_COPY.linkLocalRepository
   if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
-  if (props.error !== null && props.analysis === null) return REVIEW_ANALYSIS_COPY.retry
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)

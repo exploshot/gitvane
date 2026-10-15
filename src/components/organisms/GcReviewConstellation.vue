@@ -27,7 +27,6 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   densityBusy: false,
   loading: false,
   analyzing: false,
-  error: null,
   recovery: null,
   repositoryUnavailable: false,
   canRecover: false,

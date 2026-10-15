@@ -293,6 +293,25 @@ fn copied_lock_without_control_repairs_and_preserves_lock() {
 }
 
 #[test]
+fn malformed_lock_without_control_repairs_and_preserves_original_bytes() {
+    let (_root, path) = repository();
+    let lock = path.join(".git").join(LOCK);
+    let original = b"malformed lock";
+    std::fs::write(&lock, original).unwrap();
+    let backend = backend(&path);
+
+    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    let repaired = backend.repair(false).unwrap();
+    assert_eq!(repaired.diagnosis, RepositoryLeaseDiagnosis::Malformed);
+    assert!(repaired.repaired);
+    let saved = lock_backups(&path);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(std::fs::read(&saved[0]).unwrap(), original);
+    assert_eq!(repaired.backup, Some(saved[0].clone()));
+    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+}
+
+#[test]
 fn copied_lock_and_control_repair_while_source_holder_is_live() {
     let (_source_root, source) = repository();
     let source_backend = backend(&source);
@@ -426,6 +445,36 @@ fn control_only_hardlink_recovers_with_independent_backup() {
     assert_eq!(backups.len(), 1);
     assert_eq!(std::fs::read(&backups[0]).unwrap(), original);
     assert_eq!(std::fs::metadata(&backups[0]).unwrap().nlink(), 1);
+}
+
+#[test]
+fn missing_lock_and_live_hardlinked_control_leave_files_unchanged() {
+    let (_source_root, source) = repository();
+    let source_backend = backend(&source);
+    let holder = source_backend.try_acquire(request(&source)).unwrap();
+    let copy_root = tempfile::tempdir().unwrap();
+    let copy = copy_root.path().join("copy");
+    copy_directory(&source, &copy);
+    let source_lock = source.join(".git").join(LOCK);
+    let source_control = source.join(".git").join(CONTROL);
+    let copied_lock = copy.join(".git").join(LOCK);
+    let copied_control = copy.join(".git").join(CONTROL);
+    std::fs::remove_file(&copied_lock).unwrap();
+    std::fs::remove_file(&copied_control).unwrap();
+    std::fs::hard_link(&source_control, &copied_control).unwrap();
+    let original_lock = std::fs::read(&source_lock).unwrap();
+    let original_control = std::fs::read(&source_control).unwrap();
+    let copied_backend = backend(&copy);
+
+    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
+    assert!(matches!(copied_backend.repair(false), Err(LeaseError::Occupied)));
+    assert!(!copied_lock.exists());
+    assert_eq!(std::fs::read(&source_lock).unwrap(), original_lock);
+    assert_eq!(std::fs::read(&source_control).unwrap(), original_control);
+    assert_eq!(std::fs::read(&copied_control).unwrap(), original_control);
+    assert!(lock_backups(&copy).is_empty());
+    assert!(backups(&copy).is_empty());
+    holder.release().unwrap();
 }
 
 #[test]

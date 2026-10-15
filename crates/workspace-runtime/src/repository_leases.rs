@@ -986,9 +986,7 @@ fn diagnose_under_arbiter(
     };
     if header.lock != state.lock {
         Ok(RepositoryLeaseDiagnosis::Malformed)
-    } else if foreign_lock {
-        Ok(RepositoryLeaseDiagnosis::Foreign)
-    } else if !own_repository {
+    } else if foreign_lock || !own_repository {
         Ok(RepositoryLeaseDiagnosis::Foreign)
     } else if *expected_control != id(&control_file)?
         || !local_lock
@@ -1018,29 +1016,35 @@ fn repair_under_arbiter(
     {
         return Ok(RepositoryLeaseRepair { diagnosis, repaired: false, backup: None });
     }
-    let lock_file: File = openat(
+    let lock_file = match openat(
         &*backend.directory,
         backend.lock_name.as_str(),
-        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         mode(),
-    )
-    .map_err(io)?
-    .into();
-    regular(&lock_file)?;
-    match flock(&lock_file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => {}
-        Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
+    ) {
+        Ok(file) => Some(File::from(file)),
+        Err(Errno::NOENT) => None,
         Err(error) => return Err(io(error)),
+    };
+    if let Some(lock_file) = &lock_file {
+        regular(lock_file)?;
+        match flock(lock_file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
+            Err(error) => return Err(io(error)),
+        }
     }
     let diagnosis = diagnose_under_arbiter(backend)?;
     if diagnosis == RepositoryLeaseDiagnosis::Healthy
         || foreign_only && diagnosis != RepositoryLeaseDiagnosis::Foreign
     {
-        flock(&lock_file, FlockOperation::Unlock).map_err(io)?;
+        if let Some(lock_file) = &lock_file {
+            flock(lock_file, FlockOperation::Unlock).map_err(io)?;
+        }
         return Ok(RepositoryLeaseRepair { diagnosis, repaired: false, backup: None });
     }
-    let lock_stat = fstat(&lock_file).map_err(io)?;
-    let lock_id = id(&lock_file)?;
+    let lock_stat = lock_file.as_ref().map(fstat).transpose().map_err(io)?;
+    let lock_id = lock_file.as_ref().map(id).transpose()?;
     let control_file = match openat(
         &*backend.directory,
         backend.control_name.as_str(),
@@ -1060,7 +1064,7 @@ fn repair_under_arbiter(
                 Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
                 Err(error) => return Err(io(error)),
             }
-            if lock_stat.st_nlink == 1 {
+            if lock_stat.as_ref().is_none_or(|stat| stat.st_nlink == 1) {
                 let frame: Frame = match select(control, HEADER, FRAME) {
                     Ok(frame) => frame,
                     Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => {
@@ -1075,11 +1079,7 @@ fn repair_under_arbiter(
         }
     }
     let lock_backup =
-        if diagnosis == RepositoryLeaseDiagnosis::Foreign && lock(&lock_file)?.lock != lock_id {
-            backup_file(backend, backend.lock_name.as_str())?
-        } else {
-            None
-        };
+        if lock_file.is_some() { backup_file(backend, backend.lock_name.as_str())? } else { None };
     let control_backup = backup_file(backend, backend.control_name.as_str())?;
     let remove_control = control_backup.is_some();
     let backup = control_backup.or(lock_backup);
@@ -1108,15 +1108,17 @@ fn repair_under_arbiter(
         stage: Stage::NoControl,
     };
     let prepared = (|| -> LeaseResult<()> {
-        let current_lock: File = openat(
+        let current_lock = match openat(
             &*backend.directory,
             backend.lock_name.as_str(),
             OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
             mode(),
-        )
-        .map_err(io)?
-        .into();
-        if id(&current_lock)? != lock_id {
+        ) {
+            Ok(file) => Some(File::from(file)),
+            Err(Errno::NOENT) => None,
+            Err(error) => return Err(io(error)),
+        };
+        if current_lock.as_ref().map(id).transpose()? != lock_id {
             return Err(LeaseError::StateUnavailable);
         }
         put(&mut replacement, 0, LOCK_SLOT, &state)?;
@@ -1140,7 +1142,9 @@ fn repair_under_arbiter(
     }
     backend.directory.sync_all().map_err(state_error)?;
     flock(&replacement, FlockOperation::Unlock).map_err(io)?;
-    flock(&lock_file, FlockOperation::Unlock).map_err(io)?;
+    if let Some(lock_file) = &lock_file {
+        flock(lock_file, FlockOperation::Unlock).map_err(io)?;
+    }
     Ok(RepositoryLeaseRepair { diagnosis, repaired: true, backup })
 }
 
